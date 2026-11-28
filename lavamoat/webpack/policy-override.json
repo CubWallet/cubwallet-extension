@@ -1,0 +1,11 @@
+{
+  "resources": {
+    "react-dom": {
+      "globals": {
+        "HTMLIFrameElement": true,
+        "window": true,
+        "location": true
+      }
+    }
+  }
+}

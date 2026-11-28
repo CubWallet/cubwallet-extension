@@ -1,0 +1,76 @@
+import type { NetworkId } from './networks';
+
+export interface AccountMeta {
+  id: string;
+  name: string;
+  network: NetworkId;
+  watchOnly: boolean;
+  /** public keys held in the vault for this account, by role (public info only) */
+  pubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
+}
+
+export interface WalletState {
+  initialized: boolean;
+  unlocked: boolean;
+  network: NetworkId;
+  accounts: AccountMeta[];
+  selectedAccountId: string | null;
+  autoLockMinutes: number;
+  node: string | null;
+}
+
+export interface BalanceView {
+  asset_id: string;
+  symbol: string;
+  precision: number;
+  amount: string;
+}
+
+export interface ApprovalView {
+  id: string;
+  kind: 'connect' | 'sign';
+  origin: string;
+  network: NetworkId;
+  chainId: string;
+  prefix: string;
+  createdAt: number;
+  // sign
+  txHex?: string;
+  broadcast?: boolean;
+  accounts?: Record<string, string>;
+  assets?: Record<string, { symbol: string; precision: number; issuer?: string }>;
+  memos?: Record<number, string>;
+  signers?: { accountId: string; role: string; enoughWeight: boolean }[];
+  // connect
+  candidates?: { id: string; name: string; watchOnly: boolean }[];
+}
+
+/** UI -> background request (extension pages only). */
+export type UiRequest =
+  | { type: 'getState' }
+  | { type: 'createWallet'; password: string }
+  | { type: 'unlock'; password: string }
+  | { type: 'lock' }
+  | { type: 'setNetwork'; network: NetworkId }
+  | { type: 'setAutoLock'; minutes: number }
+  | { type: 'selectAccount'; id: string }
+  | { type: 'importAccountPassword'; name: string; password: string }
+  | { type: 'importWif'; wif: string }
+  | { type: 'addWatchOnly'; name: string }
+  | { type: 'removeAccount'; id: string }
+  | { type: 'getBalances'; accountId: string }
+  | { type: 'prepareTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
+  | { type: 'getApproval'; id: string }
+  | { type: 'resolveApproval'; id: string; approved: boolean; accountIds?: string[] }
+  | { type: 'listPermissions' }
+  | { type: 'revokePermission'; origin: string }
+  | { type: 'ping' };
+
+export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string };
+
+export async function send<T = any>(req: UiRequest): Promise<T> {
+  const res = (await chrome.runtime.sendMessage(req)) as UiResponse<T> | undefined;
+  if (!res) throw new Error('后台无响应');
+  if (!res.ok) throw new Error(res.error);
+  return res.result;
+}
