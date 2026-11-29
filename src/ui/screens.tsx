@@ -8,17 +8,16 @@ import { NETWORKS } from '../lib/networks';
 import type { BalanceView, Contact, NameCheck, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
-export function SendScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+export function SendScreen({ state, nav, assetId: initialAsset }: { state: WalletState; nav: Nav; assetId?: string }) {
   const t = useT();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId)!;
   const [balances, setBalances] = useState<BalanceView[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [to, setTo] = useState('');
-  const [assetId, setAssetId] = useState('1.3.0');
+  const [assetId, setAssetId] = useState(initialAsset || '1.3.0');
   const [amount, setAmount] = useState('');
   const [memo, setMemo] = useState('');
   const [sent, setSent] = useState(false);
-  const [suggest, setSuggest] = useState<{ name: string; id: string }[]>([]);
   const [resolved, setResolved] = useState<{ name: string; id: string } | 'missing' | null>(null);
   const [feeInfo, setFeeInfo] = useState<{ maxDisplay: string; feeSameAsset: boolean } | null>(null);
   const { busy, error, run } = useAsync();
@@ -30,18 +29,17 @@ export function SendScreen({ state, nav }: { state: WalletState; nav: Nav }) {
     void send<Contact[]>({ type: 'listContacts' }).then(setContacts, () => {});
   }, [account.id]);
   useEffect(() => {
-    if (spendable.length && !spendable.some((b) => b.asset_id === assetId)) setAssetId(spendable[0]!.asset_id);
-  }, [balances, assetId]);
+    if (initialAsset && spendable.some((b) => b.asset_id === initialAsset)) setAssetId(initialAsset);
+    else if (spendable.length && !spendable.some((b) => b.asset_id === assetId)) setAssetId(spendable[0]!.asset_id);
+  }, [balances, assetId, initialAsset]);
   useEffect(() => {
     const q = to.trim().toLowerCase();
-    if (!q) { setSuggest([]); setResolved(null); return; }
+    if (!q) { setResolved(null); return; }
     const h = setTimeout(() => {
-      void send<{ name: string; id: string }[]>({ type: 'lookupAccounts', prefix: q, limit: 8 }).then((rows) => {
-        setSuggest(rows);
-        const exact = rows.find((r) => r.name === q);
-        setResolved(exact ?? 'missing');
-      }, () => { setSuggest([]); setResolved(null); });
-    }, 200);
+      void send<{ name: string; id: string } | null>({ type: 'resolveAccount', name: q }).then((row) => {
+        setResolved(row && row.name === q ? row : 'missing');
+      }, () => setResolved('missing'));
+    }, 250);
     return () => clearTimeout(h);
   }, [to]);
   useEffect(() => {
@@ -67,17 +65,6 @@ export function SendScreen({ state, nav }: { state: WalletState; nav: Nav }) {
           <span className="field-label">{t('收款账户', 'To')}</span>
           <div className="send-to-wrap">
             <input data-testid="send-to" value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('输入账户名', 'Account name')} autoComplete="off" spellCheck={false} />
-            {suggest.length > 0 ? (
-              <ul className="acct-suggest" data-testid="send-suggest">
-                {suggest.map((s) => (
-                  <li key={s.id}>
-                    <button type="button" data-testid="send-suggest-item" onClick={() => { setTo(s.name); setResolved(s); setSuggest([]); }}>
-                      <Avatar name={s.name} size={20} /> <span>{s.name}</span> <span className="muted small">{s.id}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
           </div>
           {resolved && resolved !== 'missing' ? (
             <div className="send-to-resolved ok" data-testid="send-to-resolved"><Avatar name={resolved.name} size={22} /> {resolved.name} · {resolved.id} — {t('账户存在', 'Account exists')}</div>

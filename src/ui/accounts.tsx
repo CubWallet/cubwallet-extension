@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
-import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs } from './kit';
+import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
 import { NETWORKS } from '../lib/networks';
@@ -103,30 +103,74 @@ export function RevealScreen({ state, nav, accountId }: { state: WalletState; na
   const [pw, setPw] = useState('');
   const [keys, setKeys] = useState<{ role: string; pub: string; wif: string }[] | null>(null);
   const [ack, setAck] = useState(false);
-  const { busy, error, run } = useAsync();
+  const [phase, setPhase] = useState<'auth' | 'countdown' | 'keys'>('auth');
+  const [removeOn, setRemoveOn] = useState(false);
+  const [removePw, setRemovePw] = useState('');
+  const { busy, error, run, setError } = useAsync();
+  const rm = useAsync();
   if (!a) return null;
+  const startExport = () => run(async () => {
+    await send({ type: 'verifyPassword', password: pw });
+    setPhase('countdown');
+    setError(null);
+  });
+  const loadKeys = () => run(async () => {
+    try {
+      setKeys(await send({ type: 'revealKeys', accountId: a.id, password: pw }));
+      setPw('');
+      setPhase('keys');
+    } catch (e) {
+      setPhase('auth');
+      throw e;
+    }
+  });
   return (
     <div className="screen" data-testid="reveal-screen">
       <PageHeader title={a.label || a.name} onBack={nav.back} />
       <div className="screen-body">
         <div className="center-text"><Avatar name={a.name} size={48} /><div><b>{a.name}</b> · {a.id}</div></div>
+        {a.hasOwnerKey ? (
+          <div className="ok" data-testid="owner-protected">{t('owner 私钥已单独保护', 'Owner private key is stored separately')}</div>
+        ) : null}
+        {a.hasOwnerKey ? (
+          <div className="col-form">
+            {!removeOn ? (
+              <button type="button" className="small-btn danger" data-testid="remove-owner" onClick={() => setRemoveOn(true)}>{t('从钱包移除 owner 私钥', 'Remove owner key from wallet')}</button>
+            ) : (
+              <form className="card" data-testid="remove-owner-form" onSubmit={(e) => { e.preventDefault(); void rm.run(async () => { nav.setState(await send({ type: 'removeOwnerKey', accountId: a.id, password: removePw })); setRemoveOn(false); setRemovePw(''); }); }}>
+                <p className="warn">{t('移除后本钱包将无法签署需要 owner 权限的交易。此操作不会改变链上权限。', 'After removal this wallet cannot sign operations that need owner authority. On-chain permissions are unchanged.')}</p>
+                <input type="password" data-testid="remove-owner-pw" placeholder={t('输入钱包密码确认', 'Enter wallet password to confirm')} value={removePw} onChange={(e) => setRemovePw(e.target.value)} />
+                <ErrorBox error={rm.error} />
+                <div className="row">
+                  <button type="button" onClick={() => { setRemoveOn(false); setRemovePw(''); }}>{t('取消', 'Cancel')}</button>
+                  <button type="submit" className="primary" data-testid="remove-owner-confirm" disabled={!removePw || rm.busy}>{t('确认移除', 'Confirm removal')}</button>
+                </div>
+              </form>
+            )}
+          </div>
+        ) : null}
         <h2>{t('公钥', 'Public keys')}</h2>
         <ul className="list">{a.pubs.map((p) => <li key={p.role + p.pub}><span className="tag">{p.role}</span><CopyChip text={p.pub} display={`${p.pub.slice(0, 12)}…${p.pub.slice(-6)}`} /></li>)}</ul>
         <h2>{t('导出私钥', 'Export private key')}</h2>
-        {!keys ? (
-          <form className="col-form" onSubmit={(e) => { e.preventDefault(); void run(async () => { setKeys(await send({ type: 'revealKeys', accountId: a.id, password: pw })); setPw(''); }); }}>
+        {phase === 'auth' || phase === 'countdown' ? (
+          <form className="col-form" onSubmit={(e) => { e.preventDefault(); if (phase === 'auth') void startExport(); }}>
             <div className="warn">{t('警告:任何拿到私钥的人都可以完全控制该账户的资产。不要分享、不要粘贴到网页。', 'Warning: anyone with this key fully controls the account. Never share it or paste it into a website.')}</div>
             <label className="check"><input type="checkbox" data-testid="reveal-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>{t('我明白风险', 'I understand the risk')}</span></label>
-            <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span><input type="password" data-testid="reveal-pw" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+            <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span><input type="password" data-testid="reveal-pw" value={pw} onChange={(e) => setPw(e.target.value)} disabled={phase !== 'auth'} /></label>
             <ErrorBox error={error} />
-            <button className="primary" type="submit" data-testid="reveal-submit" disabled={!ack || !pw || busy}>{t('显示私钥', 'Reveal private key')}</button>
+            {phase === 'auth' ? (
+              <button className="primary" type="submit" data-testid="reveal-submit" disabled={!ack || !pw || busy}>{t('显示私钥', 'Reveal private key')}</button>
+            ) : (
+              <CountdownGate warning={t('请再次确认周围没有人能看到屏幕。倒计时结束后才能查看或复制私钥。', 'Make sure no one can see your screen. Keys can be viewed or copied only after the countdown.')} onDone={() => { if (phase === 'countdown') void loadKeys(); }} />
+            )}
           </form>
         ) : (
           <div data-testid="revealed-keys">
-            {keys.map((k) => (
-              <div key={k.role + k.pub} className="key-card"><span className="tag">{k.role}</span><code className="wif" data-testid="revealed-wif">{k.wif}</code><CopyChip text={k.wif} display={t('复制', 'Copy')} /></div>
+            <p className="small muted">{t('默认隐藏。按住按钮显示;只能通过复制按钮拷贝,约 30 秒后会尝试清空剪贴板(浏览器可能不允许)。隐藏时私钥不会出现在页面中。', 'Hidden by default. Hold to reveal. Copy only via the button, which tries to clear the clipboard after ~30s (the browser may not allow it). Hidden values are not rendered in the page.')}</p>
+            {(keys ?? []).map((k) => (
+              <div key={k.role + k.pub} className="key-card"><span className="tag">{k.role}</span><HoldToReveal value={k.wif} testid="revealed-wif" /><CopyClearButton text={k.wif} testid="copy-wif" /></div>
             ))}
-            <button className="wide" onClick={() => setKeys(null)}>{t('隐藏', 'Hide')}</button>
+            <button className="wide" onClick={() => { setKeys(null); setPhase('auth'); }}>{t('隐藏', 'Hide')}</button>
           </div>
         )}
       </div>

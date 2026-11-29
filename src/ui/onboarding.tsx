@@ -22,6 +22,7 @@ type Step = 'welcome' | 'password' | 'account' | 'import' | 'defaults' | 'done';
 export function Onboarding({ network, onFinished }: { network: NetworkId; onFinished: () => void }) {
   const [step, setStep] = useState<Step>('welcome');
   const [path, setPath] = useState<Path>('create');
+  const [walletPassword, setWalletPassword] = useState('');
   const [result, setResult] = useState<{ names: string[]; pendingName?: string }>({ names: [] });
   const total = path === 'create' ? 4 : 4;
   const index = { welcome: 0, password: 1, account: 2, import: 2, defaults: 3, done: 4 }[step];
@@ -34,12 +35,12 @@ export function Onboarding({ network, onFinished }: { network: NetworkId; onFini
       <main className="ob-card">
         {step !== 'welcome' && step !== 'done' ? <div className="ob-progress" aria-hidden="true"><span style={{ width: `${(index / total) * 100}%` }} /></div> : null}
         {step === 'welcome' && <Welcome onChoose={(p) => { setPath(p); setStep('password'); }} />}
-        {step === 'password' && <CreatePassword path={path} onBack={() => setStep('welcome')} onCreated={() => setStep(path === 'create' ? 'account' : 'import')} />}
+        {step === 'password' && <CreatePassword path={path} onBack={() => setStep('welcome')} onCreated={(pw) => { setWalletPassword(pw); setStep(path === 'create' ? 'account' : 'import'); }} />}
         {step === 'account' && (
-          <CreateAccountFlow network={network} onImportInstead={() => { setPath('import'); setStep('import'); }}
+          <CreateAccountFlow network={network} walletPassword={walletPassword} onImportInstead={() => { setPath('import'); setStep('import'); }}
             onDone={(r) => { setResult(r.imported ? { names: [r.name] } : { names: [], pendingName: r.name }); setStep('defaults'); }} />
         )}
-        {step === 'import' && <ImportStep network={network} onNext={(names) => { setResult({ names }); setStep('defaults'); }} onCreateInstead={() => { setPath('create'); setStep('account'); }} />}
+        {step === 'import' && <ImportStep network={network} walletPassword={walletPassword} onNext={(names) => { setResult({ names }); setStep('defaults'); }} onCreateInstead={() => { setPath('create'); setStep('account'); }} />}
         {step === 'defaults' && <Defaults network={network} onNext={() => setStep('done')} />}
         {step === 'done' && <Done result={result} onOpen={onFinished} />}
       </main>
@@ -65,7 +66,7 @@ function Welcome({ onChoose }: { onChoose: (p: Path) => void }) {
   );
 }
 
-function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () => void; onCreated: () => void }) {
+function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () => void; onCreated: (pw: string) => void }) {
   const t = useT();
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
@@ -77,7 +78,7 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
   const mismatch = pw2.length > 0 && pw !== pw2;
   const valid = pw.length >= 8 && pw === pw2 && ack;
   return (
-    <form className="ob-step" data-testid="ob-password" onSubmit={(e) => { e.preventDefault(); if (valid) void run(async () => { await send({ type: 'createWallet', password: pw }); setPw(''); setPw2(''); onCreated(); }); }}>
+    <form className="ob-step" data-testid="ob-password" onSubmit={(e) => { e.preventDefault(); if (valid) void run(async () => { await send({ type: 'createWallet', password: pw }); const keep = pw; setPw(''); setPw2(''); onCreated(keep); }); }}>
       <button type="button" className="ob-back" data-testid="ob-back" aria-label={t('返回', 'Back')} onClick={onBack}>‹</button>
       <h1 className="ob-title">{t('设置钱包密码', 'Create a wallet password')}</h1>
       <p className="muted">{t('只用于在这台设备上解锁 BTS Wallet。', 'Unlocks BTS Wallet on this device only.')}{path === 'import' ? '' : ''}</p>
@@ -112,13 +113,13 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
   );
 }
 
-function ImportStep({ network, onNext, onCreateInstead }: { network: NetworkId; onNext: (names: string[]) => void; onCreateInstead: () => void }) {
+function ImportStep({ network, walletPassword, onNext, onCreateInstead }: { network: NetworkId; walletPassword?: string; onNext: (names: string[]) => void; onCreateInstead: () => void }) {
   const t = useT();
   const [added, setAdded] = useState<string[]>([]);
   return (
     <div className="ob-step" data-testid="ob-import-step">
       <h1 className="ob-title">{t('导入 BitShares 账户', 'Import a BitShares account')}</h1>
-      <ImportAccountForm network={network} onImported={(n) => setAdded((a) => [...new Set([...a, ...n])])} />
+      <ImportAccountForm network={network} walletPassword={walletPassword} onImported={(n) => setAdded((a) => [...new Set([...a, ...n])])} />
       {added.length ? <div className="ok" data-testid="ob-added">{t('已导入', 'Imported')}:{added.join(', ')}</div> : null}
       <div className="ob-actions col">
         <button className={added.length ? 'primary big' : 'big'} data-testid="ob-import-next" onClick={() => onNext(added)}>{added.length ? t('继续', 'Continue') : t('跳过,稍后添加', 'Skip for now')}</button>

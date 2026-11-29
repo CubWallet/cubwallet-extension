@@ -98,6 +98,13 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
           </select>
         </Row>
         <ErrorBox error={error} />
+        <Row title={t('解锁状态保存', 'Unlock persistence')} desc={t('默认仅保存在内存中:扩展后台被回收后需要重新解锁(更安全)。若选择在浏览器会话中保持解锁,service worker 重启后仍保持解锁,安全性较低。', 'Default is memory-only: re-unlock after the service worker is recycled (safer). Keeping unlock in the browser session survives worker restarts and is less secure.')}>
+          <select data-testid="pref-persist-unlock" value={settings?.preferences.persistUnlock ? '1' : '0'} onChange={(e) => void run(() => setPrefs({ persistUnlock: e.target.value === '1' }))}>
+            <option value="0">{t('仅内存(推荐)', 'Memory only (recommended)')}</option>
+            <option value="1">{t('在浏览器会话中保持解锁', 'Keep unlocked in this browser session')}</option>
+          </select>
+        </Row>
+        {settings?.preferences.persistUnlock ? <div className="warn" data-testid="persist-unlock-warn">{t('警告:派生后的保险库密钥会写入 chrome.storage.session。关闭浏览器后会清除,但扩展后台被回收时钱包仍保持解锁。', 'Warning: the derived vault key is written to chrome.storage.session. It is cleared when the browser quits, but the wallet stays unlocked if the service worker is recycled.')}</div> : null}
         <h2>{t('修改钱包密码', 'Change wallet password')}</h2>
         <form className="col-form" data-testid="change-pw" onSubmit={(e) => { e.preventDefault(); setCpOk(false); void cpRun.run(async () => { await send({ type: 'changePassword', oldPassword: cp.old, newPassword: cp.pw }); setCp({ old: '', pw: '', pw2: '' }); setCpOk(true); }); }}>
           <input type="password" data-testid="cp-old" placeholder={t('当前密码', 'Current password')} value={cp.old} onChange={(e) => setCp({ ...cp, old: e.target.value })} autoComplete="current-password" />

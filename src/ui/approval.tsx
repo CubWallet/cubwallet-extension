@@ -53,8 +53,8 @@ function App() {
           setTimeout(() => window.close(), 1200);
         })} onReject={reject} />
       ) : (
-        <Sign view={view} busy={busy} onApprove={() => run(async () => {
-          const r = await send<{ txid: string; broadcasted: boolean }>({ type: 'resolveApproval', id, approved: true });
+        <Sign view={view} busy={busy} onApprove={(extra) => run(async () => {
+          const r = await send<{ txid: string; broadcasted: boolean }>({ type: 'resolveApproval', id, approved: true, ownerPassword: extra?.ownerPassword, confirmName: extra?.confirmName });
           setDone(r.broadcasted
             ? t(`交易已广播,txid: ${r.txid}`, `Broadcasted, txid: ${r.txid}`)
             : t(`已签名(未广播),txid: ${r.txid}`, `Signed (not broadcast), txid: ${r.txid}`));
@@ -70,7 +70,7 @@ function UnlockInline({ onDone, origin }: { onDone: () => void; origin: string }
   const [pw, setPw] = useState('');
   const { busy, error, run } = useAsync();
   return (
-    <form className="page" onSubmit={(e) => { e.preventDefault(); void run(async () => { await send({ type: 'unlock', password: pw }); onDone(); }); }}>
+    <form className="page" data-testid="unlock-inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await send({ type: 'unlock', password: pw }); onDone(); }); }}>
       <h1>{t('解锁以继续', 'Unlock to continue')}</h1>
       <p className="muted">{t(`${origin} 发起了一个请求。请先解锁钱包。`, `${origin} sent a request. Unlock the wallet first.`)}</p>
       <Field label={t('钱包密码', 'Wallet password')}><input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus /></Field>
@@ -107,10 +107,11 @@ function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy
   );
 }
 
-function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: () => void; onReject: () => void }) {
+function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: (extra?: { ownerPassword?: string; confirmName?: string }) => void; onReject: () => void }) {
   const t = useT();
   const { lang } = usePrefs();
   const [typed, setTyped] = useState('');
+  const [ownerPw, setOwnerPw] = useState('');
   const [showRaw, setShowRaw] = useState(false);
   const decoded = useMemo(() => {
     try {
@@ -129,9 +130,10 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   if (decoded.err || !decoded.tx || !decoded.desc) return <div className="error">{t('无法解析待签名数据,已拒绝:', 'Could not parse the data to be signed; rejected:')}{decoded.err}<button onClick={onReject}>{t('拒绝', 'Reject')}</button></div>;
   const { tx, desc } = decoded;
   const sim = view.simulation;
-  const high = !!(sim?.highRisk || desc.risk === 'high');
-  const confirmName = sim?.confirmName || (view.signers?.[0] && (view.accounts?.[view.signers[0].accountId] || view.signers[0].accountId)) || '';
-  const acked = !high || typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
+  const high = !!(sim?.highRisk || desc.risk === 'high' || view.requiresOwner);
+  const confirmName = sim?.confirmName || (view.ownerAccounts?.[0] && (view.accounts?.[view.ownerAccounts[0]] || view.ownerAccounts[0])) || (view.signers?.[0] && (view.accounts?.[view.signers[0].accountId] || view.signers[0].accountId)) || '';
+  const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
+  const acked = !high || (nameOk && (!view.requiresOwner || !!ownerPw));
   const riskWord = lang === 'en' ? (RISK_LABEL_EN[desc.risk] ?? desc.risk) : RISK_LABEL[desc.risk];
   const weightProblems = (view.signers ?? []).filter((s) => !s.enoughWeight);
   const summary = lang === 'en' ? (sim?.summaryEn ?? '') : (sim?.summaryZh ?? '');
@@ -176,11 +178,14 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
             {op.warnings.map((w, i) => <div className="warn" key={w + i}>{w}</div>)}
           </div>
         ))}
+        {view.requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。owner 密钥单独加密存储,不会在普通解锁时解密。请输入账户名并重新输入钱包密码;签名后密钥会立即从内存清除。', 'This transaction needs the owner private key. Owner keys are stored in a separate encrypted blob and are not decrypted on a normal unlock. Type the account name and re-enter the wallet password; the key is wiped after signing.')}</p> : null}
         <p className="risk-type-hint">{t(`请输入账户名「${confirmName}」以确认你了解后果。`, `Type the account name “${confirmName}” to confirm you understand the consequences.`)}</p>
         <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
+        {view.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+        {view.txError ? <div className="error" data-testid="tx-error">{view.txError}</div> : null}
         <div className="row">
           <button onClick={onReject} data-testid="reject">{t('拒绝', 'Reject')}</button>
-          <button className="primary" data-testid="approve" disabled>{view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign')}</button>
+          <button className="primary" data-testid="approve" disabled={busy || !acked || !!view.txError} onClick={() => onApprove({ ownerPassword: ownerPw || undefined, confirmName: typed })}>{view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign')}</button>
         </div>
       </div>
     );
@@ -196,10 +201,11 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
           <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
         </div>
       ) : null}
+      {view.txError ? <div className="error" data-testid="tx-error">{view.txError}</div> : null}
       {details}
       <div className="row">
         <button onClick={onReject} data-testid="reject">{t('拒绝', 'Reject')}</button>
-        <button className="primary" data-testid="approve" disabled={busy || (high && !acked)} onClick={onApprove}>{view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign')}</button>
+        <button className="primary" data-testid="approve" disabled={busy || !acked || !!view.txError} onClick={() => onApprove({ ownerPassword: ownerPw || undefined, confirmName: typed })}>{view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign')}</button>
       </div>
     </>
   );

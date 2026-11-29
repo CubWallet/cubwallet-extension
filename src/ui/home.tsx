@@ -149,9 +149,11 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
           <ul className="asset-list" data-testid="balances">
             {shown.map((b) => (
               <li key={b.asset_id}>
-                <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
-                <span className="asset-main"><b>{b.symbol}</b><span className="small muted">{b.asset_id}</span></span>
-                <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
+                <button type="button" className="asset-row" data-testid="asset-row" data-asset={b.asset_id} onClick={() => nav.go('asset', b.asset_id)}>
+                  <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
+                  <span className="asset-main"><b>{b.symbol}</b><span className="small muted">{b.asset_id}</span></span>
+                  <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
+                </button>
               </li>
             ))}
           </ul>

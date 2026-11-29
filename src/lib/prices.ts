@@ -67,3 +67,13 @@ export function invertPrice(p: number | null): number | null {
   if (p == null || !(p > 0) || !Number.isFinite(p)) return null;
   return 1 / p;
 }
+
+/** Always two decimal places (asset picker / asset detail). */
+export function formatFiatFixed(value: number, currency: 'USD' | 'CNY'): string {
+  const sym = currency === 'CNY' ? '¥' : '$';
+  const n = value.toLocaleString(currency === 'CNY' ? 'zh-CN' : 'en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `≈ ${sym}${n}`;
+}

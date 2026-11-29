@@ -8,13 +8,14 @@ import type { AccountMeta, BrainKeyHit } from '../lib/messages';
 export type ImportMode = 'password' | 'brain' | 'wif' | 'watch';
 
 /** Import an existing on-chain account (name + password / backup phrase, mnemonic/brain key, WIF, or watch-only). */
-export function ImportAccountForm({ network, onImported, allowWatch = true, compact }: { network: NetworkId; onImported: (names: string[]) => void; allowWatch?: boolean; compact?: boolean }) {
+export function ImportAccountForm({ network, onImported, allowWatch = true, compact, walletPassword: initialWalletPw }: { network: NetworkId; onImported: (names: string[]) => void; allowWatch?: boolean; compact?: boolean; walletPassword?: string }) {
   const t = useT();
   const [mode, setMode] = useState<ImportMode>('password');
   const [name, setName] = useState('');
   const [secret, setSecret] = useState('');
   const [hits, setHits] = useState<BrainKeyHit[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  const [walletPw, setWalletPw] = useState(initialWalletPw ?? '');
   const { busy, error, run, setError } = useAsync();
   const items: [ImportMode, string][] = [
     ['password', t('账户名 + 密码', 'Name + password')],
@@ -29,21 +30,21 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
     if (mode === 'password') {
       const words = secret.trim().split(/\s+/);
       const pw = words.length === 12 && words.every((w) => /^[a-zA-Z]+$/.test(w)) ? words.map((w) => w.toLowerCase()).join(' ') : secret;
-      r = await send({ type: 'importAccountPassword', name, password: pw });
+      r = await send({ type: 'importAccountPassword', name, password: pw, walletPassword: walletPw || undefined });
     } else if (mode === 'brain') {
       if (hits && picked) {
-        r = await send({ type: 'importBrainKey', phrase: secret, accountId: picked });
+        r = await send({ type: 'importBrainKey', phrase: secret, accountId: picked, walletPassword: walletPw || undefined });
       } else {
         const found = await send<BrainKeyHit[]>({ type: 'lookupBrainKey', phrase: secret });
         setHits(found);
         setPicked(found[0]?.id ?? null);
         if (found.length === 1) {
-          r = await send({ type: 'importBrainKey', phrase: secret, accountId: found[0]!.id });
+          r = await send({ type: 'importBrainKey', phrase: secret, accountId: found[0]!.id, walletPassword: walletPw || undefined });
         } else {
           return; // wait for the user to pick an account
         }
       }
-    } else if (mode === 'wif') r = await send({ type: 'importWif', wif: secret });
+    } else if (mode === 'wif') r = await send({ type: 'importWif', wif: secret, walletPassword: walletPw || undefined });
     else r = await send({ type: 'addWatchOnly', name });
     setSecret('');
     setHits(null);
@@ -54,7 +55,15 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
     <form className="import-form" data-testid="import-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <Tabs value={mode} onChange={resetMode} items={items} testid="import-tabs" />
       {!compact ? <p className="muted small">{t(`网络:${NETWORKS[network].label}。导入时与链上权限比对,只保存匹配的私钥;私钥加密保存在本机。`, `Network: ${network}. Keys are checked against the on-chain authorities; only matching keys are stored, encrypted on this device.`)}</p> : null}
+      {mode !== 'watch' ? (
+        <label className="field">
+          <span className="field-label">{t('钱包密码(保存 owner 私钥时需要)', 'Wallet password (required to store the owner key)')}</span>
+          <input type="password" data-testid="imp-wallet-pw" value={walletPw} onChange={(e) => setWalletPw(e.target.value)} autoComplete="current-password" />
+          <span className="hint">{t('owner 私钥会单独加密保存。若不填写,只保存 active / memo 私钥。', 'The owner key is stored in a separate encrypted blob. Leave empty to store only active / memo keys.')}</span>
+        </label>
+      ) : null}
       {mode !== 'wif' && mode !== 'brain' && (
+
         <label className="field">
           <span className="field-label">{t('账户名', 'Account name')}</span>
           <input data-testid="imp-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('例如 committee-account', 'e.g. committee-account')} autoComplete="off" spellCheck={false} />

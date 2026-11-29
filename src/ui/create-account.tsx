@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT } from './prefs';
-import { CopyChip, Modal, Reveal } from './kit';
+import { CopyChip, Modal, CountdownGate, CopyClearButton } from './kit';
 import { newBackupPhrase, phraseToPassword, quizIndices } from '../lib/backup';
 import { NAME_ERRORS } from '../lib/account-name';
 import { NETWORKS, NetworkId } from '../lib/networks';
@@ -13,13 +13,14 @@ import type { NameCheck } from '../lib/messages';
 
 type Step = 'name' | 'phrase' | 'quiz' | 'register';
 
-export function CreateAccountFlow({ network, onDone, onImportInstead, onBackFromStart, onStep }: {
+export function CreateAccountFlow({ network, onDone, onImportInstead, onBackFromStart, onStep, walletPassword }: {
   network: NetworkId;
   /** imported = account is on chain and in the wallet */
   onDone: (r: { imported: boolean; name: string }) => void;
   onImportInstead?: () => void;
   onBackFromStart?: () => void;
   onStep?: (s: Step) => void;
+  walletPassword?: string;
 }) {
   const [step, setStepRaw] = useState<Step>('name');
   const setStep = (s: Step) => { setStepRaw(s); onStep?.(s); };
@@ -30,7 +31,7 @@ export function CreateAccountFlow({ network, onDone, onImportInstead, onBackFrom
       {step === 'name' && <NameStep network={network} initial={name} onBack={onBackFromStart} onImportInstead={onImportInstead} onNext={(n) => { setName(n); setWords(newBackupPhrase()); setStep('phrase'); }} />}
       {step === 'phrase' && <PhraseStep words={words} name={name} onBack={() => setStep('name')} onNext={() => setStep('quiz')} />}
       {step === 'quiz' && <QuizStep words={words} onBack={() => setStep('phrase')} onNext={() => setStep('register')} />}
-      {step === 'register' && <RegisterStep network={network} name={name} phrase={phraseToPassword(words)} onDone={onDone} />}
+      {step === 'register' && <RegisterStep network={network} name={name} phrase={phraseToPassword(words)} walletPassword={walletPassword} onDone={onDone} />}
     </>
   );
 }
@@ -87,7 +88,12 @@ function NameStep({ network, initial, onNext, onBack, onImportInstead }: { netwo
 
 function PhraseStep({ words, name, onNext, onBack }: { words: string[]; name: string; onNext: () => void; onBack: () => void }) {
   const t = useT();
-  const [shown, setShown] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [holding, setHolding] = useState(false);
+  const [seen, setSeen] = useState(false);
+  const phrase = words.join(' ');
+  const startHold = (e: React.SyntheticEvent) => { e.preventDefault(); setHolding(true); setSeen(true); };
+  const endHold = () => setHolding(false);
   return (
     <div className="ob-step" data-testid="ob-phrase">
       <BackLink onClick={onBack} />
@@ -95,16 +101,25 @@ function PhraseStep({ words, name, onNext, onBack }: { words: string[]; name: st
       <p className="muted">{t(
         `这 12 个单词是账户「${name}」的密码,用来派生 owner / active / memo 私钥。抄写在纸上并妥善保管;丢失后任何人都无法帮你找回。`,
         `These 12 words are the password of "${name}": the owner / active / memo keys are derived from them. Write them down and keep them safe; nobody can recover them for you.`)}</p>
-      <Reveal revealed={shown} onReveal={() => setShown(true)} testid="ob-phrase-grid">
-        <ol className="word-grid">
-          {words.map((w, i) => <li key={i}><span className="n">{i + 1}.</span><span data-testid="ob-word">{shown ? w : '•••••'}</span></li>)}
-        </ol>
-      </Reveal>
+      {!ready ? (
+        <CountdownGate testid="ob-phrase-countdown" warning={t('请确认周围没有人能看到屏幕。倒计时结束后才能按住查看或复制备份短语。隐藏时单词不会出现在页面中。', 'Make sure no one can see your screen. After the countdown you can hold to view or copy the phrase. Hidden words are not rendered in the page.')} onDone={() => setReady(true)} />
+      ) : (
+        <div data-testid="ob-phrase-grid">
+          <ol className="word-grid">
+            {words.map((w, i) => <li key={i}><span className="n">{i + 1}.</span><span data-testid="ob-word">{holding ? w : '•••••'}</span></li>)}
+          </ol>
+          <div className="row wrap">
+            <button type="button" className="small-btn" data-testid="ob-phrase-hold" onMouseDown={startHold} onMouseUp={endHold} onMouseLeave={endHold} onTouchStart={startHold} onTouchEnd={endHold}>{t('按住显示', 'Hold to reveal')}</button>
+            <CopyClearButton text={phrase} testid="ob-phrase-copy" label={t('复制短语', 'Copy phrase')} />
+          </div>
+          <p className="small muted">{t('复制后约 30 秒会尝试清空剪贴板(浏览器可能不允许)。', 'The wallet will try to clear the clipboard after about 30 seconds (the browser may not allow it).')}</p>
+        </div>
+      )}
       <div className="note small">{t(
         '兼容性:按 BitShares 参考钱包的「账户名 + 密码」规则派生(sha256(账户名 + 角色 + 短语))。在 BTS Wallet 或参考钱包里用「账户名 + 密码」登录时,把这 12 个单词用空格分隔作为密码。这不是 BIP44 助记词。',
         'Compatibility: keys follow the BitShares reference-wallet "account + password" rule (sha256(name + role + phrase)). To restore, use "account name + password" login with these 12 words separated by single spaces. It is not a BIP44 seed.')}</div>
       <div className="ob-actions col">
-        <button className="primary big" data-testid="ob-phrase-next" disabled={!shown} onClick={onNext}>{t('我已抄写,继续', 'I wrote it down, continue')}</button>
+        <button className="primary big" data-testid="ob-phrase-next" disabled={!seen} onClick={onNext}>{t('我已抄写,继续', 'I wrote it down, continue')}</button>
       </div>
     </div>
   );
@@ -158,18 +173,25 @@ function QuizStep({ words, onNext, onBack }: { words: string[]; onNext: () => vo
   );
 }
 
-function RegisterStep({ network, name, phrase, onDone }: { network: NetworkId; name: string; phrase: string; onDone: (r: { imported: boolean; name: string }) => void }) {
+function RegisterStep({ network, name, phrase, walletPassword, onDone }: { network: NetworkId; name: string; phrase: string; walletPassword?: string; onDone: (r: { imported: boolean; name: string }) => void }) {
   const t = useT();
   const net = NETWORKS[network];
   const [pubs, setPubs] = useState<{ owner: string; active: string; memo: string } | null>(null);
   const [manual, setManual] = useState(!net.faucet);
   const { busy, error, run } = useAsync();
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
+  const [wp, setWp] = useState(walletPassword ?? '');
   useEffect(() => { void send({ type: 'previewKeys', name, phrase }).then(setPubs, () => {}); }, [name, phrase]);
   const faucetHost = net.faucet ? new URL(net.faucet).host : '';
   return (
     <div className="ob-step" data-testid="ob-register">
       <h1 className="ob-title">{t('在链上注册账户', 'Register the account on chain')}</h1>
+      {!walletPassword ? (
+        <label className="field">
+          <span className="field-label">{t('钱包密码(用于单独加密 owner 私钥)', 'Wallet password (to encrypt the owner key separately)')}</span>
+          <input type="password" data-testid="reg-wallet-pw" value={wp} onChange={(e) => setWp(e.target.value)} autoComplete="current-password" />
+        </label>
+      ) : null}
       <p className="muted">{t(
         `与以太坊不同,BitShares 账户必须先在链上注册(需要手续费,通常由注册人/水龙头支付),才能收款。账户名:${name}`,
         `Unlike Ethereum, a BitShares account must be registered on chain (a fee, usually paid by a registrar or faucet) before it can receive funds. Name: ${name}`)}</p>
@@ -180,7 +202,7 @@ function RegisterStep({ network, name, phrase, onDone }: { network: NetworkId; n
             `将把账户名和 3 个公钥(不含私钥)发送给第三方服务 ${faucetHost},由其支付注册费并在 ${net.label} 上创建账户。账户名和公钥会公开在链上。`,
             `Sends the name and the 3 public keys (never private keys) to the third-party service ${faucetHost}, which pays the fee and creates the account on ${network}. Name and keys become public on chain.`)}</p>
           <button className="primary big" data-testid="ob-register-faucet" disabled={busy || !pubs} onClick={() => void run(async () => {
-            await send({ type: 'registerAccount', name, phrase });
+            await send({ type: 'registerAccount', name, phrase, walletPassword: walletPassword || wp || undefined });
             onDone({ imported: true, name });
           })}>{busy ? t('正在注册并等待上链…', 'Registering, waiting for the block…') : t(`注册 ${name}`, `Register ${name}`)}</button>
           <button className="link" data-testid="ob-register-manual" onClick={() => setManual(true)}>{t('改为请他人注册 / 稍后注册', 'Ask someone else / register later')}</button>
@@ -198,7 +220,7 @@ function RegisterStep({ network, name, phrase, onDone }: { network: NetworkId; n
           <button data-testid="ob-register-check" disabled={busy} onClick={() => void run(async () => {
             setCheckMsg(null);
             try {
-              await send({ type: 'importAccountPassword', name, password: phrase });
+              await send({ type: 'importAccountPassword', name, password: phrase, walletPassword: walletPassword || wp || undefined });
               onDone({ imported: true, name });
             } catch (e) {
               setCheckMsg((e as Error).message);

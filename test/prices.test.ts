@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fiatValue, formatFiatApprox, invertPrice, pickBtsFiat, tickerMid } from '../src/lib/prices';
+import { fiatValue, formatFiatApprox, formatFiatFixed, invertPrice, pickBtsFiat, tickerMid } from '../src/lib/prices';
 
 describe('tickerMid', () => {
   it('prefers latest, then mid of bid/ask', () => {
@@ -20,6 +20,8 @@ describe('fiatValue', () => {
   it('formats with an approx prefix', () => {
     expect(formatFiatApprox(12.3, 'CNY')).toMatch(/^≈ ¥/);
     expect(formatFiatApprox(12.3, 'USD')).toMatch(/^≈ \$/);
+    expect(formatFiatFixed(12.3, 'CNY')).toMatch(/12\.30/);
+    expect(formatFiatFixed(1.2, 'USD')).toMatch(/1\.20/);
   });
   it('inverts opposite-direction tickers', () => {
     expect(invertPrice(20)).toBeCloseTo(0.05);

@@ -37,9 +37,22 @@ export function fromUtf8(b: Uint8Array): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(b);
 }
 
-/** Best-effort zeroization. JS cannot guarantee no copies remain (GC, JIT). */
+/**
+ * Best-effort zeroization of a byte array in place.
+ * JavaScript cannot guarantee that no copies remain: strings are immutable and
+ * cannot be wiped; the engine, JIT, and GC may retain copies of ArrayBuffers;
+ * WIF / hex encodings should be avoided and dropped from scope quickly.
+ */
+export const ZEROIZATION_LIMITS =
+  'Uint8Array.fill(0) only clears this view. JS strings are immutable and cannot be wiped. Engine/JIT/GC may keep copies. Never rely on this against a compromised runtime.';
+
 export function wipe(b: Uint8Array | null | undefined): void {
   if (b) b.fill(0);
+}
+
+/** Wipe every entry of a map of byte arrays (e.g. pub -> priv during signing). */
+export function wipeAll(values: Iterable<Uint8Array | null | undefined>): void {
+  for (const v of values) wipe(v);
 }
 
 export function bytesToBase64(b: Uint8Array): string {

@@ -2,7 +2,8 @@ import type { AccountMeta } from '../lib/messages';
 import type { NetworkId } from '../lib/networks';
 import type { PendingTx } from '../lib/pending';
 import type { VaultBlob } from '../lib/vault';
-import { base64ToBytes, bytesToBase64 } from '../lib/bytes';
+import type { OwnerVaultRecord } from '../lib/owner-vault';
+import { base64ToBytes, bytesToBase64, wipe } from '../lib/bytes';
 import { normalizeSettings, Settings } from '../lib/settings';
 
 export interface Meta {
@@ -25,6 +26,17 @@ export async function setVaultBlob(v: VaultBlob) {
   await chrome.storage.local.set({ vault: v });
 }
 
+export async function getOwnerVault(): Promise<OwnerVaultRecord | null> {
+  const r = await chrome.storage.local.get('ownerVault');
+  const rec = r.ownerVault as OwnerVaultRecord | undefined;
+  if (!rec || !rec.blob || !Array.isArray(rec.index)) return null;
+  return rec;
+}
+export async function setOwnerVault(rec: OwnerVaultRecord | null) {
+  if (rec) await chrome.storage.local.set({ ownerVault: rec });
+  else await chrome.storage.local.remove('ownerVault');
+}
+
 export async function getMeta(): Promise<Meta> {
   const r = await chrome.storage.local.get('meta');
   return { ...DEFAULT_META, ...((r.meta as Meta) ?? {}) };
@@ -42,19 +54,58 @@ export async function setPermissions(p: Permissions) {
 }
 
 /**
- * Session key: ONLY the PBKDF2-derived vault key is kept in chrome.storage.session
- * (in-memory, cleared on browser restart, not exposed to content scripts).
+ * Session key: the PBKDF2-derived *main* vault key.
+ *
+ * Default (persistUnlock = false): kept only in this service-worker's
+ * memory. When the worker is recycled the wallet requires re-unlock.
+ * Optional convenience mode writes the key to chrome.storage.session
+ * (cleared on browser restart, never exposed to content scripts).
  * The password is never stored.
  */
+let memoryKey: Uint8Array | null = null;
+
+async function persistUnlockEnabled(): Promise<boolean> {
+  try {
+    const s = await getSettings();
+    return !!s.preferences.persistUnlock;
+  } catch {
+    return false;
+  }
+}
+
 export async function setSessionKey(key: Uint8Array) {
-  await chrome.storage.session.set({ vaultKey: bytesToBase64(key), unlockedAt: Date.now() });
+  if (memoryKey) wipe(memoryKey);
+  memoryKey = new Uint8Array(key);
+  if (await persistUnlockEnabled()) {
+    await chrome.storage.session.set({ vaultKey: bytesToBase64(key), unlockedAt: Date.now() });
+  } else {
+    await chrome.storage.session.remove(['vaultKey', 'unlockedAt']);
+  }
 }
 export async function getSessionKey(): Promise<Uint8Array | null> {
+  if (memoryKey) return new Uint8Array(memoryKey);
+  const persist = await persistUnlockEnabled();
+  if (!persist) {
+    await chrome.storage.session.remove(['vaultKey', 'unlockedAt']).catch(() => {});
+    return null;
+  }
   const r = await chrome.storage.session.get('vaultKey');
   return typeof r.vaultKey === 'string' ? base64ToBytes(r.vaultKey) : null;
 }
 export async function clearSessionKey() {
+  if (memoryKey) { wipe(memoryKey); memoryKey = null; }
   await chrome.storage.session.remove(['vaultKey', 'unlockedAt']);
+}
+
+/** Re-apply the current persistUnlock setting to an already-unlocked session. */
+export async function applySessionPersistence() {
+  if (!memoryKey) {
+    // If unlocking is only in session storage, pull it into memory first when enabling.
+    const r = await chrome.storage.session.get('vaultKey');
+    if (typeof r.vaultKey === 'string') memoryKey = base64ToBytes(r.vaultKey);
+  }
+  if (!memoryKey) return;
+  await setSessionKey(memoryKey);
 }
 
 export async function getContacts(): Promise<import('../lib/messages').Contact[]> {

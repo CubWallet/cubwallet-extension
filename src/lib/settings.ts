@@ -28,6 +28,8 @@ export interface Preferences {
   hideZeroBalances: boolean;
   theme: Theme;
   defaultNetwork: NetworkId;
+  /** When false (default), the derived vault key stays in service-worker memory only. */
+  persistUnlock: boolean;
 }
 export interface Settings {
   version: 1;
@@ -48,7 +50,7 @@ export const DEFAULT_EXPLORER: Record<NetworkId, string> = {
   mainnet: 'https://bitsharescan.deed.page/',
   testnet: 'https://bitsharescan.deed.page/?network=testnet',
 };
-export const DEFAULT_PREFERENCES: Preferences = { currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet' };
+export const DEFAULT_PREFERENCES: Preferences = { currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet', persistUnlock: false };
 
 /** First-install language: browser locale if English, otherwise zh. */
 export function detectBrowserLanguage(): Language {
@@ -171,6 +173,7 @@ export function normalizePreferences(p: Partial<Preferences>): Preferences {
     hideZeroBalances: typeof p.hideZeroBalances === 'boolean' ? p.hideZeroBalances : DEFAULT_PREFERENCES.hideZeroBalances,
     theme: pick(p.theme, ['light', 'dark', 'system'] as const, DEFAULT_PREFERENCES.theme),
     defaultNetwork: pick(p.defaultNetwork, Object.keys(NETWORKS) as NetworkId[], DEFAULT_PREFERENCES.defaultNetwork),
+    persistUnlock: typeof p.persistUnlock === 'boolean' ? p.persistUnlock : DEFAULT_PREFERENCES.persistUnlock,
   };
 }
 

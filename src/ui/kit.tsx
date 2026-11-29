@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { identiconCells, identiconColor } from '../lib/identicon';
 import { assetIconUrl } from '../lib/asset-icons';
 import { useT } from './prefs';
@@ -209,4 +209,59 @@ export function fmtRelative(t?: string, lang: 'zh' | 'en' = 'zh', now = Date.now
     return zh ? `${n} 天前` : `${n}d ago`;
   }
   return fmtTime(t, lang).slice(0, 10);
+}
+
+
+export const EXPORT_COUNTDOWN_SEC = 5;
+export const CLIPBOARD_CLEAR_MS = 30_000;
+
+export function CountdownGate({ seconds = EXPORT_COUNTDOWN_SEC, onDone, warning, testid = 'export-countdown' }: { seconds?: number; onDone: () => void; warning: React.ReactNode; testid?: string }) {
+  const t = useT();
+  const [left, setLeft] = useState(seconds);
+  const once = useRef(false);
+  useEffect(() => {
+    if (left <= 0) {
+      if (!once.current) { once.current = true; onDone(); }
+      return;
+    }
+    const id = setTimeout(() => setLeft((n) => n - 1), 1000);
+    return () => clearTimeout(id);
+  }, [left, onDone]);
+  return (
+    <div className="countdown-gate" data-testid={testid} data-left={left}>
+      <div className="warn">{warning}</div>
+      <div className="countdown-num" data-testid={`${testid}-num`}>{left > 0 ? t(`请等待 ${left} 秒…`, `Please wait ${left}s…`) : t('可以继续', 'Ready')}</div>
+    </div>
+  );
+}
+
+export function HoldToReveal({ value, testid, masked = '••••••••••••' }: { value: string; testid?: string; masked?: string }) {
+  const t = useT();
+  const [on, setOn] = useState(false);
+  const start = (e: React.SyntheticEvent) => { e.preventDefault(); setOn(true); };
+  const end = () => setOn(false);
+  return (
+    <div className="hold-reveal">
+      <code className="secret-value mono break" data-testid={testid} data-hidden={on ? 'false' : 'true'}>{on ? value : masked}</code>
+      <button type="button" className="small-btn" data-testid={testid ? `${testid}-hold` : 'hold-reveal'} onMouseDown={start} onMouseUp={end} onMouseLeave={end} onTouchStart={start} onTouchEnd={end}>{t('按住显示', 'Hold to reveal')}</button>
+    </div>
+  );
+}
+
+export function CopyClearButton({ text, label, testid = 'copy-clear' }: { text: string; label?: string; testid?: string }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); } catch { return; }
+    setCopied(true);
+    window.setTimeout(() => {
+      navigator.clipboard.writeText('').catch(() => {});
+      setCopied(false);
+    }, CLIPBOARD_CLEAR_MS);
+  };
+  return (
+    <button type="button" className="small-btn" data-testid={testid} onClick={() => void copy()}>
+      {copied ? t('已复制(约 30 秒后尝试清空)', 'Copied (will try to clear in ~30s)') : (label || t('复制', 'Copy'))}
+    </button>
+  );
 }

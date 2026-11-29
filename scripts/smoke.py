@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.8')
+SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.9')
 os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
@@ -103,6 +103,11 @@ async def main():
         await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'02-balances-committee-account.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/13-balances-logos-fiat.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/20-home-node-identicon.png', full_page=True)
+        await popup.locator('[data-testid=asset-row]').first.click()
+        await popup.wait_for_selector('[data-testid=asset-meta]', timeout=30000)
+        ok('asset detail page opens from the balances list', await popup.locator('[data-testid=asset-detail]').count() == 1 and await popup.locator('[data-testid=asset-meta]').count() == 1)
+        await popup.screenshot(path=f'{SHOTS}/64-asset-detail.png', full_page=True)
+        await popup.click('[data-testid=back]')
 
         # ---- account history (ES first) + node settings + preferences ----
         await popup.wait_for_function("() => (document.querySelector('[data-testid=network-pill]')?.getAttribute('data-node') || '').includes('wss://')", timeout=30000)
@@ -196,11 +201,16 @@ async def main():
         badp = await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'neon'}})")
         ok('preferences: invalid value rejected', not badp.get('ok'), str(badp)[:100])
         await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'system', language:'zh', hideZeroBalances:false}})")
+        await popup.click('[data-testid=back]')
+        await popup.click('[data-testid=settings-security]')
+        await popup.wait_for_selector('[data-testid=pref-persist-unlock]')
+        ok('session persistence defaults to memory-only', await popup.input_value('[data-testid=pref-persist-unlock]') == '0')
+        await popup.screenshot(path=f'{SHOTS}/65-session-persist.png', full_page=True)
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
         await popup.wait_for_selector('[data-testid=balances] li', timeout=30000)
 
         st = await sw.evaluate("chrome.storage.session.get(null)")
-        ok('storage.session holds only the derived key (no password)', set(st.keys()) <= {'vaultKey', 'unlockedAt'} and PW not in json.dumps(st), str(list(st.keys())))
+        ok('storage.session has no vault key by default (memory-only unlock)', 'vaultKey' not in st and PW not in json.dumps(st), str(list(st.keys())))
         local = await sw.evaluate("chrome.storage.local.get(null)")
         ok('vault stored with KDF params', local['vault']['kdf']['iterations'] >= 600000 and local['vault']['cipher']['name'] == 'AES-GCM', json.dumps(local['vault']['kdf']))
         ok('no plaintext password/WIF in storage.local', PW not in json.dumps(local))
@@ -230,6 +240,20 @@ async def main():
             ok('release build: smoke-only hook is absent', r and not r.get('ok'), str(r)[:120])
         else:
             ok('smoke hook: test key attached', r and r.get('ok'), str(r)[:120])
+            await popup.click('[data-testid=account-switcher]')
+            await popup.locator('[data-testid=account-row][data-name=committee-account] [data-testid=account-menu]').click()
+            await popup.click('[data-testid=acct-details]')
+            await popup.wait_for_selector('[data-testid=reveal-screen]')
+            await popup.check('[data-testid=reveal-ack]')
+            await popup.fill('[data-testid=reveal-pw]', PW)
+            await popup.click('[data-testid=reveal-submit]')
+            await popup.wait_for_selector('[data-testid=export-countdown]', timeout=10000)
+            await popup.screenshot(path=f'{SHOTS}/67-export-countdown.png', full_page=True)
+            await popup.wait_for_selector('[data-testid=revealed-keys]', timeout=10000)
+            hidden = await popup.locator('[data-testid=revealed-wif]').first.get_attribute('data-hidden')
+            ok('export: secret is masked in the DOM after the countdown', hidden == 'true' and '5K' not in await popup.inner_text('[data-testid=revealed-keys]'))
+            await popup.screenshot(path=f'{SHOTS}/68-export-masked.png', full_page=True)
+            await popup.click('[data-testid=back]')
 
         # --- dApp provider ---
         dapp = await ctx.new_page()
@@ -293,6 +317,7 @@ async def main():
         ok('approve disabled until risk acknowledged', await appr.is_disabled('[data-testid=approve]'))
         await appr.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'05-approve-high-risk-account-update.png', full_page=True)
         await appr.screenshot(path=f'{SHOTS}/08-high-risk-warning.png', full_page=True)
+        await appr.screenshot(path=f'{SHOTS}/66-owner-signature-warning.png', full_page=True)
         ok('high-risk wall requires typing the account name', await appr.locator('[data-testid=risk-wall]').count() == 1 and await appr.locator('[data-testid=ack]').count() == 1)
         await appr.click('[data-testid=reject]')
         rej = await task
@@ -309,16 +334,16 @@ async def main():
         asset_opts = await popup.locator('[data-testid=send-asset] option').evaluate_all("els => els.map(e => e.textContent)")
         zeroish = [o for o in asset_opts if ('余额 0)' in (o or '')) or ('balance 0)' in (o or ''))]
         ok('send: asset picker lists only non-zero balances', len(asset_opts) >= 1 and not zeroish, str(asset_opts)[:240])
-        await popup.fill('[data-testid=send-to]', 'init')
-        await popup.wait_for_selector('[data-testid=send-suggest]', timeout=20000)
+        await popup.fill('[data-testid=send-to]', 'init-not-a-real-account')
+        await popup.wait_for_selector('[data-testid=send-to-missing]', timeout=30000)
+        ok('send: partial/unknown name is not suggested, only exact validation', await popup.locator('[data-testid=send-suggest]').count() == 0 and await popup.locator('[data-testid=send-to-missing]').count() == 1)
+        await popup.fill('[data-testid=send-to]', 'init0')
+        await popup.wait_for_selector('[data-testid=send-to-resolved]', timeout=15000)
+        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'dark'}})")
+        await popup.wait_for_timeout(300)
+        await popup.screenshot(path=f'{SHOTS}/60-send-dark-exact.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/23-send-max-autocomplete.png', full_page=True)
-        # pick init0 if listed, otherwise finish typing
-        item = popup.locator('[data-testid=send-suggest-item]').filter(has_text='init0').first
-        if await item.count():
-            await item.click()
-        else:
-            await popup.fill('[data-testid=send-to]', 'init0')
-        await popup.wait_for_selector('[data-testid=send-to-resolved], [data-testid=send-to-missing]', timeout=15000)
+        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'system'}})")
         await popup.click('[data-testid=send-max]')
         amt = await popup.input_value('[data-testid=send-amount]')
         ok('send: max fills a positive amount', bool(amt) and float(amt) > 0, amt)
@@ -400,6 +425,21 @@ async def main():
         await popup.wait_for_selector('[data-testid=act-swap]:not([disabled])', timeout=30000)
         await popup.click('[data-testid=act-swap]')
         await popup.wait_for_selector('[data-testid=swap-screen]')
+        ok('swap flip is enabled even before a receive asset is chosen', not await popup.is_disabled('[data-testid=swap-flip]'))
+        await popup.click('[data-testid=swap-flip]')
+        to_lbl = await popup.inner_text('[data-testid=swap-to]')
+        ok('swap flip moves BTS to the receive side', 'BTS' in to_lbl, to_lbl)
+        await popup.wait_for_selector('[data-testid=swap-bal-to]', timeout=15000)
+        await popup.screenshot(path=f'{SHOTS}/61-swap-flip-balances.png', full_page=True)
+        await popup.click('[data-testid=swap-from]')
+        await popup.wait_for_selector('[data-testid=asset-picker]')
+        await popup.screenshot(path=f'{SHOTS}/62-swap-picker.png', full_page=True)
+        if await popup.locator('[data-testid=asset-picker]').count():
+            await popup.keyboard.press('Escape')
+            await popup.wait_for_selector('[data-testid=asset-picker]', state='detached', timeout=5000)
+        # flip back so BTS is the pay asset again, then pick CNY as receive
+        if 'BTS' not in await popup.inner_text('[data-testid=swap-from]'):
+            await popup.click('[data-testid=swap-flip]')
         await popup.click('[data-testid=swap-to]')
         await popup.fill('[data-testid=asset-search]', 'CNY')
         await popup.locator('[data-testid=pick-asset][data-symbol=CNY]').first.click(timeout=30000)
@@ -416,15 +456,17 @@ async def main():
         min1 = await popup.inner_text('[data-testid=swap-min]')
         ok('swap: slippage 1% lowers min receive', min1 != min_ui, f'{min_ui} -> {min1}')
         await popup.click('[data-testid=slip-10]')
+        min_final = await popup.inner_text('[data-testid=swap-min]')
         pages_before = list(ctx.pages)
         await popup.click('[data-testid=swap-next]')
-        await popup.wait_for_selector('[data-testid=swap-confirm]', timeout=10000)
+        await popup.wait_for_selector('[data-testid=swap-confirm-page]', timeout=10000)
         conf = await popup.inner_text('[data-testid=swap-confirm]')
         cmin = await popup.inner_text('[data-testid=swap-confirm-min]')
-        ok('swap: 兑换 opens inline confirm (no new window)', '[data-testid=swap-confirm]' and len(ctx.pages) == len(pages_before), f'pages {len(pages_before)} -> {len(ctx.pages)}')
+        ok('swap: 兑换 replaces the form with a confirm page (no new window)', await popup.locator('[data-testid=swap-screen]').count() == 0 and len(ctx.pages) == len(pages_before), f'pages {len(pages_before)} -> {len(ctx.pages)}')
         ok('swap confirm: pay, min receive, pool, fee, price impact', all(k in conf for k in ('支付', '最低接收', '流动池', '池兑换费', '价格影响')) and '1.19.' in conf, conf.replace('\n', ' | ')[:240])
-        ok('swap confirm: min receive equals the quote', cmin.split()[0] in min1 or cmin.split()[0] in (await popup.inner_text('[data-testid=swap-min]')), f'confirm {cmin}')
+        ok('swap confirm: min receive equals the quote', cmin.split()[0] in min_final, f'confirm {cmin} quote {min_final}')
         await popup.screenshot(path=f'{SHOTS}/50-swap-confirm.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/63-swap-confirm.png', full_page=True)
         # mock success state for the screenshot only; do not click 确认 (would broadcast)
         await popup.evaluate("""() => {
           const box = document.querySelector('[data-testid=swap-confirm]');

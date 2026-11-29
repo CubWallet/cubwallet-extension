@@ -7,7 +7,7 @@ import '../lib/hardening';
 import { ChainClient, probeNode } from '../lib/chain';
 import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
-import { bytesToHex, hexToBytes, wipe } from '../lib/bytes';
+import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
 import { deriveAccountKeys, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
 import { deriveBrainKeySet } from '../lib/brain-key';
 import { accountNameError, isCheapName } from '../lib/account-name';
@@ -23,8 +23,11 @@ import {
 import { collectIds, collectMemos, compactOpLine, describeOperation } from '../lib/describe';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
+import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
+import { assertChainId, assertTxTiming } from '../lib/tx-guard';
+import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { SwapCheck, SwapPoolsView } from '../lib/messages';
-import type { AccountMeta, ApprovalView, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
+import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
 import { simulateOperations, simulationToView } from '../lib/simulate';
@@ -188,6 +191,26 @@ chrome.idle.onStateChanged.addListener((s) => {
 // session storage defaults to TRUSTED_CONTEXTS; set explicitly so content scripts can never read it
 void chrome.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
 
+async function unlockWithMigration(password: string) {
+  const blob = await store.getVaultBlob();
+  if (!blob) throw new Error('钱包未创建');
+  const { key, data } = await unlockVault(password, blob);
+  try {
+    const { main, owner, migrated } = extractOwnerKeys(data);
+    if (migrated) {
+      const rec = await store.getOwnerVault();
+      const existing = rec ? (await unlockOwnerRecord(password, rec)).data : { accounts: [] };
+      const next = await writeOwnerRecord(password, rec, mergeOwnerData(existing, owner));
+      await store.setOwnerVault(next);
+      await store.setVaultBlob(await encryptVault(main, key, blob.kdf));
+    }
+    await syncHasOwnerKey();
+    await store.setSessionKey(key);
+  } finally {
+    wipe(key);
+  }
+}
+
 async function withVault<T>(fn: (data: VaultData) => Promise<T> | T): Promise<T> {
   const key = await store.getSessionKey();
   if (!key) throw new Error('钱包已锁定');
@@ -231,28 +254,59 @@ function validatePassword(pw: string) {
   if (typeof pw !== 'string' || pw.length < 8) throw new Error('钱包密码至少 8 位');
 }
 
-async function addAccountToWallet(network: NetworkId, chainAccount: any, keys: { role: KeyRole; priv: Uint8Array }[], watchOnly: boolean) {
+async function syncHasOwnerKey() {
+  const rec = await store.getOwnerVault();
+  const index = rec?.index ?? [];
+  const meta = await store.getMeta();
+  let changed = false;
+  for (const a of meta.accounts) {
+    const chainId = NETWORKS[a.network].chainId;
+    const v = index.some((x) => x.id === a.id && x.chainId === chainId);
+    if (!!a.hasOwnerKey !== v) { a.hasOwnerKey = v; changed = true; }
+  }
+  if (changed) await store.setMeta(meta);
+}
+
+async function persistOwnerKeys(password: string, add: VaultData) {
+  const rec = await store.getOwnerVault();
+  const existing = rec ? (await unlockOwnerRecord(password, rec)).data : { accounts: [] };
+  const next = await writeOwnerRecord(password, rec, mergeOwnerData(existing, add));
+  await store.setOwnerVault(next.index.length ? next : null);
+  await syncHasOwnerKey();
+}
+
+async function addAccountToWallet(network: NetworkId, chainAccount: any, keys: { role: KeyRole; priv: Uint8Array }[], watchOnly: boolean, walletPassword?: string) {
   const meta = await store.getMeta();
   const net = NETWORKS[network];
   const existing = meta.accounts.find((a) => a.id === chainAccount.id && a.network === network);
   const pubs = keys.map((k) => ({ role: k.role, pub: publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix) }));
   if (!watchOnly) {
-    await withVault(async (data) => {
-      let acc = data.accounts.find((a) => a.id === chainAccount.id && a.chainId === net.chainId);
-      if (!acc) {
-        acc = { id: chainAccount.id, name: chainAccount.name, chainId: net.chainId, keys: [] };
-        data.accounts.push(acc);
-      }
-      for (const k of keys) {
-        const pub = publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix);
-        if (!acc.keys.some((x) => x.pub === pub && x.role === k.role)) acc.keys.push({ role: k.role, priv: bytesToHex(k.priv), pub });
-      }
-      await saveVault(data);
-    });
+    const ownerKeys = keys.filter((k) => k.role === 'owner');
+    const rest = keys.filter((k) => k.role !== 'owner');
+    if (ownerKeys.length && walletPassword) {
+      const accKeys = ownerKeys.map((k) => ({ role: 'owner' as const, priv: bytesToHex(k.priv), pub: publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix) }));
+      await persistOwnerKeys(walletPassword, { accounts: [{ id: chainAccount.id, name: chainAccount.name, chainId: net.chainId, keys: accKeys }] });
+    }
+    if (rest.length) {
+      await withVault(async (data) => {
+        let acc = data.accounts.find((a) => a.id === chainAccount.id && a.chainId === net.chainId);
+        if (!acc) {
+          acc = { id: chainAccount.id, name: chainAccount.name, chainId: net.chainId, keys: [] };
+          data.accounts.push(acc);
+        }
+        for (const k of rest) {
+          const pub = publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix);
+          if (!acc.keys.some((x) => x.pub === pub && x.role === k.role)) acc.keys.push({ role: k.role, priv: bytesToHex(k.priv), pub });
+        }
+        await saveVault(data);
+      });
+    }
   }
   const entry: AccountMeta = existing ?? { id: chainAccount.id, name: chainAccount.name, network, watchOnly, pubs: [] };
   entry.watchOnly = existing ? existing.watchOnly && watchOnly : watchOnly;
   for (const p of pubs) if (!entry.pubs.some((x) => x.pub === p.pub && x.role === p.role)) entry.pubs.push(p);
+  const rec = await store.getOwnerVault();
+  entry.hasOwnerKey = !!rec?.index.some((x) => x.id === entry.id && x.chainId === net.chainId);
   if (!existing) meta.accounts.push(entry);
   meta.selected[network] = entry.id;
   await store.setMeta(meta);
@@ -267,7 +321,7 @@ function rolesMatching(chainAccount: any, pub: string): KeyRole[] {
   return roles;
 }
 
-async function importAccountPassword(name: string, password: string) {
+async function importAccountPassword(name: string, password: string, walletPassword?: string) {
   const meta = await store.getMeta();
   const net = NETWORKS[meta.network];
   const acc = await client(meta.network).getAccountByName(name.trim().toLowerCase());
@@ -282,13 +336,13 @@ async function importAccountPassword(name: string, password: string) {
       for (const r of rolesMatching(acc, pub)) keys.push({ role: r, priv });
     }
     if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('账户名或密码不正确(派生公钥与链上权限不匹配)');
-    return await addAccountToWallet(meta.network, acc, keys, false);
+    return await addAccountToWallet(meta.network, acc, keys, false, walletPassword);
   } finally {
     wipe(derived.owner); wipe(derived.active); wipe(derived.memo);
   }
 }
 
-async function importWif(wif: string) {
+async function importWif(wif: string, walletPassword?: string) {
   const meta = await store.getMeta();
   const net = NETWORKS[meta.network];
   const priv = wifToPrivateKey(wif);
@@ -303,7 +357,7 @@ async function importWif(wif: string) {
       if (!acc) continue;
       const roles = rolesMatching(acc, pub);
       if (roles.length === 0) continue;
-      added.push(await addAccountToWallet(meta.network, acc, roles.map((role) => ({ role, priv })), false));
+      added.push(await addAccountToWallet(meta.network, acc, roles.map((role) => ({ role, priv })), false, walletPassword));
     }
     if (added.length === 0) throw new Error('该私钥不是任何账户的 owner/active/memo 密钥');
     return added;
@@ -343,7 +397,7 @@ async function lookupBrainKey(phrase: string): Promise<BrainKeyHit[]> {
   }
 }
 
-async function importBrainKey(phrase: string, accountId: string) {
+async function importBrainKey(phrase: string, accountId: string, walletPassword?: string) {
   const meta = await store.getMeta();
   const net = NETWORKS[meta.network];
   if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('账户 ID 格式不正确');
@@ -363,7 +417,7 @@ async function importBrainKey(phrase: string, accountId: string) {
       }
     }
     if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('该助记词与所选账户的权限不匹配');
-    return await addAccountToWallet(meta.network, acc, keys, false);
+    return await addAccountToWallet(meta.network, acc, keys, false, walletPassword);
   } finally {
     for (const k of derived) wipe(k.priv);
   }
@@ -419,11 +473,23 @@ async function changePassword(oldPassword: string, newPassword: string) {
   if (!blob) throw new Error('钱包未创建');
   const { key: oldKey, data } = await unlockVault(oldPassword, blob); // throws '密码错误'
   wipe(oldKey);
+  const rec = await store.getOwnerVault();
+  let ownerData: VaultData | null = null;
+  if (rec) ownerData = (await unlockOwnerRecord(oldPassword, rec)).data;
   const { blob: nb, key } = await createVault(newPassword, data);
   await store.setVaultBlob(nb);
+  if (ownerData) await store.setOwnerVault(await createOwnerRecord(newPassword, ownerData));
   await store.setSessionKey(key);
   wipe(key);
   await armAutoLock();
+}
+
+async function verifyWalletPassword(password: string): Promise<true> {
+  const blob = await store.getVaultBlob();
+  if (!blob) throw new Error('钱包未创建');
+  const { key } = await unlockVault(password, blob);
+  wipe(key);
+  return true;
 }
 
 async function revealKeys(accountId: string, password: string): Promise<RevealedKey[]> {
@@ -434,8 +500,14 @@ async function revealKeys(accountId: string, password: string): Promise<Revealed
   const { key, data } = await unlockVault(password, blob); // password re-check every time
   wipe(key);
   const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
-  if (!acc || !acc.keys.length) throw new Error('该账户没有保存私钥(观察账户)');
-  return acc.keys.map((k) => {
+  const keys = [...(acc?.keys ?? [])];
+  const rec = await store.getOwnerVault();
+  if (rec) {
+    const od = await unlockOwnerRecord(password, rec);
+    keys.push(...ownerKeysFor(od.data, accountId, net.chainId));
+  }
+  if (!keys.length) throw new Error('该账户没有保存私钥(观察账户)');
+  return keys.map((k) => {
     const priv = hexToBytes(k.priv);
     try {
       return { role: k.role, pub: k.pub, wif: privateKeyToWif(priv) };
@@ -443,6 +515,21 @@ async function revealKeys(accountId: string, password: string): Promise<Revealed
       wipe(priv);
     }
   });
+}
+
+async function removeOwnerKey(accountId: string, password: string) {
+  await verifyWalletPassword(password);
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  const rec = await store.getOwnerVault();
+  if (!rec) throw new Error('没有单独保存的 owner 私钥');
+  const od = await unlockOwnerRecord(password, rec);
+  const nextData = removeOwnerFromData(od.data, accountId, net.chainId);
+  if (nextData.accounts.length === od.data.accounts.length) throw new Error('该账户没有保存 owner 私钥');
+  const next = await writeOwnerRecord(password, rec, nextData);
+  await store.setOwnerVault(next.index.length ? next : null);
+  await syncHasOwnerKey();
+  return getState();
 }
 
 async function checkAccountName(raw: string): Promise<NameCheck> {
@@ -466,7 +553,7 @@ function previewKeys(name: string, phrase: string, prefix: string) {
  * Register `name` through the network's public faucet (bitshares-ui protocol), then import it with the phrase.
  * This creates a real on-chain account; the faucet pays the fee. Only triggered by an explicit user click.
  */
-async function registerAccount(rawName: string, phrase: string) {
+async function registerAccount(rawName: string, phrase: string, walletPassword?: string) {
   const meta = await store.getMeta();
   const net = NETWORKS[meta.network];
   if (!net.faucet) throw new Error('当前网络没有可用的公共注册水龙头');
@@ -504,7 +591,7 @@ async function registerAccount(rawName: string, phrase: string) {
     if (await client(meta.network).getAccountByName(name)) break;
     await new Promise((r) => setTimeout(r, 2000));
   }
-  return importAccountPassword(name, phrase);
+  return importAccountPassword(name, phrase, walletPassword);
 }
 
 // ---------------- balances / resolution ----------------
@@ -729,6 +816,74 @@ chrome.windows.onRemoved.addListener((windowId) => {
   for (const [id, p] of pending) if (p.windowId === windowId) finish(id, new Error('用户关闭了确认窗口'));
 });
 
+
+async function assertTxGuards(n: NetworkId, tx: { expiration: string }) {
+  const net = NETWORKS[n];
+  const c = client(n);
+  const [chainId, dgp] = await Promise.all([
+    c.call<string>('database', 'get_chain_id', []),
+    c.getDynamicGlobalProperties(),
+  ]);
+  assertChainId(net.chainId, String(chainId));
+  const head = String(dgp?.time ?? dgp?.head_block_time ?? '');
+  assertTxTiming(tx.expiration, head);
+}
+
+async function resolveAccountExact(raw: string): Promise<{ name: string; id: string } | null> {
+  const meta = await store.getMeta();
+  const name = String(raw ?? '').trim().toLowerCase();
+  if (!name) return null;
+  const acc = await client(meta.network).getAccountByName(name);
+  return acc ? { name: acc.name, id: acc.id } : null;
+}
+
+async function getAssetDetails(assetId: string, accountId?: string): Promise<AssetDetails> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const id = String(assetId ?? '').trim();
+  if (!/^1\.3\.\d+$/.test(id)) throw new Error('资产 ID 格式不正确');
+  const [asset] = await client(n).getObjects([id]);
+  if (!asset) throw new Error('链上没有该资产');
+  const dynId = asset.dynamic_asset_data_id;
+  const issuerId = String(asset.issuer ?? '');
+  const extraIds = [dynId, issuerId].filter(Boolean);
+  const extra = extraIds.length ? await client(n).getObjects(extraIds) : [];
+  const byId = new Map(extra.filter(Boolean).map((o: any) => [o.id, o]));
+  const dyn = dynId ? byId.get(dynId) : undefined;
+  const issuer = issuerId ? byId.get(issuerId) : undefined;
+  const desc = parseAssetDescription(asset.options?.description);
+  const flags = Number(asset.options?.flags ?? 0);
+  const perms = Number(asset.options?.issuer_permissions ?? 0);
+  let balance: string | undefined;
+  if (accountId) {
+    try {
+      const bals = await client(n).getAccountBalances(accountId);
+      const hit = bals.find((b) => b.asset_id === id);
+      balance = hit ? String(hit.amount) : '0';
+    } catch { /* leave unset */ }
+  }
+  return {
+    id: asset.id,
+    symbol: asset.symbol,
+    precision: asset.precision,
+    issuer: issuerId,
+    issuerName: issuer?.name,
+    description: desc.main,
+    shortName: desc.shortName,
+    currentSupply: String(dyn?.current_supply ?? '0'),
+    maxSupply: String(asset.options?.max_supply ?? '0'),
+    marketFeePercent: marketFeePercent(asset.options?.market_fee_percent),
+    maxMarketFee: String(asset.options?.max_market_fee ?? '0'),
+    flags,
+    issuerPermissions: perms,
+    flagSummaryZh: formatFlagSummary(flags, 'zh'),
+    flagSummaryEn: formatFlagSummary(flags, 'en'),
+    permissionSummaryZh: formatFlagSummary(perms, 'zh'),
+    permissionSummaryEn: formatFlagSummary(perms, 'en'),
+    balance,
+  };
+}
+
 async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean): Promise<ApprovalView> {
   const net = NETWORKS[n];
   // everything shown is derived from the bytes, not from caller-supplied JSON
@@ -790,6 +945,20 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
   const assets = await resolveAssets(n, ids.assets);
   const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
   const simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals);
+  let txError: string | undefined;
+  try {
+    await assertTxGuards(n, decoded);
+  } catch (e) {
+    txError = (e as Error).message;
+  }
+  const ownerAccounts = [...req.owner];
+  for (const a of req.active) {
+    if (a === TEMP_ACCOUNT) continue;
+    const mine = meta.accounts.find((m) => m.id === a && m.network === n);
+    const hasActive = (mine?.pubs ?? []).some((p) => p.role === 'active');
+    if (!hasActive && mine?.hasOwnerKey && !ownerAccounts.includes(a)) ownerAccounts.push(a);
+  }
+  const requiresOwner = ownerAccounts.length > 0;
   return {
     id: crypto.randomUUID(),
     kind: 'sign',
@@ -809,6 +978,9 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     myAccounts,
     swaps,
     simulation,
+    requiresOwner,
+    ownerAccounts,
+    txError,
   };
 }
 
@@ -943,39 +1115,53 @@ async function executeSwap(req: Extract<UiRequest, { type: 'executeSwap' }>): Pr
   return { txid };
 }
 
-async function signBytes(n: NetworkId, bytes: Uint8Array): Promise<{ signed: Transaction; txid: string }> {
+async function signBytes(n: NetworkId, bytes: Uint8Array, ownerPassword?: string): Promise<{ signed: Transaction; txid: string }> {
   const net = NETWORKS[n];
   const decoded = deserializeTransaction(bytes, net.prefix); // re-validate exactly what we sign
   assertSignable(decoded.operations);
+  await assertTxGuards(n, decoded);
   const req = txAuthorities(decoded.operations);
   return withVault(async (data) => {
     const chosen = new Map<string, Uint8Array>(); // pub -> priv
     const add = (k: { pub: string; priv: string }) => {
       if (!chosen.has(k.pub)) chosen.set(k.pub, hexToBytes(k.priv));
     };
+    const mainKeys = (id: string) => (data.accounts.find((a) => a.id === id && a.chainId === net.chainId)?.keys ?? []).filter((k) => k.role !== 'owner');
+    let ownerData: VaultData | null = null;
     try {
-      const accKeys = (id: string) => data.accounts.find((a) => a.id === id && a.chainId === net.chainId)?.keys ?? [];
+      const needOwner = req.owner.length > 0 || req.active.some((a) => a !== TEMP_ACCOUNT && !mainKeys(a).some((k) => k.role === 'active'));
+      if (needOwner) {
+        if (!ownerPassword) throw new Error('此交易需要 owner 私钥。请在确认窗口重新输入钱包密码并明确同意。');
+        const rec = await store.getOwnerVault();
+        if (!rec) throw new Error('钱包中没有单独保护的 owner 私钥');
+        ownerData = (await unlockOwnerRecord(ownerPassword, rec)).data;
+      }
+      const ownerKeys = (id: string) => ownerData ? ownerKeysFor(ownerData, id, net.chainId) : [];
       for (const a of req.owner) {
-        const ks = accKeys(a).filter((k) => k.role === 'owner');
+        const ks = ownerKeys(a);
         if (!ks.length) throw new Error(`本钱包没有账户 ${a} 的 OWNER 私钥`);
         ks.forEach(add);
       }
       for (const a of req.active) {
         if (a === TEMP_ACCOUNT) continue;
-        let ks = accKeys(a).filter((k) => k.role === 'active');
-        if (!ks.length) ks = accKeys(a).filter((k) => k.role === 'owner'); // owner satisfies active
+        let ks = mainKeys(a).filter((k) => k.role === 'active');
+        if (!ks.length && ownerPassword) ks = ownerKeys(a); // owner may satisfy active, only after explicit consent
         if (!ks.length) throw new Error(`本钱包没有账户 ${a} 的 active 私钥`);
         ks.forEach(add);
       }
-      const all = data.accounts.filter((a) => a.chainId === net.chainId).flatMap((a) => a.keys);
+      const all = [
+        ...data.accounts.filter((a) => a.chainId === net.chainId).flatMap((a) => a.keys.filter((k) => k.role !== 'owner')),
+        ...(ownerData ? ownerData.accounts.filter((a) => a.chainId === net.chainId).flatMap((a) => a.keys) : []),
+      ];
       for (const pub of req.keys) {
         const k = all.find((x) => x.pub === pub);
         if (!k) throw new Error(`本钱包没有公钥 ${pub} 对应的私钥`);
+        if (k.role === 'owner' && !ownerPassword) throw new Error('dApp 不能在未明确同意的情况下使用 owner 私钥');
         add(k);
       }
       for (const au of req.authorities) {
-        const ks = all.filter((x) => (au?.key_auths ?? []).some(([pub]: [string]) => pub === x.pub));
-        for (const [acc] of au?.account_auths ?? []) ks.push(...accKeys(acc).filter((k) => k.role === 'active'));
+        const ks = all.filter((x) => (au?.key_auths ?? []).some(([pub]: [string]) => pub === x.pub) && (x.role !== 'owner' || !!ownerPassword));
+        for (const [acc] of au?.account_auths ?? []) ks.push(...mainKeys(acc).filter((k) => k.role === 'active'));
         if (!ks.length && (au?.weight_threshold ?? 0) > 0) throw new Error('本钱包没有满足盲输入所需权限的密钥');
         ks.forEach(add);
       }
@@ -983,25 +1169,33 @@ async function signBytes(n: NetworkId, bytes: Uint8Array): Promise<{ signed: Tra
       const signatures = signTransactionBytes(net.chainId, bytes, [...chosen.values()]);
       return { signed: { ...decoded, signatures }, txid: transactionId(bytes) };
     } finally {
-      chosen.forEach(wipe);
+      wipeAll(chosen.values());
     }
   });
 }
 
-async function signStored(p: Pending): Promise<{ signed: Transaction; txid: string }> {
+async function signStored(p: Pending, ownerPassword?: string): Promise<{ signed: Transaction; txid: string }> {
   const v = p.view;
   if (!p.bytes || !v.txHex || bytesToHex(p.bytes) !== v.txHex) throw new Error('internal: bytes mismatch');
-  return signBytes(v.network, p.bytes);
+  return signBytes(v.network, p.bytes, ownerPassword);
 }
 
-async function resolveApproval(id: string, approved: boolean, accountIds?: string[]) {
+async function resolveApproval(id: string, approved: boolean, accountIds?: string[], ownerPassword?: string, confirmName?: string) {
   const p = pending.get(id);
-  if (!p) throw new Error('请求不存在或已过期');
+  if (!p) throw new Error('请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。');
   if (!approved) {
     finish(id, new Error('用户拒绝了请求'));
     return { rejected: true };
   }
   if (!(await isUnlocked())) throw new Error('请先解锁');
+  if (p.view.kind === 'sign' && p.view.txError) throw new Error(p.view.txError);
+  if (p.view.kind === 'sign' && p.view.requiresOwner) {
+    const expected = p.view.ownerAccounts?.[0] ? (p.view.accounts?.[p.view.ownerAccounts[0]] || p.view.ownerAccounts[0]) : (p.view.signers?.[0] && (p.view.accounts?.[p.view.signers[0].accountId] || p.view.signers[0].accountId)) || '';
+    if (!confirmName || confirmName.trim().toLowerCase() !== String(expected).trim().toLowerCase()) {
+      throw new Error('请输入账户名以确认使用 owner 私钥');
+    }
+    if (!ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
+  }
   if (p.view.kind === 'connect') {
     const meta = await store.getMeta();
     const valid = (accountIds ?? []).filter((a) => meta.accounts.some((m) => m.id === a && m.network === p.view.network));
@@ -1013,7 +1207,7 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
     finish(id, { value: accounts });
     return { accounts };
   }
-  const { signed, txid } = await signStored(p);
+  const { signed, txid } = await signStored(p, ownerPassword);
   let broadcasted = false;
   if (p.view.broadcast) {
     const accId = (p.view.signers?.[0]?.accountId) || (p.view.myAccounts?.[0]) || '';
@@ -1425,7 +1619,12 @@ async function handleUi(req: UiRequest): Promise<unknown> {
         if (await isUnlocked()) await armAutoLock();
       }
       const s = await ensureSettings();
-      if (Object.keys(rest).length) await saveSettings({ ...s, preferences: applyPreferenceUpdate(s.preferences, rest) });
+      if (Object.keys(rest).length) {
+        const next = applyPreferenceUpdate(s.preferences, rest);
+        const persistChanged = Object.prototype.hasOwnProperty.call(rest, 'persistUnlock') && next.persistUnlock !== s.preferences.persistUnlock;
+        await saveSettings({ ...s, preferences: next });
+        if (persistChanged) await store.applySessionPersistence();
+      }
       return settingsView();
     }
     case 'editNodes': {
@@ -1466,11 +1665,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getState();
     }
     case 'unlock': {
-      const blob = await store.getVaultBlob();
-      if (!blob) throw new Error('钱包未创建');
-      const { key } = await unlockVault(req.password, blob);
-      await store.setSessionKey(key);
-      wipe(key);
+      await unlockWithMigration(req.password);
       await armAutoLock();
       broadcastToDapps({ event: 'unlock' });
       return getState();
@@ -1503,13 +1698,13 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getState();
     }
     case 'importAccountPassword':
-      return importAccountPassword(req.name, req.password);
+      return importAccountPassword(req.name, req.password, req.walletPassword);
     case 'importWif':
-      return importWif(req.wif);
+      return importWif(req.wif, req.walletPassword);
     case 'lookupBrainKey':
       return lookupBrainKey(req.phrase);
     case 'importBrainKey':
-      return importBrainKey(req.phrase, req.accountId);
+      return importBrainKey(req.phrase, req.accountId, req.walletPassword);
     case 'addWatchOnly':
       return addWatchOnly(req.name);
     case 'removeAccount':
@@ -1534,6 +1729,14 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return true;
     case 'revealKeys':
       return revealKeys(req.accountId, req.password);
+    case 'verifyPassword':
+      return verifyWalletPassword(req.password);
+    case 'removeOwnerKey':
+      return removeOwnerKey(req.accountId, req.password);
+    case 'resolveAccount':
+      return resolveAccountExact(req.name);
+    case 'getAssetDetails':
+      return getAssetDetails(req.assetId, req.accountId);
     case 'checkAccountName':
       return checkAccountName(req.name);
     case 'previewKeys': {
@@ -1541,7 +1744,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return previewKeys(req.name, req.phrase, NETWORKS[meta.network].prefix);
     }
     case 'registerAccount':
-      return registerAccount(req.name, req.phrase);
+      return registerAccount(req.name, req.phrase, req.walletPassword);
     case 'prepareTransfer':
       return prepareTransfer(req);
     case 'searchAssets':
@@ -1564,7 +1767,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return store.getPendingTxs();
     case 'getApproval': {
       const p = pending.get(req.id);
-      if (!p) throw new Error('请求不存在或已过期');
+      if (!p) throw new Error('请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。');
       // refresh memo decryption after an unlock that happened inside the approval window
       if (p.view.kind === 'sign' && p.bytes && Object.keys(p.view.memos ?? {}).length === 0 && (await isUnlocked())) {
         const refreshed = await viewForSign(p.view.network, p.view.origin, deserializeTransaction(p.bytes, p.view.prefix), p.bytes, !!p.view.broadcast);
@@ -1577,7 +1780,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return p.view;
     }
     case 'resolveApproval':
-      return resolveApproval(req.id, req.approved, req.accountIds);
+      return resolveApproval(req.id, req.approved, req.accountIds, req.ownerPassword, req.confirmName);
     case 'listPermissions':
       return store.getPermissions();
     case 'revokePermission': {

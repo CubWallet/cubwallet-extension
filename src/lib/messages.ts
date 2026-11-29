@@ -9,6 +9,8 @@ export interface AccountMeta {
   label?: string;
   /** public keys held in the vault for this account, by role (public info only) */
   pubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
+  /** owner private key is stored in the separate owner vault (not decrypted on unlock) */
+  hasOwnerKey?: boolean;
 }
 
 /** Public info returned by lookupBrainKey (no private keys). */
@@ -35,6 +37,28 @@ export interface BalanceView {
   amount: string;
 }
 
+export interface AssetDetails {
+  id: string;
+  symbol: string;
+  precision: number;
+  issuer: string;
+  issuerName?: string;
+  description: string;
+  shortName?: string;
+  currentSupply: string;
+  maxSupply: string;
+  marketFeePercent: number;
+  maxMarketFee: string;
+  flags: number;
+  issuerPermissions: number;
+  flagSummaryZh: string;
+  flagSummaryEn: string;
+  permissionSummaryZh: string;
+  permissionSummaryEn: string;
+  balance?: string;
+}
+
+
 export interface ApprovalView {
   id: string;
   kind: 'connect' | 'sign';
@@ -57,6 +81,11 @@ export interface ApprovalView {
   swaps?: SwapCheck[];
   /** plain-language balance-change preview + high-risk flags */
   simulation?: import('./simulate').SimulationView;
+  /** signing needs the separately-protected owner key */
+  requiresOwner?: boolean;
+  ownerAccounts?: string[];
+  /** pre-sign chain_id / expiration rejection, if any */
+  txError?: string;
   // connect
   candidates?: { id: string; name: string; watchOnly: boolean }[];
 }
@@ -78,16 +107,16 @@ export type UiRequest =
   | { type: 'setNetwork'; network: NetworkId }
   | { type: 'setAutoLock'; minutes: number }
   | { type: 'selectAccount'; id: string }
-  | { type: 'importAccountPassword'; name: string; password: string }
-  | { type: 'importWif'; wif: string }
+  | { type: 'importAccountPassword'; name: string; password: string; walletPassword?: string }
+  | { type: 'importWif'; wif: string; walletPassword?: string }
   | { type: 'lookupBrainKey'; phrase: string }
-  | { type: 'importBrainKey'; phrase: string; accountId: string }
+  | { type: 'importBrainKey'; phrase: string; accountId: string; walletPassword?: string }
   | { type: 'addWatchOnly'; name: string }
   | { type: 'removeAccount'; id: string }
   | { type: 'getBalances'; accountId: string }
   | { type: 'prepareTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
   | { type: 'getApproval'; id: string }
-  | { type: 'resolveApproval'; id: string; approved: boolean; accountIds?: string[] }
+  | { type: 'resolveApproval'; id: string; approved: boolean; accountIds?: string[]; ownerPassword?: string; confirmName?: string }
   | { type: 'listPermissions' }
   | { type: 'revokePermission'; origin: string }
   | { type: 'ping' }
@@ -98,7 +127,7 @@ export type UiRequest =
   | { type: 'changePassword'; oldPassword: string; newPassword: string }
   | { type: 'revealKeys'; accountId: string; password: string }
   | { type: 'checkAccountName'; name: string }
-  | { type: 'registerAccount'; name: string; phrase: string }
+  | { type: 'registerAccount'; name: string; phrase: string; walletPassword?: string }
   | { type: 'previewKeys'; name: string; phrase: string }
   | { type: 'searchAssets'; query: string }
   | { type: 'swapPools'; asset: string }
@@ -108,7 +137,11 @@ export type UiRequest =
   | { type: 'lookupAccounts'; prefix: string; limit?: number }
   | { type: 'estimateTransferFee'; from: string; to?: string; assetId: string; memo?: string }
   | { type: 'getPrices'; assetIds: string[] }
-  | { type: 'getPendingTxs' };
+  | { type: 'getPendingTxs' }
+  | { type: 'verifyPassword'; password: string }
+  | { type: 'resolveAccount'; name: string }
+  | { type: 'getAssetDetails'; assetId: string; accountId?: string }
+  | { type: 'removeOwnerKey'; accountId: string; password: string };
 
 /** pool + asset parameters needed for an exact quote (UI computes, background re-checks) */
 export interface SwapPoolsView {
