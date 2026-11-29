@@ -8,7 +8,7 @@ import type { BalanceView, SwapPoolsView, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
 type AssetLite = { id: string; symbol: string; precision: number };
-const SLIPPAGES = [10, 50, 100];
+const SLIPPAGES = [10, 50, 100]; // 0.1% / 0.5% / 1%
 
 export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const t = useT();
@@ -18,13 +18,14 @@ export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const [fromId, setFromId] = useState('1.3.0');
   const [toId, setToId] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
-  const [slip, setSlip] = useState(50);
+  const [slip, setSlip] = useState(10);
   const [customSlip, setCustomSlip] = useState('');
   const [data, setData] = useState<SwapPoolsView | null>(null);
   const [poolPick, setPoolPick] = useState<string | null>(null);
   const [picker, setPicker] = useState<'from' | 'to' | null>(null);
   const [ack, setAck] = useState(false);
-  const [opened, setOpened] = useState(false);
+  const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
+  const [txid, setTxid] = useState<string | null>(null);
   const [updated, setUpdated] = useState<number>(0);
   const load = useAsync();
   const submit = useAsync();
@@ -38,7 +39,7 @@ export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
     const timer = setInterval(() => { void fetchPools().catch(() => {}); }, 20000); // keep the quote fresh
     return () => { alive = false; clearInterval(timer); };
   }, [fromId, state.network]);
-  useEffect(() => { setPoolPick(null); setAck(false); setOpened(false); }, [fromId, toId]);
+  useEffect(() => { setPoolPick(null); setAck(false); setStep('form'); setTxid(null); }, [fromId, toId]);
 
   const assetOf = (id: string | null): AssetLite | null => {
     if (!id) return null;
@@ -73,9 +74,11 @@ export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const rate = q && from && to && q.amountToSell > 0n ? Number(q.receive) / 10 ** to.precision / (Number(q.amountToSell) / 10 ** from.precision) : null;
 
   const doSwap = () => submit.run(async () => {
-    await send({ type: 'prepareSwap', account: account.id, pool: chosen!.pool.id, sellAsset: fromId, amountToSell: sell!.toString(), minToReceive: min!.toString() });
-    setOpened(true);
+    const r = await send<{ txid: string }>({ type: 'executeSwap', account: account.id, pool: chosen!.pool.id, sellAsset: fromId, amountToSell: sell!.toString(), minToReceive: min!.toString() });
+    setTxid(r.txid);
+    setStep('success');
   });
+  const txUrl = txid ? explorer('tx', txid) : null;
   const flip = () => { if (toId) { setFromId(toId); setToId(fromId); setAmount(''); } };
 
   return (
@@ -134,19 +137,46 @@ export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
                 </select>
               </label>
             ) : null}
-            {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}</div> : null}
-            {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
+            {step === 'form' && impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}</div> : null}
+            {step === 'form' && high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
             <div className="small muted">{t(`报价按池子当前链上状态精确计算(与 bitshares-core 公式一致),${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新;确认时钱包会再次核对。`, `Exact quote from the pool's current on-chain state (bitshares-core formula), updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago; re-checked before signing.`)}</div>
           </div>
         ) : null}
 
         <ErrorBox error={load.error ?? submit.error} />
-        {opened ? <div className="ok" data-testid="swap-opened">{t('已打开确认窗口,请核对流动池和最低接收后确认。', 'A confirmation window was opened; check the pool and minimum received.')}</div> : null}
         {account.watchOnly ? <div className="warn">{t('观察账户不能兑换', 'Watch-only accounts cannot swap')}</div> : null}
-        <div className="row">
-          <button type="button" onClick={nav.back}>{t('取消', 'Cancel')}</button>
-          <button type="button" className="primary" data-testid="swap-next" disabled={!canSubmit} onClick={() => void doSwap()}>{submit.busy ? t('构建交易…', 'Building…') : t('兑换', 'Swap')}</button>
-        </div>
+
+        {step === 'success' && txid ? (
+          <div className="ok swap-success" data-testid="swap-success">
+            <div>{t('兑换已提交。可以点击下面的链接,在区块浏览器查看交易。', 'Swap submitted. Open the explorer to view this transaction.')}</div>
+            {txUrl ? <a href={txUrl} target="_blank" rel="noreferrer noopener" data-testid="swap-txid">{txid}</a> : <span className="mono" data-testid="swap-txid">{txid}</span>}
+            <div className="row">
+              <button type="button" className="primary" data-testid="swap-done" onClick={() => { setStep('form'); setTxid(null); setAmount(''); setAck(false); submit.setError(null); }}>{t('完成', 'Done')}</button>
+            </div>
+          </div>
+        ) : step === 'confirm' && q && chosen && to && from && min ? (
+          <div className="swap-confirm" data-testid="swap-confirm">
+            <h2>{t('确认兑换', 'Confirm swap')}</h2>
+            <dl className="kv-list">
+              <dt>{t('支付', 'You pay')}</dt><dd data-testid="swap-confirm-pay"><b>{fmtA(sell!, from)}</b></dd>
+              <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-confirm-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
+              <dt>{t('流动池', 'Pool')}</dt><dd data-testid="swap-confirm-pool">{chosen.pool.id}</dd>
+              <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
+              <dt>{t('价格影响', 'Price impact')}</dt><dd className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''} data-testid="swap-confirm-impact">{(impact / 100).toFixed(2)}%</dd>
+            </dl>
+            {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn-confirm">{t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}</div> : null}
+            {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
+            <div className="row">
+              <button type="button" data-testid="swap-confirm-back" onClick={() => { setStep('form'); submit.setError(null); }}>{t('返回', 'Back')}</button>
+              <button type="button" className="primary" data-testid="swap-confirm-go" disabled={!canSubmit} onClick={() => void doSwap()}>{submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}</button>
+            </div>
+          </div>
+        ) : (
+          <div className="row">
+            <button type="button" onClick={nav.back}>{t('取消', 'Cancel')}</button>
+            <button type="button" className="primary" data-testid="swap-next" disabled={!canSubmit} onClick={() => setStep('confirm')}>{t('兑换', 'Swap')}</button>
+          </div>
+        )}
       </div>
       {picker ? (
         <AssetPicker

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { identiconCells, identiconColor } from '../lib/identicon';
 import { useT } from './prefs';
 
 const PATHS: Record<string, string> = {
@@ -47,12 +48,27 @@ export function IconButton({ icon, label, onClick, testid }: { icon: string; lab
   );
 }
 
-/** deterministic coloured avatar from an account name */
+/** BitSharesScan 5×5 identicon (hash of the account name). Proportions match the 56px site icon. */
 export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const bg = `hsl(${h % 360} 62% 46%)`;
-  return <span className="avatar" style={{ width: size, height: size, background: bg, fontSize: size * 0.45 }}>{(name[0] ?? '?').toUpperCase()}</span>;
+  const color = identiconColor(name);
+  const cells = identiconCells(name);
+  const scale = size / 56;
+  const pad = 6 * scale;
+  const gap = 2 * scale;
+  const inner = size - pad * 2;
+  const cell = (inner - gap * 4) / 5;
+  const cellR = 2 * scale;
+  const boxR = 12 * scale;
+  return (
+    <svg className="avatar" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden data-testid="identicon" data-name={name}>
+      <rect width={size} height={size} rx={boxR} fill={color} />
+      {cells.map((on, i) => {
+        const x = pad + (i % 5) * (cell + gap);
+        const y = pad + Math.floor(i / 5) * (cell + gap);
+        return <rect key={i} x={x} y={y} width={cell} height={cell} rx={cellR} fill={on ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.1)'} />;
+      })}
+    </svg>
+  );
 }
 
 export async function copyText(text: string) {
@@ -162,4 +178,27 @@ export function fmtTime(t?: string, _lang: 'zh' | 'en' = 'zh') {
   if (isNaN(d.getTime())) return t;
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** relative time from an ES / node UTC timestamp (no zone suffix). */
+export function fmtRelative(t?: string, lang: 'zh' | 'en' = 'zh', now = Date.now()) {
+  if (!t) return '';
+  const d = new Date(/Z$|[+-]\d\d:?\d\d$/.test(t) ? t : `${t}Z`);
+  if (isNaN(d.getTime())) return t;
+  const sec = Math.round((now - d.getTime()) / 1000);
+  const zh = lang === 'zh';
+  if (sec < 45) return zh ? '刚刚' : 'just now';
+  if (sec < 3600) {
+    const n = Math.max(1, Math.floor(sec / 60));
+    return zh ? `${n} 分钟前` : `${n}m ago`;
+  }
+  if (sec < 86400) {
+    const n = Math.floor(sec / 3600);
+    return zh ? `${n} 小时前` : `${n}h ago`;
+  }
+  if (sec < 86400 * 30) {
+    const n = Math.floor(sec / 86400);
+    return zh ? `${n} 天前` : `${n}d ago`;
+  }
+  return fmtTime(t, lang).slice(0, 10);
 }

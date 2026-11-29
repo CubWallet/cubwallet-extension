@@ -12,14 +12,14 @@ import { deriveAccountKeys, parsePublicKey, privateKeyToWif, publicKeyFromPrivat
 import { accountNameError, isCheapName } from '../lib/account-name';
 import { phrasePublicKeys } from '../lib/backup';
 import { popupBounds } from '../lib/popup-position';
-import { faucetRequestBody } from '../lib/faucet';
+import { faucetRequestBody, faucetRegisterUrl } from '../lib/faucet';
 import { encryptMemo, decryptMemo, randomNonce } from '../lib/memo';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import {
   deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation, requiredAuthorities,
   mergeAuthorities, assertSignable, RequiredAuth,
 } from '../lib/ops';
-import { collectIds, collectMemos, describeOperation } from '../lib/describe';
+import { collectIds, collectMemos, compactOpLine, describeOperation } from '../lib/describe';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
 import type { SwapCheck, SwapPoolsView } from '../lib/messages';
@@ -147,7 +147,9 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     const d = it.op[1] ?? {};
     const from = d.from ?? d.from_account ?? d.issuer, to = d.to ?? d.issue_to_account ?? d.to_account;
     const direction = from && to ? (from === accountId && to === accountId ? 'self' : to === accountId ? 'in' : from === accountId ? 'out' : undefined) : undefined;
-    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result };
+    let brief = def?.label ?? `操作 #${it.op[0]}`;
+    try { brief = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId); } catch { /* keep label */ }
+    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, brief, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result };
   });
   return { items, next: page.next, source: page.source, esError: page.esError };
 }
@@ -397,7 +399,7 @@ async function registerAccount(rawName: string, phrase: string) {
   const timer = setTimeout(() => ctl.abort(), 20_000);
   let res: any;
   try {
-    const r = await fetch(`${net.faucet}/api/v1/accounts`, {
+    const r = await fetch(faucetRegisterUrl(net.faucet), {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(faucetRequestBody(name, keys)),
@@ -824,11 +826,37 @@ async function prepareSwap(req: Extract<UiRequest, { type: 'prepareSwap' }>) {
   return { requestId: view.id };
 }
 
-async function signStored(p: Pending): Promise<{ signed: Transaction; txid: string }> {
-  const v = p.view;
-  if (!p.bytes || !v.txHex || bytesToHex(p.bytes) !== v.txHex) throw new Error('internal: bytes mismatch');
-  const net = NETWORKS[v.network];
-  const decoded = deserializeTransaction(p.bytes, net.prefix); // re-validate exactly what we sign
+/** Build, re-quote, sign and broadcast a pool swap with no approval popup (caller already confirmed in the wallet UI). */
+async function executeSwap(req: Extract<UiRequest, { type: 'executeSwap' }>): Promise<{ txid: string }> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === req.account && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  if (!/^\d{1,19}$/.test(req.amountToSell) || !/^\d{1,19}$/.test(req.minToReceive)) throw new Error('数量格式不正确');
+  const sell = BigInt(req.amountToSell), min = BigInt(req.minToReceive);
+  if (sell <= 0n || min <= 0n) throw new Error('数量必须大于 0');
+  const [raw] = await client(n).call<any[]>('database', 'get_liquidity_pools', [[req.pool], false, false]);
+  if (!raw) throw new Error('流动池不存在');
+  const pool = poolView(raw);
+  const assets = await swapAssets(n, [pool.asset_a, pool.asset_b]);
+  const restricted = marketRestriction(assets[pool.asset_a]!, assets[pool.asset_b]!);
+  if (restricted) throw new Error(restricted);
+  const q = quoteExchange(pool, req.sellAsset, sell, assets);
+  if (q.receive < min) throw new Error(`价格已变动:当前只能得到 ${q.receive},低于最低接收 ${min},请刷新报价`);
+  const ops = normalizeOperations([['liquidity_pool_exchange', {
+    fee: { amount: 0, asset_id: '1.3.0' }, account: acct.id, pool: pool.id,
+    amount_to_sell: { amount: sell.toString(), asset_id: req.sellAsset }, min_to_receive: { amount: min.toString(), asset_id: q.receiveAsset }, extensions: [],
+  }]]);
+  const { bytes } = await buildTransaction(n, ops);
+  const { signed, txid } = await signBytes(n, bytes);
+  await client(n).broadcastTransaction(signed);
+  return { txid };
+}
+
+async function signBytes(n: NetworkId, bytes: Uint8Array): Promise<{ signed: Transaction; txid: string }> {
+  const net = NETWORKS[n];
+  const decoded = deserializeTransaction(bytes, net.prefix); // re-validate exactly what we sign
   assertSignable(decoded.operations);
   const req = txAuthorities(decoded.operations);
   return withVault(async (data) => {
@@ -863,12 +891,18 @@ async function signStored(p: Pending): Promise<{ signed: Transaction; txid: stri
         ks.forEach(add);
       }
       if (!chosen.size) throw new Error('没有可用于签名的密钥');
-      const signatures = signTransactionBytes(net.chainId, p.bytes as Uint8Array, [...chosen.values()]);
-      return { signed: { ...decoded, signatures }, txid: transactionId(p.bytes as Uint8Array) };
+      const signatures = signTransactionBytes(net.chainId, bytes, [...chosen.values()]);
+      return { signed: { ...decoded, signatures }, txid: transactionId(bytes) };
     } finally {
       chosen.forEach(wipe);
     }
   });
+}
+
+async function signStored(p: Pending): Promise<{ signed: Transaction; txid: string }> {
+  const v = p.view;
+  if (!p.bytes || !v.txHex || bytesToHex(p.bytes) !== v.txHex) throw new Error('internal: bytes mismatch');
+  return signBytes(v.network, p.bytes);
 }
 
 async function resolveApproval(id: string, approved: boolean, accountIds?: string[]) {
@@ -1098,6 +1132,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return swapPools(req.asset);
     case 'prepareSwap':
       return prepareSwap(req);
+    case 'executeSwap':
+      return executeSwap(req);
     case 'getApproval': {
       const p = pending.get(req.id);
       if (!p) throw new Error('请求不存在或已过期');

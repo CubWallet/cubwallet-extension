@@ -58,10 +58,17 @@ describe('account names', () => {
   });
 });
 
-import { faucetRequestBody } from '../src/lib/faucet';
+import { faucetRegisterUrl, faucetRequestBody } from '../src/lib/faucet';
 describe('faucet request', () => {
+  it('resolves a base origin or a full accounts path to the same endpoint', () => {
+    expect(faucetRegisterUrl('http://example.test')).toBe('http://example.test/api/v1/accounts');
+    expect(faucetRegisterUrl('http://example.test/')).toBe('http://example.test/api/v1/accounts');
+    expect(faucetRegisterUrl('http://example.test/api/v1/accounts')).toBe('http://example.test/api/v1/accounts');
+    expect(faucetRegisterUrl('')).toBe('');
+  });
   it('carries account.referrer and only public keys', () => {
     const b = faucetRequestBody('abc-123', { owner: 'BTS1', active: 'BTS2', memo: 'BTS3' });
     expect(b).toEqual({ account: { name: 'abc-123', owner_key: 'BTS1', active_key: 'BTS2', memo_key: 'BTS3', refcode: null, referrer: 'clone' } });
+    expect(JSON.stringify(b)).not.toMatch(/wif|priv|WIF|private/i);
   });
 });

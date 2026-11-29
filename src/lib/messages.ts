@@ -91,7 +91,8 @@ export type UiRequest =
   | { type: 'previewKeys'; name: string; phrase: string }
   | { type: 'searchAssets'; query: string }
   | { type: 'swapPools'; asset: string }
-  | { type: 'prepareSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string };
+  | { type: 'prepareSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
+  | { type: 'executeSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string };
 
 /** pool + asset parameters needed for an exact quote (UI computes, background re-checks) */
 export interface SwapPoolsView {
@@ -136,6 +137,8 @@ export interface HistoryEntry {
   name: string;
   label: string;
   summary: string;
+  /** compact one-line activity text */
+  brief: string;
   risk: string;
   /** for value transfers relative to the queried account */
   direction?: 'in' | 'out' | 'self';

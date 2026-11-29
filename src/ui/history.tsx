@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, useExplorer } from './prefs';
-import { CopyChip, Icon, Modal, fmtTime } from './kit';
+import { CopyChip, Icon, Modal, fmtRelative, fmtTime } from './kit';
 import type { NetworkId } from '../lib/networks';
 import type { HistoryEntry, HistoryResult } from '../lib/messages';
 
@@ -21,39 +21,21 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
     setMeta({ source: r.source, esError: r.esError });
   });
   useEffect(() => { setItems([]); setNext(null); setMeta(null); void load(null, true); }, [accountId, network]);
-  // group by local date
-  let lastDay = '';
+  const iconOf = (it: HistoryEntry) => it.name === 'liquidity_pool_exchange' ? 'swap' : it.direction === 'in' ? 'receive' : it.direction === 'out' ? 'send' : 'history';
   return (
-    <div className="activity" data-testid="history">
+    <div className="activity" data-testid="history" data-source={meta?.source ?? ''} data-es-error={meta?.esError ?? ''}>
       <ErrorBox error={error} />
-      {meta ? (
-        <div className="small muted source-line" data-testid="history-source">
-          {t('数据来源', 'Source')}:{meta.source === 'es' ? 'Elasticsearch' : t('节点 history API', 'node history API')}
-          {meta.esError ? <span className="warn-t"> · {t('ES 不可用', 'ES unavailable')}:{meta.esError}</span> : null}
-        </div>
-      ) : null}
       {!busy && meta && items.length === 0 ? <div className="empty">{t('暂无活动', 'No activity yet')}</div> : null}
       <ul className="tx-list">
-        {items.map((it) => {
-          const day = it.time ? fmtTime(it.time, lang).split(/[ ,]/)[0] ?? '' : '';
-          const header = day && day !== lastDay ? day : null;
-          if (header) lastDay = day;
-          return (
-            <React.Fragment key={it.id}>
-              {header ? <li className="day">{header}</li> : null}
-              <li>
-                <button type="button" className="tx-row" data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
-                  <span className={`tx-icon ${it.direction ?? ''} risk-${it.risk}`}><Icon name={it.direction === 'in' ? 'receive' : it.direction === 'out' ? 'send' : 'history'} size={16} /></span>
-                  <span className="tx-main">
-                    <b>{it.label}</b>
-                    <span className="tx-sum">{it.summary}</span>
-                  </span>
-                  <span className="tx-time small muted">{it.time ? fmtTime(it.time, lang).split(/[ ,]+/).slice(-1)[0] : `#${it.block_num}`}<br /><span className="mono">{it.id}</span></span>
-                </button>
-              </li>
-            </React.Fragment>
-          );
-        })}
+        {items.map((it) => (
+          <li key={it.id}>
+            <button type="button" className="tx-row compact" data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
+              <span className={`tx-icon ${it.direction ?? ''} ${it.name === 'liquidity_pool_exchange' ? 'swap' : ''} risk-${it.risk}`}><Icon name={iconOf(it)} size={16} /></span>
+              <span className="tx-brief">{it.brief || it.label}</span>
+              <span className="tx-time small muted">{it.time ? fmtRelative(it.time, lang) : `#${it.block_num}`}</span>
+            </button>
+          </li>
+        ))}
       </ul>
       {busy ? <div className="small muted center-text">{t('读取中…', 'Loading…')}</div> : null}
       {next !== null && !busy ? <button className="wide" data-testid="history-more" onClick={() => void load(next, false)}>{t('加载更多', 'Load more')}</button> : null}

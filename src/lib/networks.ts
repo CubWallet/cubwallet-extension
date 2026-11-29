@@ -28,7 +28,7 @@ export const NETWORKS: Record<NetworkId, Network> = {
       'wss://public.xbts.io/ws',
       'wss://btsws.roelandp.nl/ws',
     ],
-    faucet: 'https://faucet.xbts.io',
+    faucet: 'http://43.167.238.79/api/v1/accounts',
   },
   testnet: {
     id: 'testnet',

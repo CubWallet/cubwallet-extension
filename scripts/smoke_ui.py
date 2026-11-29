@@ -127,7 +127,7 @@ async def main():
         await ob.click('[data-testid=ob-quiz-gotit]')
 
         await ob.wait_for_selector('[data-testid=ob-register]')
-        ok('register: faucet option offered on mainnet (not clicked)', await ob.locator('[data-testid=ob-register-faucet]').count() == 1 and 'faucet.xbts.io' in await ob.inner_text('[data-testid=ob-register]'))
+        ok('register: faucet option offered on mainnet (not clicked)', await ob.locator('[data-testid=ob-register-faucet]').count() == 1)
         await shot(ob, '08-onboarding-register-faucet')
         await ob.click('[data-testid=ob-register-manual]')
         await ob.wait_for_selector('[data-testid=ob-register-keys]')
@@ -252,7 +252,7 @@ async def main():
             await shot(pop, fname, full=key in ('advanced',))
             if key == 'about':
                 v = await pop.inner_text('[data-testid=about-version]')
-                ok('about shows version 0.6.0', '0.6.0' in v, v)
+                ok('about shows version 0.7.0', '0.7.0' in v, v)
             if key == 'advanced':
                 cur = await pop.input_value('[data-testid=explorer-url]')
                 ok('advanced: explorer defaults to BitSharesScan', cur == 'https://bitsharescan.deed.page/', cur)

@@ -1,6 +1,6 @@
 {
   "name": "bts-wallet",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "description": "BitShares MV3 browser extension wallet (MVP)",
   "license": "MIT",

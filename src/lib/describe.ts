@@ -410,3 +410,53 @@ export function collectMemos(ops: Operation[], prefix = ''): { path: string; mem
   });
   return out;
 }
+
+function plainAcct(r: Resolved, id: unknown): string {
+  const s = String(id ?? '');
+  return r.accounts[s] || s;
+}
+
+function plainAmt(r: Resolved, a: any): string {
+  const asset = r.assets[String(a?.asset_id)];
+  if (!asset) return a?.amount != null ? String(a.amount) : '';
+  return `${formatAmount(a.amount, asset.precision)} ${asset.symbol}`;
+}
+
+/** One compact activity line (no object ids). Transfer / swap get a short phrase; other ops use the Chinese name. */
+export function compactOpLine(op: Operation, r: Resolved, accountId: string): string {
+  const def = OPS_BY_ID.get(op[0]);
+  const d: any = op[1] ?? {};
+  const name = def?.name ?? '';
+  const label = def?.label ?? `操作 #${op[0]}`;
+  switch (name) {
+    case 'transfer': {
+      const amt = plainAmt(r, d.amount);
+      if (d.from === accountId && d.to === accountId) return `转账 ${amt}`;
+      if (d.to === accountId) return `转入 ${amt} ← ${plainAcct(r, d.from)}`;
+      if (d.from === accountId) return `转出 ${amt} → ${plainAcct(r, d.to)}`;
+      return `转账 ${amt}`;
+    }
+    case 'override_transfer':
+      return `强制转账 ${plainAmt(r, d.amount)} → ${plainAcct(r, d.to)}`;
+    case 'liquidity_pool_exchange':
+      return `兑换 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
+    case 'fill_order':
+      return `成交 ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}`;
+    case 'limit_order_create':
+      return `挂单 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
+    case 'limit_order_cancel':
+      return `撤单 ${d.order ?? ''}`.trim();
+    case 'limit_order_update':
+      return `改单 ${d.order ?? ''}`.trim();
+    case 'account_create':
+      return `注册 ${d.name ?? ''}`.trim();
+    case 'account_upgrade':
+      return d.upgrade_to_lifetime_member ? '升级终身会员' : label;
+    case 'account_update':
+      return '更新账户';
+    case 'asset_issue':
+      return `发行 ${plainAmt(r, d.asset_to_issue)} → ${plainAcct(r, d.issue_to_account)}`;
+    default:
+      return label;
+  }
+}

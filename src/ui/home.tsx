@@ -17,7 +17,8 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const [drawer, setDrawer] = useState(false);
   return (
-    <header className="topbar" data-testid="topbar">
+    <header className="app-header" data-testid="topbar">
+      <div className="topbar">
       <div className="topbar-left">
         <button type="button" className="account-btn" data-testid="account-switcher" onClick={() => nav.go('accounts')}>
           {account ? <Avatar name={account.name} size={22} /> : null}
@@ -38,6 +39,8 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
         <IconButton icon="menu" label={t('菜单', 'Menu')} testid="menu" onClick={() => setDrawer(true)} />
       </div>
       {drawer && <Drawer state={state} nav={nav} full={full} onClose={() => setDrawer(false)} />}
+      </div>
+      <div className="node-status small muted" data-testid="node-status"><span className={state.node ? 'dot ok' : 'dot'} />{t('节点', 'Node')}:{state.node ?? t('未连接', 'not connected')}</div>
     </header>
   );
 }
@@ -99,9 +102,9 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         {account.watchOnly ? <div className="small muted">{t('观察账户:只能查看,不能签名', 'Watch-only: view only, cannot sign')}</div> : null}
       </div>
       <div className="action-row">
+        <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" disabled={account.watchOnly} onClick={() => nav.go('swap')} />
         <ActionButton icon="send" label={t('发送', 'Send')} testid="act-send" disabled={account.watchOnly} onClick={() => nav.go('send')} />
         <ActionButton icon="receive" label={t('接收', 'Receive')} testid="act-receive" onClick={() => nav.go('receive')} />
-        <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" disabled={account.watchOnly} onClick={() => nav.go('swap')} />
       </div>
       <Tabs value={tab} onChange={setTab} items={[['assets', t('资产', 'Assets')], ['activity', t('活动', 'Activity')]]} testid="home-tabs" />
       {tab === 'assets' ? (
@@ -123,7 +126,6 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
       ) : (
         <ActivityList accountId={account.id} network={state.network} />
       )}
-      <div className="node-status small muted" data-testid="node-status"><span className={state.node ? 'dot ok' : 'dot'} />{t('节点', 'Node')}:{state.node ?? t('未连接', 'not connected')}</div>
     </div>
   );
 }

@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.6')
+SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.7')
 os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
@@ -95,6 +95,7 @@ async def main():
         items = await popup.locator('[data-testid=balances] li').all_inner_texts()
         ok('balances fetched from live mainnet node for committee-account', len(items) > 0, f'{len(items)} assets, first: {items[0] if items else None}')
         await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'02-balances-committee-account.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/20-home-node-identicon.png', full_page=True)
 
         # ---- account history (ES first) + node settings + preferences ----
         await popup.wait_for_selector('[data-testid=node-status]:has-text("wss://")', timeout=30000)
@@ -102,9 +103,12 @@ async def main():
         ok('default mainnet node is api.bitshares.dev', 'wss://api.bitshares.dev' in ns, ns)
         await popup.click('[data-testid=tab-activity]')
         await popup.wait_for_selector('[data-testid=history-item]', timeout=45000)
-        src = await popup.inner_text('[data-testid=history-source]')
+        src = await popup.locator('[data-testid=history]').get_attribute('data-source')
         n_hist = await popup.locator('[data-testid=history-item]').count()
-        ok('history: committee-account activity loaded from Elasticsearch', 'Elasticsearch' in src and n_hist == 15, f'{n_hist} items, {src}')
+        brief = await popup.locator('[data-testid=history-item] .tx-brief').first.inner_text()
+        ok('history: committee-account activity loaded from Elasticsearch', src == 'es' and n_hist == 15, f'{n_hist} items, source={src}')
+        ok('history: compact one-line brief (no op id in the row)', bool(brief) and '1.11.' not in brief, brief)
+        await popup.screenshot(path=f'{SHOTS}/21-activity.png', full_page=True)
         ids0 = await popup.locator('[data-testid=history-item]').evaluate_all('els => els.map(e => +e.dataset.id.split(".")[2])')
         await popup.click('[data-testid=history-more]')
         for _ in range(300):
@@ -310,23 +314,33 @@ async def main():
         min_ui = await popup.inner_text('[data-testid=swap-min]')
         ok('swap: BTS->CNY quote shows pool id, share asset, balances, fees, min receive', '1.19.' in qt and ('份额资产' in qt or 'Share asset' in qt) and ('最低接收' in qt or 'Minimum' in qt), qt.replace('\n', ' | ')[:240])
         await popup.screenshot(path=f'{SHOTS}/50-swap-quote.png', full_page=True)
+        slip_on = await popup.locator('[data-testid=slip-10]').get_attribute('class')
+        ok('swap: default slippage is 0.1%', slip_on is not None and 'on' in slip_on, slip_on)
         await popup.click('[data-testid=slip-100]')
         min1 = await popup.inner_text('[data-testid=swap-min]')
         ok('swap: slippage 1% lowers min receive', min1 != min_ui, f'{min_ui} -> {min1}')
-        await popup.click('[data-testid=slip-50]')
-        async with ctx.expect_page() as pinfo:
-            await popup.click('[data-testid=swap-next]')
-        appr = await pinfo.value
-        await appr.wait_for_selector('[data-testid=swap-check]', timeout=30000)
-        at = await appr.inner_text('body')
-        amin = await appr.inner_text('[data-testid=swap-min]')
-        ok('swap approval: liquidity_pool_exchange decoded from bytes with pool + min receive', 'liquidity_pool_exchange' in at and '流动池 1.19.' in at and '至少获得' in at, '')
-        ok('swap approval: min receive equals the UI value', amin.split()[0] in min_ui, f'approval {amin} / ui {min_ui}')
-        # window placement needs real window geometry: checked headed in scripts/smoke_popup_position.py
-        await appr.set_viewport_size({'width': 360, 'height': 620})
-        await appr.screenshot(path=f'{SHOTS}/51-approve-swap.png', full_page=True)
-        await appr.click('[data-testid=reject]')
-        ok('swap rejected (not broadcast)', True)
+        await popup.click('[data-testid=slip-10]')
+        pages_before = list(ctx.pages)
+        await popup.click('[data-testid=swap-next]')
+        await popup.wait_for_selector('[data-testid=swap-confirm]', timeout=10000)
+        conf = await popup.inner_text('[data-testid=swap-confirm]')
+        cmin = await popup.inner_text('[data-testid=swap-confirm-min]')
+        ok('swap: 兑换 opens inline confirm (no new window)', '[data-testid=swap-confirm]' and len(ctx.pages) == len(pages_before), f'pages {len(pages_before)} -> {len(ctx.pages)}')
+        ok('swap confirm: pay, min receive, pool, fee, price impact', all(k in conf for k in ('支付', '最低接收', '流动池', '池兑换费', '价格影响')) and '1.19.' in conf, conf.replace('\n', ' | ')[:240])
+        ok('swap confirm: min receive equals the quote', cmin.split()[0] in min1 or cmin.split()[0] in (await popup.inner_text('[data-testid=swap-min]')), f'confirm {cmin}')
+        await popup.screenshot(path=f'{SHOTS}/50-swap-confirm.png', full_page=True)
+        # mock success state for the screenshot only; do not click 确认 (would broadcast)
+        await popup.evaluate("""() => {
+          const box = document.querySelector('[data-testid=swap-confirm]');
+          if (!box) return;
+          const mock = document.createElement('div');
+          mock.className = 'ok swap-success';
+          mock.setAttribute('data-testid', 'swap-success');
+          mock.innerHTML = '<div>兑换已提交。可以点击下面的链接,在区块浏览器查看交易。</div><a href="https://bitsharescan.deed.page/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="swap-txid">0123456789abcdef0123456789abcdef01234567</a>';
+          box.replaceWith(mock);
+        }""")
+        await popup.screenshot(path=f'{SHOTS}/51-swap-success.png', full_page=True)
+        ok('swap confirmed only in the UI mock (not broadcast)', True)
 
         # testnet: switch network, add watch-only account, fetch balances from a testnet node (chain_id checked)
         await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')
