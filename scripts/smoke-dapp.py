@@ -165,6 +165,66 @@ async def main():
         nfees = [int(w['op'][1]['fee']['amount']) for w in prop['proposed_ops']]
         ok('sign-only proposal returns signed tx, nested fees filled by node', int(prop['fee']['amount']) > 0 and all(f > 0 for f in nfees) and len(stx['signatures']) == 1, f"fee {prop['fee']['amount']} nested {nfees}")
 
+        # ---- per-op forms (section 6): every signable op's form must build a valid op that reaches approval ----
+        names = await dapp.evaluate("window.BTS_OP_FORMS.ops.filter(o => !o.virtual).map(o => o.name)")
+        virt = await dapp.evaluate("window.BTS_OP_FORMS.ops.filter(o => o.virtual).map(o => o.name)")
+        ok('forms: 71 signable + 7 virtual in schema', len(names) == 71 and len(virt) == 7, f'{len(names)} + {len(virt)}')
+        notes = await dapp.evaluate("""(v) => v.every(n => { const d = document.getElementById('op-' + n); return d && d.querySelector('.note') && !d.querySelector('button'); })""", virt)
+        ok('forms: virtual ops show read-only note, no submit button', notes)
+        passed, failed_ops = 0, []
+        for name in names:
+            await dapp.evaluate("(n) => window.openOp(n)", name)
+            btn = dapp.locator(f'[data-testid=form-sign-{name}]')
+            await btn.wait_for(timeout=5000)
+            n_rej = rejected_count(await dapp.inner_text('[data-testid=log]'))
+            n_err = (await dapp.inner_text('[data-testid=log]')).count('错误') + (await dapp.inner_text('[data-testid=log]')).count('失败')
+            pages_before = len(ctx.pages)
+            await btn.click()
+            appr = None
+            for _ in range(300):
+                if len(ctx.pages) > pages_before:
+                    appr = ctx.pages[-1]; break
+                t = await dapp.inner_text('[data-testid=log]')
+                if t.count('错误') + t.count('失败') > n_err: break
+                await asyncio.sleep(0.1)
+            if not appr:
+                first = [l for l in (await dapp.inner_text('[data-testid=log]')).splitlines() if '错误' in l or '失败' in l][:1]
+                failed_ops.append((name, first[0][:200] if first else 'timeout'))
+                continue
+            try:
+                await appr.wait_for_selector(f'[data-testid=op][data-op={name}]', timeout=30000)
+                passed += 1
+                await appr.click('[data-testid=reject]')
+                await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('用户拒绝了请求').length - 1 > {n_rej}", timeout=15000)
+            except Exception as e:
+                failed_ops.append((name, 'approval: ' + str(e)[:120]))
+                try: await appr.close()
+                except Exception: pass
+        for n, why in failed_ops: print('   form failed:', n, '—', why)
+        ok(f'forms: {passed}/{len(names)} op forms reach the approval window (all rejected)', passed == len(names), f'{passed} passed')
+
+        # proposal builder: add an inner op via the builder (reuses that op's form)
+        await dapp.evaluate("(n) => window.openOp(n)", 'proposal_create')
+        card = dapp.locator('#op-proposal_create')
+        await card.locator('[data-testid=inner-op-select]').select_option('limit_order_cancel')
+        await card.locator('button:has-text("添加内部操作")').click()
+        await card.locator('[data-inner-op=limit_order_cancel] [data-field=order]').fill('1.7.42')
+        n_rej = rejected_count(await dapp.inner_text('[data-testid=log]'))
+        async with ctx.expect_page(timeout=45000) as pinfo:
+            await card.locator('[data-testid=form-sign-proposal_create]').click()
+        appr = await pinfo.value
+        await appr.wait_for_selector('[data-testid=nested-op]', timeout=30000)
+        nested = await appr.locator('[data-testid=nested-op]').evaluate_all('els => els.map(e => e.dataset.op)')
+        ok('forms: proposal builder adds inner op from another op form', nested == ['transfer', 'account_update', 'limit_order_cancel'], str(nested))
+        await appr.click('[data-testid=reject]')
+        await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('用户拒绝了请求').length - 1 > {n_rej}", timeout=15000)
+
+        # screenshot of the forms section with a couple of forms open
+        await dapp.evaluate("""() => { document.querySelectorAll('details').forEach(d => d.open = false);
+            window.openOp('transfer'); window.openOp('call_order_update'); window.openOp('account_update'); window.scrollTo(0, 0); }""")
+        await dapp.wait_for_timeout(500)
+        await dapp.locator('#sec-allops').screenshot(path=os.path.join(ROOT, 'screenshots-docs', 'dapp-forms.png'))
+
         # lock / unlock events
         await popup.bring_to_front(); await popup.reload(); await popup.wait_for_selector('header >> text=锁定')
         await popup.click('header >> text=锁定'); await popup.wait_for_selector('text=解锁钱包')

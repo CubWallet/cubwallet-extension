@@ -34,7 +34,19 @@ const riskRank: Record<Risk, number> = { normal: 0, caution: 1, high: 2 };
 export const maxRisk = (a: Risk, b: Risk): Risk => (riskRank[a] >= riskRank[b] ? a : b);
 export const RISK_LABEL: Record<Risk, string> = { normal: '普通', caution: '注意', high: '高' };
 
-const FIELD_LABELS: Record<string, string> = {
+export const FIELD_LABELS: Record<string, string> = {
+  target_collateral_ratio: '目标抵押率(‰)', memo_key: '备注公钥', voting_account: '投票代理账户', num_witness: '见证人投票数',
+  num_committee: '理事会投票数', votes: '投票', null_ext: '空扩展', owner_special_authority: 'owner 特殊权限',
+  active_special_authority: 'active 特殊权限', buyback_options: '回购账户选项', asset_to_buy: '回购资产', asset_to_buy_issuer: '回购资产发行人',
+  markets: '市场', max_supply: '最大供应量', market_fee_percent: '市场手续费(1/100 %)', max_market_fee: '最大市场手续费',
+  issuer_permissions: '发行人权限位', flags: '标志位', core_exchange_rate: '手续费兑换率(CER)', whitelist_authorities: '白名单管理账户',
+  blacklist_authorities: '黑名单管理账户', whitelist_markets: '允许的市场', blacklist_markets: '禁止的市场', description: '描述',
+  reward_percent: '推荐人分成(1/100 %)', whitelist_market_fee_sharing: '市场手续费分成白名单', feed_lifetime_sec: '喂价有效期(秒)',
+  minimum_feeds: '最少喂价数', force_settlement_delay_sec: '强制清算延迟(秒)', force_settlement_offset_percent: '强制清算价格偏移(1/100 %)',
+  maximum_force_settlement_volume: '每期最大强制清算量(1/100 %)', short_backing_asset: '抵押资产', initial_collateral_ratio: '初始抵押率(‰)',
+  maintenance_collateral_ratio: '维持抵押率(‰)', maximum_short_squeeze_ratio: '最大挤仓比率(‰)', margin_call_fee_ratio: '爆仓手续费率(‰)',
+  force_settle_fee_percent: '强制清算手续费(1/100 %)', black_swan_response_method: '黑天鹅处理方式', new_precision: '新精度',
+  skip_core_exchange_rate: '跳过 CER 更新', settlement_price: '清算价/喂价', proposed_ops: '提案内操作', claim_from_asset_id: '从此资产领取',
   from: '付款方', to: '收款方', amount: '金额', memo: '备注', seller: '卖方账户', amount_to_sell: '卖出', min_to_receive: '至少买入',
   expiration: '过期时间(UTC)', fill_or_kill: '全部成交否则取消', fee_paying_account: '付费账户', order: '订单', funding_account: '账户',
   delta_collateral: '抵押变化', delta_debt: '债务变化', order_id: '订单', account_id: '账户', pays: '支付', receives: '收到',

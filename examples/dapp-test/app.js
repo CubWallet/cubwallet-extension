@@ -185,8 +185,7 @@ function signer() {
 
 function mode() { return document.querySelector('input[name=mode]:checked').value; }
 
-async function submitOps(operations) {
-  const method = mode();
+async function submitOps(operations, method = mode()) {
   if (method === 'bts_signAndBroadcast' && state.network === 'mainnet') {
     if (!window.confirm('当前是 BitShares 主网,广播会真实上链且不可撤销。确定继续?')) { log('err', '已取消(未发送给钱包)'); return; }
   }

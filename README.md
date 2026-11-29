@@ -1,4 +1,4 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.2.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.3.0)
 
 一个面向 BitShares 的 Chrome MV3 扩展钱包最小可用版本,目标是接近 MetaMask 的安全模型:**私钥只在 service worker 里解密**,**签名前把将要签名的字节反序列化后逐项展示**,**dApp 按来源授权,没有静默自动签名**。
 
@@ -24,7 +24,7 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 
 ### dApp 测试页
 在线版:https://xiao93.github.io/bts-wallet/ 。
-`examples/dapp-test/` 是零构建的测试页(连接、转账(含明文备注)、挂单/撤单、**任意操作面板(全部 78 种 op)**、仅签名/广播、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
+`examples/dapp-test/` 是零构建的测试页(连接、转账(含明文备注)、挂单/撤单、**每种操作一个独立表单(71 种可提交 + 7 种虚拟操作说明)**、高级原始 JSON 面板、仅签名/广播、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
 
 ### 其它命令
 | 命令 | 作用 |
@@ -32,6 +32,7 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 | `npm test` | 单元测试(vitest,198 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
 | `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
 | `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
+| `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |
 | `npm run gen:templates` | 从 `test/fixtures/op-samples.ts` 生成测试页的操作模板 `examples/dapp-test/op-templates.js` |
 | `npm run smoke` | 构建带测试钩子的 `dist-smoke/`,用 Playwright + Chromium(无头)加载扩展做端到端冒烟测试 |
 | `python3 scripts/smoke.py dist` | 对**正式构建** `dist/` 跑冒烟测试(不含测试钩子的子集) |
@@ -147,7 +148,7 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 - `npm run test:live`:**89/89** 与节点 C++ 序列化器一致(api.bts.mobi、dex.iobanker.com)。
 - `npm run check:reflect`:78 种操作,0 处字段不一致。
 - `npm run smoke`(无头 Chromium,`dist-smoke/`):**32/32 通过**(新增:id 78 被拒、提案里嵌套虚拟操作被拒)。
-- `npm run smoke:dapp`:**34/34 通过**。新增覆盖:
+- `npm run smoke:dapp`:**38/38 通过**。0.3.0 新增:**71/71 个操作表单用默认值构造出的操作都能通过钱包校验并进入确认窗口**(全部点拒绝,不广播);7 种虚拟操作只显示说明、没有提交按钮;提案表单用“添加内部操作”复用其它操作的表单(确认页显示 3 个嵌套操作)。0.2.0 起的覆盖:
   - 转账带明文备注 → 钱包加密 → 确认页显示解密后的明文;
   - 任意操作面板列出 78 种操作;`fill_order`(虚拟)被钱包拒绝;
   - 9 种代表性操作进入确认页并显示中文摘要/风险:asset_update_issuer(OWNER + 高风险)、htlc_create、liquidity_pool_exchange、credit_offer_create、custom_authority_create、ticket_create、vesting_balance_create、committee_member_update_global_parameters、account_upgrade(全部点拒绝);

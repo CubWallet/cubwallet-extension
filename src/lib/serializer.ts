@@ -123,6 +123,8 @@ export class Reader {
 
 export interface T<V = unknown> {
   name: string;
+  /** structural metadata (used to generate UI forms; not used for (de)serialization) */
+  meta?: { kind: string; inner?: T<any>; key?: T<any>; value?: T<any>; types?: T<any>[]; fields?: [string, T<any>][]; protocol?: string };
   write(w: Writer, v: V): void;
   read(r: Reader): V;
 }
@@ -229,6 +231,7 @@ export function protocolId(kind: ProtocolKind): T<string> {
   const re = new RegExp(`^1\\.${type}\\.(\\d+)$`);
   return {
     name: `protocol_id_type(${kind})`,
+    meta: { kind: 'protocol_id', protocol: kind },
     write: (w, v) => {
       const m = re.exec(String(v));
       if (!m) throw new Error(`invalid ${kind} id: ${v}`);
@@ -274,6 +277,7 @@ export const voidT: T<Record<string, never>> = {
 export function staticVariant(name: string, types: T<any>[]): T<[number, unknown]> {
   return {
     name,
+    meta: { kind: 'variant', types },
     write: (w, v) => {
       if (!Array.isArray(v) || v.length !== 2) throw new Error(`${name}: expected [tag, value]`);
       const tag = Number(v[0]);
@@ -301,6 +305,7 @@ export const futureExtensions: T<unknown[]> = (() => {
   const inner = variantSet('future_extensions', [voidT]);
   return {
     name: 'extensions',
+    meta: { kind: 'future_extensions' },
     write: (w, v) => inner.write(w, (v ?? []) as [number, unknown][]),
     read: (r) => inner.read(r),
   };
@@ -308,7 +313,7 @@ export const futureExtensions: T<unknown[]> = (() => {
 
 /** Lazily-resolved type, for recursive definitions (restrictions, nested operations). */
 export function lazy<V>(f: () => T<V>, name = 'lazy'): T<V> {
-  return { name, write: (w, v) => f().write(w, v), read: (r) => f().read(r) };
+  return { name, get meta() { return { kind: 'lazy', inner: f() }; }, write: (w, v) => f().write(w, v), read: (r) => f().read(r) };
 }
 
 /** std::pair<A,B>, JSON [a, b]. */
@@ -353,6 +358,7 @@ export function parseAddress(s: string): Uint8Array {
 export function optional<V>(t: T<V>): T<V | undefined> {
   return {
     name: `optional(${t.name})`,
+    meta: { kind: 'optional', inner: t },
     write: (w, v) => {
       if (v === undefined || v === null) return w.u8(0);
       w.u8(1);
@@ -370,6 +376,7 @@ export function optional<V>(t: T<V>): T<V | undefined> {
 export function array<V>(t: T<V>): T<V[]> {
   return {
     name: `array(${t.name})`,
+    meta: { kind: 'array', inner: t },
     write: (w, v) => {
       if (!Array.isArray(v)) throw new Error(`${t.name}[] expected`);
       w.varint32(v.length);
@@ -414,6 +421,7 @@ export function set<V>(t: T<V>, keyOrder: (v: V) => OrderKey): T<V[]> {
   };
   return {
     name: `set(${t.name})`,
+    meta: { kind: 'set', inner: t },
     write: (w, v) => {
       if (!Array.isArray(v)) throw new Error(`set(${t.name}) expected array`);
       const sorted = [...v].sort(cmp);
@@ -438,7 +446,7 @@ export function map<K, V>(k: T<K>, val: T<V>, keyOrder: (v: K) => OrderKey): T<[
     },
     read: (r) => [k.read(r), val.read(r)],
   };
-  return set(pair, (p) => keyOrder(p[0]));
+  return { ...set(pair, (p) => keyOrder(p[0])), name: `map(${k.name},${val.name})`, meta: { kind: 'map', key: k, value: val } };
 }
 
 /** @deprecated alias kept for older imports */
@@ -448,6 +456,7 @@ export const emptyExtensions = futureExtensions;
 export function extension(fields: [string, T<any>][]): T<Record<string, unknown> | undefined> {
   return {
     name: 'extension',
+    meta: { kind: 'extension', fields },
     write: (w, v) => {
       if (Array.isArray(v)) {
         if (v.length) throw new Error('extension<T> must be an object');
@@ -483,6 +492,7 @@ export function struct<V extends Record<string, unknown>>(name: string, fields: 
   return {
     name,
     fields,
+    meta: { kind: 'struct', fields },
     write: (w, v) => {
       if (!v || typeof v !== 'object') throw new Error(`${name}: object expected`);
       for (const key of Object.keys(v)) {
