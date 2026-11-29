@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs } from './prefs';
-import { Avatar, CopyChip, Icon, IconButton, MenuRow, Tabs } from './kit';
+import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, Tabs } from './kit';
 import { ActivityList } from './history';
 import { formatAmount } from '../lib/amount';
+import { formatFiatApprox } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
 import type { AccountMeta, BalanceView, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
@@ -33,14 +34,13 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
         ) : null}
       </div>
       <div className="topbar-right">
-        <button type="button" className={`net-pill ${state.network}`} data-testid="network-pill" title={t('选择网络', 'Select network')} onClick={() => nav.go('networks')}>
+        <button type="button" className={`net-pill ${state.network}`} data-testid="network-pill" data-node={state.node ?? ''} title={t('选择网络', 'Select network')} onClick={() => nav.go('networks')}>
           <span className={`net-dot ${state.network}`} />{state.network === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}
         </button>
         <IconButton icon="menu" label={t('菜单', 'Menu')} testid="menu" onClick={() => setDrawer(true)} />
       </div>
       {drawer && <Drawer state={state} nav={nav} full={full} onClose={() => setDrawer(false)} />}
       </div>
-      <div className="node-status small muted" data-testid="node-status"><span className={state.node ? 'dot ok' : 'dot'} />{t('节点', 'Node')}:{state.node ?? t('未连接', 'not connected')}</div>
     </header>
   );
 }
@@ -72,14 +72,22 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const t = useT();
   const { settings } = usePrefs();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
+  const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
+  const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
   const [tab, setTab] = useState<'assets' | 'activity'>(() => (sessionStorage.getItem('homeTab') === 'activity' ? 'activity' : 'assets'));
   const { error, run } = useAsync();
   useEffect(() => { sessionStorage.setItem('homeTab', tab); }, [tab]);
   useEffect(() => {
     setBalances(null);
+    setPrices(null);
     if (account) void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
   }, [account?.id, state.network]);
+  useEffect(() => {
+    if (!balances || !balances.length) return;
+    if (currency === 'none') { setPrices(null); return; }
+    void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> }>({ type: 'getPrices', assetIds: balances.map((b) => b.asset_id) }).then(setPrices, () => setPrices(null));
+  }, [balances, currency, state.network]);
   const net = NETWORKS[state.network];
   if (!account) {
     return (
@@ -95,10 +103,36 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const core = balances?.find((b) => b.asset_id === '1.3.0');
   const hideZero = settings?.preferences.hideZeroBalances ?? false;
   const shown = (balances ?? []).filter((b) => !hideZero || b.amount !== '0');
+  const fiatOf = (b: BalanceView): string | null => {
+    if (currency === 'none') return null;
+    const unit = prices?.assets[b.asset_id];
+    const amt = Number(b.amount) / 10 ** b.precision;
+    if (!Number.isFinite(amt)) return null;
+    if (currency === 'BTS') {
+      if (b.asset_id === '1.3.0' || unit?.bts == null) return null;
+      return `≈ ${formatAmount(Math.round(amt * unit.bts * 1e5).toString(), 5)} BTS`;
+    }
+    if (currency !== 'USD' && currency !== 'CNY') return null;
+    const per = unit?.[currency];
+    if (per == null) return null;
+    return formatFiatApprox(amt * per, currency);
+  };
+  const totalFiat = (() => {
+    if (currency !== 'USD' && currency !== 'CNY' || !balances || !prices) return null;
+    let sum = 0;
+    let any = false;
+    for (const b of balances) {
+      const per = prices.assets[b.asset_id]?.[currency];
+      const amt = Number(b.amount) / 10 ** b.precision;
+      if (per != null && Number.isFinite(amt)) { sum += amt * per; any = true; }
+    }
+    return any ? formatFiatApprox(sum, currency) : null;
+  })();
   return (
     <div className="home" data-testid="home">
       <div className="balance-block">
         <div className="balance-big" data-testid="core-balance">{balances ? formatAmount(core?.amount ?? '0', core?.precision ?? 5) : '…'} <span>{net.coreSymbol}</span></div>
+        {totalFiat ? <div className="fiat-total" data-testid="fiat-total">{totalFiat}</div> : null}
         {account.watchOnly ? <div className="small muted">{t('观察账户:只能查看,不能签名', 'Watch-only: view only, cannot sign')}</div> : null}
       </div>
       <div className="action-row">
@@ -115,9 +149,9 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
           <ul className="asset-list" data-testid="balances">
             {shown.map((b) => (
               <li key={b.asset_id}>
-                <span className="asset-icon">{b.symbol.replace(/^.*\./, '').slice(0, 1)}</span>
+                <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
                 <span className="asset-main"><b>{b.symbol}</b><span className="small muted">{b.asset_id}</span></span>
-                <span className="amt">{formatAmount(b.amount, b.precision)}</span>
+                <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
               </li>
             ))}
           </ul>

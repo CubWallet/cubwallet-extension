@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { identiconCells, identiconColor } from '../lib/identicon';
+import { assetIconUrl } from '../lib/asset-icons';
 import { useT } from './prefs';
 
 const PATHS: Record<string, string> = {
@@ -69,6 +70,13 @@ export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
       })}
     </svg>
   );
+}
+
+/** Bundled logo by asset id/symbol, or a BitSharesScan-style identicon of the symbol. */
+export function AssetIcon({ symbol, id, size = 28 }: { symbol: string; id?: string; size?: number }) {
+  const src = assetIconUrl(symbol, id);
+  if (src) return <img className="asset-logo" src={src} width={size} height={size} alt="" data-testid="asset-logo" data-symbol={symbol} />;
+  return <Avatar name={symbol} size={size} />;
 }
 
 export async function copyText(text: string) {

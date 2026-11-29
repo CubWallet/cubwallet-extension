@@ -89,6 +89,7 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
 /** Network selector + manage nodes (MetaMask "Select network" / "Manage networks"). */
 export function NetworksScreen({ state, onState, onBack, initialManage }: { state: WalletState; onState: (s: WalletState) => void; onBack: () => void; initialManage?: boolean }) {
   const t = useT();
+  const { settings } = usePrefs();
   const [manage, setManage] = useState<NetworkId | null>(initialManage ? state.network : null);
   const { error, run } = useAsync();
   if (manage) {
@@ -111,7 +112,18 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
             <li key={n.id} data-testid="network-row" data-network={n.id} className={state.network === n.id ? 'sel' : ''}>
               <button type="button" className="row-btn grow" onClick={() => void run(async () => { onState(await send({ type: 'setNetwork', network: n.id })); onBack(); })}>
                 <span className={`net-dot ${n.id}`} />
-                <span className="grow left">{n.id === 'mainnet' ? t('BitShares 主网', 'BitShares Mainnet') : t('BitShares 测试网', 'BitShares Testnet')}<span className="menu-sub">{n.coreSymbol} · {n.id}</span></span>
+                <span className="grow left">{n.id === 'mainnet' ? t('BitShares 主网', 'BitShares Mainnet') : t('BitShares 测试网', 'BitShares Testnet')}
+                  <span className="menu-sub">{n.coreSymbol} · {n.id}</span>
+                  <span className="menu-sub network-node" data-testid={'network-node-' + n.id}>
+                    {(() => {
+                      const ns = settings?.networks[n.id];
+                      const url = n.id === state.network
+                        ? (state.node || ns?.connected || ns?.active || ns?.nodes[0]?.url)
+                        : (ns?.connected || ns?.active || ns?.nodes[0]?.url);
+                      return url || t('未连接', 'not connected');
+                    })()}
+                  </span>
+                </span>
                 {state.network === n.id ? <Icon name="check" /> : null}
               </button>
               <button type="button" className="small-btn" data-testid="network-manage" onClick={() => setManage(n.id)}>{t('节点', 'Nodes')}</button>

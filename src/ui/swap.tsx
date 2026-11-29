@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
-import { useT, useExplorer } from './prefs';
+import { useT, useExplorer, usePrefs } from './prefs';
 import { Icon, Modal, PageHeader } from './kit';
 import { formatAmount, parseAmount } from '../lib/amount';
 import { minToReceive, rankPools, marketRestriction, PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, Quote, PoolObject } from '../lib/swap';
 import type { BalanceView, SwapPoolsView, WalletState } from '../lib/messages';
+import type { SimulationView } from '../lib/simulate';
 import type { Nav } from './nav';
 
 type AssetLite = { id: string; symbol: string; precision: number };
@@ -12,6 +13,7 @@ const SLIPPAGES = [10, 50, 100]; // 0.1% / 0.5% / 1%
 
 export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const t = useT();
+  const { lang } = usePrefs();
   const explorer = useExplorer(state.network);
   const account = state.accounts.find((a) => a.id === state.selectedAccountId)!;
   const [balances, setBalances] = useState<BalanceView[]>([]);
@@ -27,6 +29,7 @@ export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
   const [txid, setTxid] = useState<string | null>(null);
   const [updated, setUpdated] = useState<number>(0);
+  const [sim, setSim] = useState<SimulationView | null>(null);
   const load = useAsync();
   const submit = useAsync();
 
@@ -72,6 +75,11 @@ export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const canSubmit = !!q && !!min && min > 0n && q.receive > 0n && !insufficient && !amountErr && !restricted && !account.watchOnly && (!high || ack) && !submit.busy;
   const fmtA = (v: bigint | string, a: AssetLite | null) => (a ? `${formatAmount(v.toString(), a.precision)} ${a.symbol}` : v.toString());
   const rate = q && from && to && q.amountToSell > 0n ? Number(q.receive) / 10 ** to.precision / (Number(q.amountToSell) / 10 ** from.precision) : null;
+
+  useEffect(() => {
+    if (step !== 'confirm' || !sell || !min || !chosen) { setSim(null); return; }
+    void send<SimulationView>({ type: 'previewSwap', account: account.id, pool: chosen.pool.id, sellAsset: fromId, amountToSell: sell.toString(), minToReceive: min.toString() }).then(setSim, () => setSim(null));
+  }, [step, sell?.toString(), min?.toString(), chosen?.pool.id, fromId, account.id]);
 
   const doSwap = () => submit.run(async () => {
     const r = await send<{ txid: string }>({ type: 'executeSwap', account: account.id, pool: chosen!.pool.id, sellAsset: fromId, amountToSell: sell!.toString(), minToReceive: min!.toString() });
@@ -157,6 +165,7 @@ export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
         ) : step === 'confirm' && q && chosen && to && from && min ? (
           <div className="swap-confirm" data-testid="swap-confirm">
             <h2>{t('确认兑换', 'Confirm swap')}</h2>
+            {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
             <dl className="kv-list">
               <dt>{t('支付', 'You pay')}</dt><dd data-testid="swap-confirm-pay"><b>{fmtA(sell!, from)}</b></dd>
               <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-confirm-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>

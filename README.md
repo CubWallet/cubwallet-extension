@@ -1,8 +1,25 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.7.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.8.0)
 
 一个面向 BitShares 的 Chrome MV3 扩展钱包最小可用版本,目标是接近 MetaMask 的安全模型:**私钥只在 service worker 里解密**,**签名前把将要签名的字节反序列化后逐项展示**,**dApp 按来源授权,没有静默自动签名**。
 
 > ⚠️ 这是 MVP,**没有经过任何第三方审计**,请只用小额资产或测试网试用。测试时从未向主网广播过任何交易(见“测试”一节)。
+
+---
+
+## 0.8.0 新内容(签名前余额预览、资产图标与计价、交易处理中、双语确认、发送改进)
+
+截图:`screenshots-docs/v0.8/`(普通转账余额预览 09、高风险全屏确认 08、资产图标与法币估值 13、网络菜单中的节点 22、发送最大与账户补全 23、处理中/已完成活动 11–12、英文确认窗口 10、助记词导入 24;其余为回归重拍)。
+
+- **签名前余额变化预览**:在 dApp 确认窗口和钱包内发送 / 兑换确认里,根据已解码操作和 `get_required_fees` 给出白话摘要,例如「你将支出 100 BTS + 手续费 0.5 BTS,收到约 xx CNY」。已覆盖转账、限价单(最多卖出 / 至少收到)、流动池兑换 / 注入 / 取出、资产发行与销毁、注册账户手续费等。效果无法确定的操作会明确写出(例如取消限价单的退回数量、取出流动性时返还的资产取决于池状态,以及 custom 等未建模操作)。
+- **高风险全屏警告**:修改账户权限、升级终身会员、更换资产发行人或资产权限标志、创建自定义权限、花光某资产全部余额、以及包装了上述操作的提案,会显示全屏红色警告,必须输入账户名才能继续(取代原来的复选框)。见证人 / 理事会 / worker 更新仍不是高风险。
+- **资产图标与法币估值**:常见资产(BTS、bitCNY/CNY、USD、USDT、ETH、BTC,以及 HONEST.*、XBTSX.*、GDEX.*、IOB.* 等前缀)使用打包的本地图标;没有图标的资产用与 BitSharesScan 相同的 identicon(按代号绘制)。图标来自 [bitshares-ui](https://github.com/bitshares/bitshares-ui)(MIT,见 `static/asset-icons/LICENSE.md` 与 `SOURCES.txt`),运行时不加载远程图标。设置里可选择计价货币,默认人民币(CNY),也可选 USD、BTS 或不显示。BTS 价格来自链上 `get_ticker`(优先 CNY / HONEST.CNY,美元侧 HONEST.USD / USD / XBTSX.USDT),其他资产经与 BTS 的市场再折算。有价格时显示「≈」,没有流动性则隐藏。价格在后台缓存约 60 秒。
+- **交易处理中**:发送、兑换、其它内部操作和 dApp `signAndBroadcast` 在广播后会在活动列表显示「处理中」,纳入区块后变为「已完成」(优先 `broadcast_transaction_with_callback`,并用 `get_recent_transaction_by_id` 轮询兜底)。完成或失败会发出系统通知,点击打开区块浏览器交易链接(需 `notifications` 权限)。
+- **双语**:确认 / 签名窗口以及发送、兑换确认已完整中英对照;其它界面也尽量翻译。语言在设置中选择,首次安装跟随浏览器语言,非英语时回退到中文。
+- **发送**:「最大」在手续费与转账为同一资产(通常是 BTS)时会扣掉手续费;收款账户支持 `lookup_accounts` 前缀补全,并即时校验存在 / 不存在,显示已解析账户的 identicon。资产下拉框只列出余额大于零的资产(与 MetaMask 类似)。
+- **节点位置**:首页不再显示「节点:wss://…」整行;当前节点 URL 改到点击「主网 / 测试网」后的网络选择列表里,写在对应网络名称下面。
+- **助记词 / 脑密钥导入**:与 bitshares 移动端兼容。输入按空白切分再以单个空格连接;同时派生 (1) BIP39 `mnemonicToSeed` (passphrase 为空) → BIP32 `Bitcoin seed` 主密钥 → owner `m/48'/1'/0'/0'/0'`、active `m/48'/1'/1'/0'/0'`、memo `m/48'/1'/3'/0'/0'`;(2) 传统石墨烯脑密钥:对序号 0–9 使用 `sha256(sha512(规范化文本 + " " + 序号))`,以及无序号的 `sha256(规范化文本)`。收集公钥后 `get_key_references`,由用户选择找到的账户,只导入与该账户权限匹配的密钥。密钥只在 service worker 中处理。
+
+**模拟未覆盖的操作(会提示无法确定)**:取消/修改限价单的剩余退回、许多较少使用的操作(如 custom、断言、盲转、部分借贷/权限/票务等)。流动池注入 / 取出只能确定付出的资产或份额,返还或得到的份额取决于池状态。没有链上余额时,无法判断是否“花光全部余额”。
 
 ---
 
@@ -107,7 +124,7 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 单元测试(vitest,198 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
+| `npm test` | 单元测试(vitest,270 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
 | `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
 | `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |
@@ -230,10 +247,10 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 
 ## 5. 测试(本次实际跑过的)
 
-- `npm test`:**233 项通过**(0.7.0 新增:BitSharesScan identicon 哈希/格子、活动一行摘要;0.6.0 新增:流动池报价公式(真实数据 + 边界)、市场费、滑点、选池、市场黑白名单、窗口位置计算、浏览器地址校验与路由;0.5.0 新增:节点/ES 设置与偏好校验、ES 历史客户端(模拟)、备份短语与 bitsharesjs `PrivateKey.fromSeed` 对拍、账户名规则)。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
+- `npm test`:**270 项通过**(0.8.0 新增:交易模拟与最大可发送金额、资产图标查找、链上法币价格换算、助记词/脑密钥派生与 bitsharesjs 及独立 BIP32 向量对拍;0.7.0 新增:BitSharesScan identicon 哈希/格子、活动一行摘要;0.6.0 新增:流动池报价公式(真实数据 + 边界)、市场费、滑点、选池、市场黑白名单、窗口位置计算、浏览器地址校验与路由;0.5.0 新增:节点/ES 设置与偏好校验、ES 历史客户端(模拟)、备份短语与 bitsharesjs `PrivateKey.fromSeed` 对拍、账户名规则)。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
 - `npm run test:live`:**89/89** 与节点 C++ 序列化器一致(api.bts.mobi、dex.iobanker.com)。
 - `npm run check:reflect`:78 种操作,0 处字段不一致。
-- `npm run smoke`(无头 Chromium,`dist-smoke/`):**66/67 通过**。0.7.0 新增:默认滑点 0.1%、点击兑换在同一页显示确认且不弹出新窗口(未点确认,没有广播)、活动列表一行短摘要;有 1 项「引导页 SES lockdown」未通过(弹窗页 SES 正常,更像是引导页刚打开时的检查时序)。0.6.0 新增:交易详情的交易/操作/区块链接是 BitSharesScan 路由;兑换页 BTS→CNY 报价显示池 ID、份额资产、余额、费用、最低接收,改 1% 滑点后最低接收变小,点击兑换打开确认窗口,确认窗口解码出 `liquidity_pool_exchange`、池子和与界面一致的最低接收,然后**拒绝**(不广播)。0.5.0 新增:默认节点 api.bitshares.dev;活动标签从 ES 读取 15 条、加载更多严格更旧且不重复、交易详情含 blocksights 链接;ES 地址失效时回退节点;网络页测速、拒绝 ws://、自定义节点增改删并持久化、错误链节点报告 chain_id 不符;偏好(深色 + English)保存并生效;菜单锁定/解锁。0.4.0 新增:扩展 ID 等于由 manifest `key` 算出的固定 ID;全新安装自动打开 `home.html#onboarding`;没有钱包时打开弹窗会切到已有的引导标签页并关闭自己(不会开第二个);在全页面完成创建钱包后,全页面和弹窗都显示钱包;`onInstalled` 处理函数收到 `update` / `chrome_update` / `shared_module_update` 时不打开引导页(对照:`install` 会打开);弹窗有展开视图按钮。
+- `npm run smoke`(无头 Chromium,`dist-smoke/`):**78/78 通过**。0.8.0 新增:确认窗口余额预览、高风险需输入账户名、网络菜单显示当前节点、发送最大/补全/只列出非零余额、英文确认窗口、活动处理中/已完成(注入)、助记词导入页;0.7.0 新增:默认滑点 0.1%、点击兑换在同一页显示确认且不弹出新窗口(未点确认,没有广播)、活动列表一行短摘要。0.6.0 新增:交易详情的交易/操作/区块链接是 BitSharesScan 路由;兑换页 BTS→CNY 报价显示池 ID、份额资产、余额、费用、最低接收,改 1% 滑点后最低接收变小,点击兑换打开确认窗口,确认窗口解码出 `liquidity_pool_exchange`、池子和与界面一致的最低接收,然后**拒绝**(不广播)。0.5.0 新增:默认节点 api.bitshares.dev;活动标签从 ES 读取 15 条、加载更多严格更旧且不重复、交易详情含 blocksights 链接;ES 地址失效时回退节点;网络页测速、拒绝 ws://、自定义节点增改删并持久化、错误链节点报告 chain_id 不符;偏好(深色 + English)保存并生效;菜单锁定/解锁。0.4.0 新增:扩展 ID 等于由 manifest `key` 算出的固定 ID;全新安装自动打开 `home.html#onboarding`;没有钱包时打开弹窗会切到已有的引导标签页并关闭自己(不会开第二个);在全页面完成创建钱包后,全页面和弹窗都显示钱包;`onInstalled` 处理函数收到 `update` / `chrome_update` / `shared_module_update` 时不打开引导页(对照:`install` 会打开);弹窗有展开视图按钮。
   - 限制:无头 Chromium 无法对命令行加载的扩展做真正的 `chrome.runtime.reload()` 或版本更新(重新加载后扩展被禁用,重启浏览器又会触发 install)。所以“更新不重新打开”是通过 smoke 构建专用钩子 `debugOnInstalled` **调用同一个处理函数**验证的,不是真实的更新事件。
 - `npm run smoke:dapp`:**38/38 通过**。0.3.0 新增:**71/71 个操作表单用默认值构造出的操作都能通过钱包校验并进入确认窗口**(全部点拒绝,不广播);7 种虚拟操作只显示说明、没有提交按钮;提案表单用“添加内部操作”复用其它操作的表单(确认页显示 3 个嵌套操作)。0.2.0 起的覆盖:
   - 转账带明文备注 → 钱包加密 → 确认页显示解密后的明文;

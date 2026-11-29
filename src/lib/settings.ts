@@ -48,7 +48,13 @@ export const DEFAULT_EXPLORER: Record<NetworkId, string> = {
   mainnet: 'https://bitsharescan.deed.page/',
   testnet: 'https://bitsharescan.deed.page/?network=testnet',
 };
-export const DEFAULT_PREFERENCES: Preferences = { currency: 'none', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet' };
+export const DEFAULT_PREFERENCES: Preferences = { currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet' };
+
+/** First-install language: browser locale if English, otherwise zh. */
+export function detectBrowserLanguage(): Language {
+  const raw = (typeof navigator !== 'undefined' && navigator.language) ? navigator.language : '';
+  return raw.toLowerCase().startsWith('en') ? 'en' : 'zh';
+}
 
 export function defaultSettings(): Settings {
   const net = (id: NetworkId): NetworkSettings => ({

@@ -18,14 +18,46 @@ export function SendScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const [amount, setAmount] = useState('');
   const [memo, setMemo] = useState('');
   const [sent, setSent] = useState(false);
+  const [suggest, setSuggest] = useState<{ name: string; id: string }[]>([]);
+  const [resolved, setResolved] = useState<{ name: string; id: string } | 'missing' | null>(null);
+  const [feeInfo, setFeeInfo] = useState<{ maxDisplay: string; feeSameAsset: boolean } | null>(null);
   const { busy, error, run } = useAsync();
+  const spendable = balances.filter((b) => {
+    try { return BigInt(b.amount) > 0n; } catch { return b.amount !== '0'; }
+  });
   useEffect(() => {
     void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
     void send<Contact[]>({ type: 'listContacts' }).then(setContacts, () => {});
   }, [account.id]);
+  useEffect(() => {
+    if (spendable.length && !spendable.some((b) => b.asset_id === assetId)) setAssetId(spendable[0]!.asset_id);
+  }, [balances, assetId]);
+  useEffect(() => {
+    const q = to.trim().toLowerCase();
+    if (!q) { setSuggest([]); setResolved(null); return; }
+    const h = setTimeout(() => {
+      void send<{ name: string; id: string }[]>({ type: 'lookupAccounts', prefix: q, limit: 8 }).then((rows) => {
+        setSuggest(rows);
+        const exact = rows.find((r) => r.name === q);
+        setResolved(exact ?? 'missing');
+      }, () => { setSuggest([]); setResolved(null); });
+    }, 200);
+    return () => clearTimeout(h);
+  }, [to]);
+  useEffect(() => {
+    const h = setTimeout(() => {
+      void send<{ maxDisplay: string; feeSameAsset: boolean }>({ type: 'estimateTransferFee', from: account.id, to: to.trim() || undefined, assetId, memo: memo || undefined }).then(setFeeInfo, () => setFeeInfo(null));
+    }, 250);
+    return () => clearTimeout(h);
+  }, [account.id, to, assetId, memo]);
   const hasMemoKey = account.pubs.some((p) => p.role === 'memo');
-  const bal = balances.find((b) => b.asset_id === assetId);
+  const bal = spendable.find((b) => b.asset_id === assetId);
   const others = state.accounts.filter((a) => a.id !== account.id);
+  const fillMax = () => {
+    if (feeInfo) { setAmount(feeInfo.maxDisplay); return; }
+    void send<{ maxDisplay: string; feeSameAsset: boolean }>({ type: 'estimateTransferFee', from: account.id, to: to.trim() || undefined, assetId, memo: memo || undefined })
+      .then((r) => { setFeeInfo(r); setAmount(r.maxDisplay); }, () => { if (bal) setAmount(formatAmount(bal.amount, bal.precision).replace(/,/g, '')); });
+  };
   return (
     <div className="screen" data-testid="send-screen">
       <PageHeader title={t('发送', 'Send')} onBack={nav.back} />
@@ -33,29 +65,44 @@ export function SendScreen({ state, nav }: { state: WalletState; nav: Nav }) {
         <div className="from-card"><Avatar name={account.name} /><span><b>{account.label || account.name}</b><span className="menu-sub">{t('从', 'From')} {account.name}</span></span></div>
         <label className="field">
           <span className="field-label">{t('收款账户', 'To')}</span>
-          <input data-testid="send-to" list="send-to-list" value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('输入账户名', 'Account name')} autoComplete="off" spellCheck={false} />
-          <datalist id="send-to-list">
-            {contacts.map((c) => <option key={c.name} value={c.name}>{c.label ?? ''}</option>)}
-            {others.map((a) => <option key={a.id} value={a.name}>{t('我的账户', 'My account')}</option>)}
-          </datalist>
-          {contacts.length ? (
-            <div className="chips">{contacts.slice(0, 6).map((c) => <button type="button" key={c.name} className="word-chip" onClick={() => setTo(c.name)}>{c.label || c.name}</button>)}</div>
+          <div className="send-to-wrap">
+            <input data-testid="send-to" value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('输入账户名', 'Account name')} autoComplete="off" spellCheck={false} />
+            {suggest.length > 0 ? (
+              <ul className="acct-suggest" data-testid="send-suggest">
+                {suggest.map((s) => (
+                  <li key={s.id}>
+                    <button type="button" data-testid="send-suggest-item" onClick={() => { setTo(s.name); setResolved(s); setSuggest([]); }}>
+                      <Avatar name={s.name} size={20} /> <span>{s.name}</span> <span className="muted small">{s.id}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+          {resolved && resolved !== 'missing' ? (
+            <div className="send-to-resolved ok" data-testid="send-to-resolved"><Avatar name={resolved.name} size={22} /> {resolved.name} · {resolved.id} — {t('账户存在', 'Account exists')}</div>
+          ) : null}
+          {resolved === 'missing' && to.trim() ? <div className="error" data-testid="send-to-missing">{t('账户不存在', 'Account does not exist')}</div> : null}
+          {contacts.length || others.length ? (
+            <div className="chips">{contacts.slice(0, 6).map((c) => <button type="button" key={c.name} className="word-chip" onClick={() => setTo(c.name)}>{c.label || c.name}</button>)}
+              {others.slice(0, 3).map((a) => <button type="button" key={a.id} className="word-chip" onClick={() => setTo(a.name)}>{a.label || a.name}</button>)}</div>
           ) : null}
         </label>
         <label className="field">
           <span className="field-label">{t('资产', 'Asset')}</span>
           <select data-testid="send-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
-            {balances.map((b) => <option key={b.asset_id} value={b.asset_id}>{b.symbol} ({t('余额', 'balance')} {formatAmount(b.amount, b.precision)})</option>)}
-            {balances.length === 0 ? <option value="1.3.0">{NETWORKS[state.network].coreSymbol}</option> : null}
+            {spendable.map((b) => <option key={b.asset_id} value={b.asset_id}>{b.symbol} ({t('余额', 'balance')} {formatAmount(b.amount, b.precision)})</option>)}
           </select>
+          {balances.length > 0 && spendable.length === 0 ? <span className="hint" data-testid="send-no-asset">{t('没有可发送的余额', 'No spendable balance')}</span> : null}
+          <span className="hint">{t('只显示余额大于零的资产', 'Only assets with a non-zero balance are listed')}</span>
         </label>
         <label className="field">
           <span className="field-label">{t('金额', 'Amount')}</span>
           <div className="row">
             <input data-testid="send-amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0" />
-            <button type="button" className="small-btn" disabled={!bal} onClick={() => bal && setAmount(formatAmount(bal.amount, bal.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button>
+            <button type="button" className="small-btn" data-testid="send-max" disabled={!bal} onClick={fillMax}>{t('最大', 'Max')}</button>
           </div>
-          <span className="hint">{t('手续费会在确认窗口显示;使用“最大”时需留出手续费。', 'The fee is shown in the confirmation window; leave room for it when using Max.')}</span>
+          <span className="hint">{feeInfo?.feeSameAsset ? t('“最大”已扣除同资产手续费。', 'Max subtracts the fee when it is paid in this asset.') : t('手续费将在确认窗口显示。', 'The fee is shown in the confirmation window.')}</span>
         </label>
         <label className="field">
           <span className="field-label">{t('备注(可选,用 memo 密钥加密)', 'Memo (optional, encrypted)')}</span>
@@ -66,7 +113,7 @@ export function SendScreen({ state, nav }: { state: WalletState; nav: Nav }) {
         {sent ? <div className="ok" data-testid="send-opened">{t('已打开确认窗口,请在其中核对并确认。', 'A confirmation window was opened; review and confirm there.')}</div> : null}
         <div className="row">
           <button type="button" onClick={nav.back}>{t('取消', 'Cancel')}</button>
-          <button className="primary" type="submit" data-testid="send-next" disabled={busy || !to || !amount}>{busy ? t('构建交易…', 'Building…') : t('继续', 'Continue')}</button>
+          <button className="primary" type="submit" data-testid="send-next" disabled={busy || !to || !amount || resolved === 'missing' || !bal}>{busy ? t('构建交易…', 'Building…') : t('继续', 'Continue')}</button>
         </div>
       </form>
     </div>

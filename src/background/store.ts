@@ -1,5 +1,6 @@
 import type { AccountMeta } from '../lib/messages';
 import type { NetworkId } from '../lib/networks';
+import type { PendingTx } from '../lib/pending';
 import type { VaultBlob } from '../lib/vault';
 import { base64ToBytes, bytesToBase64 } from '../lib/bytes';
 import { normalizeSettings, Settings } from '../lib/settings';
@@ -71,4 +72,12 @@ export async function getSettings(): Promise<Settings> {
 }
 export async function setSettings(s: Settings) {
   await chrome.storage.local.set({ settings: s });
+}
+
+export async function getPendingTxs(): Promise<PendingTx[]> {
+  const r = await chrome.storage.local.get('pendingTxs');
+  return Array.isArray(r.pendingTxs) ? r.pendingTxs : [];
+}
+export async function setPendingTxs(list: PendingTx[]) {
+  await chrome.storage.local.set({ pendingTxs: list });
 }

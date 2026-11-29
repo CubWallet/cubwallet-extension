@@ -179,7 +179,7 @@ async def main():
         await pop.click('[data-testid=imp-submit]')
         await pop.wait_for_selector('[data-testid=balances] li', timeout=45000)
         ok('home: watch-only account balances', True)
-        await pop.wait_for_selector('[data-testid=node-status]:has-text("wss://")', timeout=30000)
+        await pop.wait_for_function("() => (document.querySelector('[data-testid=network-pill]')?.getAttribute('data-node') || '').includes('wss://')", timeout=30000)
         await shot(pop, '22-home-assets')
         # second watch-only account for the switcher
         await pop.click('[data-testid=account-switcher]')
@@ -252,7 +252,7 @@ async def main():
             await shot(pop, fname, full=key in ('advanced',))
             if key == 'about':
                 v = await pop.inner_text('[data-testid=about-version]')
-                ok('about shows version 0.7.0', '0.7.0' in v, v)
+                ok('about shows version 0.8.0', '0.8.0' in v, v)
             if key == 'advanced':
                 cur = await pop.input_value('[data-testid=explorer-url]')
                 ok('advanced: explorer defaults to BitSharesScan', cur == 'https://bitsharescan.deed.page/', cur)

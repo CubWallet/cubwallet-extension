@@ -11,6 +11,13 @@ export interface AccountMeta {
   pubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
 }
 
+/** Public info returned by lookupBrainKey (no private keys). */
+export interface BrainKeyHit {
+  id: string;
+  name: string;
+  roles: Array<'owner' | 'active' | 'memo'>;
+}
+
 export interface WalletState {
   initialized: boolean;
   unlocked: boolean;
@@ -48,6 +55,8 @@ export interface ApprovalView {
   myAccounts?: string[];
   /** liquidity_pool_exchange ops: current on-chain pool state and the expected result vs min_to_receive */
   swaps?: SwapCheck[];
+  /** plain-language balance-change preview + high-risk flags */
+  simulation?: import('./simulate').SimulationView;
   // connect
   candidates?: { id: string; name: string; watchOnly: boolean }[];
 }
@@ -71,6 +80,8 @@ export type UiRequest =
   | { type: 'selectAccount'; id: string }
   | { type: 'importAccountPassword'; name: string; password: string }
   | { type: 'importWif'; wif: string }
+  | { type: 'lookupBrainKey'; phrase: string }
+  | { type: 'importBrainKey'; phrase: string; accountId: string }
   | { type: 'addWatchOnly'; name: string }
   | { type: 'removeAccount'; id: string }
   | { type: 'getBalances'; accountId: string }
@@ -92,7 +103,12 @@ export type UiRequest =
   | { type: 'searchAssets'; query: string }
   | { type: 'swapPools'; asset: string }
   | { type: 'prepareSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
-  | { type: 'executeSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string };
+  | { type: 'executeSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
+  | { type: 'previewSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
+  | { type: 'lookupAccounts'; prefix: string; limit?: number }
+  | { type: 'estimateTransferFee'; from: string; to?: string; assetId: string; memo?: string }
+  | { type: 'getPrices'; assetIds: string[] }
+  | { type: 'getPendingTxs' };
 
 /** pool + asset parameters needed for an exact quote (UI computes, background re-checks) */
 export interface SwapPoolsView {
@@ -147,6 +163,8 @@ export interface HistoryEntry {
   /** raw operation [type, data] and result, for the detail view */
   op?: [number, Record<string, unknown>];
   result?: unknown;
+  /** local broadcast lifecycle (pending txs merged into activity) */
+  status?: 'pending' | 'completed' | 'failed';
 }
 export interface HistoryResult {
   items: HistoryEntry[];

@@ -11,6 +11,8 @@ export class ChainClient {
   private url: string | null = null;
   private seq = 0;
   private pending = new Map<number, Pending>();
+  private callbacks = new Map<number, (payload: unknown) => void>();
+  private cbSeq = 1_000_000;
   private connecting: Promise<void> | null = null;
   lastError: string | null = null;
   /** connection order (user settings); defaults to the network's built-in list */
@@ -83,6 +85,15 @@ export class ChainClient {
       try {
         msg = JSON.parse(String(ev.data));
       } catch {
+        return;
+      }
+      if (msg.method === 'notice' && Array.isArray(msg.params)) {
+        const cbId = Number(msg.params[0]);
+        const cb = this.callbacks.get(cbId);
+        if (cb) {
+          this.callbacks.delete(cbId);
+          try { cb(msg.params[1]); } catch { /* ignore */ }
+        }
         return;
       }
       const p = this.pending.get(msg.id);
@@ -188,6 +199,30 @@ export class ChainClient {
   }
   broadcastTransaction(signedTx: unknown) {
     return this.call<null>('network_broadcast', 'broadcast_transaction', [signedTx]);
+  }
+  getTicker(base: string, quote: string) {
+    return this.call<any>('database', 'get_ticker', [base, quote]);
+  }
+  lookupAccounts(prefix: string, limit = 10) {
+    return this.call<[string, string][]>('database', 'lookup_accounts', [prefix, Math.min(Math.max(1, limit), 20)]);
+  }
+  getRecentTransactionById(txid: string) {
+    return this.call<any | null>('database', 'get_recent_transaction_by_id', [txid]);
+  }
+  /**
+   * Broadcast and register a node callback invoked when the tx is included
+   * in a block. The call itself returns as soon as the node accepts the tx.
+   * If the socket drops, `onIncluded` may never fire — callers should poll too.
+   */
+  async broadcastTransactionWithCallback(signedTx: unknown, onIncluded?: (payload: unknown) => void): Promise<null> {
+    const cbId = ++this.cbSeq;
+    if (onIncluded) this.callbacks.set(cbId, onIncluded);
+    try {
+      return await this.call<null>('network_broadcast', 'broadcast_transaction_with_callback', [cbId, signedTx]);
+    } catch (e) {
+      this.callbacks.delete(cbId);
+      throw e;
+    }
   }
 }
 

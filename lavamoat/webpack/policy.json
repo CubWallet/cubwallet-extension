@@ -17,6 +17,13 @@
         "TextEncoder": true
       }
     },
+    "@scure/bip32": {
+      "packages": {
+        "@noble/curves": true,
+        "@noble/hashes": true,
+        "@scure/base": true
+      }
+    },
     "@scure/bip39": {
       "packages": {
         "@noble/hashes": true

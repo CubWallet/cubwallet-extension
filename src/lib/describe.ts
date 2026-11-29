@@ -14,6 +14,7 @@ export interface Resolved {
   memos?: Record<string, string>;
   /** on-chain contents of proposals referenced by proposal_update / proposal_delete */
   proposals?: Record<string, { operations: Operation[]; expiration_time?: string } | null>;
+  lang?: 'zh' | 'en';
 }
 
 export interface OpView {

@@ -23,7 +23,7 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
       <PageHeader title={t('设置', 'Settings')} onBack={nav.back} />
       <div className="screen-body flush">
         <div className="drawer-group">{t('通用', 'General')}</div>
-        <MenuRow icon="sliders" label={t('偏好与显示', 'Preferences and display')} sub={t('语言、主题、零余额、默认网络', 'Language, theme, zero balances, default network')} testid="settings-general" onClick={() => nav.go('settings', 'general')} />
+        <MenuRow icon="sliders" label={t('偏好与显示', 'Preferences and display')} sub={t('语言、主题、计价货币、零余额、默认网络', 'Language, theme, currency, zero balances, default network')} testid="settings-general" onClick={() => nav.go('settings', 'general')} />
         <div className="drawer-group">{t('安全与隐私', 'Security and privacy')}</div>
         <MenuRow icon="lock" label={t('安全与密码', 'Security and password')} sub={t('自动锁定、修改密码、导出私钥', 'Auto-lock, change password, export keys')} testid="settings-security" onClick={() => nav.go('settings', 'security')} />
         <MenuRow icon="shield" label={t('隐私与历史数据', 'Privacy and history data')} sub={t('Elasticsearch 地址、已连接站点', 'Elasticsearch endpoint, connected sites')} testid="settings-privacy" onClick={() => nav.go('settings', 'privacy')} />
@@ -57,6 +57,14 @@ function General({ nav }: { nav: Nav }) {
           </select>
         </Row>
         <Row title={t('隐藏零余额资产', 'Hide zero balances')}><Toggle label="hide zero" testid="pref-hidezero" checked={p.hideZeroBalances} onChange={(v) => upd({ hideZeroBalances: v })} /></Row>
+        <Row title={t('计价货币', 'Display currency')} desc={t('资产估值来自链上市场行情,无流动性时隐藏', 'Valuation from on-chain markets; hidden when there is no liquidity')}>
+          <select data-testid="pref-currency" value={p.currency} onChange={(e) => upd({ currency: e.target.value })}>
+            <option value="CNY">{t('人民币 (CNY)', 'Chinese Yuan (CNY)')}</option>
+            <option value="USD">{t('美元 (USD)', 'US Dollar (USD)')}</option>
+            <option value="BTS">BTS</option>
+            <option value="none">{t('不显示', 'Hidden')}</option>
+          </select>
+        </Row>
         <Row title={t('默认网络', 'Default network')} desc={t('浏览器启动时切换到此网络', 'Selected when the browser starts')}>
           <select data-testid="pref-network" value={p.defaultNetwork} onChange={(e) => upd({ defaultNetwork: e.target.value })}>
             {Object.values(NETWORKS).map((n) => <option key={n.id} value={n.id}>{n.id === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}</option>)}

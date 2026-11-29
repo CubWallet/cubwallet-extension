@@ -32,7 +32,8 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
             <button type="button" className="tx-row compact" data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
               <span className={`tx-icon ${it.direction ?? ''} ${it.name === 'liquidity_pool_exchange' ? 'swap' : ''} risk-${it.risk}`}><Icon name={iconOf(it)} size={16} /></span>
               <span className="tx-brief">{it.brief || it.label}</span>
-              <span className="tx-time small muted">{it.time ? fmtRelative(it.time, lang) : `#${it.block_num}`}</span>
+              {it.status ? <span className={`tx-status status-${it.status}`} data-testid="tx-status" data-status={it.status}>{it.status === 'pending' ? t('处理中', 'Pending') : it.status === 'failed' ? t('失败', 'Failed') : t('已完成', 'Completed')}</span> : null}
+              <span className="tx-time small muted">{it.time ? fmtRelative(it.time, lang) : it.block_num ? `#${it.block_num}` : ''}</span>
             </button>
           </li>
         ))}

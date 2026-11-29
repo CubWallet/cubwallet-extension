@@ -5,10 +5,11 @@ import '../lib/hardening';
  * explicit exception: 'revealKeys' (private-key export) after the user re-enters the wallet password.
  */
 import { ChainClient, probeNode } from '../lib/chain';
-import { applyNodeEdit, applyPreferenceUpdate, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
+import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe } from '../lib/bytes';
 import { deriveAccountKeys, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
+import { deriveBrainKeySet } from '../lib/brain-key';
 import { accountNameError, isCheapName } from '../lib/account-name';
 import { phrasePublicKeys } from '../lib/backup';
 import { popupBounds } from '../lib/popup-position';
@@ -25,6 +26,10 @@ import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultA
 import type { SwapCheck, SwapPoolsView } from '../lib/messages';
 import type { AccountMeta, ApprovalView, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
+import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
+import { simulateOperations, simulationToView } from '../lib/simulate';
+import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid } from '../lib/prices';
+import { mergePendingHistory, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import * as store from './store';
 
@@ -34,7 +39,15 @@ let settingsCache: Settings | null = null;
 /** Load user settings (node lists / ES / preferences) once per worker life; call before using clients. */
 async function ensureSettings(): Promise<Settings> {
   if (!settingsCache) {
-    settingsCache = await store.getSettings();
+    const raw = await chrome.storage.local.get('settings');
+    if (raw.settings == null) {
+      const fresh = defaultSettings();
+      fresh.preferences.language = detectBrowserLanguage();
+      await store.setSettings(fresh);
+      settingsCache = fresh;
+    } else {
+      settingsCache = await store.getSettings();
+    }
     for (const n of Object.keys(clients) as NetworkId[]) clients[n]!.setNodes(nodeOrder(settingsCache.networks[n]));
   }
   return settingsCache;
@@ -133,7 +146,7 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
   const [accounts, assets] = await Promise.all([resolveAccounts(n, ids.accounts.slice(0, 200)), resolveAssets(n, ids.assets.slice(0, 100))]);
   const meta = await store.getMeta();
   const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
-  const items: HistoryEntry[] = page.items.map((it) => {
+  let items: HistoryEntry[] = page.items.map((it) => {
     const def = OPS_BY_ID.get(it.op[0]);
     let summary = def?.label ?? `操作 #${it.op[0]}`;
     let risk = def?.baseRisk ?? 'normal';
@@ -151,12 +164,23 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     try { brief = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId); } catch { /* keep label */ }
     return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, brief, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result };
   });
+  if (before == null) {
+    const lang = s.preferences.language === 'en' ? 'en' : 'zh';
+    items = mergePendingHistory(items, await store.getPendingTxs(), n, accountId, lang);
+  }
   return { items, next: page.next, source: page.source, esError: page.esError };
 }
 
+const PENDING_ALARM = 'bts-pending';
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === ALARM) void lock();
+  if (a.name === PENDING_ALARM) void pollPending();
 });
+try {
+  chrome.notifications.onClicked.addListener((nid) => { void openTxNotification(nid); });
+} catch {
+  /* notifications permission may be missing in older installs until reload */
+}
 chrome.idle.setDetectionInterval(60);
 chrome.idle.onStateChanged.addListener((s) => {
   if (s === 'locked') void lock();
@@ -285,6 +309,63 @@ async function importWif(wif: string) {
     return added;
   } finally {
     wipe(priv);
+  }
+}
+
+
+export interface BrainKeyHit { id: string; name: string; roles: KeyRole[] }
+
+async function lookupBrainKey(phrase: string): Promise<BrainKeyHit[]> {
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  const derived = await deriveBrainKeySet(phrase);
+  try {
+    const pubs = derived.map((k) => publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix));
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const p of pubs) if (!seen.has(p)) { seen.add(p); unique.push(p); }
+    const refs = await client(meta.network).getKeyReferences(unique);
+    const ids = [...new Set(refs.flat().filter(Boolean))];
+    if (!ids.length) throw new Error('该助记词或脑密钥没有关联任何链上账户');
+    const accounts = await client(meta.network).getObjects(ids);
+    const hits: BrainKeyHit[] = [];
+    for (const acc of accounts) {
+      if (!acc) continue;
+      const roles = new Set<KeyRole>();
+      for (const pub of unique) for (const r of rolesMatching(acc, pub)) roles.add(r);
+      if (roles.size === 0) continue;
+      hits.push({ id: acc.id, name: acc.name, roles: [...roles] });
+    }
+    if (!hits.length) throw new Error('该助记词或脑密钥不是任何账户的 owner/active/memo 密钥');
+    return hits;
+  } finally {
+    for (const k of derived) wipe(k.priv);
+  }
+}
+
+async function importBrainKey(phrase: string, accountId: string) {
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('账户 ID 格式不正确');
+  const [acc] = await client(meta.network).getObjects([accountId]);
+  if (!acc) throw new Error('链上不存在该账户');
+  const derived = await deriveBrainKeySet(phrase);
+  try {
+    const keys: { role: KeyRole; priv: Uint8Array }[] = [];
+    const have = new Set<string>();
+    for (const k of derived) {
+      const pub = publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix);
+      for (const role of rolesMatching(acc, pub)) {
+        const sig = role + ':' + pub;
+        if (have.has(sig)) continue;
+        have.add(sig);
+        keys.push({ role, priv: k.priv });
+      }
+    }
+    if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('该助记词与所选账户的权限不匹配');
+    return await addAccountToWallet(meta.network, acc, keys, false);
+  } finally {
+    for (const k of derived) wipe(k.priv);
   }
 }
 
@@ -705,6 +786,10 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
       }
     });
   }
+  const accounts = await resolveAccounts(n, ids.accounts);
+  const assets = await resolveAssets(n, ids.assets);
+  const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
+  const simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals);
   return {
     id: crypto.randomUUID(),
     kind: 'sign',
@@ -715,14 +800,15 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     createdAt: Date.now(),
     txHex: bytesToHex(bytes),
     broadcast,
-    accounts: await resolveAccounts(n, ids.accounts),
-    assets: await resolveAssets(n, ids.assets),
+    accounts,
+    assets,
     memos,
     signers,
     keys,
     proposals,
-    myAccounts: meta.accounts.filter((a) => a.network === n).map((a) => a.id),
+    myAccounts,
     swaps,
+    simulation,
   };
 }
 
@@ -850,7 +936,10 @@ async function executeSwap(req: Extract<UiRequest, { type: 'executeSwap' }>): Pr
   }]]);
   const { bytes } = await buildTransaction(n, ops);
   const { signed, txid } = await signBytes(n, bytes);
-  await client(n).broadcastTransaction(signed);
+  const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
+  let brief = '兑换';
+  try { brief = compactOpLine(decoded.operations[0]!, { accounts: { [acct.id]: acct.name }, assets, myAccounts: [acct.id] }, acct.id); } catch { /* keep */ }
+  await broadcastAndTrack(n, acct.id, brief, signed, txid);
   return { txid };
 }
 
@@ -927,7 +1016,13 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
   const { signed, txid } = await signStored(p);
   let broadcasted = false;
   if (p.view.broadcast) {
-    await client(p.view.network).broadcastTransaction(signed);
+    const accId = (p.view.signers?.[0]?.accountId) || (p.view.myAccounts?.[0]) || '';
+    let brief = '交易';
+    try {
+      const d0 = deserializeTransaction(p.bytes!, NETWORKS[p.view.network].prefix);
+      brief = compactOpLine(d0.operations[0]!, { accounts: p.view.accounts ?? {}, assets: p.view.assets ?? {}, myAccounts: p.view.myAccounts ?? [] }, accId);
+    } catch { /* keep */ }
+    await broadcastAndTrack(p.view.network, accId, brief, signed, txid);
     broadcasted = true;
   }
   const result = { txid, broadcasted, signed_transaction: signed };
@@ -958,6 +1053,316 @@ async function prepareTransfer(req: Extract<UiRequest, { type: 'prepareTransfer'
   if (p) p.bytes = bytes;
   pend.catch(() => {});
   return { requestId: view.id };
+}
+
+
+// ---------------- simulation / prices / pending -----------------
+async function buildSimulation(
+  n: NetworkId,
+  ops: Operation[],
+  accounts: Record<string, string>,
+  assets: Record<string, { symbol: string; precision: number }>,
+  myAccounts: string[],
+  signers: { accountId: string }[],
+  proposals: Record<string, { operations: Operation[] } | null>,
+) {
+  const perspective = signers[0]?.accountId ?? myAccounts[0] ?? '';
+  const accountName = (perspective && accounts[perspective])
+    || (await store.getMeta()).accounts.find((a) => a.id === perspective)?.name
+    || perspective;
+  const balances: Record<string, bigint> = {};
+  if (perspective) {
+    try {
+      const bals = await client(n).getAccountBalances(perspective);
+      for (const b of bals) balances[b.asset_id] = BigInt(String(b.amount));
+    } catch { /* preview still works without balances */ }
+  }
+  const assetState: Record<string, { flags?: number; issuer_permissions?: number }> = {};
+  const updateIds = ops
+    .filter((o) => OPS_BY_ID.get(o[0])?.name === 'asset_update')
+    .map((o) => String(o[1].asset_to_update ?? ''))
+    .filter((id) => /^1\.3\.\d+$/.test(id));
+  if (updateIds.length) {
+    try {
+      const objs = await client(n).getObjects(updateIds);
+      objs.forEach((o, i) => {
+        const id = updateIds[i]!;
+        if (o?.options) assetState[id] = { flags: o.options.flags, issuer_permissions: o.options.issuer_permissions };
+      });
+    } catch { /* conservative high-risk if missing */ }
+  }
+  const proposalOps: Record<string, Operation[]> = {};
+  for (const [pid, pr] of Object.entries(proposals)) if (pr) proposalOps[pid] = pr.operations;
+  const sim = simulateOperations(ops, {
+    accountId: perspective,
+    accountName,
+    myAccountIds: myAccounts,
+    accountNames: accounts,
+    assets,
+    balances,
+    assetState,
+    proposalOps,
+  });
+  return simulationToView(sim);
+}
+
+async function upsertPending(row: PendingTx) {
+  const list = await store.getPendingTxs();
+  const i = list.findIndex((x) => x.txid === row.txid);
+  if (i >= 0) list[i] = { ...list[i], ...row, updatedAt: Date.now() };
+  else list.unshift(row);
+  // drop completed/failed older than 24h
+  const cut = Date.now() - 24 * 3600_000;
+  await store.setPendingTxs(list.filter((x) => x.status === 'pending' || x.updatedAt >= cut).slice(0, 50));
+}
+
+async function markPending(txid: string, status: PendingTx['status'], payload?: unknown, error?: string) {
+  const list = await store.getPendingTxs();
+  const cur = list.find((x) => x.txid === txid);
+  if (!cur || cur.status === status) {
+    if (cur && error) { cur.error = error; cur.updatedAt = Date.now(); await store.setPendingTxs(list); }
+    return;
+  }
+  let blockNum: number | undefined = cur.blockNum;
+  if (payload && typeof payload === 'object') {
+    const arr = Array.isArray(payload) ? payload : [payload];
+    const first = arr[0] as any;
+    const bn = first?.block_num ?? first?.blockNum ?? (Array.isArray(first) ? first[0] : undefined);
+    if (typeof bn === 'number') blockNum = bn;
+  }
+  cur.status = status;
+  cur.updatedAt = Date.now();
+  cur.blockNum = blockNum;
+  if (error) cur.error = error;
+  await store.setPendingTxs(list);
+  await notifyPending(cur);
+}
+
+async function notifyPending(p: PendingTx) {
+  try {
+    const s = await ensureSettings();
+    const en = s.preferences.language === 'en';
+    const title = p.status === 'completed'
+      ? (en ? 'Transaction confirmed' : '交易已完成')
+      : p.status === 'failed'
+        ? (en ? 'Transaction failed' : '交易失败')
+        : (en ? 'Transaction pending' : '交易处理中');
+    const msg = p.error ? `${p.brief} — ${p.error}` : p.brief;
+    await chrome.notifications.create(`tx:${p.network}:${p.txid}`, {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+      title,
+      message: msg.slice(0, 180),
+      priority: 1,
+    });
+  } catch { /* ignore notification failures */ }
+}
+
+async function openTxNotification(nid: string) {
+  if (!nid.startsWith('tx:')) return;
+  const rest = nid.slice(3);
+  const colon = rest.indexOf(':');
+  const network = (colon > 0 ? rest.slice(0, colon) : 'mainnet') as NetworkId;
+  const txid = colon > 0 ? rest.slice(colon + 1) : rest;
+  const s = await ensureSettings();
+  const url = explorerLink(s.networks[network]?.explorer ?? '', 'tx', txid);
+  if (url) await chrome.tabs.create({ url });
+  try { await chrome.notifications.clear(nid); } catch { /* */ }
+}
+
+async function broadcastAndTrack(n: NetworkId, accountId: string, brief: string, signed: Transaction, txid: string) {
+  await upsertPending({ txid, network: n, accountId, brief, status: 'pending', createdAt: Date.now(), updatedAt: Date.now() });
+  const onIncluded = (payload: unknown) => { void markPending(txid, 'completed', payload); };
+  try {
+    await client(n).broadcastTransactionWithCallback(signed, onIncluded);
+  } catch (e) {
+    const msg = (e as Error).message || '';
+    if (/callback|no such method|unregistered|unknown method|Invalid method/i.test(msg)) {
+      try {
+        await client(n).broadcastTransaction(signed);
+      } catch (e2) {
+        await markPending(txid, 'failed', undefined, (e2 as Error).message);
+        throw e2;
+      }
+    } else {
+      await markPending(txid, 'failed', undefined, msg);
+      throw e;
+    }
+  }
+  schedulePendingWatch();
+}
+
+function schedulePendingWatch() {
+  void pollPending();
+  void chrome.alarms.create(PENDING_ALARM, { periodInMinutes: 1 });
+  setTimeout(() => { void pollPending(); }, 4000);
+  setTimeout(() => { void pollPending(); }, 12000);
+}
+
+async function pollPending() {
+  const list = await store.getPendingTxs();
+  const open = list.filter((p) => p.status === 'pending');
+  if (!open.length) {
+    await chrome.alarms.clear(PENDING_ALARM);
+    return;
+  }
+  for (const p of open) {
+    try {
+      const tx = await client(p.network).getRecentTransactionById(p.txid);
+      if (tx) await markPending(p.txid, 'completed', tx);
+    } catch { /* still pending or API missing */ }
+    // give up after 10 minutes
+    if (Date.now() - p.createdAt > 10 * 60_000) {
+      const again = (await store.getPendingTxs()).find((x) => x.txid === p.txid);
+      if (again && again.status === 'pending') await markPending(p.txid, 'failed', undefined, '等待确认超时');
+    }
+  }
+}
+
+interface PriceMap {
+  bts: { CNY: number | null; USD: number | null };
+  assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
+  asOf: number;
+}
+const priceCache: { at: number; btsCny: number | null; btsUsd: number | null; perAsset: Record<string, number> } = {
+  at: 0, btsCny: null, btsUsd: null, perAsset: {},
+};
+let smokePriceOverride: PriceMap | null = null;
+
+async function tickerBtsPerQuote(n: NetworkId, base: string, quote: string, invert: boolean): Promise<number | null> {
+  try {
+    const mid = tickerMid(await client(n).getTicker(base, quote));
+    return invert ? invertPrice(mid) : mid;
+  } catch {
+    return null;
+  }
+}
+
+async function btsPerAsset(n: NetworkId, id: string, symbol: string): Promise<number | null> {
+  if (id === '1.3.0' || symbol === 'BTS') return 1;
+  const tries: [string, string, boolean][] = [
+    ['BTS', symbol, false],
+    [symbol, 'BTS', true],
+    ['BTS', id, false],
+    [id, 'BTS', true],
+  ];
+  for (const [b, q, inv] of tries) {
+    const p = await tickerBtsPerQuote(n, b, q, inv);
+    if (p) return p;
+  }
+  return null;
+}
+
+async function refreshBtsFiat(n: NetworkId) {
+  const cny: Array<number | null> = [];
+  for (const sym of FIAT_SYMBOLS.CNY) {
+    const p = (await tickerBtsPerQuote(n, sym, 'BTS', false)) ?? (await tickerBtsPerQuote(n, 'BTS', sym, true));
+    if (p) { cny.push(p); break; }
+  }
+  const usd: Array<number | null> = [];
+  for (const sym of FIAT_SYMBOLS.USD) {
+    const p = (await tickerBtsPerQuote(n, sym, 'BTS', false)) ?? (await tickerBtsPerQuote(n, 'BTS', sym, true));
+    if (p) { usd.push(p); break; }
+  }
+  priceCache.btsCny = pickBtsFiat(cny);
+  priceCache.btsUsd = pickBtsFiat(usd);
+  priceCache.perAsset['1.3.0'] = 1;
+  priceCache.at = Date.now();
+}
+
+async function getPrices(assetIds: string[]): Promise<PriceMap> {
+  if (smokePriceOverride) return smokePriceOverride;
+  const meta = await store.getMeta();
+  const n = meta.network;
+  if (Date.now() - priceCache.at > PRICE_CACHE_MS) await refreshBtsFiat(n);
+  const assets = await resolveAssets(n, assetIds.filter((id) => /^1\.3\.\d+$/.test(id)));
+  const out: PriceMap['assets'] = {};
+  for (const id of assetIds) {
+    let bts = id === '1.3.0' ? 1 : (priceCache.perAsset[id] ?? null);
+    if (bts == null) {
+      bts = await btsPerAsset(n, id, assets[id]?.symbol ?? id);
+      if (bts != null) priceCache.perAsset[id] = bts;
+    }
+    const cny = bts != null && priceCache.btsCny ? bts * priceCache.btsCny : null;
+    const usd = bts != null && priceCache.btsUsd ? bts * priceCache.btsUsd : null;
+    out[id] = { bts, CNY: cny, USD: usd };
+  }
+  return { bts: { CNY: priceCache.btsCny, USD: priceCache.btsUsd }, assets: out, asOf: priceCache.at };
+}
+
+async function lookupAccountsUi(prefix: string, limit?: number) {
+  const meta = await store.getMeta();
+  const q = prefix.trim().toLowerCase();
+  if (!q) return [];
+  return (await client(meta.network).lookupAccounts(q, limit ?? 10)).map(([name, id]) => ({ name, id }));
+}
+
+async function estimateTransferFee(req: Extract<import('../lib/messages').UiRequest, { type: 'estimateTransferFee' }>) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const from = meta.accounts.find((a) => a.id === req.from && a.network === n);
+  if (!from) throw new Error('账户不存在');
+  let toId = from.id;
+  if (req.to && req.to.trim()) {
+    try {
+      const acc = await client(n).getAccountByName(req.to.trim().toLowerCase());
+      if (acc?.id) toId = acc.id;
+    } catch { /* estimate against self */ }
+  }
+  const op: Record<string, unknown> = {
+    fee: { amount: 0, asset_id: '1.3.0' }, from: from.id, to: toId,
+    amount: { amount: '1', asset_id: req.assetId }, extensions: [],
+  };
+  if (req.memo && req.memo.length) op.memo = { plaintext: req.memo };
+  const ops = normalizeOperations([['transfer', op]]);
+  try { if (req.memo) await encryptPlainMemos(n, ops); } catch { /* fee without encrypted memo */ }
+  const fees = await client(n).getRequiredFees(ops, '1.3.0');
+  const top = Array.isArray(fees[0]) ? fees[0][0] : fees[0];
+  const feeAmt = BigInt(String(top?.amount ?? 0));
+  const feeAsset = String(top?.asset_id ?? '1.3.0');
+  const bals = await client(n).getAccountBalances(from.id);
+  const rawBal = bals.find((b) => b.asset_id === req.assetId);
+  const balance = BigInt(String(rawBal?.amount ?? 0));
+  const asset = (await resolveAssets(n, [req.assetId, feeAsset]))[req.assetId];
+  const precision = asset?.precision ?? 5;
+  const same = feeAsset === req.assetId;
+  const max = maxSpendable(balance, feeAmt, same);
+  return {
+    fee: feeAmt.toString(),
+    feeAsset,
+    feeSameAsset: same,
+    max: max.toString(),
+    maxDisplay: maxSpendableDisplay(balance, feeAmt, same, precision),
+    precision,
+  };
+}
+
+async function previewSwap(req: Extract<import('../lib/messages').UiRequest, { type: 'previewSwap' }>) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === req.account && a.network === n);
+  if (!acct) throw new Error('账户不存在');
+  if (!/^\d{1,19}$/.test(req.amountToSell) || !/^\d{1,19}$/.test(req.minToReceive)) throw new Error('数量格式不正确');
+  const [raw] = await client(n).call<any[]>('database', 'get_liquidity_pools', [[req.pool], false, false]);
+  if (!raw) throw new Error('流动池不存在');
+  const pool = poolView(raw);
+  const assets = await swapAssets(n, [pool.asset_a, pool.asset_b]);
+  const ops = normalizeOperations([['liquidity_pool_exchange', {
+    fee: { amount: 0, asset_id: '1.3.0' }, account: acct.id, pool: pool.id,
+    amount_to_sell: { amount: req.amountToSell, asset_id: req.sellAsset },
+    min_to_receive: { amount: req.minToReceive, asset_id: assets[pool.asset_a] && req.sellAsset === pool.asset_a ? pool.asset_b : pool.asset_a },
+    extensions: [],
+  }]]);
+  // min asset already provided via minToReceive asset from quote; rebuild with explicit receive asset from pool
+  const receiveAsset = req.sellAsset === pool.asset_a ? pool.asset_b : pool.asset_a;
+  ops[0]![1].min_to_receive = { amount: req.minToReceive, asset_id: receiveAsset };
+  const { tx } = await buildTransaction(n, ops);
+  const accounts = { [acct.id]: acct.name };
+  const assetMap: Record<string, { symbol: string; precision: number }> = {};
+  for (const [id, a] of Object.entries(assets)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
+  const resolved = await resolveAssets(n, ['1.3.0', req.sellAsset, receiveAsset]);
+  for (const [id, a] of Object.entries(resolved)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
+  return buildSimulation(n, tx.operations, accounts, assetMap, [acct.id], [{ accountId: acct.id }], {});
 }
 
 // ---------------- UI message router ----------------
@@ -992,6 +1397,15 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     } finally {
       wipe(priv);
     }
+  }
+  if (__SMOKE__ && (req as any).type === 'debugInjectPending') {
+    const rows = Array.isArray((req as any).items) ? (req as any).items as PendingTx[] : [];
+    for (const row of rows) await upsertPending(row);
+    return store.getPendingTxs();
+  }
+  if (__SMOKE__ && (req as any).type === 'debugInjectPrices') {
+    smokePriceOverride = (req as any).prices ?? null;
+    return true;
   }
   switch (req.type) {
     case 'openOnboarding':
@@ -1092,6 +1506,10 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return importAccountPassword(req.name, req.password);
     case 'importWif':
       return importWif(req.wif);
+    case 'lookupBrainKey':
+      return lookupBrainKey(req.phrase);
+    case 'importBrainKey':
+      return importBrainKey(req.phrase, req.accountId);
     case 'addWatchOnly':
       return addWatchOnly(req.name);
     case 'removeAccount':
@@ -1134,6 +1552,16 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return prepareSwap(req);
     case 'executeSwap':
       return executeSwap(req);
+    case 'previewSwap':
+      return previewSwap(req);
+    case 'lookupAccounts':
+      return lookupAccountsUi(req.prefix, req.limit);
+    case 'estimateTransferFee':
+      return estimateTransferFee(req);
+    case 'getPrices':
+      return getPrices(req.assetIds);
+    case 'getPendingTxs':
+      return store.getPendingTxs();
     case 'getApproval': {
       const p = pending.get(req.id);
       if (!p) throw new Error('请求不存在或已过期');

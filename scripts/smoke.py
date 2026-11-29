@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.7')
+SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.8')
 os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
@@ -94,13 +94,28 @@ async def main():
         await popup.wait_for_selector('[data-testid=balances] li', timeout=45000)
         items = await popup.locator('[data-testid=balances] li').all_inner_texts()
         ok('balances fetched from live mainnet node for committee-account', len(items) > 0, f'{len(items)} assets, first: {items[0] if items else None}')
+        try:
+            await popup.wait_for_selector('[data-testid=fiat-total], [data-testid=fiat-value]', timeout=20000)
+        except Exception:
+            pass
+        has_logo = await popup.locator('[data-testid=asset-logo], [data-testid=identicon]').count()
+        ok('balances show asset logos or identicon fallback', has_logo > 0, str(has_logo))
         await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'02-balances-committee-account.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/13-balances-logos-fiat.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/20-home-node-identicon.png', full_page=True)
 
         # ---- account history (ES first) + node settings + preferences ----
-        await popup.wait_for_selector('[data-testid=node-status]:has-text("wss://")', timeout=30000)
-        ns = await popup.inner_text('[data-testid=node-status]')
-        ok('default mainnet node is api.bitshares.dev', 'wss://api.bitshares.dev' in ns, ns)
+        await popup.wait_for_function("() => (document.querySelector('[data-testid=network-pill]')?.getAttribute('data-node') || '').includes('wss://')", timeout=30000)
+        ns = await popup.get_attribute('[data-testid=network-pill]', 'data-node')
+        ok('default mainnet node is api.bitshares.dev', ns is not None and 'wss://api.bitshares.dev' in ns, ns)
+        await popup.click('[data-testid=network-pill]')
+        await popup.wait_for_selector('[data-testid=networks]')
+        main_node = await popup.inner_text('[data-testid=network-node-mainnet]')
+        test_node = await popup.inner_text('[data-testid=network-node-testnet]')
+        ok('network menu shows the current mainnet node under the mainnet entry', 'wss://api.bitshares.dev' in main_node, main_node)
+        ok('network menu shows a testnet node under the testnet entry', 'wss://' in test_node, test_node)
+        await popup.screenshot(path=f'{SHOTS}/22-network-menu.png', full_page=True)
+        await popup.click('[data-testid=back]')
         await popup.click('[data-testid=tab-activity]')
         await popup.wait_for_selector('[data-testid=history-item]', timeout=45000)
         src = await popup.locator('[data-testid=history]').get_attribute('data-source')
@@ -268,21 +283,64 @@ async def main():
         v = subprocess.run(['node', os.path.join(ROOT, 'scripts/verify-signed.cjs'), cid['chainId'], TEST_WIF], input=json.dumps(signed['signed_transaction']), capture_output=True, text=True, cwd=ROOT)
         ok('signature independently verified with bitsharesjs (re-serialized from JSON)', v.returncode == 0, (v.stdout or v.stderr).strip()[:200])
 
-        # high-risk op: approve button disabled until acknowledged; then reject
+        # high-risk op: approve disabled until the account name is typed; then reject
         async with ctx.expect_page() as pinfo:
             task = asyncio.ensure_future(dapp.evaluate("""window.bitshares.request({method:'bts_signAndBroadcast', params:{operations:[['account_update',{account:'1.2.0', owner:{weight_threshold:1,account_auths:[],key_auths:[['BTS6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5GDW5CV',1]],address_auths:[]}, extensions:[]}]]}}).then(()=>'resolved', e => e.message)"""))
         appr = await pinfo.value
         await appr.set_viewport_size({'width': 400, 'height': 680})
-        await appr.wait_for_selector('[data-testid=op]', timeout=30000)
+        await appr.wait_for_selector('[data-testid=risk-wall]', timeout=30000)
         ok('high-risk account_update flagged', 'OWNER' in await appr.inner_text('body') and (await appr.inner_text('[data-testid=risk]')).find('高') >= 0)
         ok('approve disabled until risk acknowledged', await appr.is_disabled('[data-testid=approve]'))
         await appr.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'05-approve-high-risk-account-update.png', full_page=True)
+        await appr.screenshot(path=f'{SHOTS}/08-high-risk-warning.png', full_page=True)
+        ok('high-risk wall requires typing the account name', await appr.locator('[data-testid=risk-wall]').count() == 1 and await appr.locator('[data-testid=ack]').count() == 1)
         await appr.click('[data-testid=reject]')
         rej = await task
         ok('rejection propagates to dApp (nothing broadcast)', '拒绝' in rej, rej)
 
         # internal transfer flow from popup -> approval window -> reject (never broadcast)
         await popup.bring_to_front()
+        await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        await popup.wait_for_selector('[data-testid=act-send]:not([disabled])', timeout=30000)
+        await popup.click('[data-testid=act-send]')
+        await popup.wait_for_selector('[data-testid=send-screen]')
+        await popup.locator('[data-testid=send-asset] option').first.wait_for(state='attached', timeout=30000)
+        # only non-zero balances in the asset picker
+        asset_opts = await popup.locator('[data-testid=send-asset] option').evaluate_all("els => els.map(e => e.textContent)")
+        zeroish = [o for o in asset_opts if ('余额 0)' in (o or '')) or ('balance 0)' in (o or ''))]
+        ok('send: asset picker lists only non-zero balances', len(asset_opts) >= 1 and not zeroish, str(asset_opts)[:240])
+        await popup.fill('[data-testid=send-to]', 'init')
+        await popup.wait_for_selector('[data-testid=send-suggest]', timeout=20000)
+        await popup.screenshot(path=f'{SHOTS}/23-send-max-autocomplete.png', full_page=True)
+        # pick init0 if listed, otherwise finish typing
+        item = popup.locator('[data-testid=send-suggest-item]').filter(has_text='init0').first
+        if await item.count():
+            await item.click()
+        else:
+            await popup.fill('[data-testid=send-to]', 'init0')
+        await popup.wait_for_selector('[data-testid=send-to-resolved], [data-testid=send-to-missing]', timeout=15000)
+        await popup.click('[data-testid=send-max]')
+        amt = await popup.input_value('[data-testid=send-amount]')
+        ok('send: max fills a positive amount', bool(amt) and float(amt) > 0, amt)
+        await popup.fill('[data-testid=send-amount]', '0.00001')
+        async with ctx.expect_page() as pinfo:
+            await popup.click('[data-testid=send-next]')
+        appr = await pinfo.value
+        await appr.set_viewport_size({'width': 400, 'height': 680})
+        await appr.wait_for_selector('[data-testid=op]', timeout=30000)
+        await appr.wait_for_selector('[data-testid=sim-preview]', timeout=15000)
+        simtxt = await appr.inner_text('[data-testid=sim-preview]')
+        ok('approval shows a balance-change preview for the transfer', 'BTS' in simtxt and ('支出' in simtxt or 'spend' in simtxt.lower() or '手续费' in simtxt or 'fee' in simtxt.lower()), simtxt[:200])
+        await appr.screenshot(path=f'{SHOTS}/09-sim-preview-transfer.png', full_page=True)
+        t = await appr.inner_text('body')
+        ok('transfer approval decoded (to init0, 0.00001 BTS)', 'init0' in t and '0.00001 BTS' in t, '')
+        await appr.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'06-approve-transfer.png', full_page=True)
+        await appr.click('[data-testid=reject]')
+        ok('transfer rejected (not broadcast)', True)
+
+        # English approval window
+        await popup.bring_to_front()
+        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{language:'en'}})")
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
         await popup.wait_for_selector('[data-testid=act-send]:not([disabled])', timeout=30000)
         await popup.click('[data-testid=act-send]')
@@ -293,11 +351,49 @@ async def main():
         appr = await pinfo.value
         await appr.set_viewport_size({'width': 400, 'height': 680})
         await appr.wait_for_selector('[data-testid=op]', timeout=30000)
-        t = await appr.inner_text('body')
-        ok('transfer approval decoded (to init0, 0.00001 BTS)', 'init0' in t and '0.00001 BTS' in t, '')
-        await appr.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'06-approve-transfer.png', full_page=True)
+        body = await appr.inner_text('body')
+        ok('English approval window', 'Sign' in body and ('Balance' in body or 'spend' in body.lower() or 'fee' in body.lower()) and '签名并广播' not in body, body[:200])
+        await appr.screenshot(path=f'{SHOTS}/10-approval-english.png', full_page=True)
         await appr.click('[data-testid=reject]')
-        ok('transfer rejected (not broadcast)', True)
+        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{language:'zh'}})")
+
+        # mocked pending -> completed activity (no real broadcast)
+        await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        acc = await popup.evaluate("chrome.runtime.sendMessage({type:'getState'})")
+        aid = (acc.get('result') or {}).get('selectedAccountId') or '1.2.0'
+        now = int(__import__('time').time() * 1000)
+        inj = await popup.evaluate("""(items) => chrome.runtime.sendMessage({type:'debugInjectPending', items})""", [{
+            'txid': 'a' * 64, 'network': 'mainnet', 'accountId': aid, 'brief': '转出 0.00001 BTS → init0',
+            'status': 'pending', 'createdAt': now, 'updatedAt': now,
+        }])
+        ok('debugInjectPending accepted in smoke build', bool(inj.get('ok') if isinstance(inj, dict) else inj), str(inj)[:120])
+        await popup.click('[data-testid=tab-activity]')
+        await popup.wait_for_selector('[data-testid=tx-status][data-status=pending]', timeout=15000)
+        await popup.screenshot(path=f'{SHOTS}/11-activity-pending.png', full_page=True)
+        await popup.evaluate("""(items) => chrome.runtime.sendMessage({type:'debugInjectPending', items})""", [{
+            'txid': 'a' * 64, 'network': 'mainnet', 'accountId': aid, 'brief': '转出 0.00001 BTS → init0',
+            'status': 'completed', 'createdAt': now, 'updatedAt': now + 1000, 'blockNum': 1,
+        }])
+        await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        await popup.click('[data-testid=tab-activity]')
+        await popup.wait_for_selector('[data-testid=tx-status][data-status=completed]', timeout=15000)
+        await popup.screenshot(path=f'{SHOTS}/12-activity-completed.png', full_page=True)
+        ok('activity shows pending then completed (mocked)', True)
+
+        # mnemonic / brain-key import screen
+        await popup.click('[data-testid=account-switcher]')
+        # try add-account button
+        if await popup.locator('[data-testid=add-account], [data-testid=home-add-account], [data-testid=account-add]').count():
+            await popup.locator('[data-testid=add-account], [data-testid=home-add-account], [data-testid=account-add]').first.click()
+        else:
+            # accounts screen usually has an add button; fall back to menu
+            await popup.goto(f'chrome-extension://{ext_id}/popup.html#add-account')
+        await popup.wait_for_selector('[data-testid=import-form]', timeout=15000)
+        await popup.click('[data-testid=tab-brain]')
+        await popup.wait_for_selector('[data-testid=imp-brain]', timeout=5000)
+        await popup.screenshot(path=f'{SHOTS}/24-import-brain-key.png', full_page=True)
+        ok('import screen has mnemonic / brain-key mode', True)
+        await popup.goto(f'chrome-extension://{ext_id}/popup.html')
 
         # in-wallet swap via a native liquidity pool: quote -> approval window (pool + min receive) -> reject (never broadcast)
         await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')
@@ -351,9 +447,12 @@ async def main():
         await popup.click('[data-testid=tab-watch]')
         await popup.fill('[data-testid=imp-name]', 'committee-account')
         await popup.click('[data-testid=imp-submit]')
-        await popup.wait_for_selector('[data-testid=node-status]:has-text("wss://testnet")', timeout=45000)
+        await popup.wait_for_selector('[data-testid=home], [data-testid=balances], [data-testid=home-tabs]', timeout=45000)
+        if await popup.locator('[data-testid=tab-assets]').count():
+            await popup.click('[data-testid=tab-assets]')
+        await popup.wait_for_function("() => (document.querySelector('[data-testid=network-pill]')?.getAttribute('data-node') || '').includes('testnet')", timeout=45000)
         await popup.locator('[data-testid=balances] li').or_(popup.locator('.assets .empty')).first.wait_for(timeout=45000)
-        ok('testnet: connected to testnet node and loaded balances', 'testnet' in await popup.inner_text('[data-testid=node-status]'))
+        ok('testnet: connected to testnet node and loaded balances', 'testnet' in ((await popup.get_attribute('[data-testid=network-pill]', 'data-node')) or ''))
         await popup.screenshot(path=f'{SHOTS}/07-testnet.png')
         print(f'   (smoke build keeps SES reporting on: {len(ses_warnings)} SES removal warnings seen)')
         ok('no uncaught page errors', not page_errors, '; '.join(page_errors)[:300])
