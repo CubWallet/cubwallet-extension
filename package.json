@@ -14,7 +14,8 @@
     "package": "node scripts/package.mjs",
     "build:nolavamoat": "LAVAMOAT=0 webpack --config webpack.config.cjs --mode production",
     "policy": "LAVAMOAT_GENERATE=1 webpack --config webpack.config.cjs --mode production",
-    "test:live": "vite-node test/node-hex.live.ts"
+    "test:live": "vite-node test/node-hex.live.ts",
+    "smoke:dapp": "npm run build:smoke && python3 scripts/smoke-dapp.py dist-smoke"
   },
   "dependencies": {
     "@noble/curves": "2.4.0",

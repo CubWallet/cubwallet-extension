@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTS Wallet dApp 测试页</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>BTS Wallet dApp 测试页</h1>
+  <p class="sub">用于本地测试 <code>window.bitshares</code> 提供者。交易只把 operations 交给钱包,手续费 / 引用区块 / 过期时间由钱包补全,并在钱包审批窗口确认。</p>
+</header>
+
+<main>
+<section class="card" id="sec-provider">
+  <h2>1. 钱包状态</h2>
+  <div class="kv"><span>提供者</span><b id="provider-status" data-testid="provider-status">检测中…</b></div>
+  <div class="kv"><span>网络</span><b id="network" data-testid="network">-</b></div>
+  <div class="kv"><span>chainId</span><code id="chain-id" data-testid="chain-id">-</code></div>
+  <div class="kv"><span>查询节点</span><code id="node-url" data-testid="node-url">-</code></div>
+  <div class="row">
+    <button id="btn-chain">刷新 chainId</button>
+    <button id="btn-connect" class="primary" data-testid="connect">连接钱包 (bts_requestAccounts)</button>
+    <button id="btn-accounts">查看已授权账户 (bts_accounts)</button>
+  </div>
+  <div class="kv"><span>已授权账户</span><b id="accounts" data-testid="accounts">未连接</b></div>
+  <label class="field">签名账户
+    <select id="signer" data-testid="signer"><option value="">(请先连接)</option></select>
+  </label>
+</section>
+
+<section class="card" id="sec-mode">
+  <h2>2. 提交方式</h2>
+  <label class="radio"><input type="radio" name="mode" value="bts_signTransaction" checked data-testid="mode-sign"> 仅签名 <code>bts_signTransaction</code>(不广播,返回已签名交易)</label>
+  <label class="radio"><input type="radio" name="mode" value="bts_signAndBroadcast" data-testid="mode-broadcast"> 签名并广播 <code>bts_signAndBroadcast</code></label>
+  <p class="warn" id="mainnet-warn" hidden>⚠️ 当前是<b>主网</b>:广播会真实转移资产。提交前会再弹一次浏览器确认框,之后钱包审批窗口还要再确认一次。</p>
+</section>
+
+<section class="card" id="sec-transfer">
+  <h2>3. 转账 transfer</h2>
+  <form id="form-transfer" autocomplete="off">
+    <label class="field">收款账户(账户名或 1.2.x)<input name="to" required placeholder="例如 init0 或 1.2.100" data-testid="tf-to"></label>
+    <div class="grid2">
+      <label class="field">金额(按资产精度输入)<input name="amount" required placeholder="例如 0.1" inputmode="decimal" data-testid="tf-amount"></label>
+      <label class="field">资产(符号或 1.3.x)<input name="asset" required value="BTS" data-testid="tf-asset"></label>
+    </div>
+    <label class="field">备注 memo<input name="memo" disabled placeholder="当前钱包提供者不支持由 dApp 传入明文备注(见 README)"></label>
+    <button type="submit" class="primary" data-testid="tf-submit">提交转账</button>
+  </form>
+</section>
+
+<section class="card" id="sec-order">
+  <h2>4. 限价挂单 limit_order_create</h2>
+  <form id="form-order" autocomplete="off">
+    <div class="grid2">
+      <label class="field">卖出数量<input name="sellAmount" required placeholder="例如 1" inputmode="decimal"></label>
+      <label class="field">卖出资产<input name="sellAsset" required value="BTS"></label>
+      <label class="field">至少收到<input name="recvAmount" required placeholder="例如 0.01" inputmode="decimal"></label>
+      <label class="field">收到资产<input name="recvAsset" required value="CNY"></label>
+    </div>
+    <div class="grid2">
+      <label class="field">有效期(天)<input name="days" type="number" min="1" max="365" value="7"></label>
+      <label class="radio inline"><input type="checkbox" name="fok"> 全部成交否则取消 (fill_or_kill)</label>
+    </div>
+    <button type="submit" class="primary">提交挂单</button>
+  </form>
+
+  <h2>5. 撤单 limit_order_cancel</h2>
+  <form id="form-cancel" autocomplete="off">
+    <div class="row">
+      <label class="field grow">挂单 ID(1.7.x)<input name="order" required placeholder="1.7.123456"></label>
+      <button type="button" id="btn-orders">加载我的挂单</button>
+    </div>
+    <ul id="orders" class="orders"></ul>
+    <button type="submit" class="primary">提交撤单</button>
+  </form>
+</section>
+
+<section class="card log-card">
+  <h2>日志 <button id="btn-clear" class="small">清空</button></h2>
+  <div id="log" data-testid="log" aria-live="polite"></div>
+</section>
+</main>
+</body>
+</html>

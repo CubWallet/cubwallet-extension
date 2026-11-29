@@ -1,0 +1,288 @@
+/* BTS Wallet dApp 测试页 —— 纯原生 JS,无构建步骤。
+ * 只把 operations 交给钱包;手续费、引用区块、过期时间由钱包补全并弹审批窗口。
+ * 本页另外直连一个公共节点(只读)做:账户名→ID、资产符号→ID/精度、查询挂单。 */
+'use strict';
+
+const NODES = {
+  // 与钱包内置列表一致;连接后会核对 get_chain_id
+  '4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8': {
+    name: 'mainnet', label: 'BitShares 主网',
+    urls: ['wss://api.bts.mobi/ws', 'wss://dex.iobanker.com/ws', 'wss://node.xbts.io/ws', 'wss://api.dex.trading/'],
+  },
+  '39f5e2ede1f8bc1a3a54a7914414e3779e33193f1f5693510e73cb7a87617447': {
+    name: 'testnet', label: 'BitShares 测试网',
+    urls: ['wss://testnet.dex.trading/', 'wss://testnet.xbts.io/ws'],
+  },
+};
+
+const $ = (sel) => document.querySelector(sel);
+const state = { provider: null, chainId: null, network: null, accounts: [], node: null, assetCache: new Map() };
+
+// ---------------- 日志 ----------------
+function log(kind, msg, data) {
+  const el = document.createElement('div');
+  el.className = 'entry ' + kind;
+  const t = document.createElement('span'); t.className = 't'; t.textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const m = document.createElement('span'); m.className = 'm'; m.textContent = msg;
+  el.append(t, m);
+  if (data !== undefined) {
+    const pre = document.createElement('div');
+    pre.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+    el.append(pre);
+  }
+  $('#log').prepend(el);
+}
+const errMsg = (e) => (e && e.message) || String(e);
+
+// ---------------- 只读节点(用于名称/资产解析) ----------------
+class NodeClient {
+  constructor(urls, chainId) { this.urls = urls; this.chainId = chainId; this.ws = null; this.seq = 0; this.pending = new Map(); this.url = null; this.connecting = null; }
+  async connect() {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
+    if (this.connecting) return this.connecting;
+    this.connecting = (async () => {
+      let last;
+      for (const url of this.urls) {
+        try {
+          await this._open(url);
+          const cid = await this._raw('get_chain_id', []);
+          if (cid !== this.chainId) throw new Error(`chainId 不匹配: ${cid}`);
+          this.url = url; $('#node-url').textContent = url;
+          return;
+        } catch (e) { last = e; try { this.ws && this.ws.close(); } catch {} this.ws = null; }
+      }
+      throw new Error('所有公共节点都连接失败: ' + errMsg(last));
+    })();
+    try { await this.connecting; } finally { this.connecting = null; }
+  }
+  _open(url) {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url);
+      const timer = setTimeout(() => { ws.close(); reject(new Error('连接超时 ' + url)); }, 8000);
+      ws.onopen = () => { clearTimeout(timer); this.ws = ws; resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Error('连接失败 ' + url)); };
+      ws.onclose = () => { for (const p of this.pending.values()) p.reject(new Error('节点连接已断开')); this.pending.clear(); if (this.ws === ws) this.ws = null; };
+      ws.onmessage = (ev) => {
+        let d; try { d = JSON.parse(ev.data); } catch { return; }
+        const p = this.pending.get(d.id); if (!p) return;
+        this.pending.delete(d.id);
+        d.error ? p.reject(new Error(d.error.message || JSON.stringify(d.error))) : p.resolve(d.result);
+      };
+    });
+  }
+  _raw(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++this.seq;
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error('节点请求超时: ' + method)); }, 15000);
+      this.pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+      this.ws.send(JSON.stringify({ id, method: 'call', params: ['database', method, params] }));
+    });
+  }
+  async call(method, params) { await this.connect(); return this._raw(method, params); }
+  close() { try { this.ws && this.ws.close(); } catch {} this.ws = null; }
+}
+
+function node() {
+  if (!state.chainId || !NODES[state.chainId]) throw new Error('未知网络,无法查询节点');
+  if (!state.node || state.node.chainId !== state.chainId) {
+    if (state.node) state.node.close();
+    state.node = new NodeClient(NODES[state.chainId].urls, state.chainId);
+  }
+  return state.node;
+}
+
+async function resolveAccount(input) {
+  const s = String(input).trim();
+  if (/^1\.2\.\d+$/.test(s)) {
+    const [obj] = await node().call('get_objects', [[s]]);
+    if (!obj) throw new Error(`账户 ${s} 不存在`);
+    return { id: obj.id, name: obj.name };
+  }
+  if (!/^[a-z][a-z0-9.-]{0,62}$/.test(s)) throw new Error(`账户名格式不正确: ${s}`);
+  const acc = await node().call('get_account_by_name', [s]);
+  if (!acc) throw new Error(`账户 ${s} 不存在`);
+  return { id: acc.id, name: acc.name };
+}
+
+async function resolveAsset(input) {
+  const s = String(input).trim();
+  const key = state.chainId + ':' + s.toUpperCase();
+  if (state.assetCache.has(key)) return state.assetCache.get(key);
+  let a;
+  if (/^1\.3\.\d+$/.test(s)) [a] = await node().call('get_objects', [[s]]);
+  else [a] = await node().call('lookup_asset_symbols', [[s.toUpperCase()]]);
+  if (!a) throw new Error(`资产 ${s} 不存在`);
+  const info = { id: a.id, symbol: a.symbol, precision: a.precision };
+  state.assetCache.set(key, info); state.assetCache.set(state.chainId + ':' + a.id, info);
+  return info;
+}
+
+/** "1.2345" + precision → 整数字符串(全程字符串/BigInt,无浮点误差) */
+function toInteger(human, precision) {
+  const s = String(human).trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) throw new Error(`金额格式不正确: ${s}`);
+  const [int, frac = ''] = s.split('.');
+  if (frac.length > precision) throw new Error(`小数位超过资产精度 ${precision}`);
+  const v = BigInt(int + frac.padEnd(precision, '0'));
+  if (v <= 0n) throw new Error('金额必须大于 0');
+  if (v > 9223372036854775807n) throw new Error('金额过大');
+  return v.toString();
+}
+function fromInteger(amount, precision) {
+  const s = BigInt(amount).toString().padStart(precision + 1, '0');
+  return precision ? `${s.slice(0, -precision)}.${s.slice(-precision)}`.replace(/\.?0+$/, '') : s;
+}
+
+// ---------------- 提供者 ----------------
+function setProviderStatus(found) {
+  const el = $('#provider-status');
+  el.textContent = found ? '已检测到 window.bitshares ✅' : '未检测到 window.bitshares ❌(请安装/启用 BTS Wallet 扩展,并用 http://localhost 或 https 打开本页)';
+  el.className = found ? 'ok-text' : 'err-text';
+  for (const b of document.querySelectorAll('button')) if (b.id !== 'btn-clear') b.disabled = !found;
+}
+
+async function request(method, params) {
+  if (!state.provider) throw new Error('未检测到钱包');
+  log('', `→ ${method}`, params === undefined ? undefined : params);
+  try {
+    const r = await state.provider.request(params === undefined ? { method } : { method, params });
+    log('ok', `← ${method} 成功`, r);
+    return r;
+  } catch (e) {
+    log('err', `← ${method} 失败: ${errMsg(e)}`);
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { logged: true });
+  }
+}
+
+async function refreshChain() {
+  const r = await request('bts_chainId');
+  if (state.chainId !== r.chainId) state.assetCache.clear();
+  state.chainId = r.chainId; state.network = r.network;
+  const n = NODES[r.chainId];
+  $('#network').textContent = n ? `${n.label} (${r.network})` : r.network;
+  $('#chain-id').textContent = r.chainId;
+  $('#mainnet-warn').hidden = r.network !== 'mainnet';
+  $('#node-url').textContent = '-';
+}
+
+function renderAccounts(list) {
+  state.accounts = Array.isArray(list) ? list : [];
+  $('#accounts').textContent = state.accounts.length ? state.accounts.map((a) => `${a.name} (${a.id})`).join(', ') : '无(未连接或钱包已锁定)';
+  const sel = $('#signer'); const prev = sel.value;
+  sel.replaceChildren(...(state.accounts.length ? state.accounts : [{ id: '', name: '(请先连接)' }]).map((a) => {
+    const o = document.createElement('option'); o.value = a.id; o.textContent = a.id ? `${a.name} (${a.id})` : a.name; return o;
+  }));
+  if (state.accounts.some((a) => a.id === prev)) sel.value = prev;
+}
+
+function signer() {
+  const id = $('#signer').value;
+  if (!id) throw new Error('请先连接钱包并选择签名账户');
+  return id;
+}
+
+function mode() { return document.querySelector('input[name=mode]:checked').value; }
+
+async function submitOps(operations) {
+  const method = mode();
+  if (method === 'bts_signAndBroadcast' && state.network === 'mainnet') {
+    if (!window.confirm('当前是 BitShares 主网,广播会真实上链且不可撤销。确定继续?')) { log('err', '已取消(未发送给钱包)'); return; }
+  }
+  const r = await request(method, { operations });
+  log('ok', r.broadcasted ? `已广播,txid ${r.txid}` : `已签名(未广播),txid ${r.txid}`);
+  return r;
+}
+
+function guard(fn) {
+  return async (ev) => {
+    if (ev && ev.preventDefault) ev.preventDefault();
+    const btn = ev && ev.submitter ? ev.submitter : ev && ev.currentTarget && ev.currentTarget.tagName === 'BUTTON' ? ev.currentTarget : null;
+    if (btn) btn.disabled = true;
+    try { await fn(ev); } catch (e) { if (!(e && e.logged)) log('err', '错误: ' + errMsg(e)); } finally { if (btn) btn.disabled = false; }
+  };
+}
+
+// ---------------- 表单 ----------------
+async function onTransfer(ev) {
+  const f = new FormData(ev.target);
+  const from = signer();
+  const to = await resolveAccount(f.get('to'));
+  const asset = await resolveAsset(f.get('asset'));
+  const amount = toInteger(f.get('amount'), asset.precision);
+  log('', `解析: 收款 ${to.name} → ${to.id};${f.get('amount')} ${asset.symbol} (${asset.id}, 精度 ${asset.precision}) → ${amount}`);
+  await submitOps([['transfer', { from, to: to.id, amount: { amount, asset_id: asset.id }, extensions: [] }]]);
+}
+
+async function onOrder(ev) {
+  const f = new FormData(ev.target);
+  const seller = signer();
+  const sa = await resolveAsset(f.get('sellAsset'));
+  const ra = await resolveAsset(f.get('recvAsset'));
+  if (sa.id === ra.id) throw new Error('卖出与收到资产不能相同');
+  const days = Math.min(365, Math.max(1, parseInt(f.get('days'), 10) || 7));
+  const expiration = new Date(Date.now() + days * 86400e3).toISOString().slice(0, 19);
+  const op = {
+    seller,
+    amount_to_sell: { amount: toInteger(f.get('sellAmount'), sa.precision), asset_id: sa.id },
+    min_to_receive: { amount: toInteger(f.get('recvAmount'), ra.precision), asset_id: ra.id },
+    expiration, fill_or_kill: f.get('fok') === 'on', extensions: [],
+  };
+  await submitOps([['limit_order_create', op]]);
+}
+
+async function onCancel(ev) {
+  const f = new FormData(ev.target);
+  const order = String(f.get('order')).trim();
+  if (!/^1\.7\.\d+$/.test(order)) throw new Error('挂单 ID 应为 1.7.x');
+  await submitOps([['limit_order_cancel', { fee_paying_account: signer(), order, extensions: [] }]]);
+}
+
+async function onLoadOrders() {
+  const id = signer();
+  const res = await node().call('get_full_accounts', [[id], false]);
+  const orders = (res && res[0] && res[0][1] && res[0][1].limit_orders) || [];
+  const ul = $('#orders'); ul.replaceChildren();
+  if (!orders.length) { const li = document.createElement('li'); li.textContent = '该账户没有挂单'; ul.append(li); return; }
+  for (const o of orders) {
+    const base = await resolveAsset(o.sell_price.base.asset_id); const quote = await resolveAsset(o.sell_price.quote.asset_id);
+    const li = document.createElement('li');
+    li.textContent = `${o.id}  卖 ${fromInteger(o.for_sale, base.precision)} ${base.symbol} → ${quote.symbol}  (到期 ${o.expiration})`;
+    li.addEventListener('click', () => { document.querySelector('#form-cancel [name=order]').value = o.id; });
+    ul.append(li);
+  }
+  log('ok', `已加载 ${orders.length} 个挂单(点击可填入撤单)`);
+}
+
+// ---------------- 初始化 ----------------
+function attach(provider) {
+  if (state.provider) return;
+  state.provider = provider;
+  setProviderStatus(true);
+  log('ok', `检测到钱包提供者 (isBtsWallet=${!!provider.isBtsWallet})`);
+  provider.on('lock', () => { log('event', '事件: lock(钱包已锁定)'); renderAccounts([]); });
+  provider.on('unlock', () => { log('event', '事件: unlock(钱包已解锁)'); request('bts_accounts').then(renderAccounts).catch(() => {}); });
+  provider.on('chainChanged', (d) => {
+    log('event', '事件: chainChanged', d);
+    renderAccounts([]); $('#orders').replaceChildren();
+    refreshChain().then(() => request('bts_accounts')).then(renderAccounts).catch(() => {});
+  });
+  refreshChain().then(() => request('bts_accounts')).then(renderAccounts).catch(() => {});
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  $('#btn-clear').addEventListener('click', () => $('#log').replaceChildren());
+  $('#btn-chain').addEventListener('click', guard(refreshChain));
+  $('#btn-connect').addEventListener('click', guard(async () => renderAccounts(await request('bts_requestAccounts'))));
+  $('#btn-accounts').addEventListener('click', guard(async () => renderAccounts(await request('bts_accounts'))));
+  $('#btn-orders').addEventListener('click', guard(onLoadOrders));
+  $('#form-transfer').addEventListener('submit', guard(onTransfer));
+  $('#form-order').addEventListener('submit', guard(onOrder));
+  $('#form-cancel').addEventListener('submit', guard(onCancel));
+
+  if (window.bitshares) attach(window.bitshares);
+  else {
+    setProviderStatus(false);
+    window.addEventListener('bitshares#initialized', () => window.bitshares && attach(window.bitshares), { once: true });
+    if (location.protocol === 'file:') log('err', '请不要用 file:// 打开:钱包只向 https 或 http://localhost / 127.0.0.1 注入提供者。');
+  }
+});
