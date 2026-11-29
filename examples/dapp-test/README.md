@@ -4,6 +4,10 @@
 
 ## 运行
 
+**在线版**(GitHub Pages,https,可以直接用):https://xiao93.github.io/bts-wallet/
+
+本地运行:
+
 钱包只会向 **https** 或 **http://localhost / http://127.0.0.1** 的顶层页面注入 `window.bitshares`,**直接双击用 `file://` 打开是不行的**。在本目录下任选一种方式起一个本地服务:
 
 ```bash
