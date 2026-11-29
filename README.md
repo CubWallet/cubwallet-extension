@@ -22,6 +22,9 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 ```
 然后在 `chrome://extensions` 中加载 `dist/` 目录。要求 Chrome ≥ 116(使用 `world: "MAIN"` 内容脚本)。
 
+### dApp 测试页
+`examples/dapp-test/` 是零构建的测试页(连接、转账、挂单/撤单、仅签名/广播、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
+
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
