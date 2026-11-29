@@ -124,6 +124,7 @@ export type UiRequest =
   | { type: 'ping' }
   | { type: 'renameAccount'; id: string; label: string }
   | { type: 'listContacts' }
+  | { type: 'listRecentRecipients' }
   | { type: 'saveContact'; contact: Contact; original?: string }
   | { type: 'deleteContact'; name: string }
   | { type: 'changePassword'; oldPassword: string; newPassword: string }
@@ -180,6 +181,12 @@ export interface TransferPreview {
   ownerAccounts?: string[];
   confirmName: string;
   txError?: string;
+}
+
+export interface RecentRecipient {
+  name: string;
+  id: string;
+  lastUsed: number;
 }
 
 export interface Contact {

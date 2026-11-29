@@ -1273,6 +1273,7 @@ async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer'
     brief = compactOpLine(decoded.operations[0]!, { accounts: { [from.id]: from.name, [to.id]: to.name }, assets: { [req.assetId]: { symbol: asset.symbol, precision: asset.precision } }, myAccounts: [from.id] }, from.id);
   } catch { /* keep */ }
   await broadcastAndTrack(n, from.id, brief, signed, txid);
+  try { await store.rememberRecipient({ name: String(to.name), id: String(to.id), lastUsed: Date.now() }); } catch { /* ignore */ }
   return { txid };
 }
 
@@ -1746,6 +1747,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getState();
     case 'listContacts':
       return store.getContacts();
+    case 'listRecentRecipients':
+      return store.getRecentRecipients();
     case 'saveContact':
       return saveContact(req.contact, req.original);
     case 'deleteContact': {

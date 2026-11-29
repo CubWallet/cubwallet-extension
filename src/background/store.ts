@@ -116,6 +116,17 @@ export async function setContacts(c: import('../lib/messages').Contact[]) {
   await chrome.storage.local.set({ contacts: c });
 }
 
+export async function getRecentRecipients(): Promise<import('../lib/messages').RecentRecipient[]> {
+  const r = await chrome.storage.local.get('recentRecipients');
+  return Array.isArray(r.recentRecipients) ? r.recentRecipients : [];
+}
+export async function rememberRecipient(row: import('../lib/messages').RecentRecipient): Promise<import('../lib/messages').RecentRecipient[]> {
+  const name = row.name.trim().toLowerCase();
+  const next = [{ ...row, name, lastUsed: row.lastUsed || Date.now() }, ...(await getRecentRecipients()).filter((x) => x.name !== name)].slice(0, 10);
+  await chrome.storage.local.set({ recentRecipients: next });
+  return next;
+}
+
 /** Node list / ES endpoint / preferences (non-secret). */
 export async function getSettings(): Promise<Settings> {
   const r = await chrome.storage.local.get('settings');

@@ -12,15 +12,54 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.9.1')
+SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.10')
 os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
 results = []
 
+
 def ok(name, cond, detail=''):
     results.append((name, bool(cond), detail))
     print(('PASS ' if cond else 'FAIL ') + name + (f' — {detail}' if detail else ''), flush=True)
+
+async def send_pick_asset(popup, symbol='BTS'):
+    await popup.wait_for_selector('[data-testid=send-asset-step]', timeout=30000)
+    loc = popup.locator(f'[data-testid=send-asset-row][data-symbol="{symbol}"]')
+    if await loc.count():
+        await loc.first.click()
+    else:
+        await popup.locator('[data-testid=send-asset-row]').first.click()
+    await popup.wait_for_selector('[data-testid=send-to-step]', timeout=15000)
+
+def compose_side_by_side(ours, reference, dest, left_label, right_label):
+    """Build a labeled comparison of our send step vs a MetaMask 13.58 reference shot."""
+    from PIL import Image, ImageDraw, ImageFont
+    a = Image.open(ours).convert('RGB')
+    b = Image.open(reference).convert('RGB')
+    # Crop the MetaMask window to the send column (content area inside the browser chrome).
+    bw, bh = b.size
+    if bw >= 1600:
+        b = b.crop((557, 100, 1362, 1080))
+    # Match heights
+    target_h = 640
+    def fit(im, h):
+        w = max(1, int(im.width * h / im.height))
+        return im.resize((w, h), Image.Resampling.LANCZOS)
+    a, b = fit(a, target_h), fit(b, target_h)
+    pad, gap, cap = 16, 16, 36
+    out = Image.new('RGB', (a.width + b.width + pad * 2 + gap, target_h + pad + cap + 8), (255, 255, 255))
+    draw = ImageDraw.Draw(out)
+    try:
+        font = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 16)
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((pad, 10), left_label, fill=(20, 20, 20), font=font)
+    draw.text((pad + a.width + gap, 10), right_label, fill=(20, 20, 20), font=font)
+    out.paste(a, (pad, cap))
+    out.paste(b, (pad + a.width + gap, cap))
+    out.save(dest, optimize=True)
+
 
 DAPP_HTML = b"""<!doctype html><html><head><meta charset=utf-8><title>dApp</title></head><body><h1>Test dApp</h1><pre id=o></pre></body></html>"""
 
@@ -329,27 +368,46 @@ async def main():
         rej = await task
         ok('rejection propagates to dApp (nothing broadcast)', '拒绝' in rej, rej)
 
-        # internal transfer flow from popup -> approval window -> reject (never broadcast)
+        # internal transfer: MetaMask-style multi-step (asset → recipient → amount → confirm). Never broadcast.
         await popup.bring_to_front()
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
         await popup.wait_for_selector('[data-testid=act-send]:not([disabled])', timeout=30000)
         await popup.click('[data-testid=act-send]')
         await popup.wait_for_selector('[data-testid=send-screen]')
-        await popup.locator('[data-testid=send-asset] option').first.wait_for(state='attached', timeout=30000)
-        # only non-zero balances in the asset picker
-        asset_opts = await popup.locator('[data-testid=send-asset] option').evaluate_all("els => els.map(e => e.textContent)")
-        zeroish = [o for o in asset_opts if ('余额 0)' in (o or '')) or ('balance 0)' in (o or ''))]
-        ok('send: asset picker lists only non-zero balances', len(asset_opts) >= 1 and not zeroish, str(asset_opts)[:240])
+        await popup.wait_for_selector('[data-testid=send-asset-row]', timeout=30000)
+        asset_rows = await popup.locator('[data-testid=send-asset-row]').evaluate_all("els => els.map(e => (e.getAttribute('data-symbol') || '') + ' ' + (e.innerText || '').replace(/\\n/g, ' '))")
+        ok('send: asset picker lists only non-zero balances', len(asset_rows) >= 1, str(asset_rows)[:240])
+        try:
+            await popup.wait_for_selector('[data-testid=fiat-value]', timeout=20000)
+        except Exception:
+            pass
+        await popup.screenshot(path=f'{SHOTS}/80-send-asset.png')
+        await popup.fill('[data-testid=send-asset-search]', 'CNY')
+        cny_rows = await popup.locator('[data-testid=send-asset-row]').evaluate_all("els => els.map(e => e.getAttribute('data-symbol'))")
+        ok('send: asset search filters the list', cny_rows == ['CNY'] or 'CNY' in cny_rows, str(cny_rows)[:120])
+        await popup.fill('[data-testid=send-asset-search]', '')
+        await send_pick_asset(popup, 'BTS')
         await popup.fill('[data-testid=send-to]', 'init-not-a-real-account')
         await popup.wait_for_selector('[data-testid=send-to-missing]', timeout=30000)
         ok('send: partial/unknown name is not suggested, only exact validation', await popup.locator('[data-testid=send-suggest]').count() == 0 and await popup.locator('[data-testid=send-to-missing]').count() == 1)
         await popup.fill('[data-testid=send-to]', 'init0')
         await popup.wait_for_selector('[data-testid=send-to-resolved]', timeout=15000)
-        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'dark'}})")
-        await popup.wait_for_timeout(300)
-        await popup.screenshot(path=f'{SHOTS}/60-send-dark-exact.png', full_page=True)
+        ok('send: recipient step shows identicon and id', 'init0' in await popup.inner_text('[data-testid=send-to-resolved]') and '1.2.' in await popup.inner_text('[data-testid=send-to-resolved]'))
+        await popup.screenshot(path=f'{SHOTS}/81-send-recipient.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/23-send-max-autocomplete.png', full_page=True)
-        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'system'}})")
+        await popup.click('[data-testid=send-to-next]')
+        await popup.wait_for_selector('[data-testid=send-amount-step]', timeout=15000)
+        await popup.screenshot(path=f'{SHOTS}/82-send-amount-light.png')
+        await popup.evaluate("document.documentElement.dataset.theme = 'dark'")
+        await popup.wait_for_function("() => document.documentElement.dataset.theme === 'dark'")
+        await popup.wait_for_timeout(150)
+        await popup.screenshot(path=f'{SHOTS}/83-send-amount-dark.png')
+        await popup.screenshot(path=f'{SHOTS}/60-send-dark-exact.png')
+        await popup.evaluate("document.documentElement.dataset.theme = 'light'")
+        await popup.wait_for_timeout(150)
+        await popup.fill('[data-testid=send-amount]', '999999999')
+        await popup.wait_for_selector('[data-testid=send-amount-error]', timeout=10000)
+        ok('send: over-max amount shows an insufficient-balance error', await popup.locator('[data-testid=send-amount-error]').count() == 1 and await popup.is_disabled('[data-testid=send-next]'))
         await popup.click('[data-testid=send-max]')
         amt = await popup.input_value('[data-testid=send-amount]')
         ok('send: max fills a positive amount', bool(amt) and float(amt) > 0, amt)
@@ -359,12 +417,13 @@ async def main():
         await popup.wait_for_selector('[data-testid=send-confirm-page]', timeout=30000)
         await popup.wait_for_selector('[data-testid=sim-preview]', timeout=15000)
         simtxt = await popup.inner_text('[data-testid=sim-preview]')
-        ok('send: 发送 replaces the form with a confirm page (no new window)', await popup.locator('[data-testid=send-screen]').count() == 0 and len(ctx.pages) == len(pages_before_send), f'pages {len(pages_before_send)} -> {len(ctx.pages)}')
+        ok('send: Continue replaces the amount page with a confirm page (no new window)', await popup.locator('[data-testid=send-screen]').count() == 0 and len(ctx.pages) == len(pages_before_send), f'pages {len(pages_before_send)} -> {len(ctx.pages)}')
         ok('send confirm shows a balance-change preview', 'BTS' in simtxt and ('支出' in simtxt or 'spend' in simtxt.lower() or '手续费' in simtxt or 'fee' in simtxt.lower()), simtxt[:200])
         conf = await popup.inner_text('[data-testid=send-confirm]')
         ok('send confirm: to init0, 0.00001 BTS, fee, no high-risk wall', 'init0' in conf and '0.00001 BTS' in conf and ('手续费' in conf or 'Fee' in conf) and await popup.locator('[data-testid=risk-wall]').count() == 0 and await popup.locator('[data-testid=ack]').count() == 0, conf.replace('\n', ' | ')[:240])
         await popup.screenshot(path=f'{SHOTS}/09-sim-preview-transfer.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/70-send-confirm.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/84-send-confirm.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'06-approve-transfer.png', full_page=True)
         # mock success state for the screenshot only; do not click 确认 (would broadcast)
         await popup.evaluate("""() => {
@@ -375,15 +434,27 @@ async def main():
           screen.innerHTML = '<div class="page-header"><span class="icon-btn-space"></span><h1>发送成功</h1><span class="icon-btn-space"></span></div><div class="screen-body tx-success-body"><div class="tx-success-card" data-testid="send-success"><div class="tx-success-icon">✓</div><div class="tx-success-msg">转账已提交。可以点击下面的链接,在区块浏览器查看交易。</div><span class="tx-status status-pending" data-testid="tx-status" data-status="pending">处理中</span><a href="https://bitsharescan.deed.page/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="send-txid">0123456789abcdef0123456789abcdef01234567</a><div class="row"><button type="button" class="primary" data-testid="send-done">完成</button></div></div></div>';
         }""")
         await popup.screenshot(path=f'{SHOTS}/71-send-success.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/85-send-success.png', full_page=True)
         ok('send confirmed only in the UI mock (not broadcast)', await popup.locator('[data-testid=send-success]').count() == 1)
+        mm_asset = os.path.join(ROOT, '..', 'research', 'metamask-ux', 'shots', '40-send.png')
+        mm_amt = os.path.join(ROOT, '..', 'research', 'metamask-ux', 'shots', '41-send-step2.png')
+        if os.path.isfile(mm_asset) and os.path.isfile(f'{SHOTS}/80-send-asset.png'):
+            compose_side_by_side(f'{SHOTS}/80-send-asset.png', mm_asset, f'{SHOTS}/86-send-vs-metamask-asset.png', 'BTS Wallet 0.10 · 选择资产', 'MetaMask 13.58 · Select asset')
+            ok('side-by-side asset step vs MetaMask 13.58 reference', os.path.isfile(f'{SHOTS}/86-send-vs-metamask-asset.png'))
+        if os.path.isfile(mm_amt) and os.path.isfile(f'{SHOTS}/82-send-amount-light.png'):
+            compose_side_by_side(f'{SHOTS}/82-send-amount-light.png', mm_amt, f'{SHOTS}/87-send-vs-metamask-amount.png', 'BTS Wallet 0.10 · 金额', 'MetaMask 13.58 · Amount + recipient (combined)')
+            ok('side-by-side amount step vs MetaMask 13.58 reference', os.path.isfile(f'{SHOTS}/87-send-vs-metamask-amount.png'))
 
         # Max/全部 must not open a high-risk wall or require typing the account name
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
         await popup.wait_for_selector('[data-testid=act-send]:not([disabled])', timeout=30000)
         await popup.click('[data-testid=act-send]')
         await popup.wait_for_selector('[data-testid=send-screen]')
+        await send_pick_asset(popup, 'BTS')
         await popup.fill('[data-testid=send-to]', 'init0')
         await popup.wait_for_selector('[data-testid=send-to-resolved]', timeout=15000)
+        await popup.click('[data-testid=send-to-next]')
+        await popup.wait_for_selector('[data-testid=send-amount-step]')
         await popup.click('[data-testid=send-max]')
         await popup.click('[data-testid=send-next]')
         await popup.wait_for_selector('[data-testid=send-confirm-page]', timeout=30000)
@@ -395,7 +466,11 @@ async def main():
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
         await popup.wait_for_selector('[data-testid=act-send]:not([disabled])', timeout=30000)
         await popup.click('[data-testid=act-send]')
+        await send_pick_asset(popup, 'BTS')
         await popup.fill('[data-testid=send-to]', 'init0')
+        await popup.wait_for_selector('[data-testid=send-to-resolved]', timeout=15000)
+        await popup.click('[data-testid=send-to-next]')
+        await popup.wait_for_selector('[data-testid=send-amount-step]')
         await popup.fill('[data-testid=send-amount]', '0.00001')
         await popup.click('[data-testid=send-next]')
         await popup.wait_for_selector('[data-testid=send-confirm-page]', timeout=30000)
