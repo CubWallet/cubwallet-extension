@@ -13,10 +13,11 @@
 <body>
 <header>
   <h1>BTS Wallet dApp 测试页</h1>
-  <p class="sub">用于本地测试 <code>window.bitshares</code> 提供者。交易只把 operations 交给钱包,手续费 / 引用区块 / 过期时间由钱包补全,并在钱包审批窗口确认。</p>
+  <p class="sub">用于测试 <code>window.bitshares</code> 提供者。交易只把 operations 交给钱包,手续费 / 引用区块 / 过期时间由钱包补全,并在钱包审批窗口确认。</p>
 </header>
 
-<main>
+<div class="page">
+<main class="col-left">
 <section class="card" id="sec-provider">
   <h2>1. 钱包状态</h2>
   <div class="kv"><span>提供者</span><b id="provider-status" data-testid="provider-status">检测中…</b></div>
@@ -34,15 +35,8 @@
   </label>
 </section>
 
-<section class="card" id="sec-mode">
-  <h2>2. 提交方式</h2>
-  <label class="radio"><input type="radio" name="mode" value="bts_signTransaction" checked data-testid="mode-sign"> 仅签名 <code>bts_signTransaction</code>(不广播,返回已签名交易)</label>
-  <label class="radio"><input type="radio" name="mode" value="bts_signAndBroadcast" data-testid="mode-broadcast"> 签名并广播 <code>bts_signAndBroadcast</code></label>
-  <p class="warn" id="mainnet-warn" hidden>⚠️ 当前是<b>主网</b>:广播会真实转移资产。提交前会再弹一次浏览器确认框,之后钱包审批窗口还要再确认一次。</p>
-</section>
-
 <section class="card" id="sec-transfer">
-  <h2>3. 转账 transfer</h2>
+  <h2>2. 转账 transfer</h2>
   <form id="form-transfer" autocomplete="off">
     <label class="field">收款账户(账户名或 1.2.x)<input name="to" required placeholder="例如 init0 或 1.2.100" data-testid="tf-to"></label>
     <div class="grid2">
@@ -50,12 +44,15 @@
       <label class="field">资产(符号或 1.3.x)<input name="asset" required value="BTS" data-testid="tf-asset"></label>
     </div>
     <label class="field">备注 memo(可选,明文;由钱包用你的 memo 私钥加密)<input name="memo" maxlength="512" placeholder="例如 order #123" data-testid="tf-memo"></label>
-    <button type="submit" class="primary" data-testid="tf-submit">提交转账</button>
+    <div class="row">
+      <button type="submit" class="primary" data-testid="tf-submit">仅签名(不广播)</button>
+      <button type="button" data-testid="tf-broadcast">签名并广播</button>
+    </div>
   </form>
 </section>
 
 <section class="card" id="sec-order">
-  <h2>4. 限价挂单 limit_order_create</h2>
+  <h2>3. 限价挂单 limit_order_create</h2>
   <form id="form-order" autocomplete="off">
     <div class="grid2">
       <label class="field">卖出数量<input name="sellAmount" required placeholder="例如 1" inputmode="decimal"></label>
@@ -67,24 +64,29 @@
       <label class="field">有效期(天)<input name="days" type="number" min="1" max="365" value="7"></label>
       <label class="radio inline"><input type="checkbox" name="fok"> 全部成交否则取消 (fill_or_kill)</label>
     </div>
-    <button type="submit" class="primary">提交挂单</button>
+    <div class="row">
+      <button type="submit" class="primary" data-testid="order-sign">仅签名(不广播)</button>
+      <button type="button" data-testid="order-broadcast">签名并广播</button>
+    </div>
   </form>
 
-  <h2>5. 撤单 limit_order_cancel</h2>
+  <h2>4. 撤单 limit_order_cancel</h2>
   <form id="form-cancel" autocomplete="off">
     <div class="row">
       <label class="field grow">挂单 ID(1.7.x)<input name="order" required placeholder="1.7.123456"></label>
       <button type="button" id="btn-orders">加载我的挂单</button>
     </div>
     <ul id="orders" class="orders"></ul>
-    <button type="submit" class="primary">提交撤单</button>
+    <div class="row">
+      <button type="submit" class="primary" data-testid="cancel-sign">仅签名(不广播)</button>
+      <button type="button" data-testid="cancel-broadcast">签名并广播</button>
+    </div>
   </form>
 </section>
 
 <section class="card" id="sec-allops">
-  <h2>6. 全部操作表单(<span id="op-count">78 种</span>)</h2>
-  <p class="sub">每种操作一个独立表单,按类别分组,点开才渲染。账户可填账户名或 <code>1.2.x</code>(留空 = 当前签名账户);资产可填符号或 <code>1.3.x</code>,金额按资产精度自动换算;时间按 UTC。默认值只是示例,多数需要改成真实对象才能被链上接受。每个表单都有“仅签名”和“签名并广播”两个按钮(不受第 2 节单选框影响)。</p>
-  <div class="opnav" id="op-nav"></div>
+  <h2>5. 全部操作表单(<span id="op-count">78 种</span>)</h2>
+  <p class="sub">按 BitShares 操作编号排列。每种操作一个独立表单,点开才渲染。账户可填账户名或 <code>1.2.x</code>(留空 = 当前签名账户);资产可填符号或 <code>1.3.x</code>,金额按资产精度自动换算;时间按本地时区填写,提交时转为 UTC。默认值只是示例,多数需要改成真实对象才能被链上接受。每个表单都有“仅签名(不广播)”和“签名并广播”两个按钮,都会打开钱包审批窗口。</p>
   <div class="grid2">
     <label class="field">跳转到操作<select id="op-jump" data-testid="op-jump"><option value="">(选择)</option></select></label>
     <label class="field">搜索<input id="op-filter" placeholder="名称 / 中文 / 编号"></label>
@@ -93,7 +95,7 @@
 </section>
 
 <section class="card" id="sec-anyop">
-  <h2>7. 高级:原始 JSON(任意操作)</h2>
+  <h2>6. 高级:原始 JSON(任意操作)</h2>
   <p class="sub">选择操作后会填入一份<b>示例</b> JSON(仅为格式示例,多数数值需按实际修改,否则链上会拒绝)。<code>$ACCOUNT</code> 会替换为当前签名账户,不用填 fee。
   可以填单个操作的数据对象,也可以填完整的 <code>[["op名", {...}], ...]</code> 数组(最多 10 个)。
   转账类操作的 <code>memo</code> 可以直接写字符串明文。标「虚拟」的是链上自动生成的操作,钱包会拒绝签名(用于测试拒绝逻辑)。</p>
@@ -103,14 +105,16 @@
   <textarea id="anyop-json" data-testid="anyop-json" rows="14" spellcheck="false"></textarea>
   <div class="row">
     <button type="button" id="anyop-reset">重置为示例</button>
-    <button type="button" id="anyop-submit" class="primary" data-testid="anyop-submit">提交到钱包</button>
+    <button type="button" id="anyop-submit" class="primary" data-testid="anyop-submit">仅签名(不广播)</button>
+    <button type="button" id="anyop-broadcast" data-testid="anyop-broadcast">签名并广播</button>
   </div>
 </section>
+</main>
 
-<section class="card log-card">
+<aside class="card log-card col-log" id="sec-log">
   <h2>日志 <button id="btn-clear" class="small">清空</button></h2>
   <div id="log" data-testid="log" aria-live="polite"></div>
-</section>
-</main>
+</aside>
+</div>
 </body>
 </html>

@@ -7,7 +7,7 @@ const NODES = {
   // 与钱包内置列表一致;连接后会核对 get_chain_id
   '4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8': {
     name: 'mainnet', label: 'BitShares 主网',
-    urls: ['wss://api.bts.mobi/ws', 'wss://dex.iobanker.com/ws', 'wss://node.xbts.io/ws', 'wss://api.dex.trading/'],
+    urls: ['wss://api.bitshares.dev', 'wss://api.bts.mobi/ws', 'wss://dex.iobanker.com/ws', 'wss://node.xbts.io/ws', 'wss://api.dex.trading/'],
   },
   '39f5e2ede1f8bc1a3a54a7914414e3779e33193f1f5693510e73cb7a87617447': {
     name: 'testnet', label: 'BitShares 测试网',
@@ -161,8 +161,8 @@ async function refreshChain() {
   const n = NODES[r.chainId];
   $('#network').textContent = n ? `${n.label} (${r.network})` : r.network;
   $('#chain-id').textContent = r.chainId;
-  $('#mainnet-warn').hidden = r.network !== 'mainnet';
   $('#node-url').textContent = '-';
+  try { await node().connect(); } catch (e) { log('err', '查询节点连接失败: ' + errMsg(e)); }
 }
 
 function renderAccounts(list) {
@@ -183,11 +183,9 @@ function signer() {
   return id;
 }
 
-function mode() { return document.querySelector('input[name=mode]:checked').value; }
-
-async function submitOps(operations, method = mode()) {
-  if (method === 'bts_signAndBroadcast' && state.network === 'mainnet') {
-    if (!window.confirm('当前是 BitShares 主网,广播会真实上链且不可撤销。确定继续?')) { log('err', '已取消(未发送给钱包)'); return; }
+async function submitOps(operations, method) {
+  if (method !== 'bts_signTransaction' && method !== 'bts_signAndBroadcast') {
+    throw new Error('请选择仅签名或签名并广播');
   }
   const r = await request(method, { operations });
   log('ok', r.broadcasted ? `已广播,txid ${r.txid}` : `已签名(未广播),txid ${r.txid}`);
@@ -205,8 +203,8 @@ function guard(fn) {
 }
 
 // ---------------- 表单 ----------------
-async function onTransfer(ev) {
-  const f = new FormData(ev.target);
+async function onTransfer(method) {
+  const f = new FormData($('#form-transfer'));
   const from = signer();
   const to = await resolveAccount(f.get('to'));
   const asset = await resolveAsset(f.get('asset'));
@@ -215,11 +213,11 @@ async function onTransfer(ev) {
   const op = { from, to: to.id, amount: { amount, asset_id: asset.id }, extensions: [] };
   const memo = String(f.get('memo') || '');
   if (memo) op.memo = memo; // plaintext: the wallet encrypts it with your memo key
-  await submitOps([['transfer', op]]);
+  await submitOps([['transfer', op]], method);
 }
 
-async function onOrder(ev) {
-  const f = new FormData(ev.target);
+async function onOrder(method) {
+  const f = new FormData($('#form-order'));
   const seller = signer();
   const sa = await resolveAsset(f.get('sellAsset'));
   const ra = await resolveAsset(f.get('recvAsset'));
@@ -232,14 +230,14 @@ async function onOrder(ev) {
     min_to_receive: { amount: toInteger(f.get('recvAmount'), ra.precision), asset_id: ra.id },
     expiration, fill_or_kill: f.get('fok') === 'on', extensions: [],
   };
-  await submitOps([['limit_order_create', op]]);
+  await submitOps([['limit_order_create', op]], method);
 }
 
-async function onCancel(ev) {
-  const f = new FormData(ev.target);
+async function onCancel(method) {
+  const f = new FormData($('#form-cancel'));
   const order = String(f.get('order')).trim();
   if (!/^1\.7\.\d+$/.test(order)) throw new Error('挂单 ID 应为 1.7.x');
-  await submitOps([['limit_order_cancel', { fee_paying_account: signer(), order, extensions: [] }]]);
+  await submitOps([['limit_order_cancel', { fee_paying_account: signer(), order, extensions: [] }]], method);
 }
 
 async function onLoadOrders() {
@@ -284,7 +282,7 @@ function initAnyOp() {
   fillTemplate();
 }
 
-async function onAnyOp() {
+async function onAnyOp(method) {
   const name = $('#anyop-select').value;
   let parsed;
   try { parsed = JSON.parse($('#anyop-json').value); } catch (e) { throw new Error('JSON 格式错误: ' + e.message); }
@@ -294,7 +292,7 @@ async function onAnyOp() {
     ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replace(x)])) : (v === '$ACCOUNT' ? (acct || (() => { throw new Error('请先连接并选择签名账户'); })()) : v);
   parsed = replace(parsed);
   const ops = Array.isArray(parsed) ? parsed : [[name, parsed]];
-  await submitOps(ops);
+  await submitOps(ops, method);
 }
 
 // ---------------- 初始化 ----------------
@@ -319,10 +317,16 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#btn-connect').addEventListener('click', guard(async () => renderAccounts(await request('bts_requestAccounts'))));
   $('#btn-accounts').addEventListener('click', guard(async () => renderAccounts(await request('bts_accounts'))));
   $('#btn-orders').addEventListener('click', guard(onLoadOrders));
-  $('#form-transfer').addEventListener('submit', guard(onTransfer));
-  $('#form-order').addEventListener('submit', guard(onOrder));
-  $('#form-cancel').addEventListener('submit', guard(onCancel));
-  $('#anyop-submit').addEventListener('click', guard(onAnyOp));
+  const bindForm = (form, fn, signBtn, broadcastBtn) => {
+    form.addEventListener('submit', guard(async (ev) => { ev.preventDefault(); await fn('bts_signTransaction'); }));
+    if (signBtn) signBtn.addEventListener('click', guard(async (ev) => { ev.preventDefault(); await fn('bts_signTransaction'); }));
+    broadcastBtn.addEventListener('click', guard(async (ev) => { ev.preventDefault(); await fn('bts_signAndBroadcast'); }));
+  };
+  bindForm($('#form-transfer'), onTransfer, null, $('[data-testid=tf-broadcast]'));
+  bindForm($('#form-order'), onOrder, null, $('[data-testid=order-broadcast]'));
+  bindForm($('#form-cancel'), onCancel, null, $('[data-testid=cancel-broadcast]'));
+  $('#anyop-submit').addEventListener('click', guard(() => onAnyOp('bts_signTransaction')));
+  $('#anyop-broadcast').addEventListener('click', guard(() => onAnyOp('bts_signAndBroadcast')));
   initAnyOp();
 
   if (window.bitshares) attach(window.bitshares);

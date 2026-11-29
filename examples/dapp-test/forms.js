@@ -62,10 +62,24 @@ function replaceAccount(v, acct) {
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replaceAccount(x, acct)]));
   return v === '$ACCOUNT' ? acct : v;
 }
-function toLocalInput(iso) { return String(iso).slice(0, 16); }
+const pad2 = (n) => String(n).padStart(2, '0');
+/** UTC instant (ISO without Z, or Date) → datetime-local value in the browser's local timezone. */
+function toLocalInput(iso) {
+  const raw = iso instanceof Date ? iso : String(iso);
+  const d = iso instanceof Date ? iso : new Date(/Z$|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + 'Z');
+  if (!Number.isFinite(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+/** datetime-local (local wall clock) → BitShares UTC timestamp without Z. */
+function fromLocalInput(value) {
+  if (!value) return '';
+  const d = new Date(value.length === 16 ? value + ':00' : value);
+  if (!Number.isFinite(d.getTime())) throw new Error('时间格式不正确');
+  return d.toISOString().slice(0, 19);
+}
 function defaultTime(name) {
   const days = /from|begin|start/.test(name) ? 1 : 30;
-  return new Date(Date.now() + days * 86400e3).toISOString().slice(0, 16);
+  return toLocalInput(new Date(Date.now() + days * 86400e3));
 }
 let uid = 0;
 
@@ -185,9 +199,11 @@ function widget(t, name, label, value) {
       return { el: h('div', { class: 'f fb' }, h('label', { class: 'optl', for: id }, cb, ` ${label}`, h('span', { class: 'fn', text: name }))), read: async () => cb.checked };
     }
     case 'time': {
-      const inp = h('input', { id, type: 'datetime-local', step: '1', 'data-field': name }); inp.value = defaultTime(name);
-      return { el: h('div', { class: 'f' }, lab(' (UTC)'), inp), read: async () => {
-        if (!inp.value) throw new Error(`${label}: 请选择时间`); return (inp.value.length === 16 ? inp.value + ':00' : inp.value).slice(0, 19);
+      const inp = h('input', { id, type: 'datetime-local', step: '1', 'data-field': name });
+      inp.value = value ? toLocalInput(value) : defaultTime(name);
+      return { el: h('div', { class: 'f' }, lab(' (本地时间,提交为 UTC)'), inp), read: async () => {
+        if (!inp.value) throw new Error(`${label}: 请选择时间`);
+        try { return fromLocalInput(inp.value); } catch (e) { throw new Error(`${label}: ${e.message}`); }
       } };
     }
     case 'oid': {
@@ -290,37 +306,25 @@ function renderOpCard(op) {
 function initForms() {
   const root = $('#op-forms');
   if (!root) return;
-  const nav = $('#op-nav');
   const jump = $('#op-jump');
   const filter = $('#op-filter');
-  for (const cat of FORMS.categories) {
-    const ops = FORMS.ops.filter((o) => o.category === cat);
-    if (!ops.length) continue;
-    const n = ops.filter((o) => !o.virtual).length;
-    const sec = h('details', { class: 'cat', 'data-cat': cat },
-      h('summary', {}, h('b', { text: cat }), h('span', { class: 'muted', text: ` ${n} 种可提交${ops.length > n ? ` + ${ops.length - n} 种虚拟` : ''}` })),
-      ops.map(renderOpCard));
-    root.append(sec);
-    const chip = h('a', { href: '#', class: 'chip', text: `${cat} (${ops.length})` });
-    chip.addEventListener('click', (e) => { e.preventDefault(); sec.open = true; sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
-    nav.append(chip);
-  }
-  for (const o of FORMS.ops) jump.append(h('option', { value: o.name, text: `#${o.id} ${o.name} — ${o.label}${o.virtual ? '(虚拟)' : ''}` }));
+  const ops = [...FORMS.ops].sort((a, b) => a.id - b.id);
+  for (const op of ops) root.append(renderOpCard(op));
+  for (const o of ops) jump.append(h('option', { value: o.name, text: `#${o.id} ${o.name} — ${o.label}${o.virtual ? '(虚拟)' : ''}` }));
   jump.addEventListener('change', () => openOp(jump.value));
   filter.addEventListener('input', () => {
     const q = filter.value.trim().toLowerCase();
     for (const d of root.querySelectorAll('details.opform')) {
       const op = FORM_BY_NAME.get(d.dataset.op);
-      d.hidden = !!q && !(`${op.id} ${op.name} ${op.label}`.toLowerCase().includes(q));
+      d.hidden = !!q && !(`${op.id} ${op.name} ${op.label} ${op.category || ''}`.toLowerCase().includes(q));
     }
-    for (const c of root.querySelectorAll('details.cat')) { if (q) c.open = !![...c.querySelectorAll('details.opform')].some((d) => !d.hidden); }
   });
   $('#op-count').textContent = `${FORMS.ops.filter((o) => !o.virtual).length} 种可提交 + ${FORMS.ops.filter((o) => o.virtual).length} 种虚拟`;
 }
 function openOp(name) {
   const d = document.getElementById(`op-${name}`);
   if (!d) return;
-  d.closest('details.cat').open = true; d.open = true;
+  d.open = true;
   d.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 window.openOp = openOp;

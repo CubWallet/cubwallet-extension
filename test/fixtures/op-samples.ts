@@ -135,7 +135,7 @@ export const OP_SAMPLES: Record<string, Record<string, unknown>> = {
   liquidity_pool_delete: { account: ACC, pool: '1.19.3', extensions: [] },
   liquidity_pool_deposit: { account: ACC, pool: '1.19.3', amount_a: bts(100000), amount_b: cny(10), extensions: [] },
   liquidity_pool_withdraw: { account: ACC, pool: '1.19.3', share_amount: { amount: '100', asset_id: '1.3.1000' }, extensions: [] },
-  liquidity_pool_exchange: { account: ACC, pool: '1.19.3', amount_to_sell: bts(100000), min_to_receive: cny(1), extensions: [] },
+  liquidity_pool_exchange: { account: ACC, pool: '1.19.2', amount_to_sell: bts(100000), min_to_receive: cny(1), extensions: [] },
   samet_fund_create: { owner_account: ACC, asset_type: '1.3.0', balance: '100000', fee_rate: 100, extensions: [] },
   samet_fund_delete: { owner_account: ACC, fund_id: '1.20.1', extensions: [] },
   samet_fund_update: { owner_account: ACC, fund_id: '1.20.1', delta_amount: bts(100), new_fee_rate: 200, extensions: [] },

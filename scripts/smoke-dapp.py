@@ -20,6 +20,38 @@ def ok(name, cond, detail=''):
     results.append((name, bool(cond)))
     print(('PASS ' if cond else 'FAIL ') + name + (f' — {detail}' if detail else ''), flush=True)
 
+async def wait_sign_approval(page, name=None, timeout=30000):
+    """Wait until the sign approval has rendered (normal op card or high-risk wall)."""
+    sel = '[data-testid=risk-wall], [data-testid=op]'
+    if name:
+        sel = f'[data-testid=risk-wall], [data-testid=op][data-op={name}]'
+    await page.wait_for_selector(sel, timeout=timeout)
+    return page
+
+
+async def reveal_high_risk_details(page, password=None):
+    """If the high-risk wall is up, type the account name (and owner password if shown) so details render."""
+    if await page.locator('[data-testid=risk-wall]').count() == 0:
+        return
+    ph = await page.get_attribute('[data-testid=ack]', 'placeholder')
+    if ph:
+        await page.fill('[data-testid=ack]', ph)
+    if password and await page.locator('[data-testid=owner-pw]').count():
+        await page.fill('[data-testid=owner-pw]', password)
+    await page.wait_for_selector('[data-testid=op], [data-testid=nested-op]', timeout=15000)
+
+async def reject_or_close(page):
+    try:
+        if await page.locator('[data-testid=reject]').count():
+            await page.click('[data-testid=reject]', timeout=5000)
+            return
+    except Exception:
+        pass
+    try:
+        await page.close()
+    except Exception:
+        pass
+
 class Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 
@@ -46,6 +78,7 @@ async def main():
         await popup.wait_for_selector('[data-testid=balances] li', timeout=45000)
         r = await popup.evaluate("(wif) => chrome.runtime.sendMessage({type:'debugImportUnchecked', name:'committee-account', wif, memo:true})", TEST_WIF)
         ok('wallet ready (smoke key attached to committee-account)', r and r.get('ok'), str(r)[:100])
+        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{language:'zh'}})")
 
         # dApp page
         dapp = await ctx.new_page()
@@ -64,7 +97,14 @@ async def main():
         await appr.click('[data-testid=approve]')
         await dapp.wait_for_function("document.querySelector('[data-testid=accounts]').textContent.includes('1.2.0')", timeout=15000)
         ok('authorized accounts shown', True, await dapp.inner_text('[data-testid=accounts]'))
-        ok('sign-only mode is the default', await dapp.is_checked('[data-testid=mode-sign]'))
+        ok('transfer/order/json each have sign-only and sign-and-broadcast buttons',
+           await dapp.locator('[data-testid=tf-submit]').count() == 1 and await dapp.locator('[data-testid=tf-broadcast]').count() == 1
+           and await dapp.locator('[data-testid=order-broadcast]').count() == 1 and await dapp.locator('[data-testid=anyop-broadcast]').count() == 1)
+        try:
+            await dapp.wait_for_function("document.querySelector('[data-testid=node-url]').textContent.includes('api.bitshares.dev')", timeout=15000)
+        except Exception:
+            pass
+        ok('query node is api.bitshares.dev', 'api.bitshares.dev' in await dapp.inner_text('[data-testid=node-url]'), await dapp.inner_text('[data-testid=node-url]'))
 
         # sign-only transfer: name + symbol resolved via public node, then reject in approval window
         await dapp.fill('[data-testid=tf-to]', 'init0')
@@ -129,20 +169,24 @@ async def main():
             n = rejected_count(await dapp.inner_text('[data-testid=log]'))
             try:
                 async with ctx.expect_page(timeout=45000) as pinfo:
-                    await dapp.click('[data-testid=anyop-submit]')
+                    await dapp.click('[data-testid=anyop-submit]', timeout=15000)
                 appr = await pinfo.value
-                await appr.wait_for_selector(f'[data-testid=op][data-op={name}]', timeout=30000)
-                summ = await appr.inner_text('[data-testid=op] [data-testid=summary]')
+                await wait_sign_approval(appr, name)
                 risk = await appr.inner_text('[data-testid=risk]')
+                summ = await appr.inner_text('[data-testid=summary]')
                 extra = ''
                 if name == 'asset_update_issuer':
                     extra = 'OWNER' in await appr.inner_text('body')
                     ok('asset_update_issuer flagged OWNER + high risk', extra and '高' in risk, risk)
                 ok(f'any-op {name}: approval rendered', len(summ) > 2, f'{summ[:60]} | {risk}')
-                await appr.click('[data-testid=reject]')
+                await reject_or_close(appr)
                 await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('用户拒绝了请求').length - 1 > {n}", timeout=15000)
             except Exception as e:
-                ok(f'any-op {name}: approval rendered', False, (await dapp.inner_text('[data-testid=log]')).splitlines()[-1][:200] + ' ' + str(e)[:80])
+                loghead = [l for l in (await dapp.inner_text('[data-testid=log]')).splitlines() if l.strip()][:4]
+                ok(f'any-op {name}: approval rendered', False, ' | '.join(loghead)[:200] + ' ' + str(e)[:120])
+                for pg in list(ctx.pages):
+                    if pg is not dapp and pg is not popup and not pg.is_closed():
+                        await reject_or_close(pg)
 
         # nested proposal: 2 nested ops, high risk, ack gate; sign-only (NOT broadcast) and check result
         await anyop('proposal_create')
@@ -150,15 +194,15 @@ async def main():
             await dapp.click('[data-testid=anyop-submit]')
         appr = await pinfo.value
         await appr.set_viewport_size({'width': 420, 'height': 900})
-        await appr.wait_for_selector('[data-testid=nested-op]', timeout=30000)
-        nested = await appr.locator('[data-testid=nested-op]').evaluate_all('els => els.map(e => e.dataset.op)')
-        ok('proposal_create shows nested ops', nested == ['transfer', 'account_update'], str(nested))
+        await wait_sign_approval(appr)
         ok('proposal risk = max(nested) = high', '高' in await appr.inner_text('[data-testid=risk]'))
         ok('approve disabled until high-risk ack', await appr.is_disabled('[data-testid=approve]'))
         await appr.screenshot(path=os.path.join(ROOT, 'screenshots-docs', 'approval-proposal.png'), full_page=True)
-        await appr.check('[data-testid=ack]')
+        await reveal_high_risk_details(appr, PW)
+        nested = await appr.locator('[data-testid=nested-op]').evaluate_all('els => els.map(e => e.dataset.op)')
+        ok('proposal_create shows nested ops', nested == ['transfer', 'account_update'], str(nested))
         ok('ack enables approve', await appr.is_enabled('[data-testid=approve]'))
-        ok('still sign-only before approving', await dapp.is_checked('[data-testid=mode-sign]') and '不广播' in await appr.inner_text('h1'))
+        ok('proposal path is sign-only (wallet confirm, no broadcast)', '不广播' in await appr.inner_text('h1'))
         await appr.click('[data-testid=approve]')
         await dapp.wait_for_function("document.querySelector('[data-testid=log]').textContent.includes('签名结果')", timeout=20000)
         import json
@@ -172,6 +216,8 @@ async def main():
         names = await dapp.evaluate("window.BTS_OP_FORMS.ops.filter(o => !o.virtual).map(o => o.name)")
         virt = await dapp.evaluate("window.BTS_OP_FORMS.ops.filter(o => o.virtual).map(o => o.name)")
         ok('forms: 71 signable + 7 virtual in schema', len(names) == 71 and len(virt) == 7, f'{len(names)} + {len(virt)}')
+        order = await dapp.evaluate("(() => { const by = Object.fromEntries(window.BTS_OP_FORMS.ops.map(o => [o.name, o.id])); return [...document.querySelectorAll('#op-forms details.opform')].map(d => by[d.dataset.op]); })()")
+        ok('op forms are listed in BitShares op-id order', order == sorted(order) and len(order) == 78, str(order[:15]) + '...')
         notes = await dapp.evaluate("""(v) => v.every(n => { const d = document.getElementById('op-' + n); return d && d.querySelector('.note') && !d.querySelector('button'); })""", virt)
         ok('forms: virtual ops show read-only note, no submit button', notes)
         passed, failed_ops = 0, []
@@ -195,7 +241,7 @@ async def main():
                 failed_ops.append((name, first[0][:200] if first else 'timeout'))
                 continue
             try:
-                await appr.wait_for_selector(f'[data-testid=op][data-op={name}]', timeout=30000)
+                await wait_sign_approval(appr, name)
                 passed += 1
                 await appr.click('[data-testid=reject]')
                 await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('用户拒绝了请求').length - 1 > {n_rej}", timeout=15000)
@@ -205,6 +251,8 @@ async def main():
                 except Exception: pass
         for n, why in failed_ops: print('   form failed:', n, '—', why)
         ok(f'forms: {passed}/{len(names)} op forms reach the approval window (all rejected)', passed == len(names), f'{passed} passed')
+        has_bc = await dapp.evaluate("window.BTS_OP_FORMS.ops.filter(o => !o.virtual).every(o => !!document.querySelector('[data-testid=form-broadcast-' + o.name + ']'))")
+        ok('every signable op form has a sign-and-broadcast button', has_bc)
 
         # proposal builder: add an inner op via the builder (reuses that op's form)
         await dapp.evaluate("(n) => window.openOp(n)", 'proposal_create')
@@ -216,10 +264,11 @@ async def main():
         async with ctx.expect_page(timeout=45000) as pinfo:
             await card.locator('[data-testid=form-sign-proposal_create]').click()
         appr = await pinfo.value
-        await appr.wait_for_selector('[data-testid=nested-op]', timeout=30000)
+        await wait_sign_approval(appr)
+        await reveal_high_risk_details(appr, PW)
         nested = await appr.locator('[data-testid=nested-op]').evaluate_all('els => els.map(e => e.dataset.op)')
         ok('forms: proposal builder adds inner op from another op form', nested == ['transfer', 'account_update', 'limit_order_cancel'], str(nested))
-        await appr.click('[data-testid=reject]')
+        await reject_or_close(appr)
         await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('用户拒绝了请求').length - 1 > {n_rej}", timeout=15000)
 
         # screenshot of the forms section with a couple of forms open
@@ -239,6 +288,18 @@ async def main():
 
         await dapp.bring_to_front(); await dapp.wait_for_timeout(800)
         await dapp.screenshot(path=SHOT, full_page=True)
+        after = os.path.join(ROOT, 'screenshots-docs', 'test-page-review', 'after')
+        os.makedirs(after, exist_ok=True)
+        await dapp.set_viewport_size({'width': 1280, 'height': 900})
+        await dapp.evaluate("""() => {
+          document.querySelectorAll('details.opform').forEach(d => d.open = false);
+          window.openOp('liquidity_pool_exchange');
+          window.scrollTo(0, 0);
+        }""")
+        await dapp.wait_for_timeout(400)
+        await dapp.screenshot(path=os.path.join(after, '01-full-page.png'), full_page=True)
+        await dapp.locator('#op-liquidity_pool_exchange').screenshot(path=os.path.join(after, '02-op-form-swap.png'))
+        await dapp.locator('#sec-log').screenshot(path=os.path.join(after, '03-log-panel.png'))
         logtxt = await dapp.inner_text('[data-testid=log]')
         ok('nothing broadcast', 'bts_signAndBroadcast' not in logtxt and '已广播' not in logtxt)
         ok('no uncaught page errors', not errors, '; '.join(errors)[:200])

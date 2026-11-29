@@ -1817,7 +1817,7 @@ window.BTS_OP_TEMPLATES = [
   "risk": "normal",
   "template": {
    "account": "$ACCOUNT",
-   "pool": "1.19.3",
+   "pool": "1.19.2",
    "amount_to_sell": {
     "amount": "100000",
     "asset_id": "1.3.0"
