@@ -16,6 +16,8 @@ export interface NetworkSettings {
   active: string | null;
   /** Elasticsearch base url for account history ('' = disabled, use node history only) */
   es: string;
+  /** block explorer base url (hash routes #/tx/…, #/account/…); '' = no links */
+  explorer: string;
 }
 export type Currency = 'none' | 'BTS' | 'USD' | 'CNY';
 export type Language = 'zh' | 'en';
@@ -41,6 +43,11 @@ export const DEFAULT_ES: Record<NetworkId, string> = {
   mainnet: 'https://es.bitshares.dev',
   testnet: '', // no public testnet ES known
 };
+/** BitSharesScan: hash router, network chosen by ?network= (before the hash) */
+export const DEFAULT_EXPLORER: Record<NetworkId, string> = {
+  mainnet: 'https://bitsharescan.deed.page/',
+  testnet: 'https://bitsharescan.deed.page/?network=testnet',
+};
 export const DEFAULT_PREFERENCES: Preferences = { currency: 'none', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet' };
 
 export function defaultSettings(): Settings {
@@ -48,6 +55,7 @@ export function defaultSettings(): Settings {
     nodes: [...new Set([DEFAULT_NODE[id], ...NETWORKS[id].nodes])].map((url) => ({ url, builtin: true })),
     active: DEFAULT_NODE[id],
     es: DEFAULT_ES[id],
+    explorer: DEFAULT_EXPLORER[id],
   });
   return { version: 1, networks: { mainnet: net('mainnet'), testnet: net('testnet') }, preferences: { ...DEFAULT_PREFERENCES } };
 }
@@ -86,6 +94,30 @@ export function validateEsUrl(input: string): string {
   return s.replace(/\/+$/, '');
 }
 
+/** https:// only, no credentials / fragment (the wallet appends #/<route>); query allowed (?network=). '' allowed. */
+export function validateExplorerUrl(input: string): string {
+  const s = String(input ?? '').trim();
+  if (!s) return '';
+  if (s.length > 200) throw new Error('区块浏览器地址过长');
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new Error(`区块浏览器地址格式不正确:${s}`);
+  }
+  if (u.protocol !== 'https:') throw new Error('区块浏览器地址必须以 https:// 开头');
+  if (u.username || u.password) throw new Error('区块浏览器地址不能包含用户名或密码');
+  if (u.hash && u.hash !== '#' && u.hash !== '#/') throw new Error('区块浏览器地址不能包含 # 路由(钱包会自动追加 #/tx/… 等)');
+  return s.replace(/#\/?$/, '');
+}
+
+export type ExplorerKind = 'tx' | 'account' | 'block' | 'asset' | 'op' | 'pool' | 'object';
+/** BitSharesScan-style hash route: <base>#/<kind>/<id> */
+export function explorerLink(base: string, kind: ExplorerKind, id: string | number): string | null {
+  if (!base) return null;
+  return `${base}#/${kind}/${encodeURIComponent(String(id))}`;
+}
+
 /** Merge stored (possibly old/partial) settings over defaults; built-in nodes added in new versions appear. */
 export function normalizeSettings(stored: unknown): Settings {
   const d = defaultSettings();
@@ -112,6 +144,11 @@ export function normalizeSettings(stored: unknown): Settings {
     d.networks[id].active = st.active && ordered.some((x) => x.url === st.active) ? st.active : st.active === null ? null : d.networks[id].active;
     try {
       d.networks[id].es = st.es === undefined ? d.networks[id].es : validateEsUrl(st.es);
+    } catch {
+      /* keep default */
+    }
+    try {
+      d.networks[id].explorer = st.explorer === undefined ? d.networks[id].explorer : validateExplorerUrl(st.explorer);
     } catch {
       /* keep default */
     }
@@ -148,10 +185,11 @@ export type NodeEdit =
   | { op: 'move'; url: string; to: number }
   | { op: 'setActive'; url: string | null }
   | { op: 'setEs'; url: string }
+  | { op: 'setExplorer'; url: string }
   | { op: 'reset' };
 
 export function applyNodeEdit(s: NetworkSettings, e: NodeEdit, network: NetworkId): NetworkSettings {
-  const n: NetworkSettings = { nodes: s.nodes.map((x) => ({ ...x })), active: s.active, es: s.es };
+  const n: NetworkSettings = { nodes: s.nodes.map((x) => ({ ...x })), active: s.active, es: s.es, explorer: s.explorer };
   const find = (url: string) => {
     const i = n.nodes.findIndex((x) => x.url === url);
     if (i < 0) throw new Error(`列表中没有节点 ${url}`);
@@ -193,6 +231,9 @@ export function applyNodeEdit(s: NetworkSettings, e: NodeEdit, network: NetworkI
       break;
     case 'setEs':
       n.es = validateEsUrl(e.url);
+      break;
+    case 'setExplorer':
+      n.explorer = validateExplorerUrl(e.url);
       break;
     case 'reset':
       return defaultSettings().networks[network];

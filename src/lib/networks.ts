@@ -9,8 +9,6 @@ export interface Network {
   nodes: string[];
   /** public registration faucet (bitshares-ui compatible POST /api/v1/accounts); '' = none known */
   faucet: string;
-  /** block explorer base (hash routes #/txs/<id>, #/operations/<id>, #/accounts/<name>); '' = none */
-  explorer: string;
 }
 
 export const NETWORKS: Record<NetworkId, Network> = {
@@ -31,7 +29,6 @@ export const NETWORKS: Record<NetworkId, Network> = {
       'wss://btsws.roelandp.nl/ws',
     ],
     faucet: 'https://faucet.xbts.io',
-    explorer: 'https://blocksights.info',
   },
   testnet: {
     id: 'testnet',
@@ -41,11 +38,5 @@ export const NETWORKS: Record<NetworkId, Network> = {
     coreSymbol: 'TEST',
     nodes: ['wss://testnet.dex.trading/', 'wss://testnet.xbts.io/ws'],
     faucet: '',
-    explorer: '',
   },
 };
-
-export function explorerUrl(n: NetworkId, kind: 'txs' | 'operations' | 'accounts', id: string): string | null {
-  const base = NETWORKS[n].explorer;
-  return base ? `${base}/#/${kind}/${encodeURIComponent(id)}` : null;
-}

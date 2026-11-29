@@ -1,6 +1,6 @@
 {
   "name": "bts-wallet",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "BitShares MV3 browser extension wallet (MVP)",
   "license": "MIT",
@@ -19,7 +19,8 @@
     "check:reflect": "BTS_CORE=${BTS_CORE:-../research/bitshares-core} vite-node scripts/check-reflect.ts",
     "gen:templates": "vite-node scripts/gen-op-templates.ts",
     "gen:forms": "vite-node scripts/gen-op-forms.ts",
-    "test:history-live": "vite-node test/history.live.ts"
+    "test:history-live": "vite-node test/history.live.ts",
+    "test:swap-live": "vite-node test/swap.live.ts"
   },
   "dependencies": {
     "@noble/curves": "2.4.0",

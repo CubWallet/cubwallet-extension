@@ -8,8 +8,6 @@ import { NETWORKS } from '../lib/networks';
 import type { AccountMeta, BalanceView, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
-export const SWAP_URL = 'https://ex.xbts.io/';
-
 export function accountTitle(a: AccountMeta) {
   return a.label || a.name;
 }
@@ -103,7 +101,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
       <div className="action-row">
         <ActionButton icon="send" label={t('发送', 'Send')} testid="act-send" disabled={account.watchOnly} onClick={() => nav.go('send')} />
         <ActionButton icon="receive" label={t('接收', 'Receive')} testid="act-receive" onClick={() => nav.go('receive')} />
-        <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" onClick={() => window.open(SWAP_URL, '_blank', 'noopener')} />
+        <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" disabled={account.watchOnly} onClick={() => nav.go('swap')} />
       </div>
       <Tabs value={tab} onChange={setTab} items={[['assets', t('资产', 'Assets')], ['activity', t('活动', 'Activity')]]} testid="home-tabs" />
       {tab === 'assets' ? (

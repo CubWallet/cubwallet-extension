@@ -1,0 +1,208 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
+import { useT, useExplorer } from './prefs';
+import { Icon, Modal, PageHeader } from './kit';
+import { formatAmount, parseAmount } from '../lib/amount';
+import { minToReceive, rankPools, marketRestriction, PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, Quote, PoolObject } from '../lib/swap';
+import type { BalanceView, SwapPoolsView, WalletState } from '../lib/messages';
+import type { Nav } from './nav';
+
+type AssetLite = { id: string; symbol: string; precision: number };
+const SLIPPAGES = [10, 50, 100];
+
+export function SwapScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+  const t = useT();
+  const explorer = useExplorer(state.network);
+  const account = state.accounts.find((a) => a.id === state.selectedAccountId)!;
+  const [balances, setBalances] = useState<BalanceView[]>([]);
+  const [fromId, setFromId] = useState('1.3.0');
+  const [toId, setToId] = useState<string | null>(null);
+  const [amount, setAmount] = useState('');
+  const [slip, setSlip] = useState(50);
+  const [customSlip, setCustomSlip] = useState('');
+  const [data, setData] = useState<SwapPoolsView | null>(null);
+  const [poolPick, setPoolPick] = useState<string | null>(null);
+  const [picker, setPicker] = useState<'from' | 'to' | null>(null);
+  const [ack, setAck] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const [updated, setUpdated] = useState<number>(0);
+  const load = useAsync();
+  const submit = useAsync();
+
+  useEffect(() => { void load.run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id }))); }, [account.id]);
+  useEffect(() => {
+    let alive = true;
+    const fetchPools = () => send<SwapPoolsView>({ type: 'swapPools', asset: fromId }).then((d) => { if (alive) { setData(d); setUpdated(Date.now()); } });
+    setData(null);
+    void load.run(fetchPools);
+    const timer = setInterval(() => { void fetchPools().catch(() => {}); }, 20000); // keep the quote fresh
+    return () => { alive = false; clearInterval(timer); };
+  }, [fromId, state.network]);
+  useEffect(() => { setPoolPick(null); setAck(false); setOpened(false); }, [fromId, toId]);
+
+  const assetOf = (id: string | null): AssetLite | null => {
+    if (!id) return null;
+    const a = data?.assets[id];
+    if (a) return a;
+    const b = balances.find((x) => x.asset_id === id);
+    return b ? { id, symbol: b.symbol, precision: b.precision } : null;
+  };
+  const from = assetOf(fromId), to = assetOf(toId);
+  const bal = balances.find((b) => b.asset_id === fromId);
+  const pairPools = useMemo(() => (data && toId ? data.pools.filter((p) => (p.asset_a === toId || p.asset_b === toId) && (p.asset_a === fromId || p.asset_b === fromId)) : []), [data, toId, fromId]);
+  const counterparts = useMemo(() => {
+    if (!data) return [];
+    const ids = [...new Set(data.pools.map((p) => (p.asset_a === fromId ? p.asset_b : p.asset_a)))];
+    return ids.map((id) => data.assets[id]).filter(Boolean).sort((a, b) => a!.symbol.localeCompare(b!.symbol)) as AssetLite[];
+  }, [data, fromId]);
+
+  let sell: bigint | null = null, amountErr: string | null = null;
+  if (amount && from) {
+    try { sell = parseAmount(amount, from.precision); if (sell <= 0n) amountErr = t('数量必须大于 0', 'Amount must be > 0'); } catch (e) { amountErr = (e as Error).message; }
+  }
+  const ranked = useMemo(() => (data && sell && sell > 0n && pairPools.length ? rankPools(pairPools, fromId, sell, data.assets) : []), [data, sell, pairPools, fromId]);
+  const chosen = ranked.find((r) => r.pool.id === poolPick) ?? ranked[0];
+  const q: Quote | undefined = chosen?.quote;
+  const restricted = data && toId && data.assets[fromId] && data.assets[toId] ? marketRestriction(data.assets[fromId]!, data.assets[toId]!) : null;
+  const min = q ? minToReceive(q.receive, slip) : null;
+  const insufficient = sell !== null && bal ? sell > BigInt(bal.amount) : sell !== null && !bal;
+  const impact = q?.priceImpactBps ?? 0;
+  const high = impact >= PRICE_IMPACT_HIGH_BPS;
+  const canSubmit = !!q && !!min && min > 0n && q.receive > 0n && !insufficient && !amountErr && !restricted && !account.watchOnly && (!high || ack) && !submit.busy;
+  const fmtA = (v: bigint | string, a: AssetLite | null) => (a ? `${formatAmount(v.toString(), a.precision)} ${a.symbol}` : v.toString());
+  const rate = q && from && to && q.amountToSell > 0n ? Number(q.receive) / 10 ** to.precision / (Number(q.amountToSell) / 10 ** from.precision) : null;
+
+  const doSwap = () => submit.run(async () => {
+    await send({ type: 'prepareSwap', account: account.id, pool: chosen!.pool.id, sellAsset: fromId, amountToSell: sell!.toString(), minToReceive: min!.toString() });
+    setOpened(true);
+  });
+  const flip = () => { if (toId) { setFromId(toId); setToId(fromId); setAmount(''); } };
+
+  return (
+    <div className="screen" data-testid="swap-screen">
+      <PageHeader title={t('兑换', 'Swap')} onBack={nav.back} />
+      <div className="screen-body">
+        <div className="swap-box">
+          <div className="swap-side">
+            <div className="swap-side-head"><span className="small muted">{t('卖出', 'You pay')}</span>{bal ? <span className="small muted">{t('余额', 'Balance')} {formatAmount(bal.amount, bal.precision)} <button type="button" className="link" data-testid="swap-max" onClick={() => setAmount(formatAmount(bal.amount, bal.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button></span> : null}</div>
+            <div className="swap-row">
+              <input className="swap-amount" data-testid="swap-amount" inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value.trim())} />
+              <button type="button" className="asset-pick" data-testid="swap-from" onClick={() => setPicker('from')}>{from?.symbol ?? fromId} <Icon name="down" size={14} /></button>
+            </div>
+          </div>
+          <button type="button" className="swap-flip" data-testid="swap-flip" title={t('互换', 'Flip')} onClick={flip} disabled={!toId}><Icon name="swap" size={16} /></button>
+          <div className="swap-side">
+            <div className="swap-side-head"><span className="small muted">{t('得到(预计)', 'You receive (est.)')}</span></div>
+            <div className="swap-row">
+              <div className="swap-amount out" data-testid="swap-out">{q && to ? formatAmount(q.receive.toString(), to.precision) : '0'}</div>
+              <button type="button" className="asset-pick" data-testid="swap-to" onClick={() => setPicker('to')}>{to?.symbol ?? t('选择资产', 'Select')} <Icon name="down" size={14} /></button>
+            </div>
+          </div>
+        </div>
+
+        {amountErr ? <div className="error">{amountErr}</div> : null}
+        {insufficient ? <div className="error" data-testid="swap-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
+        {restricted ? <div className="error">{restricted}</div> : null}
+        {toId && data && pairPools.length === 0 ? <div className="warn" data-testid="swap-nopool">{t('这两个资产之间没有可用的流动池(本钱包只做单池兑换,不做多跳路由)。', 'No liquidity pool for this pair (single-pool swaps only, no multi-hop).')}</div> : null}
+        {chosen?.error ? <div className="error">{chosen.error}</div> : null}
+
+        <div className="swap-slip">
+          <span className="small muted">{t('滑点容忍度', 'Slippage tolerance')}</span>
+          <div className="chips">
+            {SLIPPAGES.map((v) => <button type="button" key={v} className={`word-chip${slip === v && !customSlip ? ' on' : ''}`} data-testid={`slip-${v}`} onClick={() => { setSlip(v); setCustomSlip(''); }}>{v / 100}%</button>)}
+            <input className="slip-input" data-testid="slip-custom" placeholder={t('自定义 %', 'Custom %')} value={customSlip} inputMode="decimal" onChange={(e) => { const s = e.target.value; setCustomSlip(s); const n = Math.round(Number(s) * 100); if (s && Number.isFinite(n) && n >= 0 && n <= 5000) setSlip(n); }} />
+          </div>
+          {slip > 300 ? <span className="hint warn-text">{t('滑点较大,成交价可能明显差于报价', 'High slippage: you may get a much worse price')}</span> : null}
+        </div>
+
+        {q && chosen && to && from && min ? (
+          <div className="swap-quote" data-testid="swap-quote">
+            <dl className="kv-list">
+              <dt>{t('价格', 'Rate')}</dt><dd>1 {from.symbol} ≈ {rate?.toPrecision(6)} {to.symbol}</dd>
+              <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
+              <dt>{t('价格影响', 'Price impact')}</dt><dd data-testid="swap-impact" className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
+              <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
+              {q.makerMarketFee > 0n ? <><dt>{t('卖出资产市场费', 'Market fee (sold)')}</dt><dd>{fmtA(q.makerMarketFee, from)}</dd></> : null}
+              {q.takerMarketFee > 0n ? <><dt>{t('买入资产市场费', 'Market fee (bought)')}</dt><dd>{fmtA(q.takerMarketFee, to)}</dd></> : null}
+            </dl>
+            <PoolCard pool={chosen.pool} data={data!} explorer={explorer} />
+            {ranked.length > 1 ? (
+              <label className="field">
+                <span className="field-label">{t(`可用流动池(${ranked.length} 个,默认选输出最多的)`, `Pools (${ranked.length}; best output preselected)`)}</span>
+                <select data-testid="swap-pool" value={chosen.pool.id} onChange={(e) => setPoolPick(e.target.value)}>
+                  {ranked.map((r) => <option key={r.pool.id} value={r.pool.id}>{r.pool.id} · {r.quote ? `${formatAmount(r.quote.receive.toString(), to.precision)} ${to.symbol}` : r.error}</option>)}
+                </select>
+              </label>
+            ) : null}
+            {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}</div> : null}
+            {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
+            <div className="small muted">{t(`报价按池子当前链上状态精确计算(与 bitshares-core 公式一致),${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新;确认时钱包会再次核对。`, `Exact quote from the pool's current on-chain state (bitshares-core formula), updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago; re-checked before signing.`)}</div>
+          </div>
+        ) : null}
+
+        <ErrorBox error={load.error ?? submit.error} />
+        {opened ? <div className="ok" data-testid="swap-opened">{t('已打开确认窗口,请核对流动池和最低接收后确认。', 'A confirmation window was opened; check the pool and minimum received.')}</div> : null}
+        {account.watchOnly ? <div className="warn">{t('观察账户不能兑换', 'Watch-only accounts cannot swap')}</div> : null}
+        <div className="row">
+          <button type="button" onClick={nav.back}>{t('取消', 'Cancel')}</button>
+          <button type="button" className="primary" data-testid="swap-next" disabled={!canSubmit} onClick={() => void doSwap()}>{submit.busy ? t('构建交易…', 'Building…') : t('兑换', 'Swap')}</button>
+        </div>
+      </div>
+      {picker ? (
+        <AssetPicker
+          mode={picker}
+          balances={balances}
+          counterparts={counterparts}
+          exclude={picker === 'from' ? toId : fromId}
+          onClose={() => setPicker(null)}
+          onPick={(a) => { if (picker === 'from') { setFromId(a.id); if (a.id === toId) setToId(null); setAmount(''); } else setToId(a.id); setPicker(null); }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function PoolCard({ pool, data, explorer }: { pool: PoolObject; data: SwapPoolsView; explorer: (k: any, id: string) => string | null }) {
+  const t = useT();
+  const a = data.assets[pool.asset_a], b = data.assets[pool.asset_b], s = data.assets[pool.share_asset];
+  const url = explorer('pool', pool.id);
+  return (
+    <div className="pool-card" data-testid="swap-pool-card">
+      <div className="pool-head"><b>{t('流动池', 'Pool')} {pool.id}</b>{url ? <a href={url} target="_blank" rel="noreferrer noopener" data-testid="swap-pool-link"><Icon name="external" size={13} /></a> : null}</div>
+      <dl className="kv-list small">
+        <dt>{t('份额资产', 'Share asset')}</dt><dd>{s?.symbol ?? ''} <span className="muted">{pool.share_asset}</span></dd>
+        <dt>{t('池内余额', 'Balances')}</dt><dd>{a ? formatAmount(String(pool.balance_a), a.precision) : pool.balance_a} {a?.symbol}<br />{b ? formatAmount(String(pool.balance_b), b.precision) : pool.balance_b} {b?.symbol}</dd>
+        <dt>{t('兑换费 / 撤出费', 'Taker / withdraw fee')}</dt><dd>{pool.taker_fee_percent / 100}% / {pool.withdrawal_fee_percent / 100}%</dd>
+      </dl>
+    </div>
+  );
+}
+
+function AssetPicker({ mode, balances, counterparts, exclude, onPick, onClose }: { mode: 'from' | 'to'; balances: BalanceView[]; counterparts: AssetLite[]; exclude: string | null; onPick: (a: AssetLite) => void; onClose: () => void }) {
+  const t = useT();
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<AssetLite[]>([]);
+  useEffect(() => {
+    const s = q.trim();
+    if (!s) { setFound([]); return; }
+    const h = setTimeout(() => { void send<AssetLite[]>({ type: 'searchAssets', query: s }).then(setFound, () => setFound([])); }, 250);
+    return () => clearTimeout(h);
+  }, [q]);
+  const Q = q.trim().toUpperCase();
+  const mine: AssetLite[] = balances.filter((b) => b.amount !== '0').map((b) => ({ id: b.asset_id, symbol: b.symbol, precision: b.precision }));
+  const base = mode === 'from' ? mine : counterparts;
+  const list = base.filter((a) => a.id !== exclude && (!Q || a.symbol.includes(Q) || a.id === q.trim()));
+  const extra = found.filter((a) => a.id !== exclude && !list.some((x) => x.id === a.id));
+  const counterIds = new Set(counterparts.map((c) => c.id));
+  return (
+    <Modal onClose={onClose} title={mode === 'from' ? t('选择卖出资产', 'Select asset to sell') : t('选择买入资产', 'Select asset to receive')} testid="asset-picker">
+      <input autoFocus data-testid="asset-search" placeholder={t('搜索代号或 1.3.x', 'Search symbol or 1.3.x')} value={q} onChange={(e) => setQ(e.target.value)} spellCheck={false} />
+      <div className="small muted">{mode === 'from' ? t('你持有的资产', 'Your assets') : t(`与卖出资产有流动池的资产(${counterparts.length})`, `Assets with a pool against the sold asset (${counterparts.length})`)}</div>
+      <ul className="picker-list">
+        {list.slice(0, 200).map((a) => <li key={a.id}><button type="button" data-testid="pick-asset" data-symbol={a.symbol} onClick={() => onPick(a)}><b>{a.symbol}</b> <span className="muted small">{a.id}</span></button></li>)}
+        {extra.map((a) => <li key={a.id}><button type="button" data-testid="pick-asset" data-symbol={a.symbol} onClick={() => onPick(a)}><b>{a.symbol}</b> <span className="muted small">{a.id}{mode === 'to' && !counterIds.has(a.id) ? ` · ${t('无流动池', 'no pool')}` : ''}</span></button></li>)}
+        {list.length === 0 && extra.length === 0 ? <li className="muted small">{t('没有匹配的资产', 'No matching assets')}</li> : null}
+      </ul>
+    </Modal>
+  );
+}

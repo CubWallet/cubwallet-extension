@@ -1,10 +1,29 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.5.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.6.0)
 
 一个面向 BitShares 的 Chrome MV3 扩展钱包最小可用版本,目标是接近 MetaMask 的安全模型:**私钥只在 service worker 里解密**,**签名前把将要签名的字节反序列化后逐项展示**,**dApp 按来源授权,没有静默自动签名**。
 
 > ⚠️ 这是 MVP,**没有经过任何第三方审计**,请只用小额资产或测试网试用。测试时从未向主网广播过任何交易(见“测试”一节)。
 
 ---
+
+## 0.6.0 新内容(原生流动池兑换 + BitSharesScan 浏览器 + 确认窗口位置)
+
+截图:`screenshots-docs/v0.6/`(兑换报价 50、兑换确认窗口 51、确认窗口位置 52;其余为 0.5 界面在 0.6 构建上的重拍)。
+
+**兑换(BitShares 原生流动池,`liquidity_pool_exchange` op 63)**
+- 首页“兑换”不再跳转 XBTS DEX,改为钱包内兑换页:卖出资产从余额里选(或按代号 / `1.3.x` 搜索),买入资产列表 = 与卖出资产有流动池的资产(`get_liquidity_pools_by_one_asset` 分页读取)。
+- 报价完全按 bitshares-core `liquidity_pool_exchange_evaluator` 和 `database::calculate_market_fee` 计算(BigInt 整数运算):卖出资产的 maker 市场费 → 恒定乘积(新余额向上取整)→ 池兑换费 `taker_fee_percent` → 买入资产的 taker 市场费(含 `taker_fee_percent` 扩展和 `max_market_fee` 上限)。同一交易对有多个池子时默认选输出最多的,也可手动切换。
+- 显示:池 ID(带浏览器链接)、份额资产、两边余额、兑换费 / 撤出费、预计得到、价格、价格影响、各项手续费;滑点 0.1% / 0.5%(默认)/ 1% / 自定义(≤50%),由此算出 `min_to_receive`。价格影响 ≥3% 警告,≥10% 需要勾选确认。报价每 20 秒刷新。
+- 提交时后台重新读取池子并重算,低于最低接收就不发起;确认窗口从待签名字节解码出操作,并额外显示**流动池的链上当前状态、预计得到和最低接收**(dApp 发起的 op 63 也会显示)。
+- 只做单池兑换,不做多跳路由;没有检查账户/资产白名单授权(链上会拒绝),检查了市场白名单/黑名单。
+- 验证:`npm run test:swap-live`(在线只读)取 8 个活跃池子,用池子链上统计核对 ES 记录完整后,从当前状态逐笔倒推最近的兑换,**40 笔真实主网兑换的到账数量和 3 项手续费全部与链上结果逐一相同**;单元测试另含 2 笔固定的真实数据和人工构造的边界情况。**没有用钱包实际广播过兑换。**
+
+**区块浏览器 = BitSharesScan**
+- 所有链接改为 `https://bitsharescan.deed.page/#/…`:交易 `#/tx/<trx_id>`、操作 `#/op/1.11.x`、账户 `#/account/<名称>`、区块 `#/block/<高度>`、流动池 `#/pool/1.19.x`(另有 `#/asset/<代号>` 可用)。测试网用 `?network=testnet`(该站从 URL 查询参数读取网络)。
+- 设置 > 高级 可按网络修改浏览器地址(只允许 https,留空 = 不显示链接,可恢复默认)。
+
+**确认 / 连接窗口位置**
+- 像 MetaMask 一样在当前浏览器窗口右上角、扩展图标下方弹出 360×620 的窗口(`left = 窗口右边 − 360 − 16`,`top = 窗口顶部 + 80`),并限制在浏览器窗口内;如果 Chrome 认为位置超出屏幕而拒绝,改用默认位置打开。
 
 ## 0.5.0 新内容(MetaMask 风格界面 + 账户历史 + 节点/偏好设置)
 
@@ -26,8 +45,8 @@
 - 顶部左侧:**账户切换器**(头像 + 名称 ▾)和账户名/ID 复制标签;右侧:**网络按钮**(主网/测试网)和 **☰ 菜单**。
 - 账户列表:搜索、切换、⋮ 菜单(重命名 = 本地备注名、复制账户名、区块浏览器、账户详情/导出私钥、移除),「添加账户」:导入(账户名+密码/备份短语、WIF、观察账户)或创建新账户(同引导中的创建流程)。
 - 菜单:全屏视图(仅弹窗)、联系人、已连接站点、网络、设置、支持/GitHub、锁定。
-- 首页:核心资产余额、**发送 / 接收 / 兑换**(兑换 = 在新标签打开 XBTS DEX `https://ex.xbts.io/`,钱包内没有兑换功能)、**资产 / 活动** 两个标签。
-- 活动:Elasticsearch 优先、失败自动改用节点 history API;按日期分组,点击条目显示详情(时间、区块、操作 ID、交易 ID、原始 JSON)和 blocksights.info 链接(测试网暂无浏览器链接)。
+- 首页:核心资产余额、**发送 / 接收 / 兑换**(0.6.0 起兑换为钱包内的原生流动池兑换)、**资产 / 活动** 两个标签。
+- 活动:Elasticsearch 优先、失败自动改用节点 history API;按日期分组,点击条目显示详情(时间、区块、操作 ID、交易 ID、原始 JSON)和区块浏览器链接(0.6.0 起为 BitSharesScan)。
 - 网络:选择主网/测试网;每个网络的节点列表:选择固定节点或“自动”,测速(会校验 chain_id),添加/编辑/删除自定义 `wss://` 节点,恢复默认。
 - 联系人(保存前会确认链上存在该账户,发送页可直接选择)、已连接站点(断开)。
 - 设置:偏好与显示(语言、主题 浅色/深色/跟随系统、隐藏零余额、默认网络);安全与密码(自动锁定、修改钱包密码 = 用新密码重新加密 vault、导出私钥——每次都要重新输入钱包密码);隐私与历史数据(ES 开关、地址、测试);高级(节点、chain_id、水龙头、浏览器);关于(版本、扩展 ID)。
@@ -85,7 +104,9 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |
 | `npm run gen:templates` | 从 `test/fixtures/op-samples.ts` 生成测试页的操作模板 `examples/dapp-test/op-templates.js` |
 | `npm run smoke` | 构建带测试钩子的 `dist-smoke/`,用 Playwright + Chromium(无头)加载扩展做端到端冒烟测试 |
-| `python3 scripts/smoke_ui.py dist-smoke` | 0.5 界面冒烟 + 截图(`screenshots-docs/v0.5/`):创建路径引导(不注册)、全部主界面页面 |
+| `python3 scripts/smoke_ui.py dist-smoke` | 界面冒烟 + 截图(`screenshots-docs/v0.6/`):创建路径引导(不注册)、全部主界面页面 |
+| `npm run test:swap-live` | **在线只读**:真实主网流动池兑换倒推验证报价公式(不签名、不广播) |
+| `xvfb-run -a -s "-screen 0 1920x1080x24" python3 scripts/smoke_popup_position.py dist` | 有界面(Xvfb)检查确认窗口位置(无头模式没有真实窗口坐标) |
 | `npm run test:history-live` | **在线只读**:api.bitshares.dev chain_id、错误链节点被拒、测试网节点、ES 匿名可读、ES 两页倒序、与节点 history API 逐条一致、ES 失败回退 |
 | `python3 scripts/smoke.py dist` | 对**正式构建** `dist/` 跑冒烟测试(不含测试钩子的子集) |
 | `npm run policy` | 依赖变化后重新生成 LavaMoat 策略 `lavamoat/webpack/policy.json` |
@@ -200,19 +221,21 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 
 ## 5. 测试(本次实际跑过的)
 
-- `npm test`:**214 项通过**(0.5.0 新增:节点/ES 设置与偏好校验、ES 历史客户端(模拟)、备份短语与 bitsharesjs `PrivateKey.fromSeed` 对拍、账户名规则)。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
+- `npm test`:**227 项通过**(0.6.0 新增:流动池报价公式(真实数据 + 边界)、市场费、滑点、选池、市场黑白名单、窗口位置计算、浏览器地址校验与路由;0.5.0 新增:节点/ES 设置与偏好校验、ES 历史客户端(模拟)、备份短语与 bitsharesjs `PrivateKey.fromSeed` 对拍、账户名规则)。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
 - `npm run test:live`:**89/89** 与节点 C++ 序列化器一致(api.bts.mobi、dex.iobanker.com)。
 - `npm run check:reflect`:78 种操作,0 处字段不一致。
-- `npm run smoke`(无头 Chromium,`dist-smoke/`):**58/58 通过**。0.5.0 新增:默认节点 api.bitshares.dev;活动标签从 ES 读取 15 条、加载更多严格更旧且不重复、交易详情含 blocksights 链接;ES 地址失效时回退节点;网络页测速、拒绝 ws://、自定义节点增改删并持久化、错误链节点报告 chain_id 不符;偏好(深色 + English)保存并生效;菜单锁定/解锁。0.4.0 新增:扩展 ID 等于由 manifest `key` 算出的固定 ID;全新安装自动打开 `home.html#onboarding`;没有钱包时打开弹窗会切到已有的引导标签页并关闭自己(不会开第二个);在全页面完成创建钱包后,全页面和弹窗都显示钱包;`onInstalled` 处理函数收到 `update` / `chrome_update` / `shared_module_update` 时不打开引导页(对照:`install` 会打开);弹窗有展开视图按钮。
+- `npm run smoke`(无头 Chromium,`dist-smoke/`):**64/64 通过**。0.6.0 新增:交易详情的交易/操作/区块链接是 BitSharesScan 路由;兑换页 BTS→CNY 报价显示池 ID、份额资产、余额、费用、最低接收,改 1% 滑点后最低接收变小,点击兑换打开确认窗口,确认窗口解码出 `liquidity_pool_exchange`、池子和与界面一致的最低接收,然后**拒绝**(不广播)。0.5.0 新增:默认节点 api.bitshares.dev;活动标签从 ES 读取 15 条、加载更多严格更旧且不重复、交易详情含 blocksights 链接;ES 地址失效时回退节点;网络页测速、拒绝 ws://、自定义节点增改删并持久化、错误链节点报告 chain_id 不符;偏好(深色 + English)保存并生效;菜单锁定/解锁。0.4.0 新增:扩展 ID 等于由 manifest `key` 算出的固定 ID;全新安装自动打开 `home.html#onboarding`;没有钱包时打开弹窗会切到已有的引导标签页并关闭自己(不会开第二个);在全页面完成创建钱包后,全页面和弹窗都显示钱包;`onInstalled` 处理函数收到 `update` / `chrome_update` / `shared_module_update` 时不打开引导页(对照:`install` 会打开);弹窗有展开视图按钮。
   - 限制:无头 Chromium 无法对命令行加载的扩展做真正的 `chrome.runtime.reload()` 或版本更新(重新加载后扩展被禁用,重启浏览器又会触发 install)。所以“更新不重新打开”是通过 smoke 构建专用钩子 `debugOnInstalled` **调用同一个处理函数**验证的,不是真实的更新事件。
 - `npm run smoke:dapp`:**38/38 通过**。0.3.0 新增:**71/71 个操作表单用默认值构造出的操作都能通过钱包校验并进入确认窗口**(全部点拒绝,不广播);7 种虚拟操作只显示说明、没有提交按钮;提案表单用“添加内部操作”复用其它操作的表单(确认页显示 3 个嵌套操作)。0.2.0 起的覆盖:
   - 转账带明文备注 → 钱包加密 → 确认页显示解密后的明文;
   - 任意操作面板列出 78 种操作;`fill_order`(虚拟)被钱包拒绝;
   - 9 种代表性操作进入确认页并显示中文摘要/风险:asset_update_issuer(OWNER + 高风险)、htlc_create、liquidity_pool_exchange、credit_offer_create、custom_authority_create、ticket_create、vesting_balance_create、committee_member_update_global_parameters、account_upgrade(全部点拒绝);
   - `proposal_create`(嵌套 transfer + account_update owner):确认页展示 2 个嵌套操作,风险为高,未勾选前签名按钮禁用;**只签名不广播**后,返回的交易中外层和嵌套操作的手续费都已由节点填好。
-- `python3 scripts/smoke.py dist`(正式构建):**44/44 通过**,并确认正式构建里**不存在**测试钩子、控制台没有 SES “Removing intrinsics” 提示。
-- `python3 scripts/smoke_ui.py dist-smoke`:**37/37 通过**(正式构建 `dist`:34/34,跳过需要测试钩子的导出私钥)。引导创建路径:语言切换、密码复选框、账户名(已注册/非法/高级/可用)、短语遮罩与显示、测验、注册页(水龙头按钮存在但**未点击**、手动公钥)、默认设置 ES 开关、完成页;主界面:WIF 无关联账户被拒、两个观察账户切换、重命名、联系人(不存在的账户被拒)、自动锁定、修改密码(旧密码错误被拒 → 成功 → 旧密码导出私钥失败、新密码成功)、深色/英文、全屏视图路由刷新保持、用新密码解锁。
+- `python3 scripts/smoke.py dist`(正式构建):**45/45 通过**,并确认正式构建里**不存在**测试钩子、控制台没有 SES “Removing intrinsics” 提示。
+- `python3 scripts/smoke_ui.py dist-smoke`:**41/41 通过**(正式构建 `dist`:38/38;0.6.0 新增 设置 > 高级 浏览器地址:默认值、拒绝 http、保存自定义、恢复默认;跳过需要测试钩子的导出私钥)。引导创建路径:语言切换、密码复选框、账户名(已注册/非法/高级/可用)、短语遮罩与显示、测验、注册页(水龙头按钮存在但**未点击**、手动公钥)、默认设置 ES 开关、完成页;主界面:WIF 无关联账户被拒、两个观察账户切换、重命名、联系人(不存在的账户被拒)、自动锁定、修改密码(旧密码错误被拒 → 成功 → 旧密码导出私钥失败、新密码成功)、深色/英文、全屏视图路由刷新保持、用新密码解锁。
 - `npm run test:history-live`:全部通过(在线只读)。
+- `npm run test:swap-live`:全部通过(在线只读,40 笔真实兑换逐一相同;实时报价 100 BTS → CNY)。
+- `smoke_popup_position.py`(Xvfb 有界面 Chromium,正式构建):5/5 通过:浏览器窗口 (200,100,1400×900) 时确认窗口为 (1224,180,360×620)。没有在真实桌面 Chrome 上手工看过。
 
 > 冒烟测试中签名用的密钥:`dist-smoke` 构建带一个 `debugImportUnchecked` 钩子,可以不经链上校验把一个公开的示例 WIF 挂到 `committee-account` 上,用来跑通签名流程。**这些签名对链上账户无效,且只调用了不广播的 `bts_signTransaction`**;涉及广播的请求全部被拒绝。正式构建通过 `__SMOKE__=false` 把钩子剔除,打包脚本也会检查。
 
@@ -224,7 +247,8 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 
 **未验证**
 - 没有用真实账户在链上广播过任何交易,主网和测试网都没有。下面这些都没有在链上验证过:**广播**、**owner 签名被链上接受**、任何操作被链上接受;加密备注只做了与 bitsharesjs 的单元对拍和冒烟测试中的钱包内解密。
-- 只在无头 Chromium 159 中测试过,没有在桌面版 Chrome 中手工测试。
+- 只在无头 Chromium 159(以及 Xvfb 下的有界面 Chromium,仅窗口位置)中测试过,没有在桌面版 Chrome 中手工测试。
+- 兑换:报价公式已与 40 笔真实链上兑换对上,但**钱包从未实际广播过兑换**;池子状态在签名到上链之间可能变化,由最低接收兜底。
 
 **功能缺口**
 - 新账户注册只接了公共水龙头(未实测)和手动注册;备份短语是“账户密码”方案,不是 brainkey / BIP44 / SLIP-48 派生。

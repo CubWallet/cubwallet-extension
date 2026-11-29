@@ -46,6 +46,8 @@ export interface ApprovalView {
   keys?: { pub: string; have: boolean }[];
   proposals?: Record<string, { operations: [number, Record<string, unknown>][]; expiration_time?: string } | null>;
   myAccounts?: string[];
+  /** liquidity_pool_exchange ops: current on-chain pool state and the expected result vs min_to_receive */
+  swaps?: SwapCheck[];
   // connect
   candidates?: { id: string; name: string; watchOnly: boolean }[];
 }
@@ -86,7 +88,27 @@ export type UiRequest =
   | { type: 'revealKeys'; accountId: string; password: string }
   | { type: 'checkAccountName'; name: string }
   | { type: 'registerAccount'; name: string; phrase: string }
-  | { type: 'previewKeys'; name: string; phrase: string };
+  | { type: 'previewKeys'; name: string; phrase: string }
+  | { type: 'searchAssets'; query: string }
+  | { type: 'swapPools'; asset: string }
+  | { type: 'prepareSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string };
+
+/** pool + asset parameters needed for an exact quote (UI computes, background re-checks) */
+export interface SwapPoolsView {
+  asset: string;
+  pools: import('./swap').PoolObject[];
+  assets: Record<string, import('./swap').SwapAsset>;
+  truncated: boolean;
+}
+export interface SwapCheck {
+  path: string;
+  pool: import('./swap').PoolObject | null;
+  expectedReceive?: string;
+  minToReceive: string;
+  enough?: boolean;
+  priceImpactBps?: number;
+  error?: string;
+}
 
 export interface Contact {
   /** on-chain account name */

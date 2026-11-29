@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { renderSVG } from 'uqr';
 import { send, useAsync, ErrorBox } from './common';
-import { useT } from './prefs';
+import { useT, useExplorer } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, PageHeader } from './kit';
 import { formatAmount } from '../lib/amount';
-import { explorerUrl, NETWORKS } from '../lib/networks';
+import { NETWORKS } from '../lib/networks';
 import type { BalanceView, Contact, NameCheck, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
@@ -77,7 +77,7 @@ export function ReceiveScreen({ state, nav }: { state: WalletState; nav: Nav }) 
   const t = useT();
   const a = state.accounts.find((x) => x.id === state.selectedAccountId)!;
   const svg = renderSVG(a.name, { border: 2 });
-  const url = explorerUrl(state.network, 'accounts', a.name);
+  const url = useExplorer(state.network)('account', a.name);
   return (
     <div className="screen" data-testid="receive-screen">
       <PageHeader title={t('接收', 'Receive')} onBack={nav.back} />

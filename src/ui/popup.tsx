@@ -5,6 +5,7 @@ import { send, useAsync, ErrorBox } from './common';
 import type { WalletState } from '../lib/messages';
 import { Onboarding } from './onboarding';
 import { PrefsProvider, useT, LanguageSelect } from './prefs';
+import { SwapScreen } from './swap';
 import { Header, Home } from './home';
 import { AccountsScreen, AddAccountScreen, RevealScreen } from './accounts';
 import { SendScreen, ReceiveScreen, ContactsScreen, PermissionsScreen } from './screens';
@@ -64,7 +65,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     setState,
   }), [setState]);
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
-  const needsAccount = ['send', 'receive'].includes(route.name) && !account;
+  const needsAccount = ['send', 'receive', 'swap'].includes(route.name) && !account;
   let body: React.ReactNode;
   switch (needsAccount ? 'home' : route.name) {
     case 'accounts': body = <AccountsScreen state={state} nav={nav} />; break;
@@ -72,6 +73,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'reveal': body = <RevealScreen state={state} nav={nav} accountId={route.arg ?? ''} />; break;
     case 'send': body = <SendScreen state={state} nav={nav} />; break;
     case 'receive': body = <ReceiveScreen state={state} nav={nav} />; break;
+    case 'swap': body = <SwapScreen state={state} nav={nav} />; break;
     case 'contacts': body = <ContactsScreen nav={nav} />; break;
     case 'permissions': body = <PermissionsScreen nav={nav} />; break;
     case 'networks': body = <NetworksScreen state={state} onState={setState} onBack={nav.back} initialManage={route.arg === 'manage'} />; break;

@@ -12,7 +12,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(ROOT, 'screenshots-docs')
+SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.6')
+os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
 results = []
@@ -115,7 +116,10 @@ async def main():
         await popup.wait_for_selector('[data-testid=tx-detail]')
         dt = await popup.inner_text('[data-testid=tx-detail]')
         href = await popup.get_attribute('[data-testid=tx-explorer]', 'href') if await popup.locator('[data-testid=tx-explorer]').count() else ''
-        ok('history: tx detail shows ids + explorer link', '1.11.' in dt and (href or '').startswith('https://blocksights.info/#/txs/'), href)
+        ok('history: tx detail shows ids + explorer link', '1.11.' in dt and (href or '').startswith('https://bitsharescan.deed.page/#/tx/'), href)
+        oph = await popup.get_attribute('[data-testid=tx-op-link]', 'href') if await popup.locator('[data-testid=tx-op-link]').count() else ''
+        bh = await popup.get_attribute('[data-testid=tx-block-link]', 'href') if await popup.locator('[data-testid=tx-block-link]').count() else ''
+        ok('history: op + block links use BitSharesScan routes', (oph or '').startswith('https://bitsharescan.deed.page/#/op/1.11.') and (bh or '').startswith('https://bitsharescan.deed.page/#/block/'), f'{oph} {bh}')
         await popup.click('[data-testid=modal-close]')
         await popup.evaluate("chrome.runtime.sendMessage({type:'editNodes', network:'mainnet', edit:{op:'setEs', url:'https://es-does-not-exist.invalid'}})")
         h = await popup.evaluate("chrome.runtime.sendMessage({type:'getHistory', accountId:'1.2.0', limit:5})")
@@ -290,6 +294,39 @@ async def main():
         await appr.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'06-approve-transfer.png', full_page=True)
         await appr.click('[data-testid=reject]')
         ok('transfer rejected (not broadcast)', True)
+
+        # in-wallet swap via a native liquidity pool: quote -> approval window (pool + min receive) -> reject (never broadcast)
+        await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        await popup.wait_for_selector('[data-testid=act-swap]:not([disabled])', timeout=30000)
+        await popup.click('[data-testid=act-swap]')
+        await popup.wait_for_selector('[data-testid=swap-screen]')
+        await popup.click('[data-testid=swap-to]')
+        await popup.fill('[data-testid=asset-search]', 'CNY')
+        await popup.locator('[data-testid=pick-asset][data-symbol=CNY]').first.click(timeout=30000)
+        await popup.fill('[data-testid=swap-amount]', '10')
+        await popup.wait_for_selector('[data-testid=swap-quote]', timeout=30000)
+        qt = await popup.inner_text('[data-testid=swap-quote]')
+        out_ui = await popup.inner_text('[data-testid=swap-out]')
+        min_ui = await popup.inner_text('[data-testid=swap-min]')
+        ok('swap: BTS->CNY quote shows pool id, share asset, balances, fees, min receive', '1.19.' in qt and ('份额资产' in qt or 'Share asset' in qt) and ('最低接收' in qt or 'Minimum' in qt), qt.replace('\n', ' | ')[:240])
+        await popup.screenshot(path=f'{SHOTS}/50-swap-quote.png', full_page=True)
+        await popup.click('[data-testid=slip-100]')
+        min1 = await popup.inner_text('[data-testid=swap-min]')
+        ok('swap: slippage 1% lowers min receive', min1 != min_ui, f'{min_ui} -> {min1}')
+        await popup.click('[data-testid=slip-50]')
+        async with ctx.expect_page() as pinfo:
+            await popup.click('[data-testid=swap-next]')
+        appr = await pinfo.value
+        await appr.wait_for_selector('[data-testid=swap-check]', timeout=30000)
+        at = await appr.inner_text('body')
+        amin = await appr.inner_text('[data-testid=swap-min]')
+        ok('swap approval: liquidity_pool_exchange decoded from bytes with pool + min receive', 'liquidity_pool_exchange' in at and '流动池 1.19.' in at and '至少获得' in at, '')
+        ok('swap approval: min receive equals the UI value', amin.split()[0] in min_ui, f'approval {amin} / ui {min_ui}')
+        # window placement needs real window geometry: checked headed in scripts/smoke_popup_position.py
+        await appr.set_viewport_size({'width': 360, 'height': 620})
+        await appr.screenshot(path=f'{SHOTS}/51-approve-swap.png', full_page=True)
+        await appr.click('[data-testid=reject]')
+        ok('swap rejected (not broadcast)', True)
 
         # testnet: switch network, add watch-only account, fetch balances from a testnet node (chain_id checked)
         await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')

@@ -11,6 +11,8 @@ import { bytesToHex, hexToBytes, wipe } from '../lib/bytes';
 import { deriveAccountKeys, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
 import { accountNameError, isCheapName } from '../lib/account-name';
 import { phrasePublicKeys } from '../lib/backup';
+import { popupBounds } from '../lib/popup-position';
+import { faucetRequestBody } from '../lib/faucet';
 import { encryptMemo, decryptMemo, randomNonce } from '../lib/memo';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import {
@@ -20,8 +22,10 @@ import {
 import { collectIds, collectMemos, describeOperation } from '../lib/describe';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
+import type { SwapCheck, SwapPoolsView } from '../lib/messages';
 import type { AccountMeta, ApprovalView, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
+import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import * as store from './store';
 
 // ---------------- chain clients ----------------
@@ -396,7 +400,7 @@ async function registerAccount(rawName: string, phrase: string) {
     const r = await fetch(`${net.faucet}/api/v1/accounts`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ account: { name, owner_key: keys.owner, active_key: keys.active, memo_key: keys.memo, refcode: null, referrer: null } }),
+      body: JSON.stringify(faucetRequestBody(name, keys)),
       signal: ctl.signal,
       credentials: 'omit',
     });
@@ -613,7 +617,15 @@ async function openApproval(view: ApprovalView): Promise<unknown> {
     const p: Pending = { view, resolve, reject, timer };
     pending.set(view.id, p);
     chrome.windows
-      .create({ url: chrome.runtime.getURL(`approval.html?id=${view.id}`), type: 'popup', width: 400, height: 680, focused: true })
+      .getLastFocused({ windowTypes: ['normal'] })
+      .catch(() => null)
+      .then((win) => {
+        const opts = { url: chrome.runtime.getURL(`approval.html?id=${view.id}`), type: 'popup' as const, focused: true };
+        const b = popupBounds(win);
+        // Chrome rejects bounds that are not mostly on screen (we can't read the screen size without
+        // the system.display permission) -> fall back to Chrome's default placement.
+        return chrome.windows.create({ ...opts, ...b }).catch(() => chrome.windows.create({ ...opts, width: b.width, height: b.height }));
+      })
       .then((w) => {
         p.windowId = w?.id;
       })
@@ -668,6 +680,9 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     });
   }
   const ids = collectIds({ operations: [...decoded.operations, ...Object.values(proposals).flatMap((p) => p?.operations ?? [])] });
+  const swaps = await swapChecks(n, decoded.operations);
+  for (const sw of swaps) if (sw.pool) ids.assets.push(sw.pool.asset_a, sw.pool.asset_b, sw.pool.share_asset);
+  ids.assets = [...new Set(ids.assets)];
 
   const memos: Record<string, string> = {};
   const found = collectMemos(decoded.operations);
@@ -705,7 +720,108 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     keys,
     proposals,
     myAccounts: meta.accounts.filter((a) => a.network === n).map((a) => a.id),
+    swaps,
   };
+}
+
+// ---------------- liquidity pool swap ----------------
+const EXCHANGE_OP = 63;
+async function swapAssets(n: NetworkId, ids: string[]): Promise<Record<string, SwapAsset>> {
+  const objs = await client(n).call<any[]>('database', 'get_assets', [ids]);
+  const out: Record<string, SwapAsset> = {};
+  for (const o of objs) if (o) out[o.id] = { id: o.id, symbol: o.symbol, precision: o.precision, options: { flags: o.options.flags, market_fee_percent: o.options.market_fee_percent, max_market_fee: String(o.options.max_market_fee), extensions: o.options.extensions, whitelist_markets: o.options.whitelist_markets ?? [], blacklist_markets: o.options.blacklist_markets ?? [] } };
+  return out;
+}
+const poolView = (p: any): PoolObject => ({ id: p.id, asset_a: p.asset_a, asset_b: p.asset_b, balance_a: String(p.balance_a), balance_b: String(p.balance_b), share_asset: p.share_asset, taker_fee_percent: p.taker_fee_percent, withdrawal_fee_percent: p.withdrawal_fee_percent, virtual_value: String(p.virtual_value) });
+
+/** Every top-level liquidity_pool_exchange op: re-quote against the pool as it is on chain now. */
+async function swapChecks(n: NetworkId, ops: Operation[]): Promise<SwapCheck[]> {
+  const list = ops.map((o, i) => ({ o, i })).filter(({ o }) => o[0] === EXCHANGE_OP);
+  if (!list.length) return [];
+  const poolIds = [...new Set(list.map(({ o }) => String(o[1].pool)))];
+  let pools: any[] = [];
+  try {
+    pools = await client(n).call<any[]>('database', 'get_liquidity_pools', [poolIds, false, false]);
+  } catch {
+    /* shown as unknown */
+  }
+  const byId = new Map(pools.filter(Boolean).map((p) => [p.id, poolView(p)]));
+  const assets = byId.size ? await swapAssets(n, [...new Set([...byId.values()].flatMap((p) => [p.asset_a, p.asset_b]))]) : {};
+  return list.map(({ o, i }) => {
+    const d = o[1] as any;
+    const pool = byId.get(String(d.pool)) ?? null;
+    const c: SwapCheck = { path: String(i), pool, minToReceive: String(d.min_to_receive.amount) };
+    if (!pool) return { ...c, error: '链上找不到该流动池' };
+    try {
+      const q = quoteExchange(pool, d.amount_to_sell.asset_id, BigInt(d.amount_to_sell.amount), assets);
+      if (q.receiveAsset !== d.min_to_receive.asset_id) throw new Error('接收资产与流动池不匹配');
+      return { ...c, expectedReceive: q.receive.toString(), enough: q.receive >= BigInt(d.min_to_receive.amount), priceImpactBps: q.priceImpactBps };
+    } catch (e) {
+      return { ...c, error: (e as Error).message };
+    }
+  });
+}
+
+/** All pools that contain `asset` (paged), plus the asset parameters needed to quote. */
+async function swapPools(asset: string): Promise<SwapPoolsView> {
+  const n = (await store.getMeta()).network;
+  if (!/^1\.3\.\d+$/.test(asset)) throw new Error('资产 id 格式不正确');
+  const pools: PoolObject[] = [];
+  let start: string | null = null;
+  let truncated = false;
+  for (let page = 0; page < 5; page++) {
+    const r: any[] = await client(n).call<any[]>('database', 'get_liquidity_pools_by_one_asset', [asset, 101, start, false]);
+    const fresh = r.filter((p) => !pools.some((x) => x.id === p.id));
+    pools.push(...fresh.map(poolView));
+    if (r.length < 101) break;
+    start = `1.19.${Number(String(r[r.length - 1].id).split('.')[2]) + 1}`;
+    if (page === 4) truncated = true;
+  }
+  const live = pools.filter((p) => BigInt(p.balance_a) > 0n && BigInt(p.balance_b) > 0n);
+  const assets = await swapAssets(n, [...new Set([asset, ...live.flatMap((p) => [p.asset_a, p.asset_b, p.share_asset])])]);
+  return { asset, pools: live, assets, truncated };
+}
+
+async function searchAssets(query: string) {
+  const n = (await store.getMeta()).network;
+  const q = query.trim().toUpperCase();
+  if (!q) return [];
+  if (/^1\.3\.\d+$/.test(q)) {
+    const r = await client(n).call<any[]>('database', 'get_assets', [[q]]);
+    return r.filter(Boolean).map((a) => ({ id: a.id, symbol: a.symbol, precision: a.precision }));
+  }
+  if (!/^[A-Z0-9.]{1,16}$/.test(q)) return [];
+  const r = await client(n).call<any[]>('database', 'list_assets', [q, 10]);
+  return r.filter((a) => a.symbol.startsWith(q)).map((a) => ({ id: a.id, symbol: a.symbol, precision: a.precision }));
+}
+
+async function prepareSwap(req: Extract<UiRequest, { type: 'prepareSwap' }>) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === req.account && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  if (!/^\d{1,19}$/.test(req.amountToSell) || !/^\d{1,19}$/.test(req.minToReceive)) throw new Error('数量格式不正确');
+  const sell = BigInt(req.amountToSell), min = BigInt(req.minToReceive);
+  if (sell <= 0n || min <= 0n) throw new Error('数量必须大于 0');
+  const [raw] = await client(n).call<any[]>('database', 'get_liquidity_pools', [[req.pool], false, false]);
+  if (!raw) throw new Error('流动池不存在');
+  const pool = poolView(raw);
+  const assets = await swapAssets(n, [pool.asset_a, pool.asset_b]);
+  const restricted = marketRestriction(assets[pool.asset_a]!, assets[pool.asset_b]!);
+  if (restricted) throw new Error(restricted);
+  const q = quoteExchange(pool, req.sellAsset, sell, assets);
+  if (q.receive < min) throw new Error(`价格已变动:当前只能得到 ${q.receive},低于最低接收 ${min},请刷新报价`);
+  const ops = normalizeOperations([['liquidity_pool_exchange', {
+    fee: { amount: 0, asset_id: '1.3.0' }, account: acct.id, pool: pool.id,
+    amount_to_sell: { amount: sell.toString(), asset_id: req.sellAsset }, min_to_receive: { amount: min.toString(), asset_id: q.receiveAsset }, extensions: [],
+  }]]);
+  const { tx, bytes } = await buildTransaction(n, ops);
+  const view = await viewForSign(n, 'internal:popup', tx, bytes, true);
+  const pend = openApproval(view);
+  const p = pending.get(view.id);
+  if (p) p.bytes = bytes;
+  pend.catch(() => {});
+  return { requestId: view.id };
 }
 
 async function signStored(p: Pending): Promise<{ signed: Transaction; txid: string }> {
@@ -976,6 +1092,12 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return registerAccount(req.name, req.phrase);
     case 'prepareTransfer':
       return prepareTransfer(req);
+    case 'searchAssets':
+      return searchAssets(req.query);
+    case 'swapPools':
+      return swapPools(req.asset);
+    case 'prepareSwap':
+      return prepareSwap(req);
     case 'getApproval': {
       const p = pending.get(req.id);
       if (!p) throw new Error('请求不存在或已过期');

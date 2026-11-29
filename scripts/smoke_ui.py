@@ -1,5 +1,5 @@
 """
-v0.5 UI smoke + screenshots (screenshots-docs/v0.5/). Drives the MetaMask-style onboarding
+UI smoke + screenshots (screenshots-docs/v0.6/). Drives the MetaMask-style onboarding
 (create path: password -> account name -> backup phrase -> quiz -> registration step, WITHOUT
 registering anything) and every main-UI screen. Read-only against mainnet; never broadcasts,
 never calls the faucet.
@@ -13,7 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 SMOKE_BUILD = EXT_NAME != 'dist'
-OUT = os.path.join(ROOT, 'screenshots-docs', 'v0.5')
+OUT = os.path.join(ROOT, 'screenshots-docs', 'v0.6')
 os.makedirs(OUT, exist_ok=True)
 PW = 'ui-smoke-password-456'
 PW2 = 'ui-smoke-password-789'
@@ -252,7 +252,23 @@ async def main():
             await shot(pop, fname, full=key in ('advanced',))
             if key == 'about':
                 v = await pop.inner_text('[data-testid=about-version]')
-                ok('about shows version 0.5.0', '0.5.0' in v, v)
+                ok('about shows version 0.6.0', '0.6.0' in v, v)
+            if key == 'advanced':
+                cur = await pop.input_value('[data-testid=explorer-url]')
+                ok('advanced: explorer defaults to BitSharesScan', cur == 'https://bitsharescan.deed.page/', cur)
+                await pop.fill('[data-testid=explorer-url]', 'http://insecure.example')
+                await pop.click('[data-testid=explorer-save]')
+                e = await wait_text(pop, '[data-testid=explorer-settings] .error', lambda t: len(t) > 0, 10)
+                ok('advanced: non-https explorer rejected', 'https' in e, e)
+                await pop.fill('[data-testid=explorer-url]', 'https://my-explorer.example/')
+                await pop.click('[data-testid=explorer-save]')
+                await pop.wait_for_selector('[data-testid=explorer-saved]')
+                st = (await sw.evaluate("chrome.storage.local.get('settings')"))['settings']
+                ok('advanced: custom explorer saved', st['networks']['mainnet']['explorer'] == 'https://my-explorer.example/', st['networks']['mainnet']['explorer'])
+                await pop.click('[data-testid=explorer-default]')
+                await pop.wait_for_selector('[data-testid=explorer-saved]')
+                st = (await sw.evaluate("chrome.storage.local.get('settings')"))['settings']
+                ok('advanced: explorer reset to default', st['networks']['mainnet']['explorer'] == 'https://bitsharescan.deed.page/')
             if key == 'security':
                 await pop.select_option('[data-testid=pref-autolock]', '30')
                 await pop.wait_for_timeout(300)

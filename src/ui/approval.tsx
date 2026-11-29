@@ -2,7 +2,8 @@ import '../lib/hardening';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { send, useAsync, ErrorBox, Field } from './common';
-import type { ApprovalView, WalletState } from '../lib/messages';
+import type { ApprovalView, SwapCheck, WalletState } from '../lib/messages';
+import { formatAmount } from '../lib/amount';
 import { deserializeTransaction } from '../lib/ops';
 import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
 import { hexToBytes } from '../lib/bytes';
@@ -128,7 +129,12 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       <div className={`risk risk-${desc.risk}`} data-testid="risk">
         风险等级:{RISK_LABEL[desc.risk]}
       </div>
-      {desc.ops.map((op) => <OpCard op={op} key={op.path} />)}
+      {desc.ops.map((op) => (
+        <React.Fragment key={op.path}>
+          <OpCard op={op} />
+          {(view.swaps ?? []).filter((w) => w.path === op.path).map((w) => <SwapBox key={w.path} check={w} view={view} />)}
+        </React.Fragment>
+      ))}
       {(view.keys ?? []).filter((k) => !k.have).map((k) => (
         <div className="warn" key={k.pub}>本钱包没有公钥 {k.pub} 对应的私钥,签名会失败。</div>
       ))}
@@ -146,6 +152,35 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         <button className="primary" data-testid="approve" disabled={busy || (high && !ack)} onClick={onApprove}>{view.broadcast ? '签名并广播' : '签名'}</button>
       </div>
     </>
+  );
+}
+
+function SwapBox({ check, view }: { check: SwapCheck; view: ApprovalView }) {
+  const a = (id: string) => view.assets?.[id];
+  const fmt = (amt: string | number, id: string) => `${formatAmount(String(amt), a(id)?.precision ?? 0)} ${a(id)?.symbol ?? id}`;
+  const p = check.pool;
+  if (!p) return <div className="warn" data-testid="swap-check">流动池检查失败:{check.error}</div>;
+  const outId = (() => {
+    try {
+      const tx = deserializeTransaction(hexToBytes(view.txHex ?? ''), view.prefix);
+      return String((tx.operations[Number(check.path)]?.[1] as any)?.min_to_receive?.asset_id ?? '');
+    } catch { return ''; }
+  })();
+  return (
+    <div className="swap-check" data-testid="swap-check">
+      <div className="op-title">流动池 {p.id}(链上当前状态)</div>
+      <table><tbody>
+        <tr><th>交易对</th><td>{a(p.asset_a)?.symbol ?? p.asset_a} / {a(p.asset_b)?.symbol ?? p.asset_b}</td></tr>
+        <tr><th>份额资产</th><td>{a(p.share_asset)?.symbol ?? p.share_asset} ({p.share_asset})</td></tr>
+        <tr><th>池内余额</th><td>{fmt(p.balance_a, p.asset_a)}<br />{fmt(p.balance_b, p.asset_b)}</td></tr>
+        <tr><th>池手续费</th><td>兑换 {p.taker_fee_percent / 100}% · 撤出 {p.withdrawal_fee_percent / 100}%</td></tr>
+        <tr><th>预计得到</th><td data-testid="swap-expected">{check.expectedReceive ? fmt(check.expectedReceive, outId) : `无法计算:${check.error}`}</td></tr>
+        <tr><th>最低接收</th><td data-testid="swap-min"><b>{fmt(check.minToReceive, outId)}</b></td></tr>
+        {check.priceImpactBps !== undefined ? <tr><th>价格影响</th><td>{(check.priceImpactBps / 100).toFixed(2)}%</td></tr> : null}
+      </tbody></table>
+      {check.enough === false ? <div className="warn">按当前池子状态,可得数量已低于最低接收,节点会拒绝这笔交易(不会成交)。</div> : null}
+      <div className="muted small">实际成交以上链时的池子状态为准;低于“最低接收”时交易失败。</div>
+    </div>
   );
 }
 

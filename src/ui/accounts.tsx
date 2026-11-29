@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
-import { useT } from './prefs';
+import { useT, useExplorer } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs } from './kit';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
-import { explorerUrl, NETWORKS } from '../lib/networks';
+import { NETWORKS } from '../lib/networks';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
 /** Account switcher (MetaMask "Accounts"): search, select, rename, remove, add. */
 export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const t = useT();
+  const explorer = useExplorer(state.network);
   const [q, setQ] = useState('');
   const [menu, setMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
@@ -47,7 +48,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                 <div className="popover" data-testid="account-popover">
                   <MenuRow icon="wrench" label={t('重命名(本地备注名)', 'Rename (local label)')} testid="acct-rename" right={<span />} onClick={() => { setMenu(null); setRenaming({ id: a.id, value: a.label ?? '' }); }} />
                   <MenuRow icon="copy" label={t('复制账户名', 'Copy account name')} right={<span />} onClick={() => { void navigator.clipboard.writeText(a.name); setMenu(null); }} />
-                  {explorerUrl(state.network, 'accounts', a.name) ? <MenuRow icon="external" label={t('在区块浏览器查看', 'View on explorer')} right={<span />} onClick={() => { window.open(explorerUrl(state.network, 'accounts', a.name)!, '_blank', 'noopener'); setMenu(null); }} /> : null}
+                  {explorer('account', a.name) ? <MenuRow icon="external" label={t('在区块浏览器查看', 'View on explorer')} testid="acct-explorer" right={<span />} onClick={() => { window.open(explorer('account', a.name)!, '_blank', 'noopener'); setMenu(null); }} /> : null}
                   {!a.watchOnly ? <MenuRow icon="key" label={t('账户详情 / 导出私钥', 'Details / export private key')} testid="acct-details" right={<span />} onClick={() => { setMenu(null); nav.go('reveal', a.id); }} /> : null}
                   <MenuRow icon="close" danger label={t('从钱包移除', 'Remove from wallet')} testid="acct-remove" right={<span />} onClick={() => { setMenu(null); setRemoving(a.id); }} />
                 </div>

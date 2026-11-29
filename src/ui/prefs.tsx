@@ -1,6 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { send } from '../lib/messages';
 import type { SettingsView } from '../lib/messages';
+import { DEFAULT_EXPLORER, explorerLink, ExplorerKind } from '../lib/settings';
+import type { NetworkId } from '../lib/networks';
 
 export type Lang = 'zh' | 'en';
 interface PrefsCtx {
@@ -57,4 +59,11 @@ export function LanguageSelect({ testid = 'lang-select' }: { testid?: string }) 
       <option value="en">English</option>
     </select>
   );
+}
+
+/** explorer link builder for a network, from Settings > Advanced (default BitSharesScan) */
+export function useExplorer(network: NetworkId) {
+  const { settings } = useContext(Ctx);
+  const base = settings ? settings.networks[network].explorer : DEFAULT_EXPLORER[network];
+  return useCallback((kind: ExplorerKind, id: string | number) => explorerLink(base, kind, id), [base]);
 }

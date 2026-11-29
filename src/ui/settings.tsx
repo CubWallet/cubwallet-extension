@@ -4,7 +4,8 @@ import { useT, usePrefs, LanguageSelect } from './prefs';
 import { MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
-import { NETWORKS } from '../lib/networks';
+import { NETWORKS, NetworkId } from '../lib/networks';
+import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
 import type { WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
@@ -132,12 +133,13 @@ function Advanced({ state, nav }: { state: WalletState; nav: Nav }) {
       <div className="screen-body">
         <h2>{t('节点', 'Nodes')} · {state.network}</h2>
         <NodeList network={state.network} />
+        <h2>{t('区块浏览器', 'Block explorer')} · {state.network}</h2>
+        <ExplorerSettings network={state.network} />
         <h2>{t('网络参数', 'Network parameters')}</h2>
         <dl className="kv-list small">
           <dt>chain_id</dt><dd className="mono break">{net.chainId}</dd>
           <dt>{t('地址前缀', 'Prefix')}</dt><dd>{net.prefix}</dd>
           <dt>{t('注册水龙头', 'Faucet')}</dt><dd>{net.faucet || t('无', 'none')}</dd>
-          <dt>{t('区块浏览器', 'Explorer')}</dt><dd>{net.explorer || t('无', 'none')}</dd>
         </dl>
         <a className="btn" href="https://xiao93.github.io/bts-wallet/" target="_blank" rel="noreferrer noopener">{t('dApp 测试页面', 'dApp test page')}</a>
       </div>
@@ -159,6 +161,31 @@ function About({ nav }: { nav: Nav }) {
         <p className="small muted">{t('开源 BitShares 浏览器钱包(MIT)。私钥只在后台 service worker 中解密使用。', 'Open-source BitShares wallet (MIT). Keys are decrypted only inside the background service worker.')}</p>
         <a className="btn" href="https://github.com/xiao93/bts-wallet" target="_blank" rel="noreferrer noopener">GitHub</a>
       </div>
+    </div>
+  );
+}
+
+function ExplorerSettings({ network }: { network: NetworkId }) {
+  const t = useT();
+  const { settings, apply } = usePrefs();
+  const [val, setVal] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const { busy, error, run } = useAsync();
+  if (!settings) return null;
+  const cur = settings.networks[network].explorer;
+  const v = val ?? cur;
+  const save = (url: string) => run(async () => { apply(await send({ type: 'editNodes', network, edit: { op: 'setExplorer', url } })); setVal(null); setSaved(true); setTimeout(() => setSaved(false), 1500); });
+  const sample = explorerLink(v.trim(), 'tx', 'TRX_ID');
+  return (
+    <div className="col-form" data-testid="explorer-settings">
+      <input data-testid="explorer-url" value={v} onChange={(e) => setVal(e.target.value)} placeholder={DEFAULT_EXPLORER[network]} spellCheck={false} />
+      <span className="hint">{t('留空 = 不显示浏览器链接。钱包会追加 #/tx/…、#/account/…、#/block/…、#/asset/…、#/op/…、#/pool/… 路由。示例:', 'Empty = no links. The wallet appends #/tx/…, #/account/…, #/block/…, #/asset/…, #/op/…, #/pool/… routes. Example:')} <span className="mono break">{sample ?? '-'}</span></span>
+      <div className="row">
+        <button type="button" className="primary" data-testid="explorer-save" disabled={busy || v === cur} onClick={() => void save(v)}>{t('保存', 'Save')}</button>
+        <button type="button" data-testid="explorer-default" onClick={() => void save(DEFAULT_EXPLORER[network])}>{t('恢复默认', 'Default')}</button>
+      </div>
+      {saved ? <div className="ok small" data-testid="explorer-saved">{t('已保存', 'Saved')}</div> : null}
+      <ErrorBox error={error} />
     </div>
   );
 }

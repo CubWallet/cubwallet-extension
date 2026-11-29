@@ -57,3 +57,11 @@ describe('account names', () => {
     expect(isCheapName('bcdfg')).toBe(true);
   });
 });
+
+import { faucetRequestBody } from '../src/lib/faucet';
+describe('faucet request', () => {
+  it('carries account.referrer and only public keys', () => {
+    const b = faucetRequestBody('abc-123', { owner: 'BTS1', active: 'BTS2', memo: 'BTS3' });
+    expect(b).toEqual({ account: { name: 'abc-123', owner_key: 'BTS1', active_key: 'BTS2', memo_key: 'BTS3', refcode: null, referrer: 'clone' } });
+  });
+});
