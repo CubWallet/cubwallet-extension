@@ -5,6 +5,8 @@ sign request is bts_signTransaction (sign-only) and the transfer is rejected.
 """
 import asyncio, json, os, subprocess, sys, tempfile, threading, http.server, socketserver, functools
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from smoke_onboarding import expected_extension_id, wait_onboarding_tab, onboard_create
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
@@ -38,23 +40,42 @@ async def main():
         ok('extension loaded (service worker running)', ext_id)
         page_errors = []
         ctx.on('page', lambda pg: pg.on('pageerror', lambda e: page_errors.append(str(e))))
-        popup = await ctx.new_page()
-        popup.on('pageerror', lambda e: page_errors.append(str(e)))
+        ok('extension ID is fixed by manifest key', ext_id == expected_extension_id(EXT), ext_id)
         def watch_console(pg):
             pg.on('console', lambda m: page_errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
-        watch_console(popup); ctx.on('page', watch_console)
-        await popup.goto(f'chrome-extension://{ext_id}/popup.html')
-        await popup.wait_for_selector('text=创建 BitShares 钱包')
-        await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'01-welcome.png')
-        ok('popup loads (welcome screen)', True)
-        ok('SES lockdown active in service worker', await sw.evaluate("Object.isFrozen(Object.prototype) && Object.isFrozen(Array.prototype) && typeof harden === 'function'"))
-        ok('SES lockdown active in popup', await popup.evaluate("Object.isFrozen(Object.prototype) && typeof harden === 'function'"))
+        ctx.on('page', watch_console)
 
-        pw_inputs = popup.locator('input[type=password]')
-        await pw_inputs.nth(0).fill(PW); await pw_inputs.nth(1).fill(PW)
-        await popup.click('text=创建钱包')
-        await popup.wait_for_selector('text=添加账户', timeout=60000)
-        ok('create wallet (PBKDF2 600k vault)', True)
+        # fresh install -> onInstalled('install') opens the full-page onboarding tab
+        ob = await wait_onboarding_tab(ctx)
+        ok('fresh install opens onboarding tab (home.html#onboarding)', ob is not None and ob.url.endswith('/home.html#onboarding'), ob.url if ob else 'no tab')
+        watch_console(ob)
+        ok('SES lockdown active in service worker', await sw.evaluate("Object.isFrozen(Object.prototype) && Object.isFrozen(Array.prototype) && typeof harden === 'function'"))
+        ok('SES lockdown active in onboarding page', await ob.evaluate("Object.isFrozen(Object.prototype) && typeof harden === 'function'"))
+
+        # toolbar popup before a wallet exists -> focuses the onboarding tab and closes itself
+        pre = await ctx.new_page(); watch_console(pre)
+        await pre.goto(f'chrome-extension://{ext_id}/popup.html')
+        for _ in range(50):
+            if pre.is_closed(): break
+            await asyncio.sleep(0.1)
+        homes = [pg for pg in ctx.pages if 'home.html' in pg.url]
+        ok('popup without wallet hands over to the onboarding tab (no second tab)', pre.is_closed() and len(homes) == 1, f'closed={pre.is_closed()} home tabs={len(homes)}')
+
+        strength = await onboard_create(ob, PW, None if RELEASE else SHOTS)
+        ok('create wallet via full-page onboarding (PBKDF2 600k vault)', True, strength.replace(chr(10), ' ')[:60])
+        ok('full-page view shows the wallet after onboarding', 'onboarding' not in ob.url and await ob.locator('.app').count() == 1, ob.url)
+
+        popup = await ctx.new_page()
+        popup.on('pageerror', lambda e: page_errors.append(str(e)))
+        watch_console(popup)
+        await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        await popup.wait_for_selector('text=添加账户', timeout=15000)
+        ok('popup afterwards shows the wallet (not onboarding)', await popup.locator('[data-testid=popup-onboarding]').count() == 0 and not popup.is_closed())
+        await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'01-welcome.png')
+        ok('SES lockdown active in popup', await popup.evaluate("Object.isFrozen(Object.prototype) && typeof harden === 'function'"))
+        ok('popup has expand-view button', await popup.locator('[data-testid=expand]').count() == 1)
+        await popup.click('button:has-text("添加账户")')
+        await popup.wait_for_selector('text=观察账户')
 
         # negative: account+password import with a wrong password must be rejected against the live chain
         await popup.fill('input[placeholder="例如 committee-account"]', 'committee-account')
@@ -199,6 +220,31 @@ async def main():
         await popup.screenshot(path=f'{SHOTS}/07-testnet.png')
         ok('no uncaught page errors', not page_errors, '; '.join(page_errors)[:300])
         await ctx.close()
+
+        # update must NOT reopen onboarding (MetaMask behaviour); only a fresh install does
+        udd2 = tempfile.mkdtemp()
+        launch = lambda: p.chromium.launch_persistent_context(udd2, channel='chromium', headless=True,
+            args=[f'--disable-extensions-except={EXT}', f'--load-extension={EXT}'])
+        ctx = await launch()
+        sw = ctx.service_workers[0] if ctx.service_workers else await ctx.wait_for_event('serviceworker')
+        ob = await wait_onboarding_tab(ctx)
+        ok('second fresh profile: install opens onboarding', ob is not None)
+        first = await sw.evaluate("chrome.storage.local.get('lastInstalled')")
+        ok('onInstalled reason recorded as install', first.get('lastInstalled', {}).get('reason') == 'install', str(first))
+        await ob.close()
+        if not RELEASE:
+            probe = await ctx.new_page(); await probe.goto(f'chrome-extension://{ext_id}/approval.html')
+            for reason in ['update', 'chrome_update', 'shared_module_update']:
+                await probe.evaluate("(r) => chrome.runtime.sendMessage({type:'debugOnInstalled', reason:r})", reason)
+            await asyncio.sleep(1.5)
+            reopened = [pg for pg in ctx.pages if 'home.html' in pg.url]
+            ok('onInstalled handler with reason update/chrome_update does not reopen onboarding', not reopened, f'home tabs={len(reopened)}')
+            await probe.evaluate("() => chrome.runtime.sendMessage({type:'debugOnInstalled', reason:'install'})")
+            ok('(control) same handler with reason install does open it', await wait_onboarding_tab(ctx, 5) is not None)
+            for pg in [pg for pg in ctx.pages if 'home.html' in pg.url]: await pg.close()
+        await ctx.close()
+        # Note: a real extension reload/update can't be exercised here: headless Chromium disables a
+        # command-line-loaded extension on chrome.runtime.reload(), and relaunching re-installs it.
     srv.shutdown()
     failed = [r for r in results if not r[1]]
     print(f'\n{len(results) - len(failed)}/{len(results)} checks passed')

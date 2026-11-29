@@ -5,6 +5,8 @@ Usage: npm run build:smoke && python3 scripts/smoke-dapp.py [dist-smoke]
 """
 import asyncio, os, sys, tempfile, threading, http.server, socketserver, functools
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from smoke_onboarding import wait_onboarding_tab, onboard_create
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT = os.path.join(ROOT, sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke')
@@ -32,11 +34,12 @@ async def main():
         errors = []
 
         # wallet setup: create, add committee-account as watch-only, then attach test key (smoke-only hook)
+        ob = await wait_onboarding_tab(ctx)
+        await onboard_create(ob, PW)
+        await ob.close()
         popup = await ctx.new_page(); await popup.set_viewport_size({'width': 360, 'height': 600})
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
-        await popup.wait_for_selector('text=创建 BitShares 钱包')
-        pw = popup.locator('input[type=password]'); await pw.nth(0).fill(PW); await pw.nth(1).fill(PW)
-        await popup.click('text=创建钱包'); await popup.wait_for_selector('text=添加账户', timeout=60000)
+        await popup.click('button:has-text("添加账户")')
         await popup.click('text=观察账户')
         await popup.fill('input[placeholder="例如 committee-account"]', 'committee-account')
         await popup.click('button.primary:has-text("添加")')

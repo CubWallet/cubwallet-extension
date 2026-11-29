@@ -1,4 +1,4 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.3.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.4.0)
 
 一个面向 BitShares 的 Chrome MV3 扩展钱包最小可用版本,目标是接近 MetaMask 的安全模型:**私钥只在 service worker 里解密**,**签名前把将要签名的字节反序列化后逐项展示**,**dApp 按来源授权,没有静默自动签名**。
 
@@ -12,7 +12,10 @@
 1. 解压 `release/bts-wallet-mvp.zip` 到任意目录(zip 根目录就是 `manifest.json`)。
 2. 打开 `chrome://extensions`,打开右上角“开发者模式”。
 3. 点“加载已解压的扩展程序”,选择解压后的目录。
-4. 点工具栏里的扩展图标打开钱包。
+4. **首次安装会自动打开“创建 / 导入钱包”标签页**(`home.html#onboarding`,类似 MetaMask)。按步骤完成即可;完成页会提示把扩展固定到工具栏。
+
+> **扩展 ID 已固定**:从 0.4.0 起 `manifest.json` 带有公钥 `key`,无论解压到哪个目录,扩展 ID 都是 **`fcbagonpcgehhmhfflokjjfkdehclfpi`**。
+> 0.3.0 及更早版本的 ID 由目录路径决定,所以升级到 0.4.0 时 **ID 会变一次**。Chrome 按扩展 ID 存储数据,**旧 ID 下的钱包(加密 vault、账户、站点授权)不会带到新 ID**:请用账户密码或私钥在新版本里重新导入;旧版本的数据在你移除旧扩展前仍在旧 ID 下。
 
 ### 方式 B:从源码构建
 ```bash
@@ -41,6 +44,10 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 ---
 
 ## 2. 功能(MVP)
+
+- **首次安装引导(全页面)**:`chrome.runtime.onInstalled` 只在 `reason === 'install'` 且还没有钱包时打开 `home.html#onboarding`;**更新 / 重新加载不会再打开**。流程:欢迎页(创建新钱包 / 导入已有账户)→ 安全须知(需勾选)→ 设置钱包密码(确认 + 强度提示 + “丢失无法恢复”确认)→(导入路径)账户名 + 密码或 WIF 导入,可跳过 → 完成页(提示固定到工具栏)。
+- **还没有钱包时点工具栏图标**:弹窗不再显示创建表单,而是打开或聚焦已有的引导标签页,然后自动关闭。
+- **全页面视图**:弹窗顶部的 ⤢ 按钮会在标签页中打开 `home.html`(已打开就切换过去),功能和弹窗相同,布局更宽。
 
 - **创建钱包**:设置钱包密码,在本地创建加密 vault。
 - **添加账户**(当前网络):
@@ -147,13 +154,14 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 - `npm test`:**198 项通过**。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
 - `npm run test:live`:**89/89** 与节点 C++ 序列化器一致(api.bts.mobi、dex.iobanker.com)。
 - `npm run check:reflect`:78 种操作,0 处字段不一致。
-- `npm run smoke`(无头 Chromium,`dist-smoke/`):**32/32 通过**(新增:id 78 被拒、提案里嵌套虚拟操作被拒)。
+- `npm run smoke`(无头 Chromium,`dist-smoke/`):**42/42 通过**。0.4.0 新增:扩展 ID 等于由 manifest `key` 算出的固定 ID;全新安装自动打开 `home.html#onboarding`;没有钱包时打开弹窗会切到已有的引导标签页并关闭自己(不会开第二个);在全页面完成创建钱包后,全页面和弹窗都显示钱包;`onInstalled` 处理函数收到 `update` / `chrome_update` / `shared_module_update` 时不打开引导页(对照:`install` 会打开);弹窗有展开视图按钮。
+  - 限制:无头 Chromium 无法对命令行加载的扩展做真正的 `chrome.runtime.reload()` 或版本更新(重新加载后扩展被禁用,重启浏览器又会触发 install)。所以“更新不重新打开”是通过 smoke 构建专用钩子 `debugOnInstalled` **调用同一个处理函数**验证的,不是真实的更新事件。
 - `npm run smoke:dapp`:**38/38 通过**。0.3.0 新增:**71/71 个操作表单用默认值构造出的操作都能通过钱包校验并进入确认窗口**(全部点拒绝,不广播);7 种虚拟操作只显示说明、没有提交按钮;提案表单用“添加内部操作”复用其它操作的表单(确认页显示 3 个嵌套操作)。0.2.0 起的覆盖:
   - 转账带明文备注 → 钱包加密 → 确认页显示解密后的明文;
   - 任意操作面板列出 78 种操作;`fill_order`(虚拟)被钱包拒绝;
   - 9 种代表性操作进入确认页并显示中文摘要/风险:asset_update_issuer(OWNER + 高风险)、htlc_create、liquidity_pool_exchange、credit_offer_create、custom_authority_create、ticket_create、vesting_balance_create、committee_member_update_global_parameters、account_upgrade(全部点拒绝);
   - `proposal_create`(嵌套 transfer + account_update owner):确认页展示 2 个嵌套操作,风险为高,未勾选前签名按钮禁用;**只签名不广播**后,返回的交易中外层和嵌套操作的手续费都已由节点填好。
-- `python3 scripts/smoke.py dist`(正式构建):**21/21 通过**,并确认正式构建里**不存在**测试钩子。
+- `python3 scripts/smoke.py dist`(正式构建):**27/27 通过**,并确认正式构建里**不存在**测试钩子。
 
 > 冒烟测试中签名用的密钥:`dist-smoke` 构建带一个 `debugImportUnchecked` 钩子,可以不经链上校验把一个公开的示例 WIF 挂到 `committee-account` 上,用来跑通签名流程。**这些签名对链上账户无效,且只调用了不广播的 `bts_signTransaction`**;涉及广播的请求全部被拒绝。正式构建通过 `__SMOKE__=false` 把钩子剔除,打包脚本也会检查。
 
@@ -192,7 +200,13 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 
 ---
 
-## 7. 目录结构
+## 7. 扩展签名私钥(固定 ID 用)
+
+- 公钥写在 `static/manifest.json` 的 `key` 字段(可以公开),扩展 ID = `fcbagonpcgehhmhfflokjjfkdehclfpi`。
+- **对应的 RSA-2048 私钥不在仓库里**。它保存在开发机(box)上的 `/home/box/agent-data/bts-wallet-keys/bts-wallet-extension.pem`(目录权限 700,文件权限 600)。同目录还有 `pub.der` / `pub.b64` / `extension-id.txt`。
+- 以后打包 `.crx`(`chrome --pack-extension=dist --pack-extension-key=…pem`)或上架 Chrome Web Store 时会用到这个私钥。上架时如何保持同一个 ID,请以 Web Store 当时的文档为准。**私钥丢失后无法再生成同一个 ID,泄露后别人可以发布同 ID 的扩展**,请另外做安全备份。
+
+## 8. 目录结构
 
 ```
 src/
@@ -200,7 +214,8 @@ src/
   background/store.ts   chrome.storage 读写(local:vault/meta/permissions;session:派生密钥)
   content/inpage.ts     window.bitshares(MAIN world)
   content/contentscript.ts  隔离 world 转发
-  ui/popup.tsx          弹出页(React)
+  ui/popup.tsx          弹出页 + 全页面视图(popup.html / home.html 共用)
+  ui/onboarding.tsx     首次安装引导(全页面)
   ui/approval.tsx       确认窗口:从字节反序列化并渲染
   lib/serializer.ts     严格的 graphene 二进制序列化/反序列化
   lib/ops.ts            全部 78 种操作定义、交易结构、所需权限

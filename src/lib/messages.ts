@@ -51,6 +51,8 @@ export interface ApprovalView {
 /** UI -> background request (extension pages only). */
 export type UiRequest =
   | { type: 'getState' }
+  | { type: 'openOnboarding' }
+  | { type: 'openFullPage' }
   | { type: 'createWallet'; password: string }
   | { type: 'unlock'; password: string }
   | { type: 'lock' }

@@ -6,6 +6,10 @@ import { send, useAsync, ErrorBox, Field } from './common';
 import type { BalanceView, WalletState } from '../lib/messages';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { formatAmount } from '../lib/amount';
+import { Onboarding } from './onboarding';
+
+/** home.html = full-page view (onboarding + expanded wallet); popup.html = toolbar popup */
+const FULL = document.body.classList.contains('full');
 
 type Screen = 'home' | 'add' | 'send' | 'receive' | 'settings';
 
@@ -19,8 +23,17 @@ function App() {
     return () => clearInterval(t);
   }, [refresh]);
 
+  // once the full-page onboarding starts, keep it on screen until the user finishes (the
+  // wallet becomes "initialized" halfway through, before the import / done steps)
+  const [onboarding, setOnboarding] = useState(false);
+  useEffect(() => { if (FULL && state && !state.initialized) setOnboarding(true); }, [state?.initialized]);
+
   if (!state) return <div className="center">加载中…</div>;
-  if (!state.initialized) return <Welcome onDone={(s) => { setState(s); setScreen('add'); }} network={state.network} />;
+  if (onboarding || (FULL && !state.initialized)) {
+    return <Onboarding network={state.network} onFinished={() => { history.replaceState(null, '', location.pathname); setOnboarding(false); void refresh(); }} />;
+  }
+  if (!state.initialized) return <OpenOnboarding />;
+  if (FULL && location.hash === '#onboarding') history.replaceState(null, '', location.pathname);
   if (!state.unlocked) return <Unlock onDone={setState} />;
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   return (
@@ -48,31 +61,27 @@ function Header({ state, onState }: { state: WalletState; onState: (s: WalletSta
       >
         {Object.values(NETWORKS).map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}
       </select>
+      {!FULL && (
+        <button className="link" title="在浏览器标签页中展开" aria-label="展开视图" data-testid="expand" onClick={async () => { await send({ type: 'openFullPage' }); window.close(); }}>⤢</button>
+      )}
       <button className="link" onClick={async () => onState(await send({ type: 'lock' }))}>锁定</button>
     </header>
   );
 }
 
-function Welcome({ onDone, network }: { onDone: (s: WalletState) => void; network: NetworkId }) {
-  const [pw, setPw] = useState('');
-  const [pw2, setPw2] = useState('');
-  const { busy, error, setError, run } = useAsync();
+/** Popup before a wallet exists: hand over to the full-page onboarding tab (MetaMask-style). */
+function OpenOnboarding() {
+  const [err, setErr] = useState<string | null>(null);
+  const open = useCallback(() => {
+    send({ type: 'openOnboarding' }).then(() => window.close(), (e) => setErr((e as Error).message));
+  }, []);
+  useEffect(() => { open(); }, [open]);
   return (
-    <div className="page">
-      <h1>创建 BitShares 钱包</h1>
-      <p className="muted">设置一个钱包密码,用于在本机加密你的私钥(PBKDF2-SHA256 60 万次 + AES-256-GCM)。忘记此密码将无法解密本地私钥。</p>
-      <p className="muted">当前网络:{NETWORKS[network].label}(创建后可切换)</p>
-      <Field label="钱包密码(至少 8 位)"><input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus /></Field>
-      <Field label="确认密码"><input type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} /></Field>
-      <ErrorBox error={error} />
-      <button
-        className="primary"
-        disabled={busy}
-        onClick={() => {
-          if (pw !== pw2) return setError('两次输入的密码不一致');
-          void run(async () => onDone(await send({ type: 'createWallet', password: pw })));
-        }}
-      >{busy ? '正在加密…' : '创建钱包'}</button>
+    <div className="page center-text" data-testid="popup-onboarding">
+      <h1>欢迎使用 BTS Wallet</h1>
+      <p className="muted">正在浏览器标签页中打开创建 / 导入钱包页面…</p>
+      <ErrorBox error={err} />
+      <button className="primary" onClick={open}>打开创建钱包页面</button>
     </div>
   );
 }
@@ -296,4 +305,5 @@ function Settings({ state, onState, onBack }: { state: WalletState; onState: (s:
   );
 }
 
+if (FULL) document.title = 'BTS Wallet';
 createRoot(document.getElementById('root')!).render(<App />);

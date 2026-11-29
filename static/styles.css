@@ -60,3 +60,39 @@ button.link { border: none; background: none; color: #0b3d91; padding: 2px 4px; 
 .nested-box { margin-top: 6px; padding: 6px; background: #f6f8fa; border-radius: 6px; display: flex; flex-direction: column; gap: 6px; }
 .op.nested { font-size: 12px; }
 .small { font-size: 11px; }
+/* ---------- full-page view (home.html) ---------- */
+body.full { min-height: 100vh; background: linear-gradient(180deg, #e9eef7 0, #f6f7f9 320px); }
+body.full .app { max-width: 760px; margin: 24px auto; background: #fff; border: 1px solid #e1e5ea; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgba(11,61,145,.08); }
+body.full .page { padding: 20px 28px; }
+.ob { max-width: 720px; margin: 0 auto; padding: 32px 20px 48px; }
+.ob-brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; color: #0b3d91; margin-bottom: 20px; }
+.ob-brand img { width: 36px; height: 36px; }
+.ob-card { background: #fff; border: 1px solid #e1e5ea; border-radius: 14px; padding: 32px 40px; box-shadow: 0 6px 28px rgba(11,61,145,.08); display: flex; flex-direction: column; gap: 14px; }
+.ob-card form { display: flex; flex-direction: column; gap: 14px; }
+.ob-title { font-size: 26px; margin: 0; }
+.ob-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 8px 0; }
+.ob-choice { display: flex; flex-direction: column; gap: 8px; text-align: left; padding: 20px; border: 2px solid #d6deea; border-radius: 12px; background: #fafcff; }
+.ob-choice b { font-size: 17px; color: #0b3d91; }
+.ob-choice:hover { border-color: #0b3d91; background: #f0f5ff; }
+.ob-steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 14px; counter-reset: s; }
+.ob-steps li { flex: 1; counter-increment: s; font-size: 13px; color: #8a96a3; border-top: 4px solid #dfe4ea; padding-top: 6px; }
+.ob-steps li::before { content: counter(s) '. '; }
+.ob-steps li.active { color: #0b3d91; font-weight: 700; border-color: #0b3d91; }
+.ob-steps li.done { color: #1b5e20; border-color: #66bb6a; }
+.ob-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; line-height: 1.6; }
+.ob-check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.ob-form { display: flex; flex-direction: column; gap: 12px; max-width: 440px; }
+.ob-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 6px; }
+.ob-actions button { min-width: 120px; padding: 10px 18px; }
+.strength { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #5c6670; }
+.strength .bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.strength .bar i { height: 6px; border-radius: 3px; background: #e1e5ea; }
+.strength.s1 .bar i:nth-child(-n+1) { background: #e53935; }
+.strength.s2 .bar i:nth-child(-n+2) { background: #fb8c00; }
+.strength.s3 .bar i:nth-child(-n+3) { background: #43a047; }
+.strength.s4 .bar i { background: #2e7d32; }
+.hint.err { color: #b00020; }
+.ob-done-icon { width: 64px; height: 64px; border-radius: 50%; background: #e8f5e9; color: #2e7d32; font-size: 36px; display: flex; align-items: center; justify-content: center; }
+.ob-pin { background: #f0f5ff; border: 1px solid #c9d7f0; border-radius: 10px; padding: 14px 18px; }
+.ob-pin ol { margin: 8px 0 0; padding-left: 20px; line-height: 1.8; }
+@media (max-width: 640px) { .ob-choices { grid-template-columns: 1fr; } .ob-card { padding: 22px; } }

@@ -51,6 +51,34 @@ async function lock() {
   broadcastToDapps({ event: 'lock' });
 }
 
+// ---------------- onboarding / full-page view ----------------
+const HOME_PATH = 'home.html';
+/** Focus an already-open extension tab (any hash) or open a new one. */
+async function openHomeTab(hash: string) {
+  const base = chrome.runtime.getURL(HOME_PATH);
+  try {
+    const ctxs = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] });
+    const hit = ctxs.find((c) => c.documentUrl?.startsWith(base) && c.tabId !== undefined && c.tabId >= 0);
+    if (hit) {
+      await chrome.tabs.update(hit.tabId, { active: true, ...(hash ? { url: base + hash } : {}) });
+      if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
+      return;
+    }
+  } catch {
+    /* fall through: open a new tab */
+  }
+  await chrome.tabs.create({ url: base + hash });
+}
+async function handleInstalled(details: { reason: string }) {
+  // non-secret bookkeeping (also lets the smoke test confirm which reason fired)
+  await chrome.storage.local.set({ lastInstalled: { reason: details.reason, version: chrome.runtime.getManifest().version, at: Date.now() } });
+  // MetaMask-style: only a fresh install opens onboarding; updates / reloads never do.
+  if (details.reason !== 'install') return;
+  if (await store.getVaultBlob()) return;
+  await openHomeTab('#onboarding');
+}
+chrome.runtime.onInstalled.addListener((d) => void handleInstalled(d));
+
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === ALARM) void lock();
 });
@@ -602,6 +630,12 @@ function isExtensionPage(sender: chrome.runtime.MessageSender) {
 declare const __SMOKE__: boolean;
 
 async function handleUi(req: UiRequest): Promise<unknown> {
+  if (__SMOKE__ && (req as any).type === 'debugOnInstalled') {
+    // SMOKE-TEST BUILD ONLY: run the real onInstalled handler with a given reason
+    // (headless Chromium cannot reload a command-line-loaded extension).
+    await handleInstalled({ reason: String((req as any).reason) });
+    return true;
+  }
   if (__SMOKE__ && (req as any).type === 'debugImportUnchecked') {
     // SMOKE-TEST BUILD ONLY (stripped from release builds): attach a WIF to an
     // existing chain account WITHOUT authority checks, so the signing pipeline can be
@@ -621,6 +655,13 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     }
   }
   switch (req.type) {
+    case 'openOnboarding':
+      if (await store.getVaultBlob()) return false;
+      await openHomeTab('#onboarding');
+      return true;
+    case 'openFullPage':
+      await openHomeTab('');
+      return true;
     case 'ping':
       return 'pong';
     case 'getState':
