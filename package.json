@@ -18,7 +18,8 @@
     "smoke:dapp": "npm run build:smoke && python3 scripts/smoke-dapp.py dist-smoke",
     "check:reflect": "BTS_CORE=${BTS_CORE:-../research/bitshares-core} vite-node scripts/check-reflect.ts",
     "gen:templates": "vite-node scripts/gen-op-templates.ts",
-    "gen:forms": "vite-node scripts/gen-op-forms.ts"
+    "gen:forms": "vite-node scripts/gen-op-forms.ts",
+    "test:history-live": "vite-node test/history.live.ts"
   },
   "dependencies": {
     "@noble/curves": "2.4.0",

@@ -96,3 +96,6 @@ body.full .page { padding: 20px 28px; }
 .ob-pin { background: #f0f5ff; border: 1px solid #c9d7f0; border-radius: 10px; padding: 14px 18px; }
 .ob-pin ol { margin: 8px 0 0; padding-left: 20px; line-height: 1.8; }
 @media (max-width: 640px) { .ob-choices { grid-template-columns: 1fr; } .ob-card { padding: 22px; } }
+.panel { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid #e1e5ea; padding-top: 8px; }
+.list li .ob-check { font-size: 12px; word-break: break-all; }
+.history .list li { align-items: flex-start; }

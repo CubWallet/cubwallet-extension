@@ -17,6 +17,7 @@ export const NETWORKS: Record<NetworkId, Network> = {
     prefix: 'BTS',
     coreSymbol: 'BTS',
     nodes: [
+      'wss://api.bitshares.dev',
       'wss://api.bts.mobi/ws',
       'wss://dex.iobanker.com/ws',
       'wss://node.xbts.io/ws',
@@ -24,7 +25,6 @@ export const NETWORKS: Record<NetworkId, Network> = {
       'wss://cloud.xbts.io/ws',
       'wss://public.xbts.io/ws',
       'wss://btsws.roelandp.nl/ws',
-      'wss://api.bitshares.dev/ws',
     ],
   },
   testnet: {

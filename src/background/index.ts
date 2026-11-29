@@ -3,7 +3,9 @@ import '../lib/hardening';
  * Service worker: the ONLY context that ever sees decrypted private keys.
  * UI pages receive public data, decoded views and results — never key material.
  */
-import { ChainClient } from '../lib/chain';
+import { ChainClient, probeNode } from '../lib/chain';
+import { applyNodeEdit, applyPreferenceUpdate, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
+import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe } from '../lib/bytes';
 import { deriveAccountKeys, parsePublicKey, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
 import { encryptMemo, decryptMemo, randomNonce } from '../lib/memo';
@@ -12,17 +14,31 @@ import {
   deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation, requiredAuthorities,
   mergeAuthorities, assertSignable, RequiredAuth,
 } from '../lib/ops';
-import { collectIds, collectMemos } from '../lib/describe';
+import { collectIds, collectMemos, describeOperation } from '../lib/describe';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
-import type { AccountMeta, ApprovalView, BalanceView, UiRequest, UiResponse, WalletState } from '../lib/messages';
+import type { AccountMeta, ApprovalView, BalanceView, HistoryEntry, HistoryResult, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
 import * as store from './store';
 
 // ---------------- chain clients ----------------
 const clients: Partial<Record<NetworkId, ChainClient>> = {};
+let settingsCache: Settings | null = null;
+/** Load user settings (node lists / ES / preferences) once per worker life; call before using clients. */
+async function ensureSettings(): Promise<Settings> {
+  if (!settingsCache) {
+    settingsCache = await store.getSettings();
+    for (const n of Object.keys(clients) as NetworkId[]) clients[n]!.setNodes(nodeOrder(settingsCache.networks[n]));
+  }
+  return settingsCache;
+}
+async function saveSettings(s: Settings) {
+  await store.setSettings(s);
+  settingsCache = s;
+  for (const n of Object.keys(clients) as NetworkId[]) clients[n]!.setNodes(nodeOrder(s.networks[n]));
+}
 function client(n: NetworkId): ChainClient {
-  return (clients[n] ??= new ChainClient(NETWORKS[n]));
+  return (clients[n] ??= new ChainClient(NETWORKS[n], 10_000, settingsCache ? nodeOrder(settingsCache.networks[n]) : undefined));
 }
 
 // ---------------- lock state ----------------
@@ -78,6 +94,56 @@ async function handleInstalled(details: { reason: string }) {
   await openHomeTab('#onboarding');
 }
 chrome.runtime.onInstalled.addListener((d) => void handleInstalled(d));
+// default network preference applies on browser start
+chrome.runtime.onStartup.addListener(() => {
+  void (async () => {
+    const s = await ensureSettings();
+    const meta = await store.getMeta();
+    if (meta.network !== s.preferences.defaultNetwork) {
+      meta.network = s.preferences.defaultNetwork;
+      await store.setMeta(meta);
+    }
+  })();
+});
+
+// ---------------- settings / history ----------------
+async function settingsView(): Promise<SettingsView> {
+  const s = await ensureSettings();
+  const meta = await store.getMeta();
+  const nets = {} as SettingsView['networks'];
+  for (const n of Object.keys(NETWORKS) as NetworkId[]) nets[n] = { ...s.networks[n], connected: clients[n]?.connectedUrl ?? null };
+  return { preferences: { ...s.preferences, autoLockMinutes: meta.autoLockMinutes }, networks: nets };
+}
+
+async function getHistory(n: NetworkId, accountId: string, before: number | null | undefined, limit: number | undefined): Promise<HistoryResult> {
+  if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('账户 ID 格式不正确');
+  if (before != null && !(Number.isSafeInteger(before) && before >= 0)) throw new Error('分页参数无效');
+  const s = await ensureSettings();
+  const c = client(n);
+  const page = await fetchHistory({ esUrl: s.networks[n].es, call: (api, m, p) => c.call(api, m, p) }, { accountId, before, limit: Math.min(50, limit ?? 20) });
+  const ops = page.items.map((it) => it.op as Operation);
+  const ids = collectIds({ operations: ops });
+  const [accounts, assets] = await Promise.all([resolveAccounts(n, ids.accounts.slice(0, 200)), resolveAssets(n, ids.assets.slice(0, 100))]);
+  const meta = await store.getMeta();
+  const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
+  const items: HistoryEntry[] = page.items.map((it) => {
+    const def = OPS_BY_ID.get(it.op[0]);
+    let summary = def?.label ?? `操作 #${it.op[0]}`;
+    let risk = def?.baseRisk ?? 'normal';
+    try {
+      const v = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts });
+      summary = v.summary;
+      risk = v.risk;
+    } catch {
+      /* unknown/unexpected shape: keep label */
+    }
+    const d = it.op[1] ?? {};
+    const from = d.from ?? d.from_account ?? d.issuer, to = d.to ?? d.issue_to_account ?? d.to_account;
+    const direction = from && to ? (from === accountId && to === accountId ? 'self' : to === accountId ? 'in' : from === accountId ? 'out' : undefined) : undefined;
+    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, risk, direction };
+  });
+  return { items, next: page.next, source: page.source, esError: page.esError };
+}
 
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === ALARM) void lock();
@@ -630,6 +696,7 @@ function isExtensionPage(sender: chrome.runtime.MessageSender) {
 declare const __SMOKE__: boolean;
 
 async function handleUi(req: UiRequest): Promise<unknown> {
+  await ensureSettings();
   if (__SMOKE__ && (req as any).type === 'debugOnInstalled') {
     // SMOKE-TEST BUILD ONLY: run the real onInstalled handler with a given reason
     // (headless Chromium cannot reload a command-line-loaded extension).
@@ -659,6 +726,42 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       if (await store.getVaultBlob()) return false;
       await openHomeTab('#onboarding');
       return true;
+    case 'getSettings':
+      return settingsView();
+    case 'updatePreferences': {
+      const { autoLockMinutes, ...rest } = (req.prefs ?? {}) as Record<string, unknown>;
+      if (autoLockMinutes !== undefined) {
+        const m = Number(autoLockMinutes);
+        if (!(Number.isInteger(m) && m >= 1 && m <= 240)) throw new Error('自动锁定时间需在 1~240 分钟');
+        const meta = await store.getMeta();
+        meta.autoLockMinutes = m;
+        await store.setMeta(meta);
+        if (await isUnlocked()) await armAutoLock();
+      }
+      const s = await ensureSettings();
+      if (Object.keys(rest).length) await saveSettings({ ...s, preferences: applyPreferenceUpdate(s.preferences, rest) });
+      return settingsView();
+    }
+    case 'editNodes': {
+      if (!NETWORKS[req.network]) throw new Error('unknown network');
+      const s = await ensureSettings();
+      const next = applyNodeEdit(s.networks[req.network], req.edit, req.network);
+      await saveSettings({ ...s, networks: { ...s.networks, [req.network]: next } });
+      return settingsView();
+    }
+    case 'testNode': {
+      if (!NETWORKS[req.network]) throw new Error('unknown network');
+      return probeNode(validateNodeUrl(req.url), NETWORKS[req.network].chainId);
+    }
+    case 'testEs': {
+      const url = validateEsUrl(req.url);
+      if (!url) throw new Error('ES 地址为空');
+      return probeEs(url);
+    }
+    case 'getHistory': {
+      const meta = await store.getMeta();
+      return getHistory(meta.network, req.accountId, req.before, req.limit);
+    }
     case 'openFullPage':
       await openHomeTab('');
       return true;
@@ -852,7 +955,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((msg: { id: number; method: string; params?: unknown }) => {
     if (!msg || typeof msg.id !== 'number' || typeof msg.method !== 'string') return;
     void touch();
-    handleDapp(origin, msg.method, msg.params).then(
+    ensureSettings().then(() => handleDapp(origin, msg.method, msg.params)).then(
       (result) => port.postMessage({ type: 'response', id: msg.id, result }),
       (e) => port.postMessage({ type: 'response', id: msg.id, error: (e as Error).message || String(e) }),
     );

@@ -52,6 +52,12 @@ export interface ApprovalView {
 export type UiRequest =
   | { type: 'getState' }
   | { type: 'openOnboarding' }
+  | { type: 'getSettings' }
+  | { type: 'updatePreferences'; prefs: Record<string, unknown> }
+  | { type: 'editNodes'; network: NetworkId; edit: import('./settings').NodeEdit }
+  | { type: 'testNode'; network: NetworkId; url: string }
+  | { type: 'testEs'; url: string }
+  | { type: 'getHistory'; accountId: string; before?: number | null; limit?: number }
   | { type: 'openFullPage' }
   | { type: 'createWallet'; password: string }
   | { type: 'unlock'; password: string }
@@ -72,6 +78,30 @@ export type UiRequest =
   | { type: 'ping' };
 
 export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string };
+
+export interface HistoryEntry {
+  id: string;
+  time?: string;
+  block_num: number;
+  trx_id?: string;
+  opId: number;
+  name: string;
+  label: string;
+  summary: string;
+  risk: string;
+  /** for value transfers relative to the queried account */
+  direction?: 'in' | 'out' | 'self';
+}
+export interface HistoryResult {
+  items: HistoryEntry[];
+  next: number | null;
+  source: 'es' | 'node';
+  esError?: string;
+}
+export interface SettingsView {
+  preferences: import('./settings').Preferences & { autoLockMinutes: number };
+  networks: Record<NetworkId, import('./settings').NetworkSettings & { connected: string | null }>;
+}
 
 export async function send<T = any>(req: UiRequest): Promise<T> {
   const res = (await chrome.runtime.sendMessage(req)) as UiResponse<T> | undefined;

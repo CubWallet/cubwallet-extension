@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest';
+import {
+  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, validateEsUrl, applyPreferenceUpdate, DEFAULT_PREFERENCES,
+} from '../src/lib/settings';
+
+describe('node settings', () => {
+  it('defaults: api.bitshares.dev first and active, ES = es.bitshares.dev, testnet has no ES', () => {
+    const d = defaultSettings();
+    expect(d.networks.mainnet.nodes[0]!.url).toBe('wss://api.bitshares.dev');
+    expect(d.networks.mainnet.active).toBe('wss://api.bitshares.dev');
+    expect(d.networks.mainnet.es).toBe('https://es.bitshares.dev');
+    expect(d.networks.testnet.es).toBe('');
+    expect(d.networks.testnet.nodes.length).toBeGreaterThan(0);
+    expect(new Set(d.networks.mainnet.nodes.map((n) => n.url)).size).toBe(d.networks.mainnet.nodes.length);
+  });
+  it('url validation', () => {
+    expect(validateNodeUrl(' wss://node.example.com/ws ')).toBe('wss://node.example.com/ws');
+    expect(() => validateNodeUrl('ws://node.example.com')).toThrow(/wss/);
+    expect(() => validateNodeUrl('https://node.example.com')).toThrow(/wss/);
+    expect(() => validateNodeUrl('wss://u:p@node.example.com')).toThrow(/用户名/);
+    expect(() => validateNodeUrl('not a url')).toThrow();
+    expect(validateEsUrl('https://es.example.com/')).toBe('https://es.example.com');
+    expect(validateEsUrl('')).toBe('');
+    expect(() => validateEsUrl('http://es.example.com')).toThrow(/https/);
+    expect(() => validateEsUrl('https://a:b@es.example.com')).toThrow();
+    expect(() => validateEsUrl('https://es.example.com/?x=1')).toThrow();
+  });
+  it('add / edit / move / setActive / remove / reset', () => {
+    let n = defaultSettings().networks.mainnet;
+    n = applyNodeEdit(n, { op: 'add', url: 'wss://my.node/ws', label: '我的节点' }, 'mainnet');
+    expect(n.nodes.at(-1)).toEqual({ url: 'wss://my.node/ws', label: '我的节点' });
+    expect(() => applyNodeEdit(n, { op: 'add', url: 'wss://my.node/ws' }, 'mainnet')).toThrow(/已在/);
+    n = applyNodeEdit(n, { op: 'setActive', url: 'wss://my.node/ws' }, 'mainnet');
+    expect(nodeOrder(n)[0]).toBe('wss://my.node/ws');
+    n = applyNodeEdit(n, { op: 'edit', url: 'wss://my.node/ws', newUrl: 'wss://my.node/v2' }, 'mainnet');
+    expect(n.active).toBe('wss://my.node/v2');
+    n = applyNodeEdit(n, { op: 'move', url: 'wss://my.node/v2', to: 0 }, 'mainnet');
+    expect(n.nodes[0]!.url).toBe('wss://my.node/v2');
+    expect(() => applyNodeEdit(n, { op: 'remove', url: 'wss://api.bitshares.dev' }, 'mainnet')).toThrow(/内置/);
+    expect(() => applyNodeEdit(n, { op: 'edit', url: 'wss://api.bitshares.dev', newUrl: 'wss://x' }, 'mainnet')).toThrow(/内置/);
+    n = applyNodeEdit(n, { op: 'remove', url: 'wss://my.node/v2' }, 'mainnet');
+    expect(n.active).toBeNull(); // automatic
+    expect(nodeOrder(n)[0]).toBe('wss://api.bitshares.dev');
+    n = applyNodeEdit(n, { op: 'setEs', url: '' }, 'mainnet');
+    expect(n.es).toBe('');
+    n = applyNodeEdit(n, { op: 'reset' }, 'mainnet');
+    expect(n).toEqual(defaultSettings().networks.mainnet);
+    expect(() => applyNodeEdit(n, { op: 'setActive', url: 'wss://unknown' }, 'mainnet')).toThrow();
+  });
+  it('normalizeSettings keeps custom nodes, drops invalid ones, adds new built-ins', () => {
+    const stored = {
+      networks: {
+        mainnet: { nodes: [{ url: 'wss://custom.node' }, { url: 'http://bad' }, { url: 'wss://api.bts.mobi/ws', builtin: true }], active: 'wss://custom.node', es: 'https://es2.example' },
+      },
+      preferences: { theme: 'dark', language: 'xx' },
+    };
+    const s = normalizeSettings(stored);
+    expect(s.networks.mainnet.nodes[0]!.url).toBe('wss://custom.node');
+    expect(s.networks.mainnet.nodes.some((n) => n.url === 'http://bad')).toBe(false);
+    expect(s.networks.mainnet.nodes.some((n) => n.url === 'wss://api.bitshares.dev')).toBe(true);
+    expect(s.networks.mainnet.active).toBe('wss://custom.node');
+    expect(s.networks.mainnet.es).toBe('https://es2.example');
+    expect(s.preferences.theme).toBe('dark');
+    expect(s.preferences.language).toBe('zh');
+    expect(normalizeSettings(undefined)).toEqual(defaultSettings());
+  });
+});
+
+describe('preferences', () => {
+  it('strict partial update', () => {
+    const p = applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet' });
+    expect(p).toEqual({ theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet' });
+    expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'neon' })).toThrow(/无效/);
+    expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { evil: 1 })).toThrow(/未知/);
+    expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { hideZeroBalances: 'yes' })).toThrow(/无效/);
+  });
+});

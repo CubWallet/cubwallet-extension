@@ -13,8 +13,23 @@ export class ChainClient {
   private pending = new Map<number, Pending>();
   private connecting: Promise<void> | null = null;
   lastError: string | null = null;
+  /** connection order (user settings); defaults to the network's built-in list */
+  nodes: string[];
 
-  constructor(readonly network: Network, private readonly timeoutMs = 10_000) {}
+  constructor(readonly network: Network, private readonly timeoutMs = 10_000, nodes?: string[]) {
+    this.nodes = nodes?.length ? [...nodes] : [...network.nodes];
+  }
+
+  /** Replace the node list; drops the current connection if its node is no longer first choice. */
+  setNodes(nodes: string[]) {
+    const next = nodes.length ? [...nodes] : [...this.network.nodes];
+    const changed = next[0] !== this.nodes[0] || (this.url !== null && !next.includes(this.url));
+    this.nodes = next;
+    if (changed) {
+      this.close();
+      this.url = null;
+    }
+  }
 
   get connectedUrl() {
     return this.ws && this.ws.readyState === WebSocket.OPEN ? this.url : null;
@@ -101,7 +116,7 @@ export class ChainClient {
   async connect(preferred?: string | null): Promise<void> {
     if (this.connectedUrl) return;
     if (this.connecting) return this.connecting;
-    const order = [...new Set([...(preferred ? [preferred] : []), ...this.network.nodes])];
+    const order = [...new Set([...(preferred ? [preferred] : []), ...this.nodes])];
     this.connecting = (async () => {
       const errors: string[] = [];
       for (const url of order) {
@@ -130,7 +145,7 @@ export class ChainClient {
 
   async call<R = any>(api: 'database' | 'network_broadcast' | 'history', method: string, params: unknown[] = []): Promise<R> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      await this.connect(this.url);
+      await this.connect(this.url ?? this.nodes[0]);
       try {
         return await this.rawCall(api, method, params);
       } catch (e) {
@@ -140,7 +155,7 @@ export class ChainClient {
           const bad = this.url;
           this.close();
           this.url = null;
-          await this.connect(this.network.nodes.find((n) => n !== bad) ?? null);
+          await this.connect(this.nodes.find((n) => n !== bad) ?? null);
           continue;
         }
         throw e;
@@ -174,4 +189,53 @@ export class ChainClient {
   broadcastTransaction(signedTx: unknown) {
     return this.call<null>('network_broadcast', 'broadcast_transaction', [signedTx]);
   }
+}
+
+export interface NodeProbe {
+  url: string;
+  ok: boolean;
+  latencyMs?: number;
+  chainId?: string;
+  headBlock?: number;
+  headTime?: string;
+  error?: string;
+}
+
+/** One-off connectivity + chain_id check (used by the node settings latency test). Read-only. */
+export function probeNode(url: string, expectedChainId: string, timeoutMs = 8000): Promise<NodeProbe> {
+  return new Promise((resolve) => {
+    let ws: WebSocket;
+    let done = false;
+    const finish = (r: NodeProbe) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { ws.close(); } catch { /* */ }
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({ url, ok: false, error: '超时' }), timeoutMs);
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      clearTimeout(timer);
+      return resolve({ url, ok: false, error: (e as Error).message });
+    }
+    let latency = 0;
+    ws.onerror = () => finish({ url, ok: false, error: '连接失败' });
+    ws.onopen = () => {
+      const tSend = Date.now();
+      ws.send(JSON.stringify({ id: 1, method: 'call', params: ['database', 'get_chain_id', []] }));
+      ws.onmessage = (ev) => {
+        let m: any;
+        try { m = JSON.parse(String(ev.data)); } catch { return finish({ url, ok: false, error: '响应不是 JSON' }); }
+        if (m.id === 1) {
+          latency = Date.now() - tSend;
+          if (m.result !== expectedChainId) return finish({ url, ok: false, latencyMs: latency, chainId: m.result, error: 'chain_id 不匹配' });
+          ws.send(JSON.stringify({ id: 2, method: 'call', params: ['database', 'get_dynamic_global_properties', []] }));
+        } else if (m.id === 2) {
+          finish({ url, ok: true, latencyMs: latency, chainId: expectedChainId, headBlock: m.result?.head_block_number, headTime: m.result?.time });
+        }
+      };
+    };
+  });
 }

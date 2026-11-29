@@ -40,7 +40,10 @@ module.exports = (env, argv) => [
               policyLocation: path.resolve(__dirname, 'lavamoat/webpack'),
               inlineLockdown: /^(background|popup|approval)\.js$/,
               readableResourceIds: true,
-              lockdown: { errorTaming: 'unsafe', consoleTaming: 'unsafe', overrideTaming: 'severe', stackFiltering: 'verbose', domainTaming: 'unsafe' },
+              // reporting: SES still REMOVES every intrinsic it doesn't know (e.g. new Iterator helpers in
+              // recent Chrome) — 'none' only stops it from printing a console warning for each one.
+              // Smoke builds keep the warnings visible.
+              lockdown: { errorTaming: 'unsafe', consoleTaming: 'unsafe', overrideTaming: 'severe', stackFiltering: 'verbose', domainTaming: 'unsafe', reporting: SMOKE ? 'console' : 'none' },
             }),
           ]
         : []),

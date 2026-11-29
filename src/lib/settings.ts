@@ -1,0 +1,206 @@
+/**
+ * User-editable settings: per-network API node list + Elasticsearch endpoint, and UI preferences.
+ * Pure data + validation (no chrome.* here) so it can be unit tested and reused by a future UI.
+ */
+import { NETWORKS, NetworkId } from './networks';
+
+export interface NodeEntry {
+  url: string;
+  /** shipped with the wallet (can be disabled but not edited/removed) */
+  builtin?: boolean;
+  label?: string;
+}
+export interface NetworkSettings {
+  nodes: NodeEntry[];
+  /** preferred node url; null = automatic (first reachable in list order) */
+  active: string | null;
+  /** Elasticsearch base url for account history ('' = disabled, use node history only) */
+  es: string;
+}
+export type Currency = 'none' | 'BTS' | 'USD' | 'CNY';
+export type Language = 'zh' | 'en';
+export type Theme = 'light' | 'dark' | 'system';
+export interface Preferences {
+  currency: Currency;
+  language: Language;
+  hideZeroBalances: boolean;
+  theme: Theme;
+  defaultNetwork: NetworkId;
+}
+export interface Settings {
+  version: 1;
+  networks: Record<NetworkId, NetworkSettings>;
+  preferences: Preferences;
+}
+
+export const DEFAULT_NODE: Record<NetworkId, string> = {
+  mainnet: 'wss://api.bitshares.dev',
+  testnet: 'wss://testnet.dex.trading/',
+};
+export const DEFAULT_ES: Record<NetworkId, string> = {
+  mainnet: 'https://es.bitshares.dev',
+  testnet: '', // no public testnet ES known
+};
+export const DEFAULT_PREFERENCES: Preferences = { currency: 'none', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet' };
+
+export function defaultSettings(): Settings {
+  const net = (id: NetworkId): NetworkSettings => ({
+    nodes: [...new Set([DEFAULT_NODE[id], ...NETWORKS[id].nodes])].map((url) => ({ url, builtin: true })),
+    active: DEFAULT_NODE[id],
+    es: DEFAULT_ES[id],
+  });
+  return { version: 1, networks: { mainnet: net('mainnet'), testnet: net('testnet') }, preferences: { ...DEFAULT_PREFERENCES } };
+}
+
+const MAX_NODES = 30;
+
+/** wss:// only, no credentials, no fragments, sane length. Returns normalized url. */
+export function validateNodeUrl(input: string): string {
+  const s = String(input ?? '').trim();
+  if (s.length > 200) throw new Error('节点地址过长');
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new Error(`节点地址格式不正确:${s}`);
+  }
+  if (u.protocol !== 'wss:') throw new Error('节点地址必须以 wss:// 开头(只允许加密连接)');
+  if (u.username || u.password) throw new Error('节点地址不能包含用户名或密码');
+  if (u.hash) throw new Error('节点地址不能包含 #');
+  return s;
+}
+/** https:// only, no credentials/query/fragment. Returns url without trailing slash. '' allowed (disabled). */
+export function validateEsUrl(input: string): string {
+  const s = String(input ?? '').trim();
+  if (!s) return '';
+  if (s.length > 200) throw new Error('ES 地址过长');
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new Error(`ES 地址格式不正确:${s}`);
+  }
+  if (u.protocol !== 'https:') throw new Error('ES 地址必须以 https:// 开头');
+  if (u.username || u.password) throw new Error('ES 地址不能包含用户名或密码(钱包只做匿名只读查询)');
+  if (u.search || u.hash) throw new Error('ES 地址不能包含 ? 或 #');
+  return s.replace(/\/+$/, '');
+}
+
+/** Merge stored (possibly old/partial) settings over defaults; built-in nodes added in new versions appear. */
+export function normalizeSettings(stored: unknown): Settings {
+  const d = defaultSettings();
+  const s = (stored && typeof stored === 'object' ? stored : {}) as Partial<Settings>;
+  for (const id of Object.keys(d.networks) as NetworkId[]) {
+    const st = s.networks?.[id];
+    if (!st) continue;
+    const custom = (st.nodes ?? []).filter((n) => !n.builtin).flatMap((n) => {
+      try {
+        return [{ url: validateNodeUrl(n.url), label: typeof n.label === 'string' ? n.label.slice(0, 40) : undefined }];
+      } catch {
+        return [];
+      }
+    });
+    // keep the user's order for known urls, then any new built-ins
+    const builtinUrls = new Set(d.networks[id].nodes.map((n) => n.url));
+    const ordered: NodeEntry[] = [];
+    for (const n of st.nodes ?? []) {
+      if (builtinUrls.has(n.url) && !ordered.some((x) => x.url === n.url)) ordered.push({ url: n.url, builtin: true });
+      else { const c = custom.find((x) => x.url === n.url); if (c && !ordered.some((x) => x.url === c.url)) ordered.push(c); }
+    }
+    for (const n of d.networks[id].nodes) if (!ordered.some((x) => x.url === n.url)) ordered.push(n);
+    d.networks[id].nodes = ordered.slice(0, MAX_NODES);
+    d.networks[id].active = st.active && ordered.some((x) => x.url === st.active) ? st.active : st.active === null ? null : d.networks[id].active;
+    try {
+      d.networks[id].es = st.es === undefined ? d.networks[id].es : validateEsUrl(st.es);
+    } catch {
+      /* keep default */
+    }
+  }
+  d.preferences = normalizePreferences({ ...d.preferences, ...(s.preferences ?? {}) });
+  return d;
+}
+
+export function normalizePreferences(p: Partial<Preferences>): Preferences {
+  const pick = <T extends string>(v: unknown, allowed: readonly T[], dflt: T): T => (allowed.includes(v as T) ? (v as T) : dflt);
+  return {
+    currency: pick(p.currency, ['none', 'BTS', 'USD', 'CNY'] as const, DEFAULT_PREFERENCES.currency),
+    language: pick(p.language, ['zh', 'en'] as const, DEFAULT_PREFERENCES.language),
+    hideZeroBalances: typeof p.hideZeroBalances === 'boolean' ? p.hideZeroBalances : DEFAULT_PREFERENCES.hideZeroBalances,
+    theme: pick(p.theme, ['light', 'dark', 'system'] as const, DEFAULT_PREFERENCES.theme),
+    defaultNetwork: pick(p.defaultNetwork, Object.keys(NETWORKS) as NetworkId[], DEFAULT_PREFERENCES.defaultNetwork),
+  };
+}
+
+/** Validate a partial preference update strictly (reject unknown keys / bad values instead of silently fixing). */
+export function applyPreferenceUpdate(cur: Preferences, upd: Record<string, unknown>): Preferences {
+  const allowed = new Set(Object.keys(DEFAULT_PREFERENCES));
+  for (const k of Object.keys(upd)) if (!allowed.has(k)) throw new Error(`未知偏好设置:${k}`);
+  const next = { ...cur, ...upd } as Preferences;
+  const norm = normalizePreferences(next);
+  for (const k of Object.keys(upd) as (keyof Preferences)[]) if (norm[k] !== next[k]) throw new Error(`偏好设置 ${k} 的值无效`);
+  return norm;
+}
+
+export type NodeEdit =
+  | { op: 'add'; url: string; label?: string }
+  | { op: 'remove'; url: string }
+  | { op: 'edit'; url: string; newUrl: string; label?: string }
+  | { op: 'move'; url: string; to: number }
+  | { op: 'setActive'; url: string | null }
+  | { op: 'setEs'; url: string }
+  | { op: 'reset' };
+
+export function applyNodeEdit(s: NetworkSettings, e: NodeEdit, network: NetworkId): NetworkSettings {
+  const n: NetworkSettings = { nodes: s.nodes.map((x) => ({ ...x })), active: s.active, es: s.es };
+  const find = (url: string) => {
+    const i = n.nodes.findIndex((x) => x.url === url);
+    if (i < 0) throw new Error(`列表中没有节点 ${url}`);
+    return i;
+  };
+  switch (e.op) {
+    case 'add': {
+      const url = validateNodeUrl(e.url);
+      if (n.nodes.some((x) => x.url === url)) throw new Error('该节点已在列表中');
+      if (n.nodes.length >= MAX_NODES) throw new Error(`最多 ${MAX_NODES} 个节点`);
+      n.nodes.push({ url, label: e.label?.slice(0, 40) || undefined });
+      break;
+    }
+    case 'remove': {
+      const i = find(e.url);
+      if (n.nodes[i]!.builtin) throw new Error('内置节点不能删除(可以选择其它节点作为当前节点)');
+      n.nodes.splice(i, 1);
+      if (n.active === e.url) n.active = null;
+      break;
+    }
+    case 'edit': {
+      const i = find(e.url);
+      if (n.nodes[i]!.builtin) throw new Error('内置节点不能编辑,请添加一个自定义节点');
+      const url = validateNodeUrl(e.newUrl);
+      if (url !== e.url && n.nodes.some((x) => x.url === url)) throw new Error('该节点已在列表中');
+      n.nodes[i] = { url, label: e.label?.slice(0, 40) || undefined };
+      if (n.active === e.url) n.active = url;
+      break;
+    }
+    case 'move': {
+      const i = find(e.url);
+      const [x] = n.nodes.splice(i, 1);
+      n.nodes.splice(Math.max(0, Math.min(n.nodes.length, e.to)), 0, x!);
+      break;
+    }
+    case 'setActive':
+      if (e.url !== null) find(e.url);
+      n.active = e.url;
+      break;
+    case 'setEs':
+      n.es = validateEsUrl(e.url);
+      break;
+    case 'reset':
+      return defaultSettings().networks[network];
+  }
+  return n;
+}
+
+/** Connection order: active first, then the rest of the list. */
+export function nodeOrder(s: NetworkSettings): string[] {
+  return [...new Set([...(s.active ? [s.active] : []), ...s.nodes.map((x) => x.url)])];
+}

@@ -7,6 +7,9 @@ import type { BalanceView, WalletState } from '../lib/messages';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { formatAmount } from '../lib/amount';
 import { Onboarding } from './onboarding';
+import { HistoryList } from './history';
+import { PreferencesPanel, NodesPanel } from './settings-panels';
+import type { SettingsView } from '../lib/messages';
 
 /** home.html = full-page view (onboarding + expanded wallet); popup.html = toolbar popup */
 const FULL = document.body.classList.contains('full');
@@ -102,10 +105,12 @@ function Unlock({ onDone }: { onDone: (s: WalletState) => void }) {
 function Home({ state, onNav }: { state: WalletState; onNav: (s: Screen) => void }) {
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
+  const [hideZero, setHideZero] = useState(false);
   const { error, run } = useAsync();
   useEffect(() => {
     setBalances(null);
     if (account) void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
+    void send<SettingsView>({ type: 'getSettings' }).then((s) => setHideZero(s.preferences.hideZeroBalances), () => {});
   }, [account?.id, state.network]);
 
   if (!account) {
@@ -134,7 +139,7 @@ function Home({ state, onNav }: { state: WalletState; onNav: (s: Screen) => void
       {balances === null && !error ? <div className="muted">正在从节点读取余额…</div> : null}
       {balances && balances.length === 0 ? <div className="muted">无余额</div> : null}
       <ul className="balances" data-testid="balances">
-        {(balances ?? []).map((b) => (
+        {(balances ?? []).filter((b) => !hideZero || String(b.amount) !== '0').map((b) => (
           <li key={b.asset_id}>
             <span className="sym">{b.symbol}</span>
             <span className="amt">{formatAmount(b.amount, b.precision)}</span>
@@ -143,6 +148,8 @@ function Home({ state, onNav }: { state: WalletState; onNav: (s: Screen) => void
         ))}
       </ul>
       <div className="muted small">节点:{state.node ?? '未连接'}</div>
+      <h2>活动</h2>
+      <HistoryList accountId={account.id} network={state.network} />
     </div>
   );
 }
@@ -266,7 +273,6 @@ function Receive({ name, id, onBack }: { name: string; id: string; onBack: () =>
 }
 
 function Settings({ state, onState, onBack }: { state: WalletState; onState: (s: WalletState) => void; onBack: () => void }) {
-  const [minutes, setMinutes] = useState(String(state.autoLockMinutes));
   const [perms, setPerms] = useState<Record<string, Record<string, string[]>>>({});
   const { error, run } = useAsync();
   useEffect(() => { void run(async () => setPerms(await send({ type: 'listPermissions' }))); }, []);
@@ -274,12 +280,8 @@ function Settings({ state, onState, onBack }: { state: WalletState; onState: (s:
   return (
     <div className="page">
       <h1>设置</h1>
-      <Field label="自动锁定(分钟,1~240)">
-        <div className="row">
-          <input value={minutes} onChange={(e) => setMinutes(e.target.value)} />
-          <button onClick={() => void run(async () => onState(await send({ type: 'setAutoLock', minutes: Number(minutes) })))}>保存</button>
-        </div>
-      </Field>
+      <PreferencesPanel />
+      <NodesPanel network={state.network} />
       <h2>已连接站点</h2>
       {Object.keys(perms).length === 0 ? <div className="muted">无</div> : null}
       <ul className="list">

@@ -41,8 +41,10 @@ async def main():
         page_errors = []
         ctx.on('page', lambda pg: pg.on('pageerror', lambda e: page_errors.append(str(e))))
         ok('extension ID is fixed by manifest key', ext_id == expected_extension_id(EXT), ext_id)
+        ses_warnings = []
         def watch_console(pg):
             pg.on('console', lambda m: page_errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
+            pg.on('console', lambda m: ses_warnings.append(m.text) if 'Removing intrinsics' in m.text or 'Removing unpermitted' in m.text else None)
         ctx.on('page', watch_console)
 
         # fresh install -> onInstalled('install') opens the full-page onboarding tab
@@ -91,6 +93,65 @@ async def main():
         items = await popup.locator('[data-testid=balances] li').all_inner_texts()
         ok('balances fetched from live mainnet node for committee-account', len(items) > 0, f'{len(items)} assets, first: {items[0] if items else None}')
         await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'02-balances-committee-account.png', full_page=True)
+
+        # ---- account history (ES first) + node settings + preferences ----
+        body = await popup.inner_text('body')
+        ok('default mainnet node is api.bitshares.dev', 'wss://api.bitshares.dev' in body, [l for l in body.splitlines() if '节点' in l][:1])
+        await popup.wait_for_selector('[data-testid=history-item]', timeout=45000)
+        src = await popup.inner_text('[data-testid=history-source]')
+        n_hist = await popup.locator('[data-testid=history-item]').count()
+        ok('history: committee-account activity loaded from Elasticsearch', 'Elasticsearch' in src and n_hist == 10, f'{n_hist} items, {src}')
+        first = await popup.locator('[data-testid=history-item]').first.inner_text()
+        ok('history: entries decoded (label + summary + UTC time)', 'UTC' in first and '1.11.' in first, first.replace('\n', ' | ')[:120])
+        await popup.click('[data-testid=history-more]')
+        await popup.wait_for_function("document.querySelectorAll('[data-testid=history-item]').length >= 20", timeout=30000)
+        ids = await popup.locator('[data-testid=history-item]').all_inner_texts()
+        opids = [int(t.rsplit('1.11.', 1)[1].split()[0]) for t in ids]
+        ok('history: load more continues strictly older, no duplicates', opids == sorted(opids, reverse=True) and len(set(opids)) == len(opids), f'{len(opids)} items')
+        await popup.evaluate("chrome.runtime.sendMessage({type:'editNodes', network:'mainnet', edit:{op:'setEs', url:'https://es-does-not-exist.invalid'}})")
+        h = await popup.evaluate("chrome.runtime.sendMessage({type:'getHistory', accountId:'1.2.0', limit:5})")
+        ok('history: falls back to node history API when ES fails', bool(h.get('ok') and h['result']['source'] == 'node' and len(h['result']['items']) == 5 and h['result'].get('esError')), str(h.get('result', h))[:160])
+        await popup.evaluate("chrome.runtime.sendMessage({type:'editNodes', network:'mainnet', edit:{op:'setEs', url:'https://es.bitshares.dev'}})")
+
+        await popup.click('button:has-text("设置")')
+        await popup.wait_for_selector('[data-testid=nodes] [data-testid=node-row]', timeout=10000)
+        rows = await popup.locator('[data-testid=node-row]').evaluate_all('els => els.map(e => e.dataset.url)')
+        ok('settings: node list shown, api.bitshares.dev first', bool(rows) and rows[0] == 'wss://api.bitshares.dev', f'{len(rows)} nodes')
+        API = '[data-testid=node-row][data-url="wss://api.bitshares.dev"]'
+        await popup.locator(API + ' button:has-text("测速")').click()
+        await popup.wait_for_function('sel => { const r = document.querySelector(sel); return r && /ms|\\u2717/.test(r.textContent); }', arg=API + ' [data-testid=node-probe]', timeout=15000)
+        probe = await popup.inner_text(API + ' [data-testid=node-probe]')
+        ok('settings: latency test of api.bitshares.dev (chain_id checked)', ' ms' in probe, probe)
+        await popup.fill('[data-testid=node-new]', 'ws://insecure.example')
+        await popup.click('[data-testid=node-add]')
+        await popup.wait_for_selector('[data-testid=nodes] .error', timeout=5000)
+        ok('settings: non-wss custom node rejected', 'wss' in await popup.inner_text('[data-testid=nodes] .error'))
+        await popup.fill('[data-testid=node-new]', 'wss://my-node.example/ws')
+        await popup.click('[data-testid=node-add]')
+        MY = '[data-testid=node-row][data-url="wss://my-node.example/ws"]'
+        await popup.wait_for_selector(MY, timeout=5000)
+        st = await sw.evaluate("chrome.storage.local.get('settings')")
+        ok('settings: custom node persisted in storage.local', any(n['url'] == 'wss://my-node.example/ws' for n in st['settings']['networks']['mainnet']['nodes']))
+        await popup.click(MY + ' [data-testid=node-remove]')
+        await popup.wait_for_selector(MY, state='detached', timeout=5000)
+        ok('settings: custom node removed', True)
+        bad = await popup.evaluate("chrome.runtime.sendMessage({type:'testNode', network:'mainnet', url:'wss://testnet.dex.trading/'})")
+        ok('settings: probing a node of another chain reports chain_id mismatch', bool(bad.get('ok') and not bad['result']['ok'] and 'chain_id' in (bad['result'].get('error') or '')), str(bad)[:140])
+        esr = await popup.evaluate("chrome.runtime.sendMessage({type:'testEs', url:'https://es.bitshares.dev'})")
+        ok('settings: ES endpoint test (anonymous, read-only)', bool(esr.get('ok') and esr['result']['ok']), str(esr)[:140])
+        await popup.select_option('[data-testid=pref-theme]', 'dark')
+        await popup.check('[data-testid=pref-hidezero]')
+        await popup.select_option('[data-testid=pref-language]', 'en')
+        await popup.wait_for_timeout(500)
+        st = await sw.evaluate("chrome.storage.local.get('settings')")
+        pr = st['settings']['preferences']
+        ok('preferences persisted (theme/language/hide zero)', pr['theme'] == 'dark' and pr['language'] == 'en' and pr['hideZeroBalances'] is True, str(pr))
+        badp = await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'neon'}})")
+        ok('preferences: invalid value rejected', not badp.get('ok'), str(badp)[:100])
+        await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{theme:'system', language:'zh', hideZeroBalances:false}})")
+        await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + '08-settings-nodes.png', full_page=True)
+        await popup.click('button:has-text("返回")')
+        await popup.wait_for_selector('[data-testid=balances] li', timeout=30000)
 
         st = await sw.evaluate("chrome.storage.session.get(null)")
         ok('storage.session holds only the derived key (no password)', set(st.keys()) <= {'vaultKey', 'unlockedAt'} and PW not in json.dumps(st), str(list(st.keys())))
@@ -149,6 +210,10 @@ async def main():
             wo = await dapp.evaluate("""window.bitshares.request({method:'bts_signTransaction', params:{operations:[['transfer',{from:'1.2.0',to:'1.2.1',amount:{amount:1,asset_id:'1.3.0'}}]]}}).then(()=> 'resolved', e => e.message)""")
             ok('release: watch-only account cannot sign', '没有私钥' in wo, wo)
             ok('no uncaught page errors', not page_errors, '; '.join(page_errors)[:300])
+        if RELEASE:
+            ok('release build: no SES "Removing intrinsics" console warnings', not ses_warnings, f'{len(ses_warnings)} warnings')
+        else:
+            print(f'   (smoke build keeps SES reporting on: {len(ses_warnings)} SES removal warnings seen)')
             await ctx.close(); srv.shutdown()
             failed = [r for r in results if not r[1]]
             print(f'\n{len(results) - len(failed)}/{len(results)} checks passed'); sys.exit(1 if failed else 0)

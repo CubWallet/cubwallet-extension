@@ -2,6 +2,7 @@ import type { AccountMeta } from '../lib/messages';
 import type { NetworkId } from '../lib/networks';
 import type { VaultBlob } from '../lib/vault';
 import { base64ToBytes, bytesToBase64 } from '../lib/bytes';
+import { normalizeSettings, Settings } from '../lib/settings';
 
 export interface Meta {
   network: NetworkId;
@@ -53,4 +54,13 @@ export async function getSessionKey(): Promise<Uint8Array | null> {
 }
 export async function clearSessionKey() {
   await chrome.storage.session.remove(['vaultKey', 'unlockedAt']);
+}
+
+/** Node list / ES endpoint / preferences (non-secret). */
+export async function getSettings(): Promise<Settings> {
+  const r = await chrome.storage.local.get('settings');
+  return normalizeSettings(r.settings);
+}
+export async function setSettings(s: Settings) {
+  await chrome.storage.local.set({ settings: s });
 }
