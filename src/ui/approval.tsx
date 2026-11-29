@@ -9,6 +9,11 @@ import { hexToBytes } from '../lib/bytes';
 import { NETWORKS } from '../lib/networks';
 
 const id = new URLSearchParams(location.search).get('id') ?? '';
+// follow the wallet theme preference (light / dark / system)
+void send<{ preferences: { theme: string } }>({ type: 'getSettings' }).then((s) => {
+  const th = s.preferences.theme;
+  document.documentElement.dataset.theme = th === 'dark' || (th === 'system' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+}, () => {});
 
 function App() {
   const [view, setView] = useState<ApprovalView | null>(null);

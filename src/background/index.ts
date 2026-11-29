@@ -1,13 +1,16 @@
 import '../lib/hardening';
 /**
  * Service worker: the ONLY context that ever sees decrypted private keys.
- * UI pages receive public data, decoded views and results — never key material.
+ * UI pages receive public data, decoded views and results — never key material, with one
+ * explicit exception: 'revealKeys' (private-key export) after the user re-enters the wallet password.
  */
 import { ChainClient, probeNode } from '../lib/chain';
 import { applyNodeEdit, applyPreferenceUpdate, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe } from '../lib/bytes';
-import { deriveAccountKeys, parsePublicKey, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
+import { deriveAccountKeys, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
+import { accountNameError, isCheapName } from '../lib/account-name';
+import { phrasePublicKeys } from '../lib/backup';
 import { encryptMemo, decryptMemo, randomNonce } from '../lib/memo';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import {
@@ -17,7 +20,7 @@ import {
 import { collectIds, collectMemos, describeOperation } from '../lib/describe';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
-import type { AccountMeta, ApprovalView, BalanceView, HistoryEntry, HistoryResult, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
+import type { AccountMeta, ApprovalView, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
 import * as store from './store';
 
@@ -140,7 +143,7 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     const d = it.op[1] ?? {};
     const from = d.from ?? d.from_account ?? d.issuer, to = d.to ?? d.issue_to_account ?? d.to_account;
     const direction = from && to ? (from === accountId && to === accountId ? 'self' : to === accountId ? 'in' : from === accountId ? 'out' : undefined) : undefined;
-    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, risk, direction };
+    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result };
   });
   return { items, next: page.next, source: page.source, esError: page.esError };
 }
@@ -296,6 +299,125 @@ async function removeAccount(id: string) {
   meta.accounts = meta.accounts.filter((a) => !(a.id === id && a.network === meta.network));
   if (meta.selected[meta.network] === id) delete meta.selected[meta.network];
   await store.setMeta(meta);
+}
+
+// ---------------- account extras: rename, contacts, password, keys, registration ----------------
+async function renameAccount(id: string, label: string) {
+  const meta = await store.getMeta();
+  const acc = meta.accounts.find((a) => a.id === id && a.network === meta.network);
+  if (!acc) throw new Error('账户不存在');
+  const l = String(label ?? '').trim();
+  if (l.length > 40) throw new Error('名称最多 40 个字符');
+  if (l) acc.label = l; else delete acc.label;
+  await store.setMeta(meta);
+}
+
+async function saveContact(c: Contact, original?: string) {
+  const name = String(c?.name ?? '').trim().toLowerCase();
+  if (accountNameError(name)) throw new Error('账户名格式不正确');
+  const label = String(c.label ?? '').trim().slice(0, 40);
+  const note = String(c.note ?? '').trim().slice(0, 200);
+  const list = (await store.getContacts()).filter((x) => x.name !== (original ?? name));
+  if (list.some((x) => x.name === name)) throw new Error('该联系人已存在');
+  if (list.length >= 500) throw new Error('联系人过多');
+  list.push({ name, ...(label ? { label } : {}), ...(note ? { note } : {}) });
+  list.sort((a, b) => (a.label ?? a.name).localeCompare(b.label ?? b.name));
+  await store.setContacts(list);
+  return list;
+}
+
+async function changePassword(oldPassword: string, newPassword: string) {
+  validatePassword(newPassword);
+  const blob = await store.getVaultBlob();
+  if (!blob) throw new Error('钱包未创建');
+  const { key: oldKey, data } = await unlockVault(oldPassword, blob); // throws '密码错误'
+  wipe(oldKey);
+  const { blob: nb, key } = await createVault(newPassword, data);
+  await store.setVaultBlob(nb);
+  await store.setSessionKey(key);
+  wipe(key);
+  await armAutoLock();
+}
+
+async function revealKeys(accountId: string, password: string): Promise<RevealedKey[]> {
+  const blob = await store.getVaultBlob();
+  if (!blob) throw new Error('钱包未创建');
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  const { key, data } = await unlockVault(password, blob); // password re-check every time
+  wipe(key);
+  const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
+  if (!acc || !acc.keys.length) throw new Error('该账户没有保存私钥(观察账户)');
+  return acc.keys.map((k) => {
+    const priv = hexToBytes(k.priv);
+    try {
+      return { role: k.role, pub: k.pub, wif: privateKeyToWif(priv) };
+    } finally {
+      wipe(priv);
+    }
+  });
+}
+
+async function checkAccountName(raw: string): Promise<NameCheck> {
+  const meta = await store.getMeta();
+  const name = String(raw ?? '').trim().toLowerCase();
+  const error = accountNameError(name);
+  const faucet = NETWORKS[meta.network].faucet;
+  if (error) return { name, error, available: null, cheap: isCheapName(name), faucet };
+  const acc = await client(meta.network).getAccountByName(name);
+  return { name, error: null, available: !acc, cheap: isCheapName(name), faucet };
+}
+
+function previewKeys(name: string, phrase: string, prefix: string) {
+  const n = String(name ?? '').trim().toLowerCase();
+  if (accountNameError(n)) throw new Error('账户名格式不正确');
+  if (typeof phrase !== 'string' || phrase.length < 12) throw new Error('备份短语无效');
+  return phrasePublicKeys(n, phrase, prefix);
+}
+
+/**
+ * Register `name` through the network's public faucet (bitshares-ui protocol), then import it with the phrase.
+ * This creates a real on-chain account; the faucet pays the fee. Only triggered by an explicit user click.
+ */
+async function registerAccount(rawName: string, phrase: string) {
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  if (!net.faucet) throw new Error('当前网络没有可用的公共注册水龙头');
+  const name = String(rawName ?? '').trim().toLowerCase();
+  const chk = await checkAccountName(name);
+  if (chk.error) throw new Error('账户名格式不正确');
+  if (!chk.available) throw new Error('该账户名已被注册');
+  if (!chk.cheap) throw new Error('公共水龙头只注册包含数字或连字符(-)的名称');
+  const keys = previewKeys(name, phrase, net.prefix);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 20_000);
+  let res: any;
+  try {
+    const r = await fetch(`${net.faucet}/api/v1/accounts`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ account: { name, owner_key: keys.owner, active_key: keys.active, memo_key: keys.memo, refcode: null, referrer: null } }),
+      signal: ctl.signal,
+      credentials: 'omit',
+    });
+    res = await r.json().catch(() => null);
+    if (!r.ok && !res?.error) throw new Error(`水龙头返回 HTTP ${r.status}`);
+  } catch (e) {
+    throw new Error(`注册请求失败:${(e as Error).name === 'AbortError' ? '超时' : (e as Error).message}`);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res || res.error) {
+    const err = res?.error;
+    const msg = typeof err === 'string' ? err : err?.base ? [].concat(err.base).join('; ') : JSON.stringify(err ?? res);
+    throw new Error(`水龙头拒绝注册:${msg}`);
+  }
+  // wait for the account to appear on chain (irreversible not required; usually 1 block)
+  for (let i = 0; i < 20; i++) {
+    if (await client(meta.network).getAccountByName(name)) break;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  return importAccountPassword(name, phrase);
 }
 
 // ---------------- balances / resolution ----------------
@@ -827,6 +949,31 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getState();
     case 'getBalances':
       return getBalances(req.accountId);
+    case 'renameAccount':
+      await renameAccount(req.id, req.label);
+      return getState();
+    case 'listContacts':
+      return store.getContacts();
+    case 'saveContact':
+      return saveContact(req.contact, req.original);
+    case 'deleteContact': {
+      const list = (await store.getContacts()).filter((c) => c.name !== req.name);
+      await store.setContacts(list);
+      return list;
+    }
+    case 'changePassword':
+      await changePassword(req.oldPassword, req.newPassword);
+      return true;
+    case 'revealKeys':
+      return revealKeys(req.accountId, req.password);
+    case 'checkAccountName':
+      return checkAccountName(req.name);
+    case 'previewKeys': {
+      const meta = await store.getMeta();
+      return previewKeys(req.name, req.phrase, NETWORKS[meta.network].prefix);
+    }
+    case 'registerAccount':
+      return registerAccount(req.name, req.phrase);
     case 'prepareTransfer':
       return prepareTransfer(req);
     case 'getApproval': {

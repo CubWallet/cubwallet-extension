@@ -1,185 +1,180 @@
-import React, { useState } from 'react';
-import { send, useAsync, ErrorBox, Field } from './common';
-import type { WalletState } from '../lib/messages';
-import { NETWORKS, NetworkId } from '../lib/networks';
+/**
+ * Full-page onboarding (home.html#onboarding), modelled on MetaMask 13:
+ * welcome (+language) -> create | import -> wallet password ("can't reset" checkbox)
+ *   create: account name -> backup phrase (blur) -> quiz -> on-chain registration (faucet / manual)
+ *   import: name + password / backup phrase, WIF, watch-only
+ * -> default node & history settings -> wallet ready (+ pin hint)
+ */
+import React, { useEffect, useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
+import { useT, LanguageSelect, usePrefs } from './prefs';
+import { Toggle } from './kit';
 import { passwordStrength } from '../lib/password';
+import { CreateAccountFlow } from './create-account';
+import { ImportAccountForm } from './import-account';
+import { NodeList } from './networks';
+import { DEFAULT_ES } from '../lib/settings';
+import type { NetworkId } from '../lib/networks';
 
-type Step = 'welcome' | 'terms' | 'password' | 'import' | 'done';
 type Path = 'create' | 'import';
+type Step = 'welcome' | 'password' | 'account' | 'import' | 'defaults' | 'done';
 
-const STEPS: Record<Path, Step[]> = { create: ['welcome', 'terms', 'password', 'done'], import: ['welcome', 'terms', 'password', 'import', 'done'] };
-const STEP_LABEL: Record<Step, string> = { welcome: '开始', terms: '安全须知', password: '钱包密码', import: '导入账户', done: '完成' };
-
-/** Full-page (home.html#onboarding) create / import flow, MetaMask-style. */
 export function Onboarding({ network, onFinished }: { network: NetworkId; onFinished: () => void }) {
   const [step, setStep] = useState<Step>('welcome');
   const [path, setPath] = useState<Path>('create');
-  const steps = STEPS[path];
+  const [result, setResult] = useState<{ names: string[]; pendingName?: string }>({ names: [] });
+  const total = path === 'create' ? 4 : 4;
+  const index = { welcome: 0, password: 1, account: 2, import: 2, defaults: 3, done: 4 }[step];
   return (
-    <div className="ob">
-      <div className="ob-brand"><img src="icons/icon48.png" alt="" /> BTS Wallet <span className="muted small">BitShares 浏览器钱包</span></div>
-      {step !== 'welcome' && (
-        <ol className="ob-steps" data-testid="ob-steps">
-          {steps.slice(1).map((s) => <li key={s} className={s === step ? 'active' : steps.indexOf(s) < steps.indexOf(step) ? 'done' : ''}>{STEP_LABEL[s]}</li>)}
-        </ol>
-      )}
-      <div className="ob-card" data-testid={`ob-${step}`}>
-        {step === 'welcome' && <Welcome network={network} onPick={(p) => { setPath(p); setStep('terms'); }} />}
-        {step === 'terms' && <Terms onBack={() => setStep('welcome')} onNext={() => setStep('password')} />}
-        {step === 'password' && <CreatePassword path={path} onBack={() => setStep('terms')} onNext={() => setStep(path === 'import' ? 'import' : 'done')} />}
-        {step === 'import' && <ImportAccount network={network} onNext={() => setStep('done')} />}
-        {step === 'done' && <Done path={path} onOpen={onFinished} />}
+    <div className="ob-shell" data-testid="onboarding">
+      <header className="ob-top">
+        <div className="ob-logo"><span className="logo-mark">B</span> BTS Wallet</div>
+        <LanguageSelect testid="ob-lang" />
+      </header>
+      <main className="ob-card">
+        {step !== 'welcome' && step !== 'done' ? <div className="ob-progress" aria-hidden="true"><span style={{ width: `${(index / total) * 100}%` }} /></div> : null}
+        {step === 'welcome' && <Welcome onChoose={(p) => { setPath(p); setStep('password'); }} />}
+        {step === 'password' && <CreatePassword path={path} onBack={() => setStep('welcome')} onCreated={() => setStep(path === 'create' ? 'account' : 'import')} />}
+        {step === 'account' && (
+          <CreateAccountFlow network={network} onImportInstead={() => { setPath('import'); setStep('import'); }}
+            onDone={(r) => { setResult(r.imported ? { names: [r.name] } : { names: [], pendingName: r.name }); setStep('defaults'); }} />
+        )}
+        {step === 'import' && <ImportStep network={network} onNext={(names) => { setResult({ names }); setStep('defaults'); }} onCreateInstead={() => { setPath('create'); setStep('account'); }} />}
+        {step === 'defaults' && <Defaults network={network} onNext={() => setStep('done')} />}
+        {step === 'done' && <Done result={result} onOpen={onFinished} />}
+      </main>
+    </div>
+  );
+}
+
+function Welcome({ onChoose }: { onChoose: (p: Path) => void }) {
+  const t = useT();
+  return (
+    <div className="ob-step center-text" data-testid="ob-welcome">
+      <div className="ob-hero"><span className="logo-mark big">B</span></div>
+      <h1 className="ob-title">{t('欢迎使用 BTS Wallet', 'Welcome to BTS Wallet')}</h1>
+      <p className="muted">{t('开源、自托管的 BitShares 浏览器钱包。私钥只加密保存在这台设备上。', 'An open-source, self-custody BitShares wallet. Your keys stay encrypted on this device.')}</p>
+      <div className="ob-actions col">
+        <button className="primary big" data-testid="ob-create" onClick={() => onChoose('create')}>{t('创建新钱包', 'Create a new wallet')}</button>
+        <button className="big" data-testid="ob-import" onClick={() => onChoose('import')}>{t('我已有 BitShares 账户', 'I have an existing account')}</button>
+      </div>
+      <p className="small muted terms" data-testid="ob-terms">{t(
+        '继续即表示你理解:BTS Wallet 是 MIT 许可的开源软件,按“原样”提供;私钥和密码只由你本人保管,开发者无法访问或恢复。',
+        'By continuing you understand that BTS Wallet is MIT-licensed open-source software provided "as is"; only you hold your keys and password, and the developers cannot access or recover them.')}</p>
+    </div>
+  );
+}
+
+function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () => void; onCreated: () => void }) {
+  const t = useT();
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [show, setShow] = useState(false);
+  const [ack, setAck] = useState(false);
+  const { busy, error, run } = useAsync();
+  const st = passwordStrength(pw);
+  const labels = [t('太短', 'Too short'), t('弱', 'Weak'), t('中', 'Fair'), t('强', 'Strong'), t('很强', 'Very strong')];
+  const mismatch = pw2.length > 0 && pw !== pw2;
+  const valid = pw.length >= 8 && pw === pw2 && ack;
+  return (
+    <form className="ob-step" data-testid="ob-password" onSubmit={(e) => { e.preventDefault(); if (valid) void run(async () => { await send({ type: 'createWallet', password: pw }); setPw(''); setPw2(''); onCreated(); }); }}>
+      <button type="button" className="ob-back" data-testid="ob-back" aria-label={t('返回', 'Back')} onClick={onBack}>‹</button>
+      <h1 className="ob-title">{t('设置钱包密码', 'Create a wallet password')}</h1>
+      <p className="muted">{t('只用于在这台设备上解锁 BTS Wallet。', 'Unlocks BTS Wallet on this device only.')}{path === 'import' ? '' : ''}</p>
+      <label className="field">
+        <span className="field-label">{t('新密码', 'New password')}</span>
+        <input type={show ? 'text' : 'password'} data-testid="ob-pw" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" autoFocus />
+        <span className="hint">{t('至少 8 个字符', 'At least 8 characters')}</span>
+      </label>
+      {pw ? (
+        <div className="strength" data-testid="ob-strength" data-score={st.score}>
+          <div className="bar">{[0, 1, 2, 3].map((i) => <span key={i} className={i < st.score ? `on s${st.score}` : ''} />)}</div>
+          <span>{t('强度', 'Strength')}:{labels[st.score]}</span>
+        </div>
+      ) : null}
+      <label className="field">
+        <span className="field-label">{t('确认密码', 'Confirm password')}</span>
+        <div className="input-eye">
+          <input type={show ? 'text' : 'password'} data-testid="ob-pw2" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
+          <button type="button" className="link" onClick={() => setShow(!show)}>{show ? t('隐藏', 'Hide') : t('显示', 'Show')}</button>
+        </div>
+        {mismatch ? <span className="hint bad">{t('两次输入的密码不一致', 'Passwords do not match')}</span> : null}
+      </label>
+      <label className="check">
+        <input type="checkbox" data-testid="ob-pw-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+        <span>{t('我明白如果忘记这个密码,BTS Wallet 无法帮我重置。', 'I understand that if I lose this password, BTS Wallet cannot reset it.')}</span>
+      </label>
+      <ErrorBox error={error} />
+      <div className="ob-actions col">
+        <button className="primary big" type="submit" data-testid="ob-create-wallet" disabled={!valid || busy}>{busy ? t('正在加密…', 'Encrypting…') : t('创建密码', 'Create password')}</button>
+      </div>
+    </form>
+  );
+}
+
+function ImportStep({ network, onNext, onCreateInstead }: { network: NetworkId; onNext: (names: string[]) => void; onCreateInstead: () => void }) {
+  const t = useT();
+  const [added, setAdded] = useState<string[]>([]);
+  return (
+    <div className="ob-step" data-testid="ob-import-step">
+      <h1 className="ob-title">{t('导入 BitShares 账户', 'Import a BitShares account')}</h1>
+      <ImportAccountForm network={network} onImported={(n) => setAdded((a) => [...new Set([...a, ...n])])} />
+      {added.length ? <div className="ok" data-testid="ob-added">{t('已导入', 'Imported')}:{added.join(', ')}</div> : null}
+      <div className="ob-actions col">
+        <button className={added.length ? 'primary big' : 'big'} data-testid="ob-import-next" onClick={() => onNext(added)}>{added.length ? t('继续', 'Continue') : t('跳过,稍后添加', 'Skip for now')}</button>
+        <button className="link" onClick={onCreateInstead}>{t('没有账户?创建新账户', 'No account? Create one')}</button>
       </div>
     </div>
   );
 }
 
-function Welcome({ network, onPick }: { network: NetworkId; onPick: (p: Path) => void }) {
+function Defaults({ network, onNext }: { network: NetworkId; onNext: () => void }) {
+  const t = useT();
+  const { settings, apply, reload } = usePrefs();
+  const { error, run } = useAsync();
+  useEffect(() => { void reload(); }, [reload]);
+  const es = settings?.networks.mainnet.es ?? '';
   return (
-    <>
-      <h1 className="ob-title">欢迎使用 BTS Wallet</h1>
-      <p className="muted">一个面向 BitShares 的浏览器扩展钱包。私钥只在本机加密保存,每次签名前都会把交易逐项解码给你确认。</p>
-      <div className="ob-choices">
-        <button className="ob-choice" data-testid="ob-create" onClick={() => onPick('create')}>
-          <b>创建新钱包</b>
-          <span className="muted">设置钱包密码,在本机创建加密保险库。之后可以在钱包里添加账户。</span>
-        </button>
-        <button className="ob-choice" data-testid="ob-import" onClick={() => onPick('import')}>
-          <b>导入已有账户</b>
-          <span className="muted">已有 BitShares 账户:用“账户名 + 密码”(参考钱包/云钱包)或 WIF 私钥导入。</span>
-        </button>
-      </div>
-      <p className="muted small">当前网络:{NETWORKS[network].label}(创建后可在钱包顶部切换)。BitShares 账户需要在链上注册,本钱包暂不支持注册新账户。</p>
-    </>
-  );
-}
-
-function Terms({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
-  const [agree, setAgree] = useState(false);
-  return (
-    <>
-      <h1 className="ob-title">安全须知</h1>
-      <ul className="ob-list">
-        <li><b>这是未经第三方审计的早期版本(MVP)。</b>请只用小额资产,或先在测试网试用。</li>
-        <li>私钥用你设置的<b>钱包密码</b>在本机加密(PBKDF2-SHA256 60 万次 + AES-256-GCM),不会上传到任何服务器。</li>
-        <li><b>钱包密码无法找回。</b>忘记密码只能删除钱包后用账户密码或私钥重新导入,请另外妥善备份账户密码 / 私钥。</li>
-        <li>任何人拿到你的账户密码或私钥,就能转走你的资产。本钱包和任何正规网站都<b>不会</b>向你索要它们。</li>
-        <li>网站请求签名时会弹出确认窗口。请逐项核对操作内容;看不懂或标为“高风险”的请求请直接拒绝。</li>
-        <li>本软件按 MIT 许可“按原样”提供,不提供任何担保,使用风险由你自行承担。</li>
-      </ul>
-      <label className="ob-check"><input type="checkbox" data-testid="ob-agree" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> 我已阅读并理解以上内容</label>
-      <div className="ob-actions">
-        <button onClick={onBack}>返回</button>
-        <button className="primary" data-testid="ob-terms-next" disabled={!agree} onClick={onNext}>同意并继续</button>
-      </div>
-    </>
-  );
-}
-
-function CreatePassword({ path, onBack, onNext }: { path: Path; onBack: () => void; onNext: () => void }) {
-  const [pw, setPw] = useState('');
-  const [pw2, setPw2] = useState('');
-  const [ack, setAck] = useState(false);
-  const { busy, error, setError, run } = useAsync();
-  const st = passwordStrength(pw);
-  const mismatch = pw2.length > 0 && pw !== pw2;
-  return (
-    <form onSubmit={(e) => {
-      e.preventDefault();
-      if (pw.length < 8) return setError('钱包密码至少 8 位');
-      if (pw !== pw2) return setError('两次输入的密码不一致');
-      void run(async () => { await send<WalletState>({ type: 'createWallet', password: pw }); setPw(''); setPw2(''); onNext(); });
-    }}>
-      <h1 className="ob-title">设置钱包密码</h1>
-      <p className="muted">此密码用于在<b>这台电脑的这个浏览器</b>上加密和解锁钱包{path === 'import' ? ',和你 BitShares 账户的登录密码不是同一个东西' : ''}。</p>
-      <div className="ob-form">
-        <Field label="新密码(至少 8 位)">
-          <input type="password" data-testid="ob-pw" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus autoComplete="new-password" />
-        </Field>
-        <div className={`strength s${st.score}`} data-testid="ob-strength" aria-live="polite">
-          <div className="bar"><i /><i /><i /><i /></div>
-          <span>密码强度:<b>{pw ? st.label : '-'}</b>{pw && st.tips.length ? ` · ${st.tips.join(';')}` : ''}</span>
+    <div className="ob-step" data-testid="ob-defaults">
+      <h1 className="ob-title">{t('默认设置', 'Default settings')}</h1>
+      <p className="muted">{t('这些设置以后都可以在「设置」里修改。', 'You can change these later in Settings.')}</p>
+      <div className="setting-row">
+        <div>
+          <b>{t('用 Elasticsearch 查询账户历史', 'Use Elasticsearch for account history')}</b>
+          <div className="small muted">{t(`向 ${DEFAULT_ES.mainnet.replace('https://', '')} 发送你查询的账户 ID(只读、匿名)。关闭后只用节点 history API(较慢、条数有限)。`, `Sends the queried account id to ${DEFAULT_ES.mainnet.replace('https://', '')} (read-only, anonymous). Off = node history API only (slower, limited).`)}</div>
         </div>
-        <Field label="确认密码">
-          <input type="password" data-testid="ob-pw2" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
-        </Field>
-        {mismatch ? <div className="hint err">两次输入不一致</div> : null}
-        <label className="ob-check"><input type="checkbox" data-testid="ob-pw-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> 我明白这个密码丢失后无法恢复</label>
+        <Toggle label="ES" testid="ob-es-toggle" checked={!!es} onChange={(v) => void run(async () => apply(await send({ type: 'editNodes', network: 'mainnet', edit: { op: 'setEs', url: v ? DEFAULT_ES.mainnet : '' } })))} />
       </div>
+      <h2>{t('节点', 'Node')}<span className="muted small"> · {network}</span></h2>
+      <NodeList network={network} compact />
       <ErrorBox error={error} />
-      <div className="ob-actions">
-        <button type="button" onClick={onBack} disabled={busy}>返回</button>
-        <button className="primary" type="submit" data-testid="ob-create-wallet" disabled={busy || !ack || pw.length < 8 || pw !== pw2}>{busy ? '正在加密…' : '创建钱包'}</button>
+      <div className="ob-actions col">
+        <button className="primary big" data-testid="ob-defaults-next" onClick={onNext}>{t('继续', 'Continue')}</button>
       </div>
-    </form>
+    </div>
   );
 }
 
-function ImportAccount({ network, onNext }: { network: NetworkId; onNext: () => void }) {
-  const [mode, setMode] = useState<'password' | 'wif'>('password');
-  const [name, setName] = useState('');
-  const [secret, setSecret] = useState('');
-  const [added, setAdded] = useState<string[]>([]);
-  const { busy, error, run } = useAsync();
+function Done({ result, onOpen }: { result: { names: string[]; pendingName?: string }; onOpen: () => void }) {
+  const t = useT();
   return (
-    <form onSubmit={(e) => {
-      e.preventDefault();
-      void run(async () => {
-        const r: any = mode === 'password'
-          ? await send({ type: 'importAccountPassword', name, password: secret })
-          : await send({ type: 'importWif', wif: secret });
-        setSecret('');
-        setAdded((a) => [...a, r?.name ? `${r.name} (${r.id})` : mode === 'password' ? name : '已导入']);
-      });
-    }}>
-      <h1 className="ob-title">导入 BitShares 账户</h1>
-      <p className="muted">网络:{NETWORKS[network].label}。导入时会和链上的账户权限比对,只保存与链上公钥匹配的私钥。</p>
-      <div className="tabs">
-        <button type="button" className={mode === 'password' ? 'tab active' : 'tab'} onClick={() => setMode('password')}>账户名 + 密码</button>
-        <button type="button" className={mode === 'wif' ? 'tab active' : 'tab'} onClick={() => setMode('wif')}>WIF 私钥</button>
-      </div>
-      <div className="ob-form">
-        {mode === 'password' && (
-          <>
-            <Field label="账户名"><input data-testid="ob-acc-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 my-account" autoComplete="off" /></Field>
-            <Field label="账户密码(参考钱包 / 云钱包登录密码)" hint="按参考钱包规则派生 owner / active / memo 私钥。">
-              <input type="password" data-testid="ob-acc-pw" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" />
-            </Field>
-          </>
-        )}
-        {mode === 'wif' && (
-          <Field label="WIF 私钥" hint="通过链上 get_key_references 查找该私钥对应的账户。">
-            <input type="password" data-testid="ob-wif" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="5K…" autoComplete="off" />
-          </Field>
-        )}
-      </div>
-      {added.length ? <div className="ok" data-testid="ob-added">已导入:{added.join('、')}</div> : null}
-      <ErrorBox error={error} />
-      <div className="ob-actions">
-        <button type="button" data-testid="ob-import-skip" onClick={onNext} disabled={busy}>{added.length ? '完成' : '跳过,稍后添加'}</button>
-        <button className="primary" type="submit" data-testid="ob-import-submit" disabled={busy || !secret || (mode === 'password' && !name)}>{busy ? '正在校验…' : '导入'}</button>
-      </div>
-    </form>
-  );
-}
-
-function Done({ path, onOpen }: { path: Path; onOpen: () => void }) {
-  return (
-    <>
+    <div className="ob-step center-text" data-testid="ob-done">
       <div className="ob-done-icon">✓</div>
-      <h1 className="ob-title">钱包已就绪</h1>
-      <p className="muted">{path === 'create' ? '钱包已创建。现在可以在钱包里添加账户:账户名 + 密码、WIF 私钥或观察账户。' : '钱包已创建。之后也可以随时在钱包里继续添加账户。'}</p>
+      <h1 className="ob-title">{t('钱包已就绪!', 'Your wallet is ready!')}</h1>
+      {result.names.length ? <p className="muted">{t('已添加账户', 'Accounts added')}:<b>{result.names.join(', ')}</b></p> : null}
+      {result.pendingName ? <p className="muted" data-testid="ob-done-pending">{t(`账户「${result.pendingName}」尚未注册。注册后在钱包里用「账户名 + 密码」和 12 个单词导入。`, `"${result.pendingName}" is not registered yet. Once it is, import it with "account name + password" and the 12 words.`)}</p> : null}
+      {!result.names.length && !result.pendingName ? <p className="muted">{t('可以随时在钱包里添加账户。', 'You can add accounts in the wallet at any time.')}</p> : null}
       <div className="ob-pin" data-testid="ob-pin">
-        <b>把 BTS Wallet 固定到工具栏</b>
+        <b>{t('把 BTS Wallet 固定到工具栏', 'Pin BTS Wallet to the toolbar')}</b>
         <ol>
-          <li>点击浏览器右上角的<b>扩展程序</b>图标(拼图形状 🧩)。</li>
-          <li>在列表中找到 <b>BTS Wallet</b>,点击旁边的<b>图钉</b> 📌。</li>
-          <li>之后点击工具栏上的 BTS Wallet 图标即可打开钱包。</li>
+          <li>{t('点击浏览器右上角的扩展程序图标 🧩', 'Click the Extensions icon 🧩 at the top right')}</li>
+          <li>{t('找到 BTS Wallet,点击旁边的图钉 📌', 'Find BTS Wallet and click the pin 📌')}</li>
+          <li>{t('之后点击工具栏图标即可打开钱包', 'Then open the wallet from the toolbar icon')}</li>
         </ol>
       </div>
-      <div className="ob-actions">
-        <button className="primary" data-testid="ob-open-wallet" onClick={onOpen}>打开钱包</button>
+      <div className="ob-actions col">
+        <button className="primary big" data-testid="ob-open-wallet" onClick={onOpen}>{t('打开钱包', 'Open wallet')}</button>
       </div>
-    </>
+    </div>
   );
 }

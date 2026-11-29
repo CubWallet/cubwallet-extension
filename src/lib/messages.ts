@@ -5,6 +5,8 @@ export interface AccountMeta {
   name: string;
   network: NetworkId;
   watchOnly: boolean;
+  /** local nickname (BitShares names are on-chain and cannot change) */
+  label?: string;
   /** public keys held in the vault for this account, by role (public info only) */
   pubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
 }
@@ -75,7 +77,31 @@ export type UiRequest =
   | { type: 'resolveApproval'; id: string; approved: boolean; accountIds?: string[] }
   | { type: 'listPermissions' }
   | { type: 'revokePermission'; origin: string }
-  | { type: 'ping' };
+  | { type: 'ping' }
+  | { type: 'renameAccount'; id: string; label: string }
+  | { type: 'listContacts' }
+  | { type: 'saveContact'; contact: Contact; original?: string }
+  | { type: 'deleteContact'; name: string }
+  | { type: 'changePassword'; oldPassword: string; newPassword: string }
+  | { type: 'revealKeys'; accountId: string; password: string }
+  | { type: 'checkAccountName'; name: string }
+  | { type: 'registerAccount'; name: string; phrase: string }
+  | { type: 'previewKeys'; name: string; phrase: string };
+
+export interface Contact {
+  /** on-chain account name */
+  name: string;
+  label?: string;
+  note?: string;
+}
+export interface NameCheck {
+  name: string;
+  error: string | null;
+  available: boolean | null;
+  cheap: boolean;
+  faucet: string;
+}
+export interface RevealedKey { role: string; pub: string; wif: string }
 
 export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string };
 
@@ -91,6 +117,11 @@ export interface HistoryEntry {
   risk: string;
   /** for value transfers relative to the queried account */
   direction?: 'in' | 'out' | 'self';
+  trx_in_block?: number;
+  op_in_trx?: number;
+  /** raw operation [type, data] and result, for the detail view */
+  op?: [number, Record<string, unknown>];
+  result?: unknown;
 }
 export interface HistoryResult {
   items: HistoryEntry[];

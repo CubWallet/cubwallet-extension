@@ -1,0 +1,134 @@
+import React, { useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
+import { useT } from './prefs';
+import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs } from './kit';
+import { ImportAccountForm } from './import-account';
+import { CreateAccountFlow } from './create-account';
+import { explorerUrl, NETWORKS } from '../lib/networks';
+import type { AccountMeta, WalletState } from '../lib/messages';
+import type { Nav } from './nav';
+
+/** Account switcher (MetaMask "Accounts"): search, select, rename, remove, add. */
+export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+  const t = useT();
+  const [q, setQ] = useState('');
+  const [menu, setMenu] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const { error, run } = useAsync();
+  const list = state.accounts.filter((a) => !q || a.name.includes(q.toLowerCase()) || (a.label ?? '').toLowerCase().includes(q.toLowerCase()) || a.id.includes(q));
+  return (
+    <div className="screen" data-testid="accounts">
+      <PageHeader title={t('账户', 'Accounts')} onBack={nav.back} />
+      <div className="screen-body">
+        <label className="search"><Icon name="search" size={16} /><input data-testid="accounts-search" placeholder={t('搜索账户', 'Search your accounts')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        <div className="small muted">{NETWORKS[state.network].label}</div>
+        <ul className="acct-list">
+          {list.map((a) => (
+            <li key={a.id} className={a.id === state.selectedAccountId ? 'sel' : ''} data-testid="account-row" data-name={a.name}>
+              {renaming?.id === a.id ? (
+                <form className="row grow" onSubmit={(e) => { e.preventDefault(); void run(async () => { nav.setState(await send({ type: 'renameAccount', id: a.id, label: renaming.value })); setRenaming(null); }); }}>
+                  <input data-testid="rename-input" autoFocus value={renaming.value} maxLength={40} onChange={(e) => setRenaming({ id: a.id, value: e.target.value })} placeholder={a.name} />
+                  <button type="submit" className="primary small-btn" data-testid="rename-save">{t('保存', 'Save')}</button>
+                  <button type="button" className="small-btn" onClick={() => setRenaming(null)}>{t('取消', 'Cancel')}</button>
+                </form>
+              ) : (
+                <>
+                  <button type="button" className="row-btn grow" data-testid="account-select" onClick={() => void run(async () => { nav.setState(await send({ type: 'selectAccount', id: a.id })); nav.back(); })}>
+                    <Avatar name={a.name} />
+                    <span className="grow left"><b>{a.label || a.name}</b>
+                      <span className="menu-sub">{a.label ? `${a.name} · ` : ''}{a.id}{a.watchOnly ? ` · ${t('观察', 'watch-only')}` : ''}</span></span>
+                    {a.id === state.selectedAccountId ? <Icon name="check" /> : null}
+                  </button>
+                  <IconButton icon="more" label={t('账户选项', 'Account options')} testid="account-menu" onClick={() => setMenu(menu === a.id ? null : a.id)} />
+                </>
+              )}
+              {menu === a.id && (
+                <div className="popover" data-testid="account-popover">
+                  <MenuRow icon="wrench" label={t('重命名(本地备注名)', 'Rename (local label)')} testid="acct-rename" right={<span />} onClick={() => { setMenu(null); setRenaming({ id: a.id, value: a.label ?? '' }); }} />
+                  <MenuRow icon="copy" label={t('复制账户名', 'Copy account name')} right={<span />} onClick={() => { void navigator.clipboard.writeText(a.name); setMenu(null); }} />
+                  {explorerUrl(state.network, 'accounts', a.name) ? <MenuRow icon="external" label={t('在区块浏览器查看', 'View on explorer')} right={<span />} onClick={() => { window.open(explorerUrl(state.network, 'accounts', a.name)!, '_blank', 'noopener'); setMenu(null); }} /> : null}
+                  {!a.watchOnly ? <MenuRow icon="key" label={t('账户详情 / 导出私钥', 'Details / export private key')} testid="acct-details" right={<span />} onClick={() => { setMenu(null); nav.go('reveal', a.id); }} /> : null}
+                  <MenuRow icon="close" danger label={t('从钱包移除', 'Remove from wallet')} testid="acct-remove" right={<span />} onClick={() => { setMenu(null); setRemoving(a.id); }} />
+                </div>
+              )}
+              {removing === a.id && (
+                <div className="confirm-box" data-testid="remove-confirm">
+                  <span>{t(`从钱包中移除 ${a.name}?本机保存的私钥会被删除(链上账户不受影响)。`, `Remove ${a.name}? Its stored keys are deleted from this device (the on-chain account is unaffected).`)}</span>
+                  <div className="row">
+                    <button type="button" onClick={() => setRemoving(null)}>{t('取消', 'Cancel')}</button>
+                    <button type="button" className="danger" data-testid="remove-yes" onClick={() => void run(async () => { nav.setState(await send({ type: 'removeAccount', id: a.id })); setRemoving(null); })}>{t('移除', 'Remove')}</button>
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+        {state.accounts.length === 0 ? <div className="empty">{t('当前网络还没有账户', 'No accounts on this network')}</div> : null}
+        <ErrorBox error={error} />
+        <button className="wide add-acct" data-testid="add-account" onClick={() => nav.go('add-account')}><Icon name="plus" /> {t('添加账户', 'Add account')}</button>
+      </div>
+    </div>
+  );
+}
+
+export function AddAccountScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+  const t = useT();
+  const [mode, setMode] = useState<'import' | 'create'>('import');
+  const [msg, setMsg] = useState<string | null>(null);
+  const finish = async () => { nav.setState(await send({ type: 'getState' })); nav.home(); };
+  return (
+    <div className="screen" data-testid="add-account-screen">
+      <PageHeader title={t('添加账户', 'Add account')} onBack={nav.back} />
+      <div className="screen-body">
+        <Tabs value={mode} onChange={setMode} items={[['import', t('导入现有账户', 'Import existing')], ['create', t('创建新账户', 'Create new')]]} testid="add-mode" />
+        {mode === 'import' ? (
+          <ImportAccountForm network={state.network} onImported={() => void finish()} />
+        ) : (
+          <div className="ob-embedded">
+            <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册;注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />
+          </div>
+        )}
+        {msg ? <div className="note" data-testid="add-pending">{msg}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/** Account details: public keys, and private-key export behind the wallet password. */
+export function RevealScreen({ state, nav, accountId }: { state: WalletState; nav: Nav; accountId: string }) {
+  const t = useT();
+  const a = state.accounts.find((x) => x.id === accountId) as AccountMeta | undefined;
+  const [pw, setPw] = useState('');
+  const [keys, setKeys] = useState<{ role: string; pub: string; wif: string }[] | null>(null);
+  const [ack, setAck] = useState(false);
+  const { busy, error, run } = useAsync();
+  if (!a) return null;
+  return (
+    <div className="screen" data-testid="reveal-screen">
+      <PageHeader title={a.label || a.name} onBack={nav.back} />
+      <div className="screen-body">
+        <div className="center-text"><Avatar name={a.name} size={48} /><div><b>{a.name}</b> · {a.id}</div></div>
+        <h2>{t('公钥', 'Public keys')}</h2>
+        <ul className="list">{a.pubs.map((p) => <li key={p.role + p.pub}><span className="tag">{p.role}</span><CopyChip text={p.pub} display={`${p.pub.slice(0, 12)}…${p.pub.slice(-6)}`} /></li>)}</ul>
+        <h2>{t('导出私钥', 'Export private key')}</h2>
+        {!keys ? (
+          <form className="col-form" onSubmit={(e) => { e.preventDefault(); void run(async () => { setKeys(await send({ type: 'revealKeys', accountId: a.id, password: pw })); setPw(''); }); }}>
+            <div className="warn">{t('警告:任何拿到私钥的人都可以完全控制该账户的资产。不要分享、不要粘贴到网页。', 'Warning: anyone with this key fully controls the account. Never share it or paste it into a website.')}</div>
+            <label className="check"><input type="checkbox" data-testid="reveal-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>{t('我明白风险', 'I understand the risk')}</span></label>
+            <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span><input type="password" data-testid="reveal-pw" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+            <ErrorBox error={error} />
+            <button className="primary" type="submit" data-testid="reveal-submit" disabled={!ack || !pw || busy}>{t('显示私钥', 'Reveal private key')}</button>
+          </form>
+        ) : (
+          <div data-testid="revealed-keys">
+            {keys.map((k) => (
+              <div key={k.role + k.pub} className="key-card"><span className="tag">{k.role}</span><code className="wif" data-testid="revealed-wif">{k.wif}</code><CopyChip text={k.wif} display={t('复制', 'Copy')} /></div>
+            ))}
+            <button className="wide" onClick={() => setKeys(null)}>{t('隐藏', 'Hide')}</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

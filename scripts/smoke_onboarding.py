@@ -15,23 +15,22 @@ async def wait_onboarding_tab(ctx, timeout=15):
     return None
 
 async def onboard_create(page, pw, shots=None):
-    """welcome -> create -> terms -> password -> done -> open wallet. Returns strength label seen."""
+    """welcome -> 'I have an account' -> password -> import (skip) -> defaults -> done -> open wallet.
+    (The create-account path with backup phrase + quiz is covered by smoke_ui.py.) Returns strength label."""
     await page.set_viewport_size({'width': 1200, 'height': 860})
     await page.wait_for_selector('[data-testid=ob-welcome]', timeout=15000)
-    if shots: await page.screenshot(path=shots + '/onboarding.png')
-    await page.click('[data-testid=ob-create]')
-    await page.wait_for_selector('[data-testid=ob-terms]')
-    await page.check('[data-testid=ob-agree]')
-    await page.click('[data-testid=ob-terms-next]')
+    await page.click('[data-testid=ob-import]')
     await page.wait_for_selector('[data-testid=ob-password]')
     await page.fill('[data-testid=ob-pw]', pw)
     await page.fill('[data-testid=ob-pw2]', pw)
     await page.check('[data-testid=ob-pw-ack]')
     strength = await page.inner_text('[data-testid=ob-strength]')
-    if shots: await page.screenshot(path=shots + '/onboarding-password.png')
     await page.click('[data-testid=ob-create-wallet]')
+    await page.wait_for_selector('[data-testid=ob-import-step]', timeout=60000)
+    await page.click('[data-testid=ob-import-next]')
+    await page.wait_for_selector('[data-testid=ob-defaults]')
+    await page.click('[data-testid=ob-defaults-next]')
     await page.wait_for_selector('[data-testid=ob-done]', timeout=60000)
-    if shots: await page.screenshot(path=shots + '/onboarding-done.png')
     await page.click('[data-testid=ob-open-wallet]')
     await page.wait_for_selector('.app', timeout=15000)
     return strength

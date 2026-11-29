@@ -1,8 +1,55 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.4.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.5.0)
 
 一个面向 BitShares 的 Chrome MV3 扩展钱包最小可用版本,目标是接近 MetaMask 的安全模型:**私钥只在 service worker 里解密**,**签名前把将要签名的字节反序列化后逐项展示**,**dApp 按来源授权,没有静默自动签名**。
 
 > ⚠️ 这是 MVP,**没有经过任何第三方审计**,请只用小额资产或测试网试用。测试时从未向主网广播过任何交易(见“测试”一节)。
+
+---
+
+## 0.5.0 新内容(MetaMask 风格界面 + 账户历史 + 节点/偏好设置)
+
+截图:`screenshots-docs/v0.5/`(引导 01–12,主界面 20–45)。
+
+**引导(全页面,参照 MetaMask 13 的流程,针对 BitShares 调整)**
+1. 欢迎页:右上角语言下拉(简体中文 / English),「创建新钱包」/「我已有 BitShares 账户」;条款以一行说明代替单独的条款页(少一步)。
+2. 钱包密码:新密码 + 确认 + 强度条 + 必须勾选「忘记密码 BTS Wallet 无法帮我重置」。
+3. 创建路径:
+   - **选择账户名**:实时按 graphene 规则校验,并只读查询链上是否已被注册;提示「高级名称」(不含数字/连字符,注册贵,公共水龙头不支持)。
+   - **备份短语**:12 个 BIP39 英文单词(128 位熵),模糊遮罩,点击后显示。**它是该账户的“密码”**:按参考钱包规则 `sha256(账户名 + 角色 + 短语)` 派生 owner/active/memo,所以在本钱包或 bitshares-ui 里用「账户名 + 密码」登录(密码 = 12 个单词用空格分隔)即可恢复。**这不是 BIP32/BIP44 助记词。**
+   - **确认测验**:随机 3 个空位,按顺序点选单词,全对后弹出“完全正确”提示。
+   - **链上注册**:BitShares 账户必须先注册。主网提供 **公共水龙头 `https://faucet.xbts.io`**(XBTS 钱包使用的 bitshares-ui 兼容接口 `POST /api/v1/accounts`,只发送账户名和 3 个公钥);或「请他人注册」:显示 3 个公钥供注册人使用,注册后点「已注册,立即导入」;也可以「稍后再说」。测试网目前没有已知可用的公共水龙头,只显示手动方式。
+4. 导入路径:账户名 + 密码(或 12 词备份短语)/ WIF 私钥 / 观察账户,可跳过。
+5. 默认设置:是否用 Elasticsearch 查询历史(开关)、节点列表与测速。
+6. 钱包已就绪 + 固定到工具栏提示;若账户尚未注册,提示之后如何导入。
+
+**主界面(弹窗 360×600 与全屏视图共用)**
+- 顶部左侧:**账户切换器**(头像 + 名称 ▾)和账户名/ID 复制标签;右侧:**网络按钮**(主网/测试网)和 **☰ 菜单**。
+- 账户列表:搜索、切换、⋮ 菜单(重命名 = 本地备注名、复制账户名、区块浏览器、账户详情/导出私钥、移除),「添加账户」:导入(账户名+密码/备份短语、WIF、观察账户)或创建新账户(同引导中的创建流程)。
+- 菜单:全屏视图(仅弹窗)、联系人、已连接站点、网络、设置、支持/GitHub、锁定。
+- 首页:核心资产余额、**发送 / 接收 / 兑换**(兑换 = 在新标签打开 XBTS DEX `https://ex.xbts.io/`,钱包内没有兑换功能)、**资产 / 活动** 两个标签。
+- 活动:Elasticsearch 优先、失败自动改用节点 history API;按日期分组,点击条目显示详情(时间、区块、操作 ID、交易 ID、原始 JSON)和 blocksights.info 链接(测试网暂无浏览器链接)。
+- 网络:选择主网/测试网;每个网络的节点列表:选择固定节点或“自动”,测速(会校验 chain_id),添加/编辑/删除自定义 `wss://` 节点,恢复默认。
+- 联系人(保存前会确认链上存在该账户,发送页可直接选择)、已连接站点(断开)。
+- 设置:偏好与显示(语言、主题 浅色/深色/跟随系统、隐藏零余额、默认网络);安全与密码(自动锁定、修改钱包密码 = 用新密码重新加密 vault、导出私钥——每次都要重新输入钱包密码);隐私与历史数据(ES 开关、地址、测试);高级(节点、chain_id、水龙头、浏览器);关于(版本、扩展 ID)。
+- 全屏视图的路由写在地址栏 hash 中(如 `home.html#/settings/general`),刷新后保持当前页面。
+
+**账户历史(Elasticsearch)实测结论**
+- `https://es.bitshares.dev` 是 Elasticsearch(nginx 反代);**匿名只读**(角色 `bitshares-kibana-reader`),`/bitshares-*/_search` 可用,集群 / `_cat` 接口 403(不影响使用);没有 es-wrapper 风格的 REST 接口。
+- 索引按月:`bitshares-2015-10` … `bitshares-2026-11`。文档含 `account_history`(`account`、`operation_id`、`sequence`)、`operation_history.op`(JSON 字符串)、`operation_type`、`operation_id_num`、`block_data.{block_num, block_time, trx_id}`。
+- 查询:`term account_history.account.keyword` + `operation_id_num` 倒序 + `range lt` 游标分页(热查询约 40 ms)。CORS 允许本扩展 origin。
+- `kibana.bitshares.dev`(8.19)可访问,钱包不使用。
+- 失败(超时 8 s、401/403、网络错误)时改用节点 `history.get_account_history`,页面标出数据来源。
+
+**节点**:默认 `wss://api.bitshares.dev`(实测返回主网 chain_id `4018d784…`,延迟约 10–100 ms,history API 可用)。节点、ES 地址和偏好都存在 `chrome.storage.local`(不加密,非机密)。
+
+**SES**:SES 2.3.0 已是最新版;正式构建用 `lockdown({ reporting: 'none' })` 关闭了 “Removing intrinsics …” 控制台提示——这只影响打印,未知内置对象仍然会被移除,冻结不变(冒烟测试验证正式构建 0 条该类提示、`Object.prototype` 已冻结)。smoke 构建保留提示。
+
+**0.5.0 的诚实限制**
+- **水龙头注册没有实测**:点击会在主网真实创建账户,测试中从未调用;只验证了水龙头在线且 CORS 允许(`OPTIONS` 200)。失败时会显示水龙头返回的错误。
+- 偏好里的“计价货币”只存储,界面不显示法币估值(没有价格源);语言只覆盖新界面,**签名确认窗口仍是中文**,dApp 测试页仍是中文。
+- 测试网没有 ES 和区块浏览器链接;`testnet.xbts.io` 节点测速超时。
+- 导出私钥会把 WIF 发给扩展页面显示(需要钱包密码);这是相对“私钥只在 SW”原则的有意例外,与 MetaMask 相同。
+- CSP `connect-src` 从 `wss:` 放宽为 `wss: https:`,因为 ES 地址和水龙头都可编辑/为 https;扩展仍不申请 host 权限。
 
 ---
 
@@ -38,6 +85,8 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |
 | `npm run gen:templates` | 从 `test/fixtures/op-samples.ts` 生成测试页的操作模板 `examples/dapp-test/op-templates.js` |
 | `npm run smoke` | 构建带测试钩子的 `dist-smoke/`,用 Playwright + Chromium(无头)加载扩展做端到端冒烟测试 |
+| `python3 scripts/smoke_ui.py dist-smoke` | 0.5 界面冒烟 + 截图(`screenshots-docs/v0.5/`):创建路径引导(不注册)、全部主界面页面 |
+| `npm run test:history-live` | **在线只读**:api.bitshares.dev chain_id、错误链节点被拒、测试网节点、ES 匿名可读、ES 两页倒序、与节点 history API 逐条一致、ES 失败回退 |
 | `python3 scripts/smoke.py dist` | 对**正式构建** `dist/` 跑冒烟测试(不含测试钩子的子集) |
 | `npm run policy` | 依赖变化后重新生成 LavaMoat 策略 `lavamoat/webpack/policy.json` |
 
@@ -45,9 +94,9 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 
 ## 2. 功能(MVP)
 
-- **首次安装引导(全页面)**:`chrome.runtime.onInstalled` 只在 `reason === 'install'` 且还没有钱包时打开 `home.html#onboarding`;**更新 / 重新加载不会再打开**。流程:欢迎页(创建新钱包 / 导入已有账户)→ 安全须知(需勾选)→ 设置钱包密码(确认 + 强度提示 + “丢失无法恢复”确认)→(导入路径)账户名 + 密码或 WIF 导入,可跳过 → 完成页(提示固定到工具栏)。
+- **首次安装引导(全页面)**:`chrome.runtime.onInstalled` 只在 `reason === 'install'` 且还没有钱包时打开 `home.html#onboarding`;**更新 / 重新加载不会再打开**。流程见上文“0.5.0 新内容”。
 - **还没有钱包时点工具栏图标**:弹窗不再显示创建表单,而是打开或聚焦已有的引导标签页,然后自动关闭。
-- **全页面视图**:弹窗顶部的 ⤢ 按钮会在标签页中打开 `home.html`(已打开就切换过去),功能和弹窗相同,布局更宽。
+- **全页面视图**:弹窗 ☰ 菜单里的「全屏视图」会在标签页中打开 `home.html`(已打开就切换过去),功能和弹窗相同。
 
 - **创建钱包**:设置钱包密码,在本地创建加密 vault。
 - **添加账户**(当前网络):
@@ -98,7 +147,7 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 |---|---|
 | 静态加密 | PBKDF2-HMAC-SHA256 **600,000 次**(WebCrypto)→ 256 位密钥 → **AES-256-GCM**。vault 里保存 `{kdf:{name,hash,iterations,salt}, cipher:{name,iv}}`,以后可以升级参数(例如换 Argon2id)。每个钱包 32 字节随机盐,每次加密随机 12 字节 IV。 |
 | 会话 | `chrome.storage.session` **只存 PBKDF2 派生出的 vault 密钥**和解锁时间,**不存密码**。显式设置 `TRUSTED_CONTEXTS`,内容脚本读不到。锁定时删除。 |
-| 私钥位置 | 只有 service worker 会解密 vault。每次签名或加密备注时才解密,用完对 `Uint8Array` 做 `fill(0)`。popup 和确认窗口**拿不到任何私钥**,只拿到公开数据、解码视图和结果。 |
+| 私钥位置 | 只有 service worker 会解密 vault。每次签名或加密备注时才解密,用完对 `Uint8Array` 做 `fill(0)`。popup 和确认窗口平时**拿不到任何私钥**;唯一例外是用户在「导出私钥」里重新输入钱包密码后,SW 把该账户的 WIF 发给扩展页面显示。 |
 | 所见即所签 | SW 在本地序列化交易,保存这段**字节**。确认窗口拿到 hex 后自己反序列化并渲染。批准时 SW 再次校验字节并重新解码,然后对 `sha256(chain_id ‖ bytes)` 签名。dApp 给的 JSON 不参与展示。 |
 | 序列化正确性 | 自研 TS 序列化器(严格模式:拒绝未知字段和缺字段、拒绝未知 extension、拒绝尾部多余字节、拒绝不安全的 JS 大整数)。三重校验,见下文“操作覆盖与验证状态”。 |
 | 签名 | `@noble/curves` secp256k1,RFC6979 确定性 nonce,low-S,并满足 graphene canonical 规则(不满足就用额外熵重签),compact 头 `27+4+recid`。冒烟测试中,扩展产出的签名用 bitsharesjs **独立重新序列化后验证**通过。 |
@@ -106,7 +155,7 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 | dApp 隔离 | MAIN world 的 `inpage.js` 只负责 postMessage;隔离 world 的 `contentscript.js` 只做转发。**origin 取自 `port.sender.origin`**(浏览器给出,页面无法伪造),只接受顶层 frame。后台 UI 接口只接受扩展页面(校验 `sender.url` 前缀),网页发起的调用会被拒绝。 |
 | 无静默签名 | 每一次签名都要在确认窗口中点击确认;没有“信任站点自动批准”。 |
 | 供应链 / 运行时加固 | **LavaMoat(`@lavamoat/webpack` 3.0.2)**:后台、popup、确认页三个特权上下文中,每个 npm 包都运行在 SES Compartment 里,只能访问 `lavamoat/webpack/policy.json` 中列出的全局对象(另有 `policy-override.json` 给 react-dom 补了 3 个全局)。SES `lockdown` 冻结内置对象(冒烟测试已验证 `Object.prototype` 被冻结)。页面侧脚本不做 lockdown,以免破坏网页。npm 11 默认阻止依赖的 install scripts。 |
-| CSP | `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`。没有 eval,没有远程代码,不加载外部字体。 |
+| CSP | `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss: https:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`。没有 eval,没有远程代码,不加载外部字体。 |
 | 最小权限 | 只申请 `storage`、`alarms`、`idle`;没有 `host_permissions`(WebSocket 不需要);内容脚本只匹配 https 和 localhost。 |
 
 ---
@@ -151,21 +200,23 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 
 ## 5. 测试(本次实际跑过的)
 
-- `npm test`:**198 项通过**。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
+- `npm test`:**214 项通过**(0.5.0 新增:节点/ES 设置与偏好校验、ES 历史客户端(模拟)、备份短语与 bitsharesjs `PrivateKey.fromSeed` 对拍、账户名规则)。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
 - `npm run test:live`:**89/89** 与节点 C++ 序列化器一致(api.bts.mobi、dex.iobanker.com)。
 - `npm run check:reflect`:78 种操作,0 处字段不一致。
-- `npm run smoke`(无头 Chromium,`dist-smoke/`):**42/42 通过**。0.4.0 新增:扩展 ID 等于由 manifest `key` 算出的固定 ID;全新安装自动打开 `home.html#onboarding`;没有钱包时打开弹窗会切到已有的引导标签页并关闭自己(不会开第二个);在全页面完成创建钱包后,全页面和弹窗都显示钱包;`onInstalled` 处理函数收到 `update` / `chrome_update` / `shared_module_update` 时不打开引导页(对照:`install` 会打开);弹窗有展开视图按钮。
+- `npm run smoke`(无头 Chromium,`dist-smoke/`):**58/58 通过**。0.5.0 新增:默认节点 api.bitshares.dev;活动标签从 ES 读取 15 条、加载更多严格更旧且不重复、交易详情含 blocksights 链接;ES 地址失效时回退节点;网络页测速、拒绝 ws://、自定义节点增改删并持久化、错误链节点报告 chain_id 不符;偏好(深色 + English)保存并生效;菜单锁定/解锁。0.4.0 新增:扩展 ID 等于由 manifest `key` 算出的固定 ID;全新安装自动打开 `home.html#onboarding`;没有钱包时打开弹窗会切到已有的引导标签页并关闭自己(不会开第二个);在全页面完成创建钱包后,全页面和弹窗都显示钱包;`onInstalled` 处理函数收到 `update` / `chrome_update` / `shared_module_update` 时不打开引导页(对照:`install` 会打开);弹窗有展开视图按钮。
   - 限制:无头 Chromium 无法对命令行加载的扩展做真正的 `chrome.runtime.reload()` 或版本更新(重新加载后扩展被禁用,重启浏览器又会触发 install)。所以“更新不重新打开”是通过 smoke 构建专用钩子 `debugOnInstalled` **调用同一个处理函数**验证的,不是真实的更新事件。
 - `npm run smoke:dapp`:**38/38 通过**。0.3.0 新增:**71/71 个操作表单用默认值构造出的操作都能通过钱包校验并进入确认窗口**(全部点拒绝,不广播);7 种虚拟操作只显示说明、没有提交按钮;提案表单用“添加内部操作”复用其它操作的表单(确认页显示 3 个嵌套操作)。0.2.0 起的覆盖:
   - 转账带明文备注 → 钱包加密 → 确认页显示解密后的明文;
   - 任意操作面板列出 78 种操作;`fill_order`(虚拟)被钱包拒绝;
   - 9 种代表性操作进入确认页并显示中文摘要/风险:asset_update_issuer(OWNER + 高风险)、htlc_create、liquidity_pool_exchange、credit_offer_create、custom_authority_create、ticket_create、vesting_balance_create、committee_member_update_global_parameters、account_upgrade(全部点拒绝);
   - `proposal_create`(嵌套 transfer + account_update owner):确认页展示 2 个嵌套操作,风险为高,未勾选前签名按钮禁用;**只签名不广播**后,返回的交易中外层和嵌套操作的手续费都已由节点填好。
-- `python3 scripts/smoke.py dist`(正式构建):**27/27 通过**,并确认正式构建里**不存在**测试钩子。
+- `python3 scripts/smoke.py dist`(正式构建):**44/44 通过**,并确认正式构建里**不存在**测试钩子、控制台没有 SES “Removing intrinsics” 提示。
+- `python3 scripts/smoke_ui.py dist-smoke`:**37/37 通过**(正式构建 `dist`:34/34,跳过需要测试钩子的导出私钥)。引导创建路径:语言切换、密码复选框、账户名(已注册/非法/高级/可用)、短语遮罩与显示、测验、注册页(水龙头按钮存在但**未点击**、手动公钥)、默认设置 ES 开关、完成页;主界面:WIF 无关联账户被拒、两个观察账户切换、重命名、联系人(不存在的账户被拒)、自动锁定、修改密码(旧密码错误被拒 → 成功 → 旧密码导出私钥失败、新密码成功)、深色/英文、全屏视图路由刷新保持、用新密码解锁。
+- `npm run test:history-live`:全部通过(在线只读)。
 
 > 冒烟测试中签名用的密钥:`dist-smoke` 构建带一个 `debugImportUnchecked` 钩子,可以不经链上校验把一个公开的示例 WIF 挂到 `committee-account` 上,用来跑通签名流程。**这些签名对链上账户无效,且只调用了不广播的 `bts_signTransaction`**;涉及广播的请求全部被拒绝。正式构建通过 `__SMOKE__=false` 把钩子剔除,打包脚本也会检查。
 
-截图见 `screenshots-docs/`:欢迎页、主网余额、收款二维码、挂单确认、高风险 `account_update` 确认、转账确认、测试网余额、嵌套提案确认(`approval-proposal.png`)、dApp 测试页。
+0.5 界面截图见 `screenshots-docs/v0.5/`。旧截图见 `screenshots-docs/`:欢迎页、主网余额、收款二维码、挂单确认、高风险 `account_update` 确认、转账确认、测试网余额、嵌套提案确认(`approval-proposal.png`)、dApp 测试页。
 
 ---
 
@@ -176,15 +227,15 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 - 只在无头 Chromium 159 中测试过,没有在桌面版 Chrome 中手工测试。
 
 **功能缺口**
-- 不能在链上注册新账户(水龙头/注册人);没有 brainkey / BIP39 / SLIP-48;没有导出私钥或备份界面。
-- 没有交易历史,也没有历史备注解密。
+- 新账户注册只接了公共水龙头(未实测)和手动注册;备份短语是“账户密码”方案,不是 brainkey / BIP44 / SLIP-48 派生。
+- 有账户历史(ES + 节点回退),但历史里的备注不解密;没有按类型筛选。
 - 盲转账(stealth)不管理一次性密钥。
 - 多签只做权重不足提示,不支持部分签名后导出给其他签名人。
 - 没有 Beet 兼容层、没有钓鱼域名名单、没有 Ledger、不支持 Firefox。
 
 **网络与节点**
-- 节点固定顺序故障转移,没有测延迟,没有自定义节点界面,也没有多节点交叉校验。手续费、资产精度、账户名都依赖单个节点返回;确认页始终同时显示 ID,便于核对。
-- CSP 的 `connect-src wss:` 允许连接任意 wss 地址,将来应收紧到节点白名单。
+- 节点可手动选择/测速/自定义,但“自动”模式仍按列表顺序故障转移(不按延迟),也没有多节点交叉校验。手续费、资产精度、账户名都依赖单个节点返回;确认页始终同时显示 ID,便于核对。
+- CSP 的 `connect-src wss: https:` 允许连接任意 wss/https 地址(为了可编辑的节点、ES 和水龙头),将来可收紧。
 
 **会话与本地存储**
 - 待确认请求存在 SW 内存里:确认窗口每 20 秒 ping 一次保活,但如果 SW 仍被浏览器回收,请求会失效,需要 dApp 重新发起。
@@ -214,12 +265,16 @@ src/
   background/store.ts   chrome.storage 读写(local:vault/meta/permissions;session:派生密钥)
   content/inpage.ts     window.bitshares(MAIN world)
   content/contentscript.ts  隔离 world 转发
-  ui/popup.tsx          弹出页 + 全页面视图(popup.html / home.html 共用)
-  ui/onboarding.tsx     首次安装引导(全页面)
+  ui/popup.tsx          入口与路由(popup.html / home.html 共用)、解锁页
+  ui/onboarding.tsx     首次安装引导(全页面);create-account.tsx 账户名→短语→测验→注册;import-account.tsx
+  ui/home.tsx accounts.tsx screens.tsx networks.tsx settings.tsx history.tsx  主界面各页
+  ui/prefs.tsx kit.tsx  偏好/主题/双语 t(zh,en)、通用组件
   ui/approval.tsx       确认窗口:从字节反序列化并渲染
   lib/serializer.ts     严格的 graphene 二进制序列化/反序列化
   lib/ops.ts            全部 78 种操作定义、交易结构、所需权限
   lib/describe.ts       中文摘要、逐字段展示、嵌套提案、风险分级
+  lib/settings.ts       节点/ES/偏好模型与校验;lib/history.ts ES + 节点历史客户端
+  lib/backup.ts account-name.ts  备份短语、账户名规则
   lib/keys.ts tx.ts memo.ts vault.ts chain.ts amount.ts networks.ts hardening.ts
 static/                 manifest.json、html、css、图标
 lavamoat/webpack/       LavaMoat 策略(policy.json + policy-override.json)

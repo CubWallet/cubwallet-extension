@@ -17,6 +17,11 @@
         "TextEncoder": true
       }
     },
+    "@scure/bip39": {
+      "packages": {
+        "@noble/hashes": true
+      }
+    },
     "react": {
       "globals": {
         "process.env.NODE_ENV": true

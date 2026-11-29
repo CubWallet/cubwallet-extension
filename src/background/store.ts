@@ -56,6 +56,14 @@ export async function clearSessionKey() {
   await chrome.storage.session.remove(['vaultKey', 'unlockedAt']);
 }
 
+export async function getContacts(): Promise<import('../lib/messages').Contact[]> {
+  const r = await chrome.storage.local.get('contacts');
+  return Array.isArray(r.contacts) ? r.contacts : [];
+}
+export async function setContacts(c: import('../lib/messages').Contact[]) {
+  await chrome.storage.local.set({ contacts: c });
+}
+
 /** Node list / ES endpoint / preferences (non-secret). */
 export async function getSettings(): Promise<Settings> {
   const r = await chrome.storage.local.get('settings');
