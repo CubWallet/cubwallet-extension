@@ -17,11 +17,14 @@ describe('fiatValue', () => {
     expect(fiatValue(10, null, 0.06)).toBeNull();
     expect(fiatValue(10, 1, null)).toBeNull();
   });
-  it('formats with an approx prefix', () => {
-    expect(formatFiatApprox(12.3, 'CNY')).toMatch(/^≈ ¥/);
-    expect(formatFiatApprox(12.3, 'USD')).toMatch(/^≈ \$/);
-    expect(formatFiatFixed(12.3, 'CNY')).toMatch(/12\.30/);
-    expect(formatFiatFixed(1.2, 'USD')).toMatch(/1\.20/);
+  it('formats estimated values with exactly two decimal places', () => {
+    expect(formatFiatApprox(12.3, 'CNY')).toMatch(/^≈ ¥12\.30$/);
+    expect(formatFiatApprox(12.3, 'USD')).toMatch(/^≈ \$12\.30$/);
+    expect(formatFiatFixed(12.3, 'CNY')).toBe('≈ ¥12.30');
+    expect(formatFiatFixed(1.2, 'USD')).toBe('≈ $1.20');
+    expect(formatFiatFixed(0.001234, 'USD')).toBe('≈ $0.00');
+    expect(formatFiatApprox(1234.5, 'USD')).toBe('≈ $1,234.50');
+    expect(formatFiatFixed(0.016, 'CNY')).toBe('≈ ¥0.02');
   });
   it('inverts opposite-direction tickers', () => {
     expect(invertPrice(20)).toBeCloseTo(0.05);

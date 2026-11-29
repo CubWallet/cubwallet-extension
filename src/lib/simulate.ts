@@ -527,6 +527,32 @@ function uniqueReasons(rs: HighRiskReason[]): HighRiskReason[] {
 }
 
 /** JSON-safe view of a Simulation (bigint → decimal string of satoshis). */
+/**
+ * In-wallet transfers use a normal confirm page even when Max/全部 spends the
+ * whole balance. The factual `entireBalance` flag is kept; only the high-risk
+ * escalation and typed-name wall are dropped. dApp approval should keep the
+ * original simulation (do not call this).
+ */
+export function withoutEntireBalanceHighRisk<T extends {
+  highRisk: boolean;
+  risk: Risk;
+  highRiskReasons: HighRiskReason[];
+  entireBalance: boolean;
+  confirmName: string;
+}>(s: T): T {
+  if (!s.entireBalance) return s;
+  const reasons = s.highRiskReasons.filter((r) => !/花光该资产的全部余额/.test(r.zh) && !/entire balance/i.test(r.en));
+  const stillHigh = reasons.length > 0;
+  if (stillHigh && reasons.length === s.highRiskReasons.length) return s;
+  return {
+    ...s,
+    highRisk: stillHigh,
+    highRiskReasons: reasons,
+    risk: stillHigh ? 'high' : (s.risk === 'high' ? 'normal' : s.risk),
+    confirmName: stillHigh ? s.confirmName : '',
+  };
+}
+
 export function simulationToView(s: Simulation): SimulationView {
   const conv = (a: SimAmount): SimAmountView => ({
     assetId: a.assetId,

@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.9')
+SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.9.1')
 os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
@@ -100,8 +100,14 @@ async def main():
             pass
         has_logo = await popup.locator('[data-testid=asset-logo], [data-testid=identicon]').count()
         ok('balances show asset logos or identicon fallback', has_logo > 0, str(has_logo))
+        fiat_texts = await popup.locator('[data-testid=fiat-total], [data-testid=fiat-value]').evaluate_all("els => els.map(e => (e.textContent || '').trim())")
+        import re as _re
+        fiat_money = [x for x in fiat_texts if '¥' in x or '$' in x]
+        bad_fiat = [x for x in fiat_money if not _re.search(r'[¥$]-?[\d,]+\.\d{2}$', x)]
+        ok('estimated fiat values use exactly 2 decimal places', (not fiat_money) or not bad_fiat, str(fiat_texts)[:240])
         await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'02-balances-committee-account.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/13-balances-logos-fiat.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/72-balances-fiat-2dp.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/20-home-node-identicon.png', full_page=True)
         await popup.locator('[data-testid=asset-row]').first.click()
         await popup.wait_for_selector('[data-testid=asset-meta]', timeout=30000)
@@ -348,38 +354,55 @@ async def main():
         amt = await popup.input_value('[data-testid=send-amount]')
         ok('send: max fills a positive amount', bool(amt) and float(amt) > 0, amt)
         await popup.fill('[data-testid=send-amount]', '0.00001')
-        async with ctx.expect_page() as pinfo:
-            await popup.click('[data-testid=send-next]')
-        appr = await pinfo.value
-        await appr.set_viewport_size({'width': 400, 'height': 680})
-        await appr.wait_for_selector('[data-testid=op]', timeout=30000)
-        await appr.wait_for_selector('[data-testid=sim-preview]', timeout=15000)
-        simtxt = await appr.inner_text('[data-testid=sim-preview]')
-        ok('approval shows a balance-change preview for the transfer', 'BTS' in simtxt and ('支出' in simtxt or 'spend' in simtxt.lower() or '手续费' in simtxt or 'fee' in simtxt.lower()), simtxt[:200])
-        await appr.screenshot(path=f'{SHOTS}/09-sim-preview-transfer.png', full_page=True)
-        t = await appr.inner_text('body')
-        ok('transfer approval decoded (to init0, 0.00001 BTS)', 'init0' in t and '0.00001 BTS' in t, '')
-        await appr.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'06-approve-transfer.png', full_page=True)
-        await appr.click('[data-testid=reject]')
-        ok('transfer rejected (not broadcast)', True)
+        pages_before_send = list(ctx.pages)
+        await popup.click('[data-testid=send-next]')
+        await popup.wait_for_selector('[data-testid=send-confirm-page]', timeout=30000)
+        await popup.wait_for_selector('[data-testid=sim-preview]', timeout=15000)
+        simtxt = await popup.inner_text('[data-testid=sim-preview]')
+        ok('send: 发送 replaces the form with a confirm page (no new window)', await popup.locator('[data-testid=send-screen]').count() == 0 and len(ctx.pages) == len(pages_before_send), f'pages {len(pages_before_send)} -> {len(ctx.pages)}')
+        ok('send confirm shows a balance-change preview', 'BTS' in simtxt and ('支出' in simtxt or 'spend' in simtxt.lower() or '手续费' in simtxt or 'fee' in simtxt.lower()), simtxt[:200])
+        conf = await popup.inner_text('[data-testid=send-confirm]')
+        ok('send confirm: to init0, 0.00001 BTS, fee, no high-risk wall', 'init0' in conf and '0.00001 BTS' in conf and ('手续费' in conf or 'Fee' in conf) and await popup.locator('[data-testid=risk-wall]').count() == 0 and await popup.locator('[data-testid=ack]').count() == 0, conf.replace('\n', ' | ')[:240])
+        await popup.screenshot(path=f'{SHOTS}/09-sim-preview-transfer.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/70-send-confirm.png', full_page=True)
+        await popup.screenshot(path=f'{SHOTS}/' + ('release-' if RELEASE else '') + f'06-approve-transfer.png', full_page=True)
+        # mock success state for the screenshot only; do not click 确认 (would broadcast)
+        await popup.evaluate("""() => {
+          const screen = document.querySelector('[data-testid=send-confirm-page]');
+          if (!screen) return;
+          screen.setAttribute('data-testid', 'send-success-page');
+          screen.className = 'screen tx-success-page';
+          screen.innerHTML = '<div class="page-header"><span class="icon-btn-space"></span><h1>发送成功</h1><span class="icon-btn-space"></span></div><div class="screen-body tx-success-body"><div class="tx-success-card" data-testid="send-success"><div class="tx-success-icon">✓</div><div class="tx-success-msg">转账已提交。可以点击下面的链接,在区块浏览器查看交易。</div><span class="tx-status status-pending" data-testid="tx-status" data-status="pending">处理中</span><a href="https://bitsharescan.deed.page/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="send-txid">0123456789abcdef0123456789abcdef01234567</a><div class="row"><button type="button" class="primary" data-testid="send-done">完成</button></div></div></div>';
+        }""")
+        await popup.screenshot(path=f'{SHOTS}/71-send-success.png', full_page=True)
+        ok('send confirmed only in the UI mock (not broadcast)', await popup.locator('[data-testid=send-success]').count() == 1)
 
-        # English approval window
-        await popup.bring_to_front()
+        # Max/全部 must not open a high-risk wall or require typing the account name
+        await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        await popup.wait_for_selector('[data-testid=act-send]:not([disabled])', timeout=30000)
+        await popup.click('[data-testid=act-send]')
+        await popup.wait_for_selector('[data-testid=send-screen]')
+        await popup.fill('[data-testid=send-to]', 'init0')
+        await popup.wait_for_selector('[data-testid=send-to-resolved]', timeout=15000)
+        await popup.click('[data-testid=send-max]')
+        await popup.click('[data-testid=send-next]')
+        await popup.wait_for_selector('[data-testid=send-confirm-page]', timeout=30000)
+        ok('send max/entire balance: normal confirm, no high-risk wall or typed name', await popup.locator('[data-testid=send-confirm]').count() == 1 and await popup.locator('[data-testid=risk-wall]').count() == 0 and await popup.locator('[data-testid=ack]').count() == 0)
+        await popup.click('[data-testid=send-confirm-back]')
+
+        # English in-page confirm
         await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{language:'en'}})")
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
         await popup.wait_for_selector('[data-testid=act-send]:not([disabled])', timeout=30000)
         await popup.click('[data-testid=act-send]')
         await popup.fill('[data-testid=send-to]', 'init0')
         await popup.fill('[data-testid=send-amount]', '0.00001')
-        async with ctx.expect_page() as pinfo:
-            await popup.click('[data-testid=send-next]')
-        appr = await pinfo.value
-        await appr.set_viewport_size({'width': 400, 'height': 680})
-        await appr.wait_for_selector('[data-testid=op]', timeout=30000)
-        body = await appr.inner_text('body')
-        ok('English approval window', 'Sign' in body and ('Balance' in body or 'spend' in body.lower() or 'fee' in body.lower()) and '签名并广播' not in body, body[:200])
-        await appr.screenshot(path=f'{SHOTS}/10-approval-english.png', full_page=True)
-        await appr.click('[data-testid=reject]')
+        await popup.click('[data-testid=send-next]')
+        await popup.wait_for_selector('[data-testid=send-confirm-page]', timeout=30000)
+        body = await popup.inner_text('body')
+        ok('English send confirm page', ('Confirm' in body or 'Balance' in body or 'Fee' in body) and '签名并广播' not in body and '确认发送' not in body, body[:200])
+        await popup.screenshot(path=f'{SHOTS}/10-approval-english.png', full_page=True)
+        await popup.click('[data-testid=send-confirm-back]')
         await popup.evaluate("chrome.runtime.sendMessage({type:'updatePreferences', prefs:{language:'zh'}})")
 
         # mocked pending -> completed activity (no real broadcast)
@@ -469,16 +492,14 @@ async def main():
         await popup.screenshot(path=f'{SHOTS}/63-swap-confirm.png', full_page=True)
         # mock success state for the screenshot only; do not click 确认 (would broadcast)
         await popup.evaluate("""() => {
-          const box = document.querySelector('[data-testid=swap-confirm]');
-          if (!box) return;
-          const mock = document.createElement('div');
-          mock.className = 'ok swap-success';
-          mock.setAttribute('data-testid', 'swap-success');
-          mock.innerHTML = '<div>兑换已提交。可以点击下面的链接,在区块浏览器查看交易。</div><a href="https://bitsharescan.deed.page/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="swap-txid">0123456789abcdef0123456789abcdef01234567</a>';
-          box.replaceWith(mock);
+          const screen = document.querySelector('[data-testid=swap-confirm-page]');
+          if (!screen) return;
+          screen.setAttribute('data-testid', 'swap-success-page');
+          screen.className = 'screen tx-success-page';
+          screen.innerHTML = '<div class="page-header"><span class="icon-btn-space"></span><h1>兑换成功</h1><span class="icon-btn-space"></span></div><div class="screen-body tx-success-body"><div class="tx-success-card" data-testid="swap-success"><div class="tx-success-icon">✓</div><div class="tx-success-msg">兑换已提交。可以点击下面的链接,在区块浏览器查看交易。</div><span class="tx-status status-pending" data-testid="tx-status" data-status="pending">处理中</span><a href="https://bitsharescan.deed.page/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="swap-txid">0123456789abcdef0123456789abcdef01234567</a><div class="row"><button type="button" class="primary" data-testid="swap-done">完成</button></div></div></div>';
         }""")
         await popup.screenshot(path=f'{SHOTS}/51-swap-success.png', full_page=True)
-        ok('swap confirmed only in the UI mock (not broadcast)', True)
+        ok('swap confirmed only in the UI mock (not broadcast)', await popup.locator('[data-testid=swap-success]').count() == 1)
 
         # testnet: switch network, add watch-only account, fetch balances from a testnet node (chain_id checked)
         await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')

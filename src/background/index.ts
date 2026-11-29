@@ -27,10 +27,10 @@ import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecor
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { SwapCheck, SwapPoolsView } from '../lib/messages';
-import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, UiRequest, UiResponse, WalletState } from '../lib/messages';
+import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
-import { simulateOperations, simulationToView } from '../lib/simulate';
+import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk } from '../lib/simulate';
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid } from '../lib/prices';
 import { mergePendingHistory, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
@@ -1055,33 +1055,8 @@ async function searchAssets(query: string) {
   return r.filter((a) => a.symbol.startsWith(q)).map((a) => ({ id: a.id, symbol: a.symbol, precision: a.precision }));
 }
 
-async function prepareSwap(req: Extract<UiRequest, { type: 'prepareSwap' }>) {
-  const meta = await store.getMeta();
-  const n = meta.network;
-  const acct = meta.accounts.find((a) => a.id === req.account && a.network === n);
-  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
-  if (!/^\d{1,19}$/.test(req.amountToSell) || !/^\d{1,19}$/.test(req.minToReceive)) throw new Error('数量格式不正确');
-  const sell = BigInt(req.amountToSell), min = BigInt(req.minToReceive);
-  if (sell <= 0n || min <= 0n) throw new Error('数量必须大于 0');
-  const [raw] = await client(n).call<any[]>('database', 'get_liquidity_pools', [[req.pool], false, false]);
-  if (!raw) throw new Error('流动池不存在');
-  const pool = poolView(raw);
-  const assets = await swapAssets(n, [pool.asset_a, pool.asset_b]);
-  const restricted = marketRestriction(assets[pool.asset_a]!, assets[pool.asset_b]!);
-  if (restricted) throw new Error(restricted);
-  const q = quoteExchange(pool, req.sellAsset, sell, assets);
-  if (q.receive < min) throw new Error(`价格已变动:当前只能得到 ${q.receive},低于最低接收 ${min},请刷新报价`);
-  const ops = normalizeOperations([['liquidity_pool_exchange', {
-    fee: { amount: 0, asset_id: '1.3.0' }, account: acct.id, pool: pool.id,
-    amount_to_sell: { amount: sell.toString(), asset_id: req.sellAsset }, min_to_receive: { amount: min.toString(), asset_id: q.receiveAsset }, extensions: [],
-  }]]);
-  const { tx, bytes } = await buildTransaction(n, ops);
-  const view = await viewForSign(n, 'internal:popup', tx, bytes, true);
-  const pend = openApproval(view);
-  const p = pending.get(view.id);
-  if (p) p.bytes = bytes;
-  pend.catch(() => {});
-  return { requestId: view.id };
+async function prepareSwap(_req: Extract<UiRequest, { type: 'prepareSwap' }>) {
+  throw new Error('请在兑换页内确认后提交(不再打开确认窗口)');
 }
 
 /** Build, re-quote, sign and broadcast a pool swap with no approval popup (caller already confirmed in the wallet UI). */
@@ -1224,9 +1199,13 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
   return result;
 }
 
-async function prepareTransfer(req: Extract<UiRequest, { type: 'prepareTransfer' }>) {
+async function prepareTransfer(_req: Extract<UiRequest, { type: 'prepareTransfer' }>) {
+  throw new Error('请在发送页内确认后提交(不再打开确认窗口)');
+}
+
+async function buildInternalTransfer(req: { from: string; to: string; assetId: string; amount: string; memo?: string }) {
   const meta = await store.getMeta();
-  const n = meta.network, net = NETWORKS[n];
+  const n = meta.network;
   const from = meta.accounts.find((a) => a.id === req.from && a.network === n);
   if (!from || from.watchOnly) throw new Error('该账户没有私钥(观察账户)');
   const to = await client(n).getAccountByName(req.to.trim().toLowerCase());
@@ -1241,13 +1220,63 @@ async function prepareTransfer(req: Extract<UiRequest, { type: 'prepareTransfer'
   const ops = normalizeOperations([['transfer', op]]);
   await encryptPlainMemos(n, ops);
   const { tx, bytes } = await buildTransaction(n, ops);
-  const view = await viewForSign(n, 'internal:popup', tx, bytes, true);
-  const pend = openApproval(view);
-  const p = pending.get(view.id);
-  if (p) p.bytes = bytes;
-  pend.catch(() => {});
-  return { requestId: view.id };
+  return { meta, n, from, to, asset, amount, ops, tx, bytes };
 }
+
+async function previewTransfer(req: Extract<UiRequest, { type: 'previewTransfer' }>): Promise<TransferPreview> {
+  const { n, from, to, asset, amount, tx, bytes } = await buildInternalTransfer(req);
+  const view = await viewForSign(n, 'internal:wallet', tx, bytes, true);
+  const simulation = withoutEntireBalanceHighRisk(view.simulation!);
+  const fee = (tx.operations[0]?.[1] as { fee?: { amount?: string | number; asset_id?: string } } | undefined)?.fee;
+  const feeAsset = String(fee?.asset_id ?? '1.3.0');
+  const feeAmt = String(fee?.amount ?? '0');
+  const feeMeta = (view.assets ?? {})[feeAsset] ?? (await resolveAssets(n, [feeAsset]))[feeAsset];
+  return {
+    to: { name: String(to.name), id: String(to.id) },
+    from: { name: from.name, id: from.id },
+    amount: amount.toString(),
+    assetId: req.assetId,
+    symbol: asset.symbol,
+    precision: asset.precision,
+    fee: feeAmt,
+    feeAsset,
+    feeSymbol: feeMeta?.symbol ?? 'BTS',
+    feePrecision: feeMeta?.precision ?? 5,
+    memo: req.memo,
+    simulation,
+    requiresOwner: !!view.requiresOwner,
+    ownerAccounts: view.ownerAccounts,
+    confirmName: simulation.confirmName || (view.requiresOwner ? from.name : ''),
+    txError: view.txError,
+  };
+}
+
+async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer' }>): Promise<{ txid: string }> {
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  const { n, from, to, asset, bytes } = await buildInternalTransfer(req);
+  const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
+  const auth = txAuthorities(decoded.operations);
+  const needOwner = auth.owner.length > 0 || auth.active.some((a) => {
+    if (a === TEMP_ACCOUNT) return false;
+    const mine = from.id === a ? from : null;
+    return mine ? !(mine.pubs ?? []).some((p) => p.role === 'active') && !!mine.hasOwnerKey : false;
+  });
+  if (needOwner) {
+    if (!req.confirmName || req.confirmName.trim().toLowerCase() !== from.name.trim().toLowerCase()) {
+      throw new Error('请输入账户名以确认使用 owner 私钥');
+    }
+    if (!req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
+  }
+  const { signed, txid } = await signBytes(n, bytes, req.ownerPassword);
+  let brief = '转账';
+  try {
+    brief = compactOpLine(decoded.operations[0]!, { accounts: { [from.id]: from.name, [to.id]: to.name }, assets: { [req.assetId]: { symbol: asset.symbol, precision: asset.precision } }, myAccounts: [from.id] }, from.id);
+  } catch { /* keep */ }
+  await broadcastAndTrack(n, from.id, brief, signed, txid);
+  return { txid };
+}
+
+
 
 
 // ---------------- simulation / prices / pending -----------------
@@ -1747,6 +1776,10 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return registerAccount(req.name, req.phrase, req.walletPassword);
     case 'prepareTransfer':
       return prepareTransfer(req);
+    case 'previewTransfer':
+      return previewTransfer(req);
+    case 'executeTransfer':
+      return executeTransfer(req);
     case 'searchAssets':
       return searchAssets(req.query);
     case 'swapPools':

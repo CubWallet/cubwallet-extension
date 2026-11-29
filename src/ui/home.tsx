@@ -4,7 +4,7 @@ import { useT, usePrefs } from './prefs';
 import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, Tabs } from './kit';
 import { ActivityList } from './history';
 import { formatAmount } from '../lib/amount';
-import { formatFiatApprox } from '../lib/prices';
+import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
 import type { AccountMeta, BalanceView, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
@@ -115,7 +115,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     if (currency !== 'USD' && currency !== 'CNY') return null;
     const per = unit?.[currency];
     if (per == null) return null;
-    return formatFiatApprox(amt * per, currency);
+    return formatFiatFixed(amt * per, currency);
   };
   const totalFiat = (() => {
     if (currency !== 'USD' && currency !== 'CNY' || !balances || !prices) return null;
@@ -126,7 +126,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
       const amt = Number(b.amount) / 10 ** b.precision;
       if (per != null && Number.isFinite(amt)) { sum += amt * per; any = true; }
     }
-    return any ? formatFiatApprox(sum, currency) : null;
+    return any ? formatFiatFixed(sum, currency) : null;
   })();
   return (
     <div className="home" data-testid="home">

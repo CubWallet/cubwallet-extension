@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { simulateOperations, formatSimulationLines, type SimulateCtx, type Operation } from '../src/lib/simulate';
+import { simulateOperations, formatSimulationLines, withoutEntireBalanceHighRisk, type SimulateCtx, type Operation } from '../src/lib/simulate';
 import { OPS_BY_NAME } from '../src/lib/ops';
 
 const BTS = '1.3.0';
@@ -239,6 +239,34 @@ describe('simulateOperations', () => {
     expect(s.entireBalance).toBe(true);
     expect(s.highRisk).toBe(true);
     expect(s.summaryZh).toContain('9.5 BTS');
+    const soft = withoutEntireBalanceHighRisk(s);
+    expect(soft.entireBalance).toBe(true);
+    expect(soft.highRisk).toBe(false);
+    expect(soft.risk).toBe('normal');
+    expect(soft.highRiskReasons).toEqual([]);
+    expect(soft.confirmName).toBe('');
+  });
+
+  it('withoutEntireBalanceHighRisk keeps other high-risk reasons', () => {
+    const s = simulateOperations([
+      op('account_update', {
+        fee: { amount: '20', asset_id: BTS },
+        account: '1.2.100',
+        owner: { weight_threshold: 1, account_auths: [], key_auths: [], address_auths: [] },
+      }),
+      op('transfer', {
+        fee: { amount: '50000', asset_id: BTS },
+        from: '1.2.100',
+        to: '1.2.200',
+        amount: { amount: '950000', asset_id: BTS },
+      }),
+    ], ctx({ balances: { [BTS]: 1_000_000n } }));
+    expect(s.entireBalance).toBe(true);
+    expect(s.highRisk).toBe(true);
+    const soft = withoutEntireBalanceHighRisk(s);
+    expect(soft.highRisk).toBe(true);
+    expect(soft.highRiskReasons.some((r) => /权限/.test(r.zh))).toBe(true);
+    expect(soft.highRiskReasons.some((r) => /全部余额/.test(r.zh))).toBe(false);
   });
 
   it('flags a proposal that wraps a high-risk op', () => {

@@ -1,15 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { renderSVG } from 'uqr';
 import { send, useAsync, ErrorBox } from './common';
-import { useT, useExplorer } from './prefs';
-import { Avatar, CopyChip, Icon, IconButton, PageHeader } from './kit';
+import { useT, useExplorer, usePrefs } from './prefs';
+import { Avatar, CopyChip, Icon, IconButton, PageHeader, TxSuccess } from './kit';
 import { formatAmount } from '../lib/amount';
 import { NETWORKS } from '../lib/networks';
-import type { BalanceView, Contact, NameCheck, WalletState } from '../lib/messages';
+import type { BalanceView, Contact, NameCheck, TransferPreview, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
 export function SendScreen({ state, nav, assetId: initialAsset }: { state: WalletState; nav: Nav; assetId?: string }) {
   const t = useT();
+  const { lang } = usePrefs();
+  const explorer = useExplorer(state.network);
   const account = state.accounts.find((a) => a.id === state.selectedAccountId)!;
   const [balances, setBalances] = useState<BalanceView[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -17,15 +19,20 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const [assetId, setAssetId] = useState(initialAsset || '1.3.0');
   const [amount, setAmount] = useState('');
   const [memo, setMemo] = useState('');
-  const [sent, setSent] = useState(false);
   const [resolved, setResolved] = useState<{ name: string; id: string } | 'missing' | null>(null);
   const [feeInfo, setFeeInfo] = useState<{ maxDisplay: string; feeSameAsset: boolean } | null>(null);
-  const { busy, error, run } = useAsync();
+  const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
+  const [preview, setPreview] = useState<TransferPreview | null>(null);
+  const [txid, setTxid] = useState<string | null>(null);
+  const [typed, setTyped] = useState('');
+  const [ownerPw, setOwnerPw] = useState('');
+  const load = useAsync();
+  const submit = useAsync();
   const spendable = balances.filter((b) => {
     try { return BigInt(b.amount) > 0n; } catch { return b.amount !== '0'; }
   });
   useEffect(() => {
-    void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
+    void load.run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
     void send<Contact[]>({ type: 'listContacts' }).then(setContacts, () => {});
   }, [account.id]);
   useEffect(() => {
@@ -56,10 +63,91 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
     void send<{ maxDisplay: string; feeSameAsset: boolean }>({ type: 'estimateTransferFee', from: account.id, to: to.trim() || undefined, assetId, memo: memo || undefined })
       .then((r) => { setFeeInfo(r); setAmount(r.maxDisplay); }, () => { if (bal) setAmount(formatAmount(bal.amount, bal.precision).replace(/,/g, '')); });
   };
+  const goConfirm = () => submit.run(async () => {
+    const p = await send<TransferPreview>({ type: 'previewTransfer', from: account.id, to, assetId, amount, memo: memo || undefined });
+    setPreview(p);
+    setTyped('');
+    setOwnerPw('');
+    setStep('confirm');
+  });
+  const doSend = () => submit.run(async () => {
+    const r = await send<{ txid: string }>({ type: 'executeTransfer', from: account.id, to, assetId, amount, memo: memo || undefined, ownerPassword: ownerPw || undefined, confirmName: typed || undefined });
+    setTxid(r.txid);
+    setStep('success');
+  });
+  const txUrl = txid ? explorer('tx', txid) : null;
+
+  if (step === 'success' && txid) {
+    return (
+      <TxSuccess
+        title={t('发送成功', 'Transfer submitted')}
+        message={t('转账已提交。可以点击下面的链接,在区块浏览器查看交易。', 'Transfer submitted. Open the explorer to view this transaction.')}
+        txid={txid}
+        txUrl={txUrl}
+        pendingLabel={t('处理中', 'Pending')}
+        doneLabel={t('完成', 'Done')}
+        onBack={nav.back}
+        onDone={nav.back}
+        pageTestId="send-success-page"
+        cardTestId="send-success"
+        txidTestId="send-txid"
+        doneTestId="send-done"
+      />
+    );
+  }
+
+  if (step === 'confirm' && preview) {
+    const sim = preview.simulation;
+    const high = !!(sim.highRisk || preview.requiresOwner);
+    const confirmName = preview.confirmName || account.name;
+    const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
+    const acked = !high || (nameOk && (!preview.requiresOwner || !!ownerPw));
+    return (
+      <div className="screen" data-testid="send-confirm-page">
+        <PageHeader title={t('确认发送', 'Confirm send')} onBack={() => { setStep('form'); setPreview(null); submit.setError(null); }} />
+        <div className="screen-body">
+          {high && !acked ? (
+            <div className="risk-wall" data-testid="risk-wall">
+              <h1>{t('高风险操作', 'High-risk operation')}</h1>
+              {preview.requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。owner 密钥单独加密存储,不会在普通解锁时解密。请输入账户名并重新输入钱包密码;签名后密钥会立即从内存清除。', 'This transaction needs the owner private key. Owner keys are stored in a separate encrypted blob and are not decrypted on a normal unlock. Type the account name and re-enter the wallet password; the key is wiped after signing.')}</p> : null}
+              <ul className="risk-reasons">{(sim.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
+              <p className="risk-type-hint">{t(`请输入账户名「${confirmName}」以确认你了解后果。`, `Type the account name “${confirmName}” to confirm you understand the consequences.`)}</p>
+              <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
+              {preview.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+              {preview.txError ? <div className="error" data-testid="tx-error">{preview.txError}</div> : null}
+              <div className="row">
+                <button type="button" onClick={() => { setStep('form'); setPreview(null); submit.setError(null); }}>{t('返回', 'Back')}</button>
+                <button type="button" className="primary" data-testid="send-confirm-go" disabled={submit.busy || !acked || !!preview.txError} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
+              </div>
+            </div>
+          ) : (
+            <div className="swap-confirm" data-testid="send-confirm">
+              {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
+              <dl className="kv-list">
+                <dt>{t('收款账户', 'To')}</dt><dd data-testid="send-confirm-to"><b>{preview.to.name}</b> · {preview.to.id}</dd>
+                <dt>{t('金额', 'Amount')}</dt><dd data-testid="send-confirm-amount"><b>{formatAmount(preview.amount, preview.precision)} {preview.symbol}</b></dd>
+                <dt>{t('手续费', 'Fee')}</dt><dd data-testid="send-confirm-fee">{formatAmount(preview.fee, preview.feePrecision)} {preview.feeSymbol}</dd>
+                {preview.memo ? <dt>{t('备注', 'Memo')}</dt> : null}
+                {preview.memo ? <dd data-testid="send-confirm-memo">{preview.memo}</dd> : null}
+              </dl>
+              {sim.entireBalance ? <div className="note" data-testid="send-entire-note">{t('这将发送该资产的全部可用余额(已扣除同资产手续费,如适用)。', 'This sends the entire available balance of this asset (minus the fee when it is paid in the same asset).')}</div> : null}
+              {preview.txError ? <div className="error" data-testid="tx-error">{preview.txError}</div> : null}
+              <ErrorBox error={submit.error} />
+              <div className="row">
+                <button type="button" data-testid="send-confirm-back" onClick={() => { setStep('form'); setPreview(null); submit.setError(null); }}>{t('返回', 'Back')}</button>
+                <button type="button" className="primary" data-testid="send-confirm-go" disabled={submit.busy || !!preview.txError} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="screen" data-testid="send-screen">
       <PageHeader title={t('发送', 'Send')} onBack={nav.back} />
-      <form className="screen-body" onSubmit={(e) => { e.preventDefault(); void run(async () => { await send({ type: 'prepareTransfer', from: account.id, to, assetId, amount, memo: memo || undefined }); setSent(true); }); }}>
+      <form className="screen-body" onSubmit={(e) => { e.preventDefault(); void goConfirm(); }}>
         <div className="from-card"><Avatar name={account.name} /><span><b>{account.label || account.name}</b><span className="menu-sub">{t('从', 'From')} {account.name}</span></span></div>
         <label className="field">
           <span className="field-label">{t('收款账户', 'To')}</span>
@@ -89,18 +177,17 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
             <input data-testid="send-amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0" />
             <button type="button" className="small-btn" data-testid="send-max" disabled={!bal} onClick={fillMax}>{t('最大', 'Max')}</button>
           </div>
-          <span className="hint">{feeInfo?.feeSameAsset ? t('“最大”已扣除同资产手续费。', 'Max subtracts the fee when it is paid in this asset.') : t('手续费将在确认窗口显示。', 'The fee is shown in the confirmation window.')}</span>
+          <span className="hint">{feeInfo?.feeSameAsset ? t('“最大”已扣除同资产手续费。', 'Max subtracts the fee when it is paid in this asset.') : t('手续费将在确认页显示。', 'The fee is shown on the confirmation page.')}</span>
         </label>
         <label className="field">
           <span className="field-label">{t('备注(可选,用 memo 密钥加密)', 'Memo (optional, encrypted)')}</span>
           <input data-testid="send-memo" value={memo} onChange={(e) => setMemo(e.target.value)} disabled={!hasMemoKey} />
           {!hasMemoKey ? <span className="hint">{t('钱包里没有该账户的 memo 私钥,不能附加备注', 'No memo key for this account in the wallet')}</span> : null}
         </label>
-        <ErrorBox error={error} />
-        {sent ? <div className="ok" data-testid="send-opened">{t('已打开确认窗口,请在其中核对并确认。', 'A confirmation window was opened; review and confirm there.')}</div> : null}
+        <ErrorBox error={submit.error || load.error} />
         <div className="row">
           <button type="button" onClick={nav.back}>{t('取消', 'Cancel')}</button>
-          <button className="primary" type="submit" data-testid="send-next" disabled={busy || !to || !amount || resolved === 'missing' || !bal}>{busy ? t('构建交易…', 'Building…') : t('继续', 'Continue')}</button>
+          <button className="primary" type="submit" data-testid="send-next" disabled={submit.busy || !to || !amount || resolved === 'missing' || !bal}>{submit.busy ? t('构建交易…', 'Building…') : t('发送', 'Send')}</button>
         </div>
       </form>
     </div>

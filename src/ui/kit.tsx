@@ -265,3 +265,41 @@ export function CopyClearButton({ text, label, testid = 'copy-clear' }: { text: 
     </button>
   );
 }
+
+/** Centered success card after an in-wallet broadcast (swap / send). */
+export function TxSuccess({
+  title, message, txid, txUrl, pendingLabel, doneLabel, onDone, onBack, pageTestId, cardTestId, txidTestId, doneTestId,
+}: {
+  title: string;
+  message: string;
+  txid: string;
+  txUrl: string | null;
+  pendingLabel: string;
+  doneLabel: string;
+  onDone: () => void;
+  onBack: () => void;
+  pageTestId: string;
+  cardTestId: string;
+  txidTestId: string;
+  doneTestId: string;
+}) {
+  return (
+    <div className="screen tx-success-page" data-testid={pageTestId}>
+      <PageHeader title={title} onBack={onBack} />
+      <div className="screen-body tx-success-body">
+        <div className="tx-success-card" data-testid={cardTestId}>
+          <div className="tx-success-icon" aria-hidden>✓</div>
+          <div className="tx-success-msg">{message}</div>
+          <span className="tx-status status-pending" data-testid="tx-status" data-status="pending">{pendingLabel}</span>
+          {txUrl
+            ? <a href={txUrl} target="_blank" rel="noreferrer noopener" data-testid={txidTestId}>{txid}</a>
+            : <span className="mono" data-testid={txidTestId}>{txid}</span>}
+          <div className="row">
+            <button type="button" className="primary" data-testid={doneTestId} onClick={onDone}>{doneLabel}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+

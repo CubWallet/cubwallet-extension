@@ -115,6 +115,8 @@ export type UiRequest =
   | { type: 'removeAccount'; id: string }
   | { type: 'getBalances'; accountId: string }
   | { type: 'prepareTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
+  | { type: 'previewTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
+  | { type: 'executeTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string; ownerPassword?: string; confirmName?: string }
   | { type: 'getApproval'; id: string }
   | { type: 'resolveApproval'; id: string; approved: boolean; accountIds?: string[]; ownerPassword?: string; confirmName?: string }
   | { type: 'listPermissions' }
@@ -158,6 +160,26 @@ export interface SwapCheck {
   enough?: boolean;
   priceImpactBps?: number;
   error?: string;
+}
+
+
+export interface TransferPreview {
+  to: { name: string; id: string };
+  from: { name: string; id: string };
+  amount: string;
+  assetId: string;
+  symbol: string;
+  precision: number;
+  fee: string;
+  feeAsset: string;
+  feeSymbol: string;
+  feePrecision: number;
+  memo?: string;
+  simulation: import('./simulate').SimulationView;
+  requiresOwner: boolean;
+  ownerAccounts?: string[];
+  confirmName: string;
+  txError?: string;
 }
 
 export interface Contact {

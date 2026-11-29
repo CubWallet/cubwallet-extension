@@ -51,17 +51,6 @@ export function fiatValue(assetAmount: number, btsPerAsset: number | null, btsFi
   return assetAmount * btsPerAsset * btsFiat;
 }
 
-export function formatFiatApprox(value: number, currency: 'USD' | 'CNY'): string {
-  const sym = currency === 'CNY' ? '¥' : '$';
-  const abs = Math.abs(value);
-  const digits = abs >= 1000 ? 0 : abs >= 1 ? 2 : abs >= 0.01 ? 4 : 6;
-  const n = value.toLocaleString(currency === 'CNY' ? 'zh-CN' : 'en-US', {
-    minimumFractionDigits: Math.min(2, digits),
-    maximumFractionDigits: digits,
-  });
-  return `≈ ${sym}${n}`;
-}
-
 /** Invert a ticker mid that was quoted in the opposite direction. */
 export function invertPrice(p: number | null): number | null {
   if (p == null || !(p > 0) || !Number.isFinite(p)) return null;
@@ -71,9 +60,17 @@ export function invertPrice(p: number | null): number | null {
 /** Always two decimal places (asset picker / asset detail). */
 export function formatFiatFixed(value: number, currency: 'USD' | 'CNY'): string {
   const sym = currency === 'CNY' ? '¥' : '$';
-  const n = value.toLocaleString(currency === 'CNY' ? 'zh-CN' : 'en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return `≈ ${sym}${n}`;
+  // Manual formatting: SES lockdown can ignore toLocaleString fraction-digit options.
+  if (!Number.isFinite(value)) return `≈ ${sym}0.00`;
+  const sign = value < 0 ? '-' : '';
+  const cents = Math.round(Math.abs(value) * 100);
+  const int = Math.floor(cents / 100);
+  const frac = String(cents % 100).padStart(2, '0');
+  const intFmt = String(int).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `≈ ${sym}${sign}${intFmt}.${frac}`;
+}
+
+/** Always two decimal places (balances, pickers, swap, asset detail). */
+export function formatFiatApprox(value: number, currency: 'USD' | 'CNY'): string {
+  return formatFiatFixed(value, currency);
 }

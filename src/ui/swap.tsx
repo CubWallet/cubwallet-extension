@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Icon, Modal, PageHeader } from './kit';
+import { AssetIcon, Icon, Modal, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
@@ -27,6 +27,11 @@ function fiatLine(b: BalanceView | undefined, prices: PriceMap | null, currency:
   const per = unit?.[currency];
   if (per == null) return null;
   return formatFiatFixed(amt * per, currency);
+}
+
+function amountFiat(raw: string | bigint, precision: number, assetId: string, prices: PriceMap | null, currency: string): string | null {
+  const dummy: BalanceView = { asset_id: assetId, symbol: '', precision, amount: raw.toString() };
+  return fiatLine(dummy, prices, currency);
 }
 
 export function SwapScreen({ state, nav, assetId: initialAsset }: { state: WalletState; nav: Nav; assetId?: string }) {
@@ -123,18 +128,20 @@ export function SwapScreen({ state, nav, assetId: initialAsset }: { state: Walle
 
   if (step === 'success' && txid) {
     return (
-      <div className="screen" data-testid="swap-success-page">
-        <PageHeader title={t('兑换成功', 'Swap submitted')} onBack={() => { setStep('form'); setTxid(null); }} />
-        <div className="screen-body">
-          <div className="ok swap-success" data-testid="swap-success">
-            <div>{t('兑换已提交。可以点击下面的链接,在区块浏览器查看交易。', 'Swap submitted. Open the explorer to view this transaction.')}</div>
-            {txUrl ? <a href={txUrl} target="_blank" rel="noreferrer noopener" data-testid="swap-txid">{txid}</a> : <span className="mono" data-testid="swap-txid">{txid}</span>}
-            <div className="row">
-              <button type="button" className="primary" data-testid="swap-done" onClick={() => { setStep('form'); setTxid(null); setAmount(''); setAck(false); submit.setError(null); }}>{t('完成', 'Done')}</button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <TxSuccess
+        title={t('兑换成功', 'Swap submitted')}
+        message={t('兑换已提交。可以点击下面的链接,在区块浏览器查看交易。', 'Swap submitted. Open the explorer to view this transaction.')}
+        txid={txid}
+        txUrl={txUrl}
+        pendingLabel={t('处理中', 'Pending')}
+        doneLabel={t('完成', 'Done')}
+        onBack={() => { setStep('form'); setTxid(null); }}
+        onDone={() => { setStep('form'); setTxid(null); setAmount(''); setAck(false); submit.setError(null); }}
+        pageTestId="swap-success-page"
+        cardTestId="swap-success"
+        txidTestId="swap-txid"
+        doneTestId="swap-done"
+      />
     );
   }
 
@@ -146,8 +153,8 @@ export function SwapScreen({ state, nav, assetId: initialAsset }: { state: Walle
           <div className="swap-confirm" data-testid="swap-confirm">
             {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
             <dl className="kv-list">
-              <dt>{t('支付', 'You pay')}</dt><dd data-testid="swap-confirm-pay"><b>{fmtA(sell!, from)}</b></dd>
-              <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-confirm-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
+              <dt>{t('支付', 'You pay')}</dt><dd data-testid="swap-confirm-pay"><b>{fmtA(sell!, from)}</b>{amountFiat(sell!, from.precision, from.id, prices, currency) ? <span className="fiat-value">{amountFiat(sell!, from.precision, from.id, prices, currency)}</span> : null}</dd>
+              <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-confirm-min"><b>{fmtA(min, to)}</b>{amountFiat(min, to.precision, to.id, prices, currency) ? <span className="fiat-value">{amountFiat(min, to.precision, to.id, prices, currency)}</span> : null} <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
               <dt>{t('流动池', 'Pool')}</dt><dd data-testid="swap-confirm-pool">{chosen.pool.id}</dd>
               <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
               <dt>{t('价格影响', 'Price impact')}</dt><dd className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''} data-testid="swap-confirm-impact">{(impact / 100).toFixed(2)}%</dd>
