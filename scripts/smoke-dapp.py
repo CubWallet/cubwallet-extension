@@ -41,7 +41,7 @@ async def main():
         await popup.fill('input[placeholder="例如 committee-account"]', 'committee-account')
         await popup.click('button.primary:has-text("添加")')
         await popup.wait_for_selector('[data-testid=balances] li', timeout=45000)
-        r = await popup.evaluate("(wif) => chrome.runtime.sendMessage({type:'debugImportUnchecked', name:'committee-account', wif})", TEST_WIF)
+        r = await popup.evaluate("(wif) => chrome.runtime.sendMessage({type:'debugImportUnchecked', name:'committee-account', wif, memo:true})", TEST_WIF)
         ok('wallet ready (smoke key attached to committee-account)', r and r.get('ok'), str(r)[:100])
 
         # dApp page
@@ -67,6 +67,7 @@ async def main():
         await dapp.fill('[data-testid=tf-to]', 'init0')
         await dapp.fill('[data-testid=tf-amount]', '0.00001')
         await dapp.fill('[data-testid=tf-asset]', 'BTS')
+        await dapp.fill('[data-testid=tf-memo]', 'smoke memo 你好')
         async with ctx.expect_page(timeout=45000) as pinfo:
             await dapp.click('[data-testid=tf-submit]')
         appr = await pinfo.value
@@ -77,6 +78,7 @@ async def main():
         ok('name/asset resolved via public node (init0 → 1.2.x, 0.00001 BTS → 1)', re.search(r'收款 init0 → 1\.2\.\d+;0\.00001 BTS \(1\.3\.0, 精度 5\) → 1\b', logtxt), [l for l in logtxt.splitlines() if '解析' in l][:1])
         body = await appr.inner_text('body')
         ok('transfer reaches approval window (decoded: init0, 0.00001 BTS, sign-only)', 'init0' in body and '0.00001 BTS' in body)
+        ok('plaintext memo encrypted in wallet and shown decrypted in approval', 'smoke memo 你好' in body)
         await appr.click('[data-testid=reject]')
         await dapp.wait_for_function("document.querySelector('[data-testid=log]').textContent.includes('用户拒绝了请求')", timeout=15000)
         ok('reject returns error to dApp log', True)
@@ -95,6 +97,73 @@ async def main():
             n = (await dapp.inner_text('[data-testid=log]')).count('用户拒绝了请求')
             await appr.click('[data-testid=reject]')
             await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('用户拒绝了请求').length - 1 > {n}", timeout=15000)
+
+        # ---- any-op panel ----
+        n_ops = await dapp.locator('[data-testid=anyop-select] option').count()
+        ok('any-op dropdown lists all 78 ops', n_ops == 78, str(n_ops))
+
+        async def anyop(name, edit=None):
+            await dapp.select_option('[data-testid=anyop-select]', name)
+            if edit:
+                await dapp.evaluate(edit)
+            return await dapp.inner_text('[data-testid=log]')
+
+        def rejected_count(t): return t.count('用户拒绝了请求')
+
+        # virtual op: wallet must refuse without opening an approval window
+        before = (await dapp.inner_text('[data-testid=log]')).count('失败')
+        await anyop('fill_order')
+        await dapp.click('[data-testid=anyop-submit]')
+        await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('失败').length - 1 > {before}", timeout=15000)
+        last = (await dapp.inner_text('[data-testid=log]')).splitlines()
+        ok('virtual op (fill_order) rejected by wallet', any('虚拟' in l or 'virtual' in l for l in last[:6]), [l for l in last if '失败' in l][:1])
+
+        # representative set: open approval, check Chinese summary + risk, reject
+        reps = ['asset_update_issuer', 'htlc_create', 'liquidity_pool_exchange', 'credit_offer_create', 'custom_authority_create',
+                'ticket_create', 'vesting_balance_create', 'committee_member_update_global_parameters', 'account_upgrade']
+        for name in reps:
+            await anyop(name)
+            n = rejected_count(await dapp.inner_text('[data-testid=log]'))
+            try:
+                async with ctx.expect_page(timeout=45000) as pinfo:
+                    await dapp.click('[data-testid=anyop-submit]')
+                appr = await pinfo.value
+                await appr.wait_for_selector(f'[data-testid=op][data-op={name}]', timeout=30000)
+                summ = await appr.inner_text('[data-testid=op] [data-testid=summary]')
+                risk = await appr.inner_text('[data-testid=risk]')
+                extra = ''
+                if name == 'asset_update_issuer':
+                    extra = 'OWNER' in await appr.inner_text('body')
+                    ok('asset_update_issuer flagged OWNER + high risk', extra and '高' in risk, risk)
+                ok(f'any-op {name}: approval rendered', len(summ) > 2, f'{summ[:60]} | {risk}')
+                await appr.click('[data-testid=reject]')
+                await dapp.wait_for_function(f"document.querySelector('[data-testid=log]').textContent.split('用户拒绝了请求').length - 1 > {n}", timeout=15000)
+            except Exception as e:
+                ok(f'any-op {name}: approval rendered', False, (await dapp.inner_text('[data-testid=log]')).splitlines()[-1][:200] + ' ' + str(e)[:80])
+
+        # nested proposal: 2 nested ops, high risk, ack gate; sign-only (NOT broadcast) and check result
+        await anyop('proposal_create')
+        async with ctx.expect_page(timeout=45000) as pinfo:
+            await dapp.click('[data-testid=anyop-submit]')
+        appr = await pinfo.value
+        await appr.set_viewport_size({'width': 420, 'height': 900})
+        await appr.wait_for_selector('[data-testid=nested-op]', timeout=30000)
+        nested = await appr.locator('[data-testid=nested-op]').evaluate_all('els => els.map(e => e.dataset.op)')
+        ok('proposal_create shows nested ops', nested == ['transfer', 'account_update'], str(nested))
+        ok('proposal risk = max(nested) = high', '高' in await appr.inner_text('[data-testid=risk]'))
+        ok('approve disabled until high-risk ack', await appr.is_disabled('[data-testid=approve]'))
+        await appr.screenshot(path=os.path.join(ROOT, 'screenshots-docs', 'approval-proposal.png'), full_page=True)
+        await appr.check('[data-testid=ack]')
+        ok('ack enables approve', await appr.is_enabled('[data-testid=approve]'))
+        ok('still sign-only before approving', await dapp.is_checked('[data-testid=mode-sign]') and '不广播' in await appr.inner_text('h1'))
+        await appr.click('[data-testid=approve]')
+        await dapp.wait_for_function("document.querySelector('[data-testid=log]').textContent.includes('签名结果')", timeout=20000)
+        import json
+        line = [l for l in (await dapp.inner_text('[data-testid=log]')).splitlines() if '签名结果: ' in l][-1]
+        stx = json.loads(line.split('签名结果: ', 1)[1])
+        prop = stx['operations'][0][1]
+        nfees = [int(w['op'][1]['fee']['amount']) for w in prop['proposed_ops']]
+        ok('sign-only proposal returns signed tx, nested fees filled by node', int(prop['fee']['amount']) > 0 and all(f > 0 for f in nfees) and len(stx['signatures']) == 1, f"fee {prop['fee']['amount']} nested {nfees}")
 
         # lock / unlock events
         await popup.bring_to_front(); await popup.reload(); await popup.wait_for_selector('header >> text=锁定')

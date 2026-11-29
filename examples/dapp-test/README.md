@@ -1,6 +1,6 @@
 # BTS Wallet dApp 测试页
 
-一个零构建的静态页面(`index.html` + `app.js` + `style.css`),用来在本地 Chrome 中测试 BTS Wallet 扩展的 `window.bitshares` 提供者。
+一个零构建的静态页面(`index.html` + `app.js` + `style.css` + 自动生成的 `op-templates.js`),用来在本地 Chrome 中测试 BTS Wallet 扩展的 `window.bitshares` 提供者。
 
 ## 运行
 
@@ -25,9 +25,10 @@ npx serve -l 8080 .              # 然后打开 http://localhost:8080/
 |---|---|
 | 钱包状态 | 检测 `window.bitshares`;`bts_chainId` 显示网络和 chainId;`bts_requestAccounts` 连接(弹出钱包连接确认);`bts_accounts` 查看已授权账户;选择签名账户 |
 | 提交方式 | **仅签名** `bts_signTransaction`(默认,不广播,返回已签名交易和 txid)/ **签名并广播** `bts_signAndBroadcast`。在主网选择广播时,页面会先弹一次浏览器确认框 |
-| 转账 | 收款方可填账户名或 `1.2.x`;资产可填符号或 `1.3.x`;按资产精度把人类可读金额换算成整数(BigInt,无浮点误差) |
+| 转账 | 收款方可填账户名或 `1.2.x`;资产可填符号或 `1.3.x`;按资产精度把人类可读金额换算成整数(BigInt,无浮点误差);可填**明文备注**,由钱包加密 |
 | 限价挂单 | 卖出数量/资产、至少收到数量/资产、有效期(天)、fill_or_kill |
 | 撤单 | 填 `1.7.x`,或点“加载我的挂单”从节点读取当前账户的挂单后点选 |
+| 任意操作 | 下拉框列出全部 **78 种**操作(标出风险基线和虚拟操作),选中后填入可编辑的示例 JSON;`$ACCOUNT` 自动替换为签名账户,不用填 fee。可以填单个操作数据,也可以填 `[["op名", {...}], ...]` 数组。示例值只演示格式,多数需要改成真实对象才能被链上接受。虚拟操作会被钱包拒绝(用来测试拒绝逻辑)。模板由 `npm run gen:templates` 生成 |
 | 日志 | 每次请求的参数和结果/错误;`lock` / `unlock` / `chainChanged` 事件 |
 
 页面**只构造 operations**,不填手续费、引用区块和过期时间,这些都由钱包补全,并在钱包审批窗口中确认。拒绝或关闭审批窗口时,页面会收到错误(`用户拒绝了请求` / `用户关闭了确认窗口`)。
@@ -36,8 +37,7 @@ npx serve -l 8080 .              # 然后打开 http://localhost:8080/
 页面会**另外直连一个公共节点(只读)**,用来把账户名转成 ID、查资产 ID 和精度、查询挂单。节点按 `bts_chainId` 返回的网络选择(主网:api.bts.mobi 等;测试网:testnet.dex.trading 等),连接后会核对 `get_chain_id`。这一步只用于填表;**最终以钱包审批窗口中从交易字节解码出的内容为准**。
 
 ### 备注(memo)
-**当前钱包提供者不支持由 dApp 传入明文备注。** 原因:链上的 memo 必须用发送方的 memo 私钥做 ECDH 加密,而私钥只在钱包里,dApp 拿不到。provider 目前只是把 operation 原样序列化,没有“明文备注 → 钱包内加密”的参数。所以本页的备注输入框是禁用的。钱包弹窗里自带的“发送”页面支持加密备注。
-TODO(钱包侧):为 `transfer` 增加类似 `memo: { plaintext }` 的参数,由 service worker 加密。
+从 0.2.0 起,dApp 可以直接传**明文**:`memo: '你好'`(或 `{ plaintext: '你好' }`)。钱包在 service worker 里用发送方当前链上 memo_key 对应的私钥加密,确认页显示解密后的明文。支持 `transfer`、`override_transfer`、`asset_issue`、`withdraw_permission_claim` 的 `memo` 和 `htlc_create` 的 `extensions.memo`(也包括提案里的嵌套操作)。钱包里没有该 memo 私钥时会报错。
 
 ## 自动化冒烟测试
 
@@ -47,6 +47,6 @@ npm run build:smoke
 python3 scripts/smoke-dapp.py   # 或 npm run smoke:dapp
 ```
 
-这个测试用无头 Chromium 加载 `dist-smoke/` 扩展,并用本地服务打开本页,全程**只用仅签名模式**,而且每个审批都点“拒绝”,**不会广播任何交易**。覆盖:检测提供者、显示 chainId、连接流程、转账名称/资产解析、转账/挂单/撤单进入审批窗口、拒绝后错误回传、lock/unlock 事件。
+这个测试用无头 Chromium 加载 `dist-smoke/` 扩展,并用本地服务打开本页,全程**只用仅签名模式**,除一笔嵌套提案“只签名”外,其余审批都点“拒绝”,**不会广播任何交易**。覆盖:检测提供者、显示 chainId、连接流程、转账名称/资产解析、转账(含明文备注,确认页显示解密结果)/挂单/撤单进入审批窗口、拒绝后错误回传、任意操作面板(78 种、虚拟操作被拒、9 种代表性操作的确认页)、嵌套提案(展示 + 高风险勾选 + 只签名并检查嵌套手续费)、lock/unlock 事件。
 
 > 测试里的签名账户是用 smoke 构建专用钩子挂上的公开示例私钥,正式构建里没有这个钩子。

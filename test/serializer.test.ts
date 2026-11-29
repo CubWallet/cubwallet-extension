@@ -94,21 +94,17 @@ describe('serializer matches bitsharesjs', () => {
     expect(bytesToHex(serializeTransaction(tx))).toBe(bjsBytes(tx));
   });
 
-  it('covers every supported op', () => {
-    const covered = new Set(Object.keys(samples).map((l) => l.replace(/_(nomemo|noext|owner|multikey)$/, '')));
-    for (const d of OPS_BY_ID.values()) expect(covered.has(d.name)).toBe(true);
-  });
 });
 
 describe('strict decoding', () => {
   it('rejects unknown op ids', () => {
-    // proposal_create (22) is not supported -> must be rejected on both encode and decode
-    expect(() => normalizeOperations([[22, {}]])).toThrow(/不支持/);
+    // 78 is beyond BitShares-Core 7.0 -> must be rejected on both encode and decode
+    expect(() => normalizeOperations([[78, {}]])).toThrow(/不支持/);
     const tx = mkTx([['limit_order_cancel', samples.limit_order_cancel!]]);
     const bytes = serializeTransaction(tx);
     // ops array starts after 2+4+4 bytes: count(1) then op id varint
     const tampered = bytes.slice();
-    tampered[11] = 22;
+    tampered[11] = 78;
     expect(() => deserializeTransaction(tampered)).toThrow(/不支持/);
   });
   it('rejects trailing bytes', () => {

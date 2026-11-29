@@ -37,3 +37,4 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 .ok-text { color:var(--ok); } .err-text { color:var(--err); }
 .field input, .field select { width:100%; min-width:0; }
 .grid2 > * { min-width:0; }
+textarea#anyop-json { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 8px; border: 1px solid #cfd6dd; border-radius: 6px; }

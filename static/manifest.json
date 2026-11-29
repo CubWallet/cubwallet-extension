@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BTS Wallet (MVP)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "BitShares 浏览器扩展钱包 MVP:私钥本地加密、交易逐字节解码确认、dApp 连接。",
   "minimum_chrome_version": "116",
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },

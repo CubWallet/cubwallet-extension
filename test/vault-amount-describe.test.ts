@@ -44,7 +44,7 @@ describe('describe / risk', () => {
   it('transfer is normal and shows human amounts', () => {
     const d = describeTransaction(decode([['transfer', { fee, from: '1.2.5', to: '1.2.6', amount: { amount: '150000', asset_id: '1.3.0' }, extensions: [] }]]), r);
     expect(d.risk).toBe('normal');
-    expect(d.ops[0]!.rows).toContainEqual(['金额', '1.5 BTS [1.3.0]']);
+    expect(d.ops[0]!.rows).toContainEqual(['金额 (amount)', '1.5 BTS [1.3.0]']);
   });
   it('account_update with owner is high risk', () => {
     const d = describeTransaction(decode([['account_update', { fee, account: '1.2.5', owner: { weight_threshold: 1, account_auths: [['1.2.6', 1]], key_auths: [], address_auths: [] }, extensions: [] }]]), r);

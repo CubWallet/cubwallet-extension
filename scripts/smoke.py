@@ -133,8 +133,10 @@ async def main():
             print(f'\n{len(results) - len(failed)}/{len(results)} checks passed'); sys.exit(1 if failed else 0)
 
         # unknown op rejected before any window opens
-        unk = await dapp.evaluate("""window.bitshares.request({method:'bts_signTransaction', params:{operations:[[22,{}]]}}).then(()=> 'resolved', e => e.message)""")
-        ok('unknown op (proposal_create) rejected', '不支持' in unk, unk)
+        unk = await dapp.evaluate("""window.bitshares.request({method:'bts_signTransaction', params:{operations:[[78,{}]]}}).then(()=> 'resolved', e => e.message)""")
+        ok('unknown op id 78 rejected', '不支持' in unk, unk)
+        virt = await dapp.evaluate("""window.bitshares.request({method:'bts_signTransaction', params:{operations:[['proposal_create',{fee_paying_account:'1.2.0',expiration_time:'2030-01-01T00:00:00',proposed_ops:[['fill_order',{order_id:'1.7.1',account_id:'1.2.0',pays:{amount:1,asset_id:'1.3.0'},receives:{amount:1,asset_id:'1.3.1'},fill_price:{base:{amount:1,asset_id:'1.3.0'},quote:{amount:1,asset_id:'1.3.1'}},is_maker:true}]],extensions:[]}]]}}).then(()=> 'resolved', e => e.message)""")
+        ok('virtual op nested in proposal rejected', '虚拟' in virt, virt)
 
         # sign-only request (no broadcast); approve and verify signature recovers the test key
         async with ctx.expect_page() as pinfo:

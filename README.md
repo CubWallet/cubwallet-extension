@@ -1,4 +1,4 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(MVP 0.1.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.2.0)
 
 一个面向 BitShares 的 Chrome MV3 扩展钱包最小可用版本,目标是接近 MetaMask 的安全模型:**私钥只在 service worker 里解密**,**签名前把将要签名的字节反序列化后逐项展示**,**dApp 按来源授权,没有静默自动签名**。
 
@@ -24,13 +24,15 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 
 ### dApp 测试页
 在线版:https://xiao93.github.io/bts-wallet/ 。
-`examples/dapp-test/` 是零构建的测试页(连接、转账、挂单/撤单、仅签名/广播、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
+`examples/dapp-test/` 是零构建的测试页(连接、转账(含明文备注)、挂单/撤单、**任意操作面板(全部 78 种 op)**、仅签名/广播、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
 
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 单元测试(vitest,41 项):序列化/签名/备注加密与 bitsharesjs 对拍、vault、金额、风险分级 |
-| `npm run test:live` | **在线**对拍:把 12 种操作的交易发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
+| `npm test` | 单元测试(vitest,198 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
+| `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
+| `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
+| `npm run gen:templates` | 从 `test/fixtures/op-samples.ts` 生成测试页的操作模板 `examples/dapp-test/op-templates.js` |
 | `npm run smoke` | 构建带测试钩子的 `dist-smoke/`,用 Playwright + Chromium(无头)加载扩展做端到端冒烟测试 |
 | `python3 scripts/smoke.py dist` | 对**正式构建** `dist/` 跑冒烟测试(不含测试钩子的子集) |
 | `npm run policy` | 依赖变化后重新生成 LavaMoat 策略 `lavamoat/webpack/policy.json` |
@@ -48,11 +50,14 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 - **资产余额**:`get_account_balances` + 资产精度/符号解析,全程整数运算,不用浮点。
 - **转账**:收款账户名校验、按资产精度解析金额、手续费由节点 `get_required_fees` 计算,并在确认页展示。
 - **加密备注(memo)**:ECDH + AES-256-CBC,和 bitsharesjs `Aes.encrypt_with_checksum` 逐字节一致(单元测试已对拍)。需要钱包里有该账户**当前链上 memo_key** 的私钥,否则禁用。
+- **dApp 明文备注**:dApp 可以在 `transfer`、`override_transfer`、`asset_issue`、`withdraw_permission_claim` 的 `memo`,以及 `htlc_create` 的 `extensions.memo` 里直接传字符串(或 `{ plaintext }`),包括提案中的嵌套操作。钱包在 service worker 里用**发送方的 memo 私钥**加密,确认页显示解密后的明文。
 - **收款页**:显示账户名 / ID,以及账户名的二维码。
 - **签名确认窗口**:独立弹出窗口。它**把待签名的字节反序列化**后渲染,而不是使用 dApp 传来的 JSON。
-  - 支持 12 种操作:`transfer`、`limit_order_create`、`limit_order_cancel`、`call_order_update`、`account_update`、`account_whitelist`、`account_upgrade`、`asset_issue`、`asset_reserve`、`vesting_balance_withdraw`、`override_transfer`、`liquidity_pool_exchange`。
-  - **未知 / 未支持的操作一律拒绝**:构造时拒绝,解码时也拒绝。
-  - **风险分级**:`account_update` 修改 owner/active、`asset_reserve`(销毁)、`override_transfer`、减少抵押,都标为**高风险**。高风险时必须先勾选“我已了解风险”,签名按钮才可用。
+  - **覆盖 BitShares-Core 7.0 的全部 78 种操作(id 0~77)**:71 种可签名;7 种虚拟操作(`fill_order`、`asset_settle_cancel`、`fba_distribute`、`execute_bid`、`htlc_redeemed`、`htlc_refund`、`credit_deal_expired`)只能解码展示,**钱包拒绝签名**(嵌套在提案里也拒绝)。
+  - id ≥ 78 的未知操作一律拒绝:构造时拒绝,解码时也拒绝。字段严格:未知字段、缺字段、尾部多余字节都拒绝。
+  - 每个操作都有**中文摘要**、逐字段明细(字段中文名 + 原名)、手续费、**签名所需权限**(按 bitshares-core `operations.cpp` 的规则计算 active / owner / 公钥 / 盲输入权限)。
+  - **提案 `proposal_create`**:递归解码 `proposed_ops`(最多 3 层),在确认页中嵌套展示,整体风险取嵌套操作的最高值;嵌套操作的手续费也由节点递归计算(`get_required_fees` 返回嵌套结果)。`proposal_update` / `proposal_delete` 会从链上读取提案内容一并展示(注明“来自链上,非本交易字节”)。
+  - **风险分级**:普通 / 注意 / 高风险。任何需要 OWNER 权限的操作、任何带“⚠️”警告的操作都会升为高风险;高风险时必须先勾选“我已逐项核对”,签名按钮才可用。
   - 显示账户名 + ID、资产符号 + ID、手续费、过期时间、原始 JSON/hex。如果本钱包密钥的权重达不到权限阈值(例如多签账户),会提示。
 - **自动锁定**:`chrome.alarms` 计时(默认 15 分钟,可设 1~240 分钟,有操作就重新计时);系统锁屏(`chrome.idle` 的 `locked` 状态)时立即锁定;浏览器重启后 `storage.session` 被清空,也就是锁定。
 - **dApp Provider**:`window.bitshares.request({ method, params })`,按 origin + 网络授权账户,设置页可以撤销。
@@ -69,6 +74,10 @@ const r = await window.bitshares.request({
 });
 // r = { txid, broadcasted: false, signed_transaction }
 // 签名并广播:method: 'bts_signAndBroadcast'
+// 明文备注(钱包内加密):{ from, to, amount, memo: '订单 #123' }
+// 提案(嵌套操作也用 [名称, 数据]):
+// ['proposal_create', { fee_paying_account: '1.2.x', expiration_time: '2030-01-01T00:00:00',
+//    proposed_ops: [['transfer', {...}]], extensions: [] }]
 window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 ```
 限制:只接受 https 以及 http://localhost、http://127.0.0.1 的顶层页面;每个站点同时最多 1 个待处理请求;请求 5 分钟超时;关闭确认窗口等同于拒绝。
@@ -83,9 +92,9 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 | 会话 | `chrome.storage.session` **只存 PBKDF2 派生出的 vault 密钥**和解锁时间,**不存密码**。显式设置 `TRUSTED_CONTEXTS`,内容脚本读不到。锁定时删除。 |
 | 私钥位置 | 只有 service worker 会解密 vault。每次签名或加密备注时才解密,用完对 `Uint8Array` 做 `fill(0)`。popup 和确认窗口**拿不到任何私钥**,只拿到公开数据、解码视图和结果。 |
 | 所见即所签 | SW 在本地序列化交易,保存这段**字节**。确认窗口拿到 hex 后自己反序列化并渲染。批准时 SW 再次校验字节并重新解码,然后对 `sha256(chain_id ‖ bytes)` 签名。dApp 给的 JSON 不参与展示。 |
-| 序列化正确性 | 自研 TS 序列化器(严格模式:拒绝未知字段、拒绝非空 extensions、拒绝尾部多余字节、拒绝不安全的 JS 大整数)。① 单元测试与 bitsharesjs 逐字节一致;② `npm run test:live` 与 BitShares 节点 C++ 序列化器(`get_transaction_hex`)对拍,**12/12 一致**(已在 api.bts.mobi 和 dex.iobanker.com 两个节点验证)。 |
+| 序列化正确性 | 自研 TS 序列化器(严格模式:拒绝未知字段和缺字段、拒绝未知 extension、拒绝尾部多余字节、拒绝不安全的 JS 大整数)。三重校验,见下文“操作覆盖与验证状态”。 |
 | 签名 | `@noble/curves` secp256k1,RFC6979 确定性 nonce,low-S,并满足 graphene canonical 规则(不满足就用额外熵重签),compact 头 `27+4+recid`。冒烟测试中,扩展产出的签名用 bitsharesjs **独立重新序列化后验证**通过。 |
-| 权限角色 | `account_update` 修改 owner/active 时用 **owner** 密钥签名,其它操作用 active 密钥。 |
+| 权限角色 | 按 bitshares-core 的所需权限规则:需要 owner 的账户用 **owner** 密钥(如 `account_update` 改 owner、`asset_update_issuer`、`proposal_update` 的 owner 批准),其它用 active(没有 active 私钥时退回 owner);`balance_claim`、`proposal_update` 的公钥批准用对应公钥。dApp 请求涉及的每个账户都必须已授权给该站点,且钱包里有私钥。 |
 | dApp 隔离 | MAIN world 的 `inpage.js` 只负责 postMessage;隔离 world 的 `contentscript.js` 只做转发。**origin 取自 `port.sender.origin`**(浏览器给出,页面无法伪造),只接受顶层 frame。后台 UI 接口只接受扩展页面(校验 `sender.url` 前缀),网页发起的调用会被拒绝。 |
 | 无静默签名 | 每一次签名都要在确认窗口中点击确认;没有“信任站点自动批准”。 |
 | 供应链 / 运行时加固 | **LavaMoat(`@lavamoat/webpack` 3.0.2)**:后台、popup、确认页三个特权上下文中,每个 npm 包都运行在 SES Compartment 里,只能访问 `lavamoat/webpack/policy.json` 中列出的全局对象(另有 `policy-override.json` 给 react-dom 补了 3 个全局)。SES `lockdown` 冻结内置对象(冒烟测试已验证 `Object.prototype` 被冻结)。页面侧脚本不做 lockdown,以免破坏网页。npm 11 默认阻止依赖的 install scripts。 |
@@ -94,39 +103,73 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 
 ---
 
-## 4. 测试(本次实际跑过的)
+## 4. 操作覆盖与验证状态
 
-- `npm test`:41 项通过。内容:12 种操作共 16 个样例(含 memo、extension、多公钥/多账户/投票排序)与 bitsharesjs 逐字节一致并能往返;账户名+密码派生、WIF、TEST 前缀公钥与 bitsharesjs 一致;25 组随机签名都是 canonical 且能用 bitsharesjs 验证/恢复;memo 加密(含中文、空串、300 字节、40 组随机密钥)与 bitsharesjs 一致且可互相解密;vault 往返、错误密码、密文篡改检测;金额格式化与解析;风险分级。
-- `npm run test:live`:12/12 与节点 C++ 序列化器一致。这项测试发现并修复了一个 bug:多公钥 `key_auths` 的排序规则应按 `ripemd160(sha512(pubkey))`,而不是按原始字节。
-- `npm run smoke`(无头 Chromium 159,加载 `dist-smoke/`):**31/31 通过**。覆盖:
-  - 扩展加载;SW 和 popup 中 SES lockdown 生效;无未捕获错误。
-  - 创建钱包;用错误密码按“账户名+密码”导入被链上校验拒绝。
-  - 观察账户 `committee-account` 从**主网在线节点**读取余额(53 种资产)。
-  - `storage.session` 只有 `vaultKey`/`unlockedAt`;vault 参数正确;`storage.local` 中没有明文密码。
-  - 锁定会清除会话密钥;错误密码被拒;解锁后余额重新加载;收款页二维码。
-  - dApp:`bts_chainId`;未授权时签名被拒;连接确认页显示真实 origin;`bts_requestAccounts` 返回授权账户;`proposal_create` 被拒。
-  - `bts_signTransaction`(只签名)确认页从字节解码出挂单操作并提示权重不足;签名结果经 bitsharesjs 独立验证。
-  - `account_update` 修改 owner 被标为高风险,未勾选确认前按钮禁用;拒绝能传回 dApp。
-  - 内部转账确认页正确解码(`init0`、0.00001 BTS)后点拒绝。
-  - 切换到测试网,连接测试网节点并读取余额。
+共 **78 种**(BitShares-Core 7.0,id 0~77):**71 种可签名 + 7 种虚拟操作(只解码,拒绝签名)**。
+
+| 校验方式 | 结果 |
+|---|---|
+| 节点 C++ 序列化器 `get_transaction_hex`(`npm run test:live`) | **78/78 种操作 + 11 个边界样例,89/89 逐字节一致**,另做“节点 hex → 本地解码 → 再编码”往返;在 api.bts.mobi 和 dex.iobanker.com 两个主网节点验证 |
+| bitshares-core 源码 `FC_REFLECT` 字段名/顺序(`npm run check:reflect`,commit e52a11d) | 78/78 一致 |
+| bitsharesjs 逐字节对拍(`npm test`) | 66 种一致(其中 5 种 bitsharesjs 缺少新 extension 字段,清空 extensions 后对比:`limit_order_create`、`account_create`、`asset_update`、`asset_publish_feed`、`credit_offer_accept`) |
+| bitsharesjs 无法对拍的 12 种(只有节点校验) | `fill_order`、`asset_settle_cancel`、`htlc_redeemed`、`htlc_refund`(bjs 结构过旧);`fba_distribute`(bjs 缺类型);`committee_member_update_global_parameters`(bjs 手续费表过旧);`custom_authority_create/update/delete`(bjs 实现有问题);`liquidity_pool_update`、`credit_deal_update`、`limit_order_update`(bjs 没有) |
+
+按组:
+- 转账/市场:transfer、override_transfer、limit_order_create/cancel/update、call_order_update、bid_collateral、asset_settle —— 节点 ✓、bjs ✓(limit_order_update 只有节点)。
+- 账户:account_create/update/whitelist/upgrade/transfer(含 special authority、buyback 扩展)—— 节点 ✓、bjs ✓(account_create 扩展只有节点)。
+- 资产:asset_create/update/update_bitasset/update_feed_producers/issue/reserve/fund_fee_pool/global_settle/publish_feed/claim_fees/claim_pool/update_issuer —— 节点 ✓、bjs ✓(部分新扩展只有节点)。
+- 提案:proposal_create(含嵌套)/update/delete —— 节点 ✓、bjs ✓。
+- 见证人/理事会/预算项目/投票锁仓:witness_*、committee_member_*、worker_create、ticket_create/update —— 节点 ✓;理事会全局参数只有节点。
+- 归属余额/提款权限/余额领取/custom/assert:节点 ✓、bjs ✓。
+- HTLC:htlc_create(含备注扩展)/redeem/extend 节点 ✓、bjs ✓;虚拟 htlc_redeemed/htlc_refund 只有节点。
+- 隐私转账:transfer_to_blind、blind_transfer、transfer_from_blind —— 节点 ✓、bjs ✓。
+- 自定义权限 custom_authority_*(含递归限制条件)—— 只有节点 ✓。
+- 流动池 liquidity_pool_*、无息借贷 samet_fund_*、借贷 credit_offer_* / credit_deal_* —— 节点 ✓、bjs ✓(liquidity_pool_update、credit_deal_update 只有节点)。
+
+风险基线(另有动态升级:需要 OWNER、带 ⚠️ 警告、嵌套高风险都会升为高风险):
+- **高风险**:account_transfer、asset_reserve、asset_global_settle、asset_update_issuer、override_transfer、proposal_update、withdraw_permission_create/update、committee_member_update_global_parameters、transfer_to_blind、blind_transfer、transfer_from_blind、custom_authority_create/update。
+- **普通**:transfer、limit_order_create/cancel/update、withdraw_permission_claim/delete、vesting_balance_withdraw、assert、asset_claim_fees、htlc_redeem/extend、liquidity_pool_deposit/withdraw/exchange、samet_fund_repay、credit_deal_repay/update。
+- 其余为**注意**。
+
+**未验证 / 限制(请勿高估)**
+- 以上只证明了**字节编码**正确。没有任何一种操作在链上真实广播过,所以链上是否接受(业务规则、权限、owner 签名)都**未验证**。
+- 中文摘要和风险分级是人工编写的,没有经过第三方审阅。
+- 隐私转账:能解码和签名,但钱包不管理盲转账的一次性密钥(stealth),dApp 请求所需的盲输入密钥必须属于已授权账户,实际基本用不上。
+- `proposal_update` / `proposal_delete` 展示链上提案内容的路径只有单元测试,冒烟测试没覆盖(需要真实存在的提案)。
+- 明文备注:冒烟测试只端到端跑了 `transfer`;其它 4 种操作走同一段代码,没有单独端到端测试。
+- 链上提案里嵌套操作的备注不解密。
+
+---
+
+## 5. 测试(本次实际跑过的)
+
+- `npm test`:**198 项通过**。全部 78 种操作编码→解码→再编码一致且都能生成中文摘要;66 种与 bitsharesjs 逐字节一致;所需权限规则(account_update 只改 active 不需要 owner、asset_update_issuer 需要 owner、理事会参数由 1.2.0 付费、盲转账由 1.2.4 付费 + 输入权限、balance_claim 公钥、proposal_update 批准);虚拟操作(含嵌套)被拒;嵌套提案展示与风险;以及 0.1.0 已有的密钥派生、签名、memo 加密、vault、金额测试。
+- `npm run test:live`:**89/89** 与节点 C++ 序列化器一致(api.bts.mobi、dex.iobanker.com)。
+- `npm run check:reflect`:78 种操作,0 处字段不一致。
+- `npm run smoke`(无头 Chromium,`dist-smoke/`):**32/32 通过**(新增:id 78 被拒、提案里嵌套虚拟操作被拒)。
+- `npm run smoke:dapp`:**34/34 通过**。新增覆盖:
+  - 转账带明文备注 → 钱包加密 → 确认页显示解密后的明文;
+  - 任意操作面板列出 78 种操作;`fill_order`(虚拟)被钱包拒绝;
+  - 9 种代表性操作进入确认页并显示中文摘要/风险:asset_update_issuer(OWNER + 高风险)、htlc_create、liquidity_pool_exchange、credit_offer_create、custom_authority_create、ticket_create、vesting_balance_create、committee_member_update_global_parameters、account_upgrade(全部点拒绝);
+  - `proposal_create`(嵌套 transfer + account_update owner):确认页展示 2 个嵌套操作,风险为高,未勾选前签名按钮禁用;**只签名不广播**后,返回的交易中外层和嵌套操作的手续费都已由节点填好。
 - `python3 scripts/smoke.py dist`(正式构建):**21/21 通过**,并确认正式构建里**不存在**测试钩子。
 
 > 冒烟测试中签名用的密钥:`dist-smoke` 构建带一个 `debugImportUnchecked` 钩子,可以不经链上校验把一个公开的示例 WIF 挂到 `committee-account` 上,用来跑通签名流程。**这些签名对链上账户无效,且只调用了不广播的 `bts_signTransaction`**;涉及广播的请求全部被拒绝。正式构建通过 `__SMOKE__=false` 把钩子剔除,打包脚本也会检查。
 
-截图见 `screenshots-docs/`:欢迎页、主网余额、收款二维码、挂单确认、高风险 `account_update` 确认、转账确认、测试网余额。
+截图见 `screenshots-docs/`:欢迎页、主网余额、收款二维码、挂单确认、高风险 `account_update` 确认、转账确认、测试网余额、嵌套提案确认(`approval-proposal.png`)、dApp 测试页。
 
 ---
 
-## 5. 已知缺口 / TODO(请勿高估)
+## 6. 已知缺口 / TODO(请勿高估)
 
 **未验证**
-- 没有用真实账户在链上广播过任何交易,主网和测试网都没有。下面三条路径都没有端到端验证过:**广播**、**owner 签名被链上接受**、**内部转账 + 加密备注**(备注只做了与 bitsharesjs 的单元对拍)。
+- 没有用真实账户在链上广播过任何交易,主网和测试网都没有。下面这些都没有在链上验证过:**广播**、**owner 签名被链上接受**、任何操作被链上接受;加密备注只做了与 bitsharesjs 的单元对拍和冒烟测试中的钱包内解密。
 - 只在无头 Chromium 159 中测试过,没有在桌面版 Chrome 中手工测试。
 
 **功能缺口**
 - 不能在链上注册新账户(水龙头/注册人);没有 brainkey / BIP39 / SLIP-48;没有导出私钥或备份界面。
 - 没有交易历史,也没有历史备注解密。
-- 只支持 12 种操作。不支持 proposal(及嵌套操作)、HTLC、blind 等;`account_update` 的 extensions(special authority)也不支持。
+- 盲转账(stealth)不管理一次性密钥。
 - 多签只做权重不足提示,不支持部分签名后导出给其他签名人。
 - 没有 Beet 兼容层、没有钓鱼域名名单、没有 Ledger、不支持 Firefox。
 
@@ -148,7 +191,7 @@ window.bitshares.on('lock', () => {}); // 事件:lock / unlock / chainChanged
 
 ---
 
-## 6. 目录结构
+## 7. 目录结构
 
 ```
 src/
@@ -159,12 +202,12 @@ src/
   ui/popup.tsx          弹出页(React)
   ui/approval.tsx       确认窗口:从字节反序列化并渲染
   lib/serializer.ts     严格的 graphene 二进制序列化/反序列化
-  lib/ops.ts            12 种操作定义、交易结构
-  lib/describe.ts       可读化 + 风险分级
+  lib/ops.ts            全部 78 种操作定义、交易结构、所需权限
+  lib/describe.ts       中文摘要、逐字段展示、嵌套提案、风险分级
   lib/keys.ts tx.ts memo.ts vault.ts chain.ts amount.ts networks.ts hardening.ts
 static/                 manifest.json、html、css、图标
 lavamoat/webpack/       LavaMoat 策略(policy.json + policy-override.json)
-test/                   vitest 单元测试 + test/node-hex.live.ts 在线对拍
+test/                   vitest 单元测试 + test/node-hex.live.ts 在线对拍;test/fixtures/op-samples.ts 全部操作样例
 scripts/smoke.py        Playwright 冒烟测试;scripts/verify-signed.cjs 签名独立验证;scripts/package.mjs 打包
 screenshots-docs/       截图
 release/bts-wallet-mvp.zip

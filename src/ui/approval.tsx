@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { send, useAsync, ErrorBox, Field } from './common';
 import type { ApprovalView, WalletState } from '../lib/messages';
 import { deserializeTransaction } from '../lib/ops';
-import { describeTransaction } from '../lib/describe';
+import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
 import { hexToBytes } from '../lib/bytes';
 import { NETWORKS } from '../lib/networks';
 
@@ -105,7 +105,8 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       const tx = deserializeTransaction(hexToBytes(view.txHex ?? ''), view.prefix);
       const desc = describeTransaction(tx, {
         accounts: view.accounts ?? {}, assets: view.assets ?? {},
-        myAccounts: (view.signers ?? []).map((s) => s.accountId), memos: view.memos ?? {},
+        myAccounts: view.myAccounts ?? (view.signers ?? []).map((s) => s.accountId), memos: view.memos ?? {},
+        proposals: (view.proposals ?? {}) as any,
       });
       return { tx, desc, err: null as string | null };
     } catch (e) {
@@ -120,14 +121,11 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
     <>
       <h1>{view.broadcast ? '签名并广播交易' : '签名交易(不广播)'}</h1>
       <div className={`risk risk-${desc.risk}`} data-testid="risk">
-        风险等级:{desc.risk === 'high' ? '高' : desc.risk === 'medium' ? '中' : '普通'}
+        风险等级:{RISK_LABEL[desc.risk]}
       </div>
-      {desc.ops.map((op) => (
-        <div className={`op op-${op.risk}`} key={op.index} data-testid="op">
-          <div className="op-title">#{op.index + 1} {op.label} <span className="muted small">{op.name}</span></div>
-          <table><tbody>{op.rows.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}</tbody></table>
-          {op.warnings.map((w) => <div className="warn" key={w}>{w}</div>)}
-        </div>
+      {desc.ops.map((op) => <OpCard op={op} key={op.path} />)}
+      {(view.keys ?? []).filter((k) => !k.have).map((k) => (
+        <div className="warn" key={k.pub}>本钱包没有公钥 {k.pub} 对应的私钥,签名会失败。</div>
       ))}
       {weightProblems.map((s) => (
         <div className="warn" key={s.accountId + s.role}>账户 {s.accountId} 的 {s.role} 权限:本钱包的密钥权重不足阈值,签名可能不足以通过链上验证(多签)。</div>
@@ -143,6 +141,23 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         <button className="primary" data-testid="approve" disabled={busy || (high && !ack)} onClick={onApprove}>{view.broadcast ? '签名并广播' : '签名'}</button>
       </div>
     </>
+  );
+}
+
+function OpCard({ op, nested = false }: { op: OpView; nested?: boolean }) {
+  return (
+    <div className={`op op-${op.risk}${nested ? ' nested' : ''}`} data-testid={nested ? 'nested-op' : 'op'} data-op={op.name}>
+      <div className="op-title">#{op.path.split('/').map((x) => (x.startsWith('p') ? Number(x.slice(1)) + 1 : Number(x) + 1)).join('.')} {op.label} <span className="muted small">{op.name}</span> <span className={`badge risk-${op.risk}`}>{RISK_LABEL[op.risk]}</span></div>
+      <div className="summary" data-testid="summary">{op.summary}</div>
+      <table><tbody>{op.rows.map(([k, v], i) => <tr key={k + i}><th>{k}</th><td>{v}</td></tr>)}</tbody></table>
+      {op.warnings.map((w, i) => <div className="warn" key={w + i}>{w}</div>)}
+      {op.nested ? (
+        <div className="nested-box" data-testid="nested">
+          <div className="muted small">{op.nestedTitle}</div>
+          {op.nested.map((n) => <OpCard op={n} nested key={n.path} />)}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

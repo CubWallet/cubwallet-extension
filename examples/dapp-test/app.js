@@ -173,6 +173,8 @@ function renderAccounts(list) {
     const o = document.createElement('option'); o.value = a.id; o.textContent = a.id ? `${a.name} (${a.id})` : a.name; return o;
   }));
   if (state.accounts.some((a) => a.id === prev)) sel.value = prev;
+  const ta = $('#anyop-json');
+  if (ta && sel.value && ta.value.includes('"$ACCOUNT"')) ta.value = ta.value.split('"$ACCOUNT"').join(JSON.stringify(sel.value));
 }
 
 function signer() {
@@ -190,6 +192,7 @@ async function submitOps(operations) {
   }
   const r = await request(method, { operations });
   log('ok', r.broadcasted ? `已广播,txid ${r.txid}` : `已签名(未广播),txid ${r.txid}`);
+  if (r.signed_transaction) log('', '签名结果: ' + JSON.stringify(r.signed_transaction));
   return r;
 }
 
@@ -210,7 +213,10 @@ async function onTransfer(ev) {
   const asset = await resolveAsset(f.get('asset'));
   const amount = toInteger(f.get('amount'), asset.precision);
   log('', `解析: 收款 ${to.name} → ${to.id};${f.get('amount')} ${asset.symbol} (${asset.id}, 精度 ${asset.precision}) → ${amount}`);
-  await submitOps([['transfer', { from, to: to.id, amount: { amount, asset_id: asset.id }, extensions: [] }]]);
+  const op = { from, to: to.id, amount: { amount, asset_id: asset.id }, extensions: [] };
+  const memo = String(f.get('memo') || '');
+  if (memo) op.memo = memo; // plaintext: the wallet encrypts it with your memo key
+  await submitOps([['transfer', op]]);
 }
 
 async function onOrder(ev) {
@@ -253,6 +259,45 @@ async function onLoadOrders() {
   log('ok', `已加载 ${orders.length} 个挂单(点击可填入撤单)`);
 }
 
+// ---------------- 任意操作 ----------------
+const TEMPLATES = window.BTS_OP_TEMPLATES || [];
+const RISK_CN = { normal: '普通', caution: '注意', high: '高风险' };
+
+function fillTemplate() {
+  const t = TEMPLATES.find((x) => x.name === $('#anyop-select').value);
+  if (!t) return;
+  let acct = '$ACCOUNT';
+  try { acct = signer(); } catch { /* not connected yet */ }
+  $('#anyop-json').value = JSON.stringify(t.template, null, 2).split('"$ACCOUNT"').join(JSON.stringify(acct));
+}
+
+function initAnyOp() {
+  const sel = $('#anyop-select');
+  for (const t of TEMPLATES) {
+    const o = document.createElement('option');
+    o.value = t.name;
+    o.textContent = `#${t.id} ${t.name} — ${t.label}${t.virtual ? '(虚拟,钱包会拒绝)' : ''} [${RISK_CN[t.risk] || t.risk}]`;
+    sel.append(o);
+  }
+  sel.addEventListener('change', fillTemplate);
+  $('#anyop-reset').addEventListener('click', fillTemplate);
+  $('#signer').addEventListener('change', fillTemplate);
+  fillTemplate();
+}
+
+async function onAnyOp() {
+  const name = $('#anyop-select').value;
+  let parsed;
+  try { parsed = JSON.parse($('#anyop-json').value); } catch (e) { throw new Error('JSON 格式错误: ' + e.message); }
+  let acct = null;
+  try { acct = signer(); } catch { /* ignore */ }
+  const replace = (v) => Array.isArray(v) ? v.map(replace) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, replace(x)])) : (v === '$ACCOUNT' ? (acct || (() => { throw new Error('请先连接并选择签名账户'); })()) : v);
+  parsed = replace(parsed);
+  const ops = Array.isArray(parsed) ? parsed : [[name, parsed]];
+  await submitOps(ops);
+}
+
 // ---------------- 初始化 ----------------
 function attach(provider) {
   if (state.provider) return;
@@ -278,6 +323,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#form-transfer').addEventListener('submit', guard(onTransfer));
   $('#form-order').addEventListener('submit', guard(onOrder));
   $('#form-cancel').addEventListener('submit', guard(onCancel));
+  $('#anyop-submit').addEventListener('click', guard(onAnyOp));
+  initAnyOp();
 
   if (window.bitshares) attach(window.bitshares);
   else {

@@ -5,6 +5,7 @@
  * and unknown operation ids are rejected.
  */
 import { bytesToHex, concatBytes, hexToBytes } from './bytes';
+import { base58 } from '@scure/base';
 import { parsePublicKey, publicKeyToString } from './keys';
 import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha512 } from '@noble/hashes/sha2.js';
@@ -214,17 +215,18 @@ export const timePointSec: T<string> = {
   read: (r) => new Date(r.u32() * 1000).toISOString().slice(0, 19),
 };
 
-const SPACE_TYPE: Record<string, [number, number]> = {
-  account: [1, 2],
-  asset: [1, 3],
-  limit_order: [1, 7],
-  vesting_balance: [1, 13],
-  liquidity_pool: [1, 19],
-};
+/** Protocol-space (1.x.y) object types, from graphene/protocol/types.hpp. */
+export const PROTOCOL_TYPES = {
+  base: 1, account: 2, asset: 3, force_settlement: 4, committee_member: 5, witness: 6, limit_order: 7, call_order: 8,
+  custom: 9, proposal: 10, operation_history: 11, withdraw_permission: 12, vesting_balance: 13, worker: 14, balance: 15,
+  htlc: 16, custom_authority: 17, ticket: 18, liquidity_pool: 19, samet_fund: 20, credit_offer: 21, credit_deal: 22,
+} as const;
+export type ProtocolKind = keyof typeof PROTOCOL_TYPES;
 
-export function protocolId(kind: keyof typeof SPACE_TYPE): T<string> {
-  const [space, type] = SPACE_TYPE[kind] as [number, number];
-  const re = new RegExp(`^${space}\\.${type}\\.(\\d+)$`);
+/** object_id<1, T> packed as varint32 instance (fc unsigned_int); JSON "1.T.n". */
+export function protocolId(kind: ProtocolKind): T<string> {
+  const type = PROTOCOL_TYPES[kind];
+  const re = new RegExp(`^1\\.${type}\\.(\\d+)$`);
   return {
     name: `protocol_id_type(${kind})`,
     write: (w, v) => {
@@ -232,7 +234,93 @@ export function protocolId(kind: keyof typeof SPACE_TYPE): T<string> {
       if (!m) throw new Error(`invalid ${kind} id: ${v}`);
       w.varint32(Number(m[1]));
     },
-    read: (r) => `${space}.${type}.${r.varint32()}`,
+    read: (r) => `1.${type}.${r.varint32()}`,
+  };
+}
+
+/** Generic object_id_type: uint64 = space<<56 | type<<48 | instance(48 bits); JSON "s.t.i". */
+export const objectId: T<string> = {
+  name: 'object_id_type',
+  write: (w, v) => {
+    const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(v));
+    if (!m) throw new Error(`invalid object id: ${v}`);
+    const sp = BigInt(m[1] as string), ty = BigInt(m[2] as string), ins = BigInt(m[3] as string);
+    if (sp > 0xffn || ty > 0xffn || ins >= 1n << 48n) throw new Error(`object id out of range: ${v}`);
+    w.u64((sp << 56n) | (ty << 48n) | ins);
+  },
+  read: (r) => {
+    const n = r.u64();
+    return `${n >> 56n}.${(n >> 48n) & 0xffn}.${n & ((1n << 48n) - 1n)}`;
+  },
+};
+
+/** fc::unsigned_int (varint), JSON number. */
+export const unsignedInt: T<number> = {
+  name: 'unsigned_int',
+  write: (w, v) => w.varint32(Number(v)),
+  read: (r) => r.varint32(),
+};
+
+/** void_t / empty struct: no bytes, JSON {}. */
+export const voidT: T<Record<string, never>> = {
+  name: 'void_t',
+  write: (_w, v) => {
+    if (v !== undefined && v !== null && (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length > 0)) throw new Error('void_t must be {}');
+  },
+  read: () => ({}),
+};
+
+/** fc::static_variant: varint tag + value; JSON [tag, value]. */
+export function staticVariant(name: string, types: T<any>[]): T<[number, unknown]> {
+  return {
+    name,
+    write: (w, v) => {
+      if (!Array.isArray(v) || v.length !== 2) throw new Error(`${name}: expected [tag, value]`);
+      const tag = Number(v[0]);
+      const t = types[tag];
+      if (!Number.isInteger(tag) || !t) throw new Error(`${name}: unknown variant tag ${String(v[0])}`);
+      w.varint32(tag);
+      t.write(w, v[1]);
+    },
+    read: (r) => {
+      const tag = r.varint32();
+      const t = types[tag];
+      if (!t) throw new Error(`${name}: unknown variant tag ${tag}`);
+      return [tag, t.read(r)];
+    },
+  };
+}
+
+/** flat_set<static_variant, type_lt>: ordered and unique by tag. */
+export function variantSet(name: string, types: T<any>[]): T<[number, unknown][]> {
+  return set(staticVariant(name, types), (v) => Number(v[0]));
+}
+
+/** future_extensions (flat_set<static_variant<void_t>>). JSON [] (or [[0,{}]]). */
+export const futureExtensions: T<unknown[]> = (() => {
+  const inner = variantSet('future_extensions', [voidT]);
+  return {
+    name: 'extensions',
+    write: (w, v) => inner.write(w, (v ?? []) as [number, unknown][]),
+    read: (r) => inner.read(r),
+  };
+})();
+
+/** Lazily-resolved type, for recursive definitions (restrictions, nested operations). */
+export function lazy<V>(f: () => T<V>, name = 'lazy'): T<V> {
+  return { name, write: (w, v) => f().write(w, v), read: (r) => f().read(r) };
+}
+
+/** std::pair<A,B>, JSON [a, b]. */
+export function pair<A, B>(a: T<A>, b: T<B>): T<[A, B]> {
+  return {
+    name: `pair(${a.name},${b.name})`,
+    write: (w, v) => {
+      if (!Array.isArray(v) || v.length !== 2) throw new Error('pair expected');
+      a.write(w, v[0]);
+      b.write(w, v[1]);
+    },
+    read: (r) => [a.read(r), b.read(r)],
   };
 }
 
@@ -241,6 +329,26 @@ export const publicKey: T<string> = {
   write: (w, v) => w.raw(parsePublicKey(v).bytes),
   read: (r) => publicKeyToString(r.raw(33), r.prefix),
 };
+
+/** graphene address (ripemd160 of pubkey); JSON prefix + base58(addr20 + ripemd160(addr20)[0:4]). */
+export const address: T<string> = {
+  name: 'address',
+  write: (w, v) => w.raw(parseAddress(v)),
+  read: (r) => addressToString(r.raw(20), r.prefix),
+};
+export function addressToString(addr: Uint8Array, prefix: string): string {
+  return prefix + base58.encode(concatBytes(addr, ripemd160(addr).slice(0, 4)));
+}
+export function parseAddress(s: string): Uint8Array {
+  const m = /^([A-Z]{2,8})([1-9A-HJ-NP-Za-km-z]+)$/.exec(String(s));
+  if (!m) throw new Error(`invalid address ${s}`);
+  const raw = base58.decode(m[2] as string);
+  if (raw.length !== 24) throw new Error('invalid address length');
+  const a = raw.slice(0, 20);
+  const c = ripemd160(a).slice(0, 4);
+  if (!c.every((x, i) => x === raw[20 + i])) throw new Error('address checksum mismatch');
+  return a;
+}
 
 export function optional<V>(t: T<V>): T<V | undefined> {
   return {
@@ -296,14 +404,18 @@ function cmpBytes(a: Uint8Array, b: Uint8Array): number {
  * sort like the C++ operator< (ids: numeric instance; pubkeys: ripemd160(sha512(key)); vote ids:
  * the packed uint32 content). On decode we require input to already be sorted.
  */
-export function set<V>(t: T<V>, keyOrder: (v: V) => Uint8Array | number): T<V[]> {
+export type OrderKey = Uint8Array | number | bigint;
+export function set<V>(t: T<V>, keyOrder: (v: V) => OrderKey): T<V[]> {
   const cmp = (a: V, b: V) => {
     const ka = keyOrder(a), kb = keyOrder(b);
-    return typeof ka === 'number' && typeof kb === 'number' ? ka - kb : cmpBytes(ka as Uint8Array, kb as Uint8Array);
+    if (ka instanceof Uint8Array && kb instanceof Uint8Array) return cmpBytes(ka, kb);
+    const x = BigInt(ka as number | bigint), y = BigInt(kb as number | bigint);
+    return x < y ? -1 : x > y ? 1 : 0;
   };
   return {
     name: `set(${t.name})`,
     write: (w, v) => {
+      if (!Array.isArray(v)) throw new Error(`set(${t.name}) expected array`);
       const sorted = [...v].sort(cmp);
       for (let i = 1; i < sorted.length; i++) if (cmp(sorted[i - 1] as V, sorted[i] as V) === 0) throw new Error('duplicate in set');
       w.varint32(sorted.length);
@@ -317,7 +429,7 @@ export function set<V>(t: T<V>, keyOrder: (v: V) => Uint8Array | number): T<V[]>
   };
 }
 
-export function map<K, V>(k: T<K>, val: T<V>, keyOrder: (v: K) => Uint8Array | number): T<[K, V][]> {
+export function map<K, V>(k: T<K>, val: T<V>, keyOrder: (v: K) => OrderKey): T<[K, V][]> {
   const pair: T<[K, V]> = {
     name: `pair(${k.name},${val.name})`,
     write: (w, [a, b]) => {
@@ -329,24 +441,18 @@ export function map<K, V>(k: T<K>, val: T<V>, keyOrder: (v: K) => Uint8Array | n
   return set(pair, (p) => keyOrder(p[0]));
 }
 
-/** future_extensions: we only accept the empty set. */
-export const emptyExtensions: T<unknown[]> = {
-  name: 'extensions',
-  write: (w, v) => {
-    if (v !== undefined && (!Array.isArray(v) || v.length > 0)) throw new Error('non-empty extensions are not supported');
-    w.varint32(0);
-  },
-  read: (r) => {
-    if (r.varint32() !== 0) throw new Error('non-empty extensions are not supported');
-    return [];
-  },
-};
+/** @deprecated alias kept for older imports */
+export const emptyExtensions = futureExtensions;
 
 /** graphene `extension<T>` struct: count, then (index, value) for present fields. */
 export function extension(fields: [string, T<any>][]): T<Record<string, unknown> | undefined> {
   return {
     name: 'extension',
     write: (w, v) => {
+      if (Array.isArray(v)) {
+        if (v.length) throw new Error('extension<T> must be an object');
+        v = {};
+      }
       const present = fields.map(([n, t], i) => [i, n, t] as const).filter(([, n]) => v && (v as any)[n] !== undefined && (v as any)[n] !== null);
       if (v) for (const key of Object.keys(v)) if (!fields.some(([n]) => n === key)) throw new Error(`unknown extension field ${key}`);
       w.varint32(present.length);
@@ -373,9 +479,10 @@ export function extension(fields: [string, T<any>][]): T<Record<string, unknown>
   };
 }
 
-export function struct<V extends Record<string, unknown>>(name: string, fields: [string, T<any>][]): T<V> {
+export function struct<V extends Record<string, unknown>>(name: string, fields: [string, T<any>][]): T<V> & { fields: [string, T<any>][] } {
   return {
     name,
+    fields,
     write: (w, v) => {
       if (!v || typeof v !== 'object') throw new Error(`${name}: object expected`);
       for (const key of Object.keys(v)) {
@@ -429,17 +536,12 @@ export const voteOrder = (v: string) => {
   return new DataView(b.buffer).getUint32(0, true);
 };
 
-/** address_auths is deprecated; only the empty map is supported. */
-export const emptyAddressAuths: T<unknown[]> = {
-  name: 'address_auths',
-  write: (w, v) => {
-    if (v !== undefined && (!Array.isArray(v) || v.length > 0)) throw new Error('address_auths not supported');
-    w.varint32(0);
-  },
-  read: (r) => {
-    if (r.varint32() !== 0) throw new Error('address_auths not supported');
-    return [];
-  },
-};
+/** Ordering helpers for sorted containers. */
+export const utf8Order = (v: string) => new TextEncoder().encode(v);
+export const hexOrder = (v: string) => hexToBytes(v);
+export const addressOrder = (v: string) => parseAddress(v);
+export const boolOrder = (v: boolean) => (v ? 1 : 0);
+export const intOrder = (v: string | number) => BigInt(v);
+export const timeOrder = (v: string) => Date.parse(/Z$/.test(v) ? v : v + 'Z');
 
 export { serializeOne };

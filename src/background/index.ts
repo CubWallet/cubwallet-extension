@@ -8,8 +8,11 @@ import { bytesToHex, hexToBytes, wipe } from '../lib/bytes';
 import { deriveAccountKeys, parsePublicKey, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
 import { encryptMemo, decryptMemo, randomNonce } from '../lib/memo';
 import { NETWORKS, NetworkId } from '../lib/networks';
-import { deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation } from '../lib/ops';
-import { collectIds } from '../lib/describe';
+import {
+  deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation, requiredAuthorities,
+  mergeAuthorities, assertSignable, RequiredAuth,
+} from '../lib/ops';
+import { collectIds, collectMemos } from '../lib/describe';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
 import type { AccountMeta, ApprovalView, BalanceView, UiRequest, UiResponse, WalletState } from '../lib/messages';
@@ -240,41 +243,54 @@ async function getBalances(accountId: string): Promise<BalanceView[]> {
 }
 
 // ---------------- transactions ----------------
-function requiredRole(op: Operation): 'owner' | 'active' {
-  // graphene: account_update touching owner or active requires the OWNER authority
-  if (OPS_BY_ID.get(op[0])?.name === 'account_update' && (op[1].owner || op[1].active)) return 'owner';
-  return 'active';
+const TEMP_ACCOUNT = '1.2.4'; // zero-threshold authority (fee payer of blind ops)
+
+/** Authorities required by the top-level ops (nested proposal ops add nothing). */
+function txAuthorities(ops: Operation[]): RequiredAuth {
+  return mergeAuthorities(ops.map(requiredAuthorities));
 }
 
-function signerOf(op: Operation): string {
-  const def = OPS_BY_ID.get(op[0]);
-  const v = def ? op[1][def.signer] : undefined;
-  if (typeof v !== 'string') throw new Error('无法确定签名账户');
-  return v;
+/** Fill zero/missing fees from the node, recursively for proposals. */
+function ensureFeeFields(ops: Operation[]) {
+  for (const o of ops) {
+    if (!o[1].fee) o[1].fee = { amount: 0, asset_id: '1.3.0' };
+    if (OPS_BY_ID.get(o[0])?.name === 'proposal_create') ensureFeeFields(((o[1].proposed_ops as any[]) ?? []).map((w) => w.op));
+  }
+}
+const isZeroFee = (f: any) => !f || f.amount === undefined || String(f.amount) === '0';
+function applyFees(ops: Operation[], fees: any[], onlyZero: boolean[]) {
+  ops.forEach((o, i) => {
+    const r = fees[i];
+    const top = Array.isArray(r) ? r[0] : r;
+    if (onlyZero[i]) o[1].fee = { amount: String(top.amount), asset_id: top.asset_id };
+    if (Array.isArray(r) && OPS_BY_ID.get(o[0])?.name === 'proposal_create') {
+      const inner = ((o[1].proposed_ops as any[]) ?? []).map((w) => w.op as Operation);
+      applyFees(inner, r[1] ?? [], inner.map((x) => isZeroFee((x[1] as any).fee) || String((x[1] as any).fee?.amount) === '0'));
+    }
+  });
+}
+function hasZeroFeeDeep(o: Operation): boolean {
+  if (isZeroFee(o[1].fee)) return true;
+  return OPS_BY_ID.get(o[0])?.name === 'proposal_create' && ((o[1].proposed_ops as any[]) ?? []).some((w) => hasZeroFeeDeep(w.op));
 }
 
 async function buildTransaction(n: NetworkId, operations: Operation[]): Promise<{ tx: Transaction; bytes: Uint8Array }> {
   const c = client(n);
-  // fill missing / zero fees from the node
-  const needFee = operations.map((op) => {
-    const f: any = op[1].fee;
-    return !f || f.amount === undefined || String(f.amount) === '0';
-  });
-  for (const op of operations) if (!op[1].fee) op[1].fee = { amount: 0, asset_id: '1.3.0' };
-  if (needFee.some(Boolean)) {
+  assertSignable(operations);
+  const needFee = operations.map((o) => isZeroFee(o[1].fee));
+  const needAny = operations.map(hasZeroFeeDeep);
+  ensureFeeFields(operations);
+  if (needAny.some(Boolean)) {
     const byAsset = new Map<string, number[]>();
-    operations.forEach((op, i) => {
-      if (!needFee[i]) return;
-      const a = String((op[1].fee as any).asset_id ?? '1.3.0');
+    operations.forEach((o, i) => {
+      if (!needAny[i]) return;
+      const a = String((o[1].fee as any).asset_id ?? '1.3.0');
       byAsset.set(a, [...(byAsset.get(a) ?? []), i]);
     });
     for (const [assetId, idx] of byAsset) {
-      const fees = await c.getRequiredFees(idx.map((i) => operations[i]), assetId);
-      idx.forEach((opIndex, k) => {
-        const f = fees[k];
-        const fee = Array.isArray(f) ? f[0] : f; // proposals return nested arrays (not supported anyway)
-        (operations[opIndex] as Operation)[1].fee = { amount: String(fee.amount), asset_id: fee.asset_id };
-      });
+      const sub = idx.map((i) => operations[i] as Operation);
+      const fees = await c.getRequiredFees(sub, assetId);
+      applyFees(sub, fees, idx.map((i) => needFee[i] as boolean));
     }
   }
   const dgp = await c.getDynamicGlobalProperties();
@@ -285,6 +301,80 @@ async function buildTransaction(n: NetworkId, operations: Operation[]): Promise<
   const tx: Transaction = { ref_block_num: dgp.head_block_number & 0xffff, ref_block_prefix, expiration, operations, extensions: [] };
   const bytes = serializeTransaction(tx); // throws on anything we cannot model
   return { tx, bytes };
+}
+
+// ---- plaintext memos: encrypted here, in the service worker, with the sender's memo key ----
+/** op name -> [sender field, recipient field, memo location] */
+const MEMO_ROUTES: Record<string, [string, string, 'memo' | 'extensions.memo']> = {
+  transfer: ['from', 'to', 'memo'],
+  override_transfer: ['issuer', 'to', 'memo'],
+  asset_issue: ['issuer', 'issue_to_account', 'memo'],
+  withdraw_permission_claim: ['withdraw_to_account', 'withdraw_from_account', 'memo'],
+  htlc_create: ['from', 'to', 'extensions.memo'],
+};
+const smokeMemoOverride = new Map<string, string>(); // SMOKE builds only
+
+function plainMemoOf(v: unknown): string | null {
+  if (typeof v === 'string') return v;
+  if (v && typeof v === 'object' && !Array.isArray(v) && typeof (v as any).plaintext === 'string' && Object.keys(v).length === 1) return (v as any).plaintext;
+  return null;
+}
+
+/** Find plaintext memos (incl. nested proposals); returns the sender accounts involved. */
+function plaintextMemoSenders(ops: Operation[], out = new Set<string>()): Set<string> {
+  for (const o of ops) {
+    const name = OPS_BY_ID.get(o[0])?.name ?? '';
+    const route = MEMO_ROUTES[name];
+    const d: any = o[1];
+    if (route) {
+      const holder = route[2] === 'memo' ? d : d.extensions && !Array.isArray(d.extensions) ? d.extensions : null;
+      if (holder && plainMemoOf(holder.memo) !== null) out.add(String(d[route[0]]));
+    } else if (d.memo !== undefined && plainMemoOf(d.memo) !== null) throw new Error(`${name} 不支持明文备注`);
+    if (name === 'proposal_create') plaintextMemoSenders(((d.proposed_ops as any[]) ?? []).map((w) => w.op), out);
+  }
+  return out;
+}
+
+async function encryptPlainMemos(n: NetworkId, ops: Operation[]) {
+  const senders = plaintextMemoSenders(ops);
+  if (!senders.size) return;
+  const net = NETWORKS[n];
+  const walk = async (list: Operation[]) => {
+    for (const o of list) {
+      const name = OPS_BY_ID.get(o[0])?.name ?? '';
+      const d: any = o[1];
+      const route = MEMO_ROUTES[name];
+      if (route) {
+        if (route[2] === 'extensions.memo' && (!d.extensions || Array.isArray(d.extensions))) {
+          /* no memo */
+        } else {
+          const holder = route[2] === 'memo' ? d : d.extensions;
+          const text = plainMemoOf(holder.memo);
+          if (text !== null) {
+            if (new TextEncoder().encode(text).length > 2048) throw new Error('备注过长(最多 2048 字节)');
+            const [fromAcc, toAcc] = await client(n).getObjects([String(d[route[0]]), String(d[route[1]])]);
+            if (!fromAcc || !toAcc) throw new Error('备注的发送方或接收方账户不存在');
+            const fromMemoPub: string = (__SMOKE__ && smokeMemoOverride.get(fromAcc.id)) || fromAcc.options.memo_key;
+            const toMemoPub: string = toAcc.options.memo_key;
+            const nonce = randomNonce();
+            holder.memo = await withVault(async (data) => {
+              const k = data.accounts.find((a) => a.id === fromAcc.id && a.chainId === net.chainId)?.keys.find((x) => x.pub === fromMemoPub);
+              if (!k) throw new Error(`本钱包没有账户 ${fromAcc.name} 当前的备注(memo)私钥,无法加密备注`);
+              const priv = hexToBytes(k.priv);
+              try {
+                const ct = await encryptMemo(priv, parsePublicKey(toMemoPub).bytes, nonce, text);
+                return { from: fromMemoPub, to: toMemoPub, nonce, message: bytesToHex(ct) };
+              } finally {
+                wipe(priv);
+              }
+            });
+          }
+        }
+      }
+      if (name === 'proposal_create') await walk(((d.proposed_ops as any[]) ?? []).map((w) => w.op));
+    }
+  };
+  await walk(ops);
 }
 
 // ---------------- approvals ----------------
@@ -332,34 +422,50 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
   const net = NETWORKS[n];
   // everything shown is derived from the bytes, not from caller-supplied JSON
   const decoded = deserializeTransaction(bytes, net.prefix);
-  const ids = collectIds(decoded);
   const meta = await store.getMeta();
-  const signers = await Promise.all(
-    decoded.operations.map(async (op) => {
-      const accountId = signerOf(op);
-      const role = requiredRole(op);
-      const acc = (await client(n).getObjects([accountId]))[0];
-      const mine = meta.accounts.find((a) => a.id === accountId && a.network === n);
-      const myPubs = new Set((mine?.pubs ?? []).filter((p) => p.role === role).map((p) => p.pub));
-      const auth = acc?.[role];
-      const weight = (auth?.key_auths ?? []).filter(([k]: [string]) => myPubs.has(k)).reduce((s: number, [, w]: [string, number]) => s + w, 0);
-      return { accountId, role, enoughWeight: !!auth && weight >= auth.weight_threshold };
-    }),
-  );
-  const memos: Record<number, string> = {};
-  if (await isUnlocked()) {
+  const req = txAuthorities(decoded.operations);
+  const signers: { accountId: string; role: string; enoughWeight: boolean }[] = [];
+  const pairs: [string, 'owner' | 'active'][] = [
+    ...req.owner.map((a) => [a, 'owner'] as [string, 'owner']),
+    ...req.active.filter((a) => a !== TEMP_ACCOUNT).map((a) => [a, 'active'] as [string, 'active']),
+  ];
+  const chainAccs = pairs.length ? await client(n).getObjects(pairs.map((p) => p[0])) : [];
+  pairs.forEach(([accountId, role], i) => {
+    const acc = chainAccs[i];
+    const mine = meta.accounts.find((a) => a.id === accountId && a.network === n);
+    // owner keys may also satisfy active
+    const myPubs = new Set((mine?.pubs ?? []).filter((p) => p.role === role || (role === 'active' && p.role === 'owner')).map((p) => p.pub));
+    const check = (auth: any) => !!auth && (auth.key_auths ?? []).filter(([k]: [string]) => myPubs.has(k)).reduce((s: number, [, w]: [string, number]) => s + w, 0) >= auth.weight_threshold;
+    signers.push({ accountId, role, enoughWeight: check(acc?.[role]) || (role === 'active' && check(acc?.owner)) });
+  });
+  const myPubSet = new Set(meta.accounts.filter((a) => a.network === n).flatMap((a) => a.pubs.map((p) => p.pub)));
+  const keys = req.keys.map((pub) => ({ pub, have: myPubSet.has(pub) }));
+
+  // on-chain contents of proposals being approved / deleted
+  const proposals: Record<string, { operations: Operation[]; expiration_time?: string } | null> = {};
+  const propIds = decoded.operations.filter((o) => ['proposal_update', 'proposal_delete'].includes(OPS_BY_ID.get(o[0])?.name ?? '')).map((o) => String(o[1].proposal));
+  if (propIds.length) {
+    const objs = await client(n).getObjects(propIds);
+    propIds.forEach((pid, i) => {
+      const o = objs[i];
+      proposals[pid] = o ? { operations: o.proposed_transaction?.operations ?? [], expiration_time: o.expiration_time } : null;
+    });
+  }
+  const ids = collectIds({ operations: [...decoded.operations, ...Object.values(proposals).flatMap((p) => p?.operations ?? [])] });
+
+  const memos: Record<string, string> = {};
+  const found = collectMemos(decoded.operations);
+  if (found.length && (await isUnlocked())) {
     await withVault(async (data) => {
-      for (const [i, op] of decoded.operations.entries()) {
-        const m: any = op[1].memo;
-        if (!m) continue;
+      for (const { path, memo: m } of found) {
         const k = data.accounts.flatMap((a) => a.keys).find((x) => x.pub === m.from || x.pub === m.to);
         if (!k) continue;
         const priv = hexToBytes(k.priv);
         try {
           const other = parsePublicKey(k.pub === m.from ? m.to : m.from).bytes;
-          memos[i] = await decryptMemo(priv, other, String(m.nonce), hexToBytes(m.message));
+          memos[path] = await decryptMemo(priv, other, String(m.nonce), hexToBytes(m.message));
         } catch {
-          memos[i] = '(备注解密失败)';
+          memos[path] = '(备注解密失败)';
         } finally {
           wipe(priv);
         }
@@ -380,6 +486,9 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     assets: await resolveAssets(n, ids.assets),
     memos,
     signers,
+    keys,
+    proposals,
+    myAccounts: meta.accounts.filter((a) => a.network === n).map((a) => a.id),
   };
 }
 
@@ -388,24 +497,44 @@ async function signStored(p: Pending): Promise<{ signed: Transaction; txid: stri
   if (!p.bytes || !v.txHex || bytesToHex(p.bytes) !== v.txHex) throw new Error('internal: bytes mismatch');
   const net = NETWORKS[v.network];
   const decoded = deserializeTransaction(p.bytes, net.prefix); // re-validate exactly what we sign
+  assertSignable(decoded.operations);
+  const req = txAuthorities(decoded.operations);
   return withVault(async (data) => {
-    const privs: Uint8Array[] = [];
+    const chosen = new Map<string, Uint8Array>(); // pub -> priv
+    const add = (k: { pub: string; priv: string }) => {
+      if (!chosen.has(k.pub)) chosen.set(k.pub, hexToBytes(k.priv));
+    };
     try {
-      const needed = new Map<string, 'owner' | 'active'>();
-      for (const op of decoded.operations) {
-        const a = signerOf(op), r = requiredRole(op);
-        if (needed.get(a) !== 'owner') needed.set(a, r);
+      const accKeys = (id: string) => data.accounts.find((a) => a.id === id && a.chainId === net.chainId)?.keys ?? [];
+      for (const a of req.owner) {
+        const ks = accKeys(a).filter((k) => k.role === 'owner');
+        if (!ks.length) throw new Error(`本钱包没有账户 ${a} 的 OWNER 私钥`);
+        ks.forEach(add);
       }
-      for (const [accountId, role] of needed) {
-        const acc: VaultAccount | undefined = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
-        const keys = acc?.keys.filter((k) => k.role === role) ?? [];
-        if (!keys.length) throw new Error(`本钱包没有账户 ${accountId} 的 ${role} 私钥`);
-        for (const k of keys) privs.push(hexToBytes(k.priv));
+      for (const a of req.active) {
+        if (a === TEMP_ACCOUNT) continue;
+        let ks = accKeys(a).filter((k) => k.role === 'active');
+        if (!ks.length) ks = accKeys(a).filter((k) => k.role === 'owner'); // owner satisfies active
+        if (!ks.length) throw new Error(`本钱包没有账户 ${a} 的 active 私钥`);
+        ks.forEach(add);
       }
-      const signatures = signTransactionBytes(net.chainId, p.bytes as Uint8Array, privs);
+      const all = data.accounts.filter((a) => a.chainId === net.chainId).flatMap((a) => a.keys);
+      for (const pub of req.keys) {
+        const k = all.find((x) => x.pub === pub);
+        if (!k) throw new Error(`本钱包没有公钥 ${pub} 对应的私钥`);
+        add(k);
+      }
+      for (const au of req.authorities) {
+        const ks = all.filter((x) => (au?.key_auths ?? []).some(([pub]: [string]) => pub === x.pub));
+        for (const [acc] of au?.account_auths ?? []) ks.push(...accKeys(acc).filter((k) => k.role === 'active'));
+        if (!ks.length && (au?.weight_threshold ?? 0) > 0) throw new Error('本钱包没有满足盲输入所需权限的密钥');
+        ks.forEach(add);
+      }
+      if (!chosen.size) throw new Error('没有可用于签名的密钥');
+      const signatures = signTransactionBytes(net.chainId, p.bytes as Uint8Array, [...chosen.values()]);
       return { signed: { ...decoded, signatures }, txid: transactionId(p.bytes as Uint8Array) };
     } finally {
-      privs.forEach(wipe);
+      chosen.forEach(wipe);
     }
   });
 }
@@ -453,24 +582,10 @@ async function prepareTransfer(req: Extract<UiRequest, { type: 'prepareTransfer'
   const op: Record<string, unknown> = {
     fee: { amount: 0, asset_id: '1.3.0' }, from: from.id, to: to.id, amount: { amount: amount.toString(), asset_id: req.assetId }, extensions: [],
   };
-  if (req.memo && req.memo.length) {
-    const fromAcc = (await client(n).getObjects([from.id]))[0];
-    const fromMemoPub: string = fromAcc.options.memo_key;
-    const toMemoPub: string = to.options.memo_key;
-    const nonce = randomNonce();
-    op.memo = await withVault(async (data) => {
-      const k = data.accounts.find((a) => a.id === from.id && a.chainId === net.chainId)?.keys.find((x) => x.pub === fromMemoPub);
-      if (!k) throw new Error('本钱包没有该账户当前的备注(memo)私钥,无法加密备注');
-      const priv = hexToBytes(k.priv);
-      try {
-        const ct = await encryptMemo(priv, parsePublicKey(toMemoPub).bytes, nonce, req.memo as string);
-        return { from: fromMemoPub, to: toMemoPub, nonce, message: bytesToHex(ct) };
-      } finally {
-        wipe(priv);
-      }
-    });
-  }
-  const { tx, bytes } = await buildTransaction(n, normalizeOperations([['transfer', op]]));
+  if (req.memo && req.memo.length) op.memo = { plaintext: req.memo };
+  const ops = normalizeOperations([['transfer', op]]);
+  await encryptPlainMemos(n, ops);
+  const { tx, bytes } = await buildTransaction(n, ops);
   const view = await viewForSign(n, 'internal:popup', tx, bytes, true);
   const pend = openApproval(view);
   const p = pending.get(view.id);
@@ -497,7 +612,10 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     const acc = await client(meta.network).getAccountByName(r.name);
     const priv = wifToPrivateKey(r.wif);
     try {
-      return await addAccountToWallet(meta.network, acc, [{ role: 'active', priv }, { role: 'owner', priv }], false);
+      if (r.memo) smokeMemoOverride.set(acc.id, publicKeyToString(publicKeyFromPrivate(priv), NETWORKS[meta.network].prefix));
+      const roles: { role: KeyRole; priv: Uint8Array }[] = [{ role: 'active', priv }, { role: 'owner', priv }];
+      if (r.memo) roles.push({ role: 'memo', priv });
+      return await addAccountToWallet(meta.network, acc, roles, false);
     } finally {
       wipe(priv);
     }
@@ -655,12 +773,19 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       const allowed = await permittedAccounts(origin, n);
       if (!allowed.length) throw new Error('未授权:请先调用 bts_requestAccounts');
       const operations = normalizeOperations(params?.operations);
-      for (const op of operations) {
-        const s = signerOf(op);
+      const req = txAuthorities(operations);
+      const accountsNeeded = [...req.owner, ...req.active].filter((a) => a !== TEMP_ACCOUNT);
+      for (const s of [...accountsNeeded, ...plaintextMemoSenders(operations)]) {
         if (!allowed.some((a) => a.id === s)) throw new Error(`账户 ${s} 未授权给此站点`);
         const m = meta.accounts.find((a) => a.id === s && a.network === n);
         if (!m || m.watchOnly) throw new Error(`账户 ${s} 在钱包中没有私钥`);
       }
+      const allowedPubs = new Set(meta.accounts.filter((a) => a.network === n && allowed.some((x) => x.id === a.id)).flatMap((a) => a.pubs.map((p) => p.pub)));
+      for (const k of req.keys) if (!allowedPubs.has(k)) throw new Error(`公钥 ${k} 不属于已授权给此站点的账户`);
+      for (const au of req.authorities) {
+        if (!(au?.key_auths ?? []).some(([k]: [string]) => allowedPubs.has(k))) throw new Error('盲输入所需的密钥不属于已授权给此站点的账户(钱包不支持盲转账一次性密钥)');
+      }
+      await encryptPlainMemos(n, operations);
       const { tx, bytes } = await buildTransaction(n, operations);
       const view = await viewForSign(n, origin, tx, bytes, method === 'bts_signAndBroadcast');
       const pr = openApproval(view);

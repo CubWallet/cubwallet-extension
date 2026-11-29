@@ -44,10 +44,10 @@ button.link { border: none; background: none; color: #0b3d91; padding: 2px 4px; 
 .origin { font-weight: 700; word-break: break-all; }
 .risk { padding: 6px 10px; border-radius: 6px; font-weight: 700; }
 .risk-normal { background: #e8f5e9; color: #1b5e20; }
-.risk-medium { background: #fff4e5; color: #7a4100; }
+.risk-caution { background: #fff4e5; color: #7a4100; }
 .risk-high { background: #fdecee; color: #8a0016; }
 .op { background: #fff; border: 1px solid #e1e5ea; border-left: 4px solid #4caf50; border-radius: 6px; padding: 8px; }
-.op-medium { border-left-color: #ff9800; }
+.op-caution { border-left-color: #ff9800; }
 .op-high { border-left-color: #d32f2f; }
 .op-title { font-weight: 700; margin-bottom: 4px; }
 .op table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -55,3 +55,8 @@ button.link { border: none; background: none; color: #0b3d91; padding: 2px 4px; 
 .op td { word-break: break-all; padding: 2px 0; }
 .raw { max-height: 200px; overflow: auto; background: #111; color: #cfe; font-size: 11px; padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
 .ack { background: #fdecee; padding: 8px; border-radius: 6px; }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; font-weight: 500; margin-left: 4px; }
+.summary { margin: 2px 0 6px; font-size: 13px; }
+.nested-box { margin-top: 6px; padding: 6px; background: #f6f8fa; border-radius: 6px; display: flex; flex-direction: column; gap: 6px; }
+.op.nested { font-size: 12px; }
+.small { font-size: 11px; }

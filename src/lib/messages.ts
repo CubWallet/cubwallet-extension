@@ -39,8 +39,11 @@ export interface ApprovalView {
   broadcast?: boolean;
   accounts?: Record<string, string>;
   assets?: Record<string, { symbol: string; precision: number; issuer?: string }>;
-  memos?: Record<number, string>;
+  memos?: Record<string, string>;
   signers?: { accountId: string; role: string; enoughWeight: boolean }[];
+  keys?: { pub: string; have: boolean }[];
+  proposals?: Record<string, { operations: [number, Record<string, unknown>][]; expiration_time?: string } | null>;
+  myAccounts?: string[];
   // connect
   candidates?: { id: string; name: string; watchOnly: boolean }[];
 }

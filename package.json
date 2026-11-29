@@ -1,6 +1,6 @@
 {
   "name": "bts-wallet",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "BitShares MV3 browser extension wallet (MVP)",
   "license": "MIT",
@@ -15,7 +15,9 @@
     "build:nolavamoat": "LAVAMOAT=0 webpack --config webpack.config.cjs --mode production",
     "policy": "LAVAMOAT_GENERATE=1 webpack --config webpack.config.cjs --mode production",
     "test:live": "vite-node test/node-hex.live.ts",
-    "smoke:dapp": "npm run build:smoke && python3 scripts/smoke-dapp.py dist-smoke"
+    "smoke:dapp": "npm run build:smoke && python3 scripts/smoke-dapp.py dist-smoke",
+    "check:reflect": "BTS_CORE=${BTS_CORE:-../research/bitshares-core} vite-node scripts/check-reflect.ts",
+    "gen:templates": "vite-node scripts/gen-op-templates.ts"
   },
   "dependencies": {
     "@noble/curves": "2.4.0",
