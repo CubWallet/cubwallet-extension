@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BTS Wallet swap asset whitelist",
+  "type": "object",
+  "required": ["version", "assets"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "updated": { "type": "string" },
+    "assets": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": ["network", "id", "symbol", "name", "logo", "rank"],
+        "additionalProperties": false,
+        "properties": {
+          "network": { "enum": ["mainnet", "testnet"] },
+          "id": { "type": "string", "pattern": "^1\\.3\\.\\d{1,9}$", "description": "Authoritative asset id. Matching is by id only." },
+          "symbol": { "type": "string", "pattern": "^[A-Z][A-Z0-9]{0,15}(\\.[A-Z0-9]{1,16})?$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "issuer": { "type": "string", "pattern": "^[a-z][a-z0-9.-]{0,62}$" },
+          "logo": { "type": "string", "pattern": "^logos/[a-z0-9][a-z0-9._-]{0,63}\\.png$", "description": "Square PNG, at most 256x256 and 64 KB. SVG is not accepted." },
+          "logo_placeholder": { "type": "boolean", "description": "true while the logo is a generated letter avatar" },
+          "website": { "type": "string", "pattern": "^https://" },
+          "tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" } },
+          "rank": { "type": "integer", "minimum": 1 },
+          "tvl_bts": { "type": "number", "minimum": 0 },
+          "volume_7d_bts": { "type": "number", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

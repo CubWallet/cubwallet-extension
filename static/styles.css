@@ -532,3 +532,22 @@ button.danger-btn { background: var(--bad); border-color: var(--bad); color: #ff
 .fee-btn { color: var(--fg2); gap: 4px; flex: none; display: inline-flex; align-items: center; }
 .rate-btn:hover, .fee-btn:hover { background: var(--bg2); }
 .swap-details { padding: 6px 6px 10px; border-top: 1px solid var(--line); font-size: 13px; }
+/* ---------- v0.14: asset picker with whitelist ---------- */
+.picker-sections { display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; }
+.picker-sec-title { font-weight: 600; margin: 2px 0 4px; }
+.picker-uv-note { margin-bottom: 4px; }
+.picker-asset-wrap { display: flex; align-items: center; gap: 2px; }
+.picker-asset-wrap .picker-asset { flex: 1; min-width: 0; }
+.picker-list li.dim .picker-asset { opacity: .55; }
+.pick-title { display: inline-flex; align-items: center; gap: 5px; }
+.vbadge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 9px; font-weight: 700; line-height: 1; }
+.uv-tag { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--bg3); color: var(--fg2); font-weight: 500; }
+.lookalike { display: block; font-size: 11px; color: var(--bad); margin-top: 2px; }
+.star-btn { font-size: 16px; color: var(--fg3); padding: 6px; }
+.order-mid { flex-wrap: wrap; gap: 4px; }
+.order-mid .mid-sides { color: var(--fg3); }
+.swap-after { margin-top: 6px; text-align: left; width: 100%; }
+.picker-list .star-btn { width: auto; flex: none; text-align: center; }
+.picker-sections .picker-list { max-height: none; overflow: visible; }
+.picker-asset .grow.left { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.picker-asset .grow.left > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

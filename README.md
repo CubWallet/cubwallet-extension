@@ -1,4 +1,4 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.13.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.14.0)
 
 <p align="center"><img src="static/brand/logo.png" width="128" height="128" alt="BTS Wallet" /></p>
 
@@ -10,6 +10,30 @@
 ---
 
 
+
+## 0.14.0 新内容(兑换资产白名单、挂单中间价、兑换后刷新余额)
+
+截图:`screenshots-docs/v0.14/`。包括:
+- 资产选择器默认列表(已验证资产,带图标和标记)
+- 搜索结果:先已验证,再未验证(按流动性排序),仿冒提示,按 ID 搜索
+- 兑换前、提交后、上链后的余额变化,以及首页余额(这组截图用页面内示例数据模拟上链,没有广播交易)
+- 挂单中间价、手动改价、切换交易对
+- 白名单自动更新开关
+
+- **兑换资产白名单**:`assets/whitelist.json` + `assets/logos/`,按资产 ID 匹配,随安装包打包,并每天从本仓库读取一次最新版本(可关闭)。首批收录 28 个主网资产,排名由 `scripts/rank-assets.ts` 根据流动池 TVL 和近 7 天成交量计算。申请方法见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- **资产选择器**:默认列出已验证资产;搜索时先已验证,再列出最多 8 个未验证资产,按流动性排序,没有流动性的默认隐藏;名称仿冒已验证资产时给出提示;支持 1.3.x 搜索和本机自定义资产。
+- **挂单中间价**:自动填入 (买一 + 卖一)/ 2,一边为空时用最新成交价或流动池价格;显示买一和卖一,可修改,可一键恢复。
+- **兑换后刷新**:交易上链后自动刷新兑换页、首页、挂单和流动池的余额;成功页显示前后余额。
+- **提案确认页手续费**只计算发起提案的费用。
+
+### 白名单维护
+
+```bash
+npx vite-node scripts/rank-assets.ts                 # 打印链上流动性排名(候选)
+npx vite-node scripts/rank-assets.ts -- --write      # 更新 whitelist.json 的 rank / tvl_bts / volume_7d_bts
+npx vite-node scripts/validate-whitelist.ts -- --chain   # 检查格式、图标,并在链上核对 ID / 代号 / 发行账户
+python3 scripts/letter-logo.py SYMBOL assets/logos/symbol.png   # 没有官方图标时生成字母头像
+```
 
 ## 0.13.0 新内容(提案 / 多签、账户权限、兑换页排版)
 
@@ -216,7 +240,7 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 单元测试(vitest,315 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
+| `npm test` | 单元测试(vitest,341 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
 | `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
 | `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |
@@ -420,6 +444,7 @@ src/
   lib/keys.ts tx.ts memo.ts vault.ts chain.ts amount.ts networks.ts hardening.ts
 static/                 manifest.json、html、css、图标
 lavamoat/webpack/       LavaMoat 策略(policy.json + policy-override.json)
+assets/                 兑换资产白名单 whitelist.json(含 JSON Schema)和图标 logos/
 test/                   vitest 单元测试 + test/node-hex.live.ts 在线对拍;test/fixtures/op-samples.ts 全部操作样例
 scripts/smoke.py        Playwright 冒烟测试;scripts/verify-signed.cjs 签名独立验证;scripts/package.mjs 打包
 screenshots-docs/       截图

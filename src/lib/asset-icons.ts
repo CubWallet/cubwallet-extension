@@ -56,8 +56,15 @@ function fileForBase(base: string): string | null {
   return BY_SYMBOL[base] ?? (FILES as Record<string, string>)[base.toLowerCase()] ?? null;
 }
 
+/** Whitelist logos by asset id (registered by the UI once the whitelist is loaded). Id match only. */
+const REGISTERED = new Map<string, string>();
+export function registerAssetLogos(entries: { id: string; logoUrl: string | null }[]) {
+  for (const e of entries) if (e.logoUrl && (e.logoUrl.startsWith('whitelist/logos/') || e.logoUrl.startsWith('data:image/png;base64,'))) REGISTERED.set(e.id, e.logoUrl);
+}
+
 /** Relative extension path, or null to use an identicon fallback. */
 export function assetIconPath(symbol: string, id?: string | null): string | null {
+  if (id && REGISTERED.has(id)) return REGISTERED.get(id)!;
   if (id && BY_ID[id]) return BY_ID[id];
   const sym = String(symbol || '').trim().toUpperCase();
   if (!sym) return id === '1.3.0' ? FILES.bts : null;
@@ -82,6 +89,7 @@ export function assetIconPath(symbol: string, id?: string | null): string | null
 export function assetIconUrl(symbol: string, id?: string | null): string | null {
   const p = assetIconPath(symbol, id);
   if (!p) return null;
+  if (p.startsWith('data:')) return p;
   try {
     if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) return chrome.runtime.getURL(p);
   } catch {

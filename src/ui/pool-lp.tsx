@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { send, useAsync, ErrorBox } from './common';
+import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { AssetIcon, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount } from '../lib/amount';
@@ -25,6 +25,7 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: 
     return s;
   });
   useEffect(() => { void reload(); }, [accountId]);
+  useTxSettled(() => { if (data) void send<PoolLiquidityView>({ type: 'getPoolLiquidity', poolId: data.pool.id, accountId }).then(setData, () => {}); });
 
   const quote = useMemo(() => {
     if (!data) return null;

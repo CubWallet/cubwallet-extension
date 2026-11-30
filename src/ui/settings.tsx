@@ -68,6 +68,7 @@ function General({ nav }: { nav: Nav }) {
             <option value="none">{t('不显示', 'Hidden')}</option>
           </select>
         </Row>
+        <Row title={t('自动更新资产白名单', 'Update asset whitelist')} desc={t('每天从项目仓库读取一次最新的兑换资产白名单,失败时用安装包自带的版本', 'Once a day, fetch the latest swap asset whitelist from the project repo; the bundled list is used otherwise')}><Toggle label="remote whitelist" testid="pref-remote-whitelist" checked={p.remoteWhitelist} onChange={(v) => upd({ remoteWhitelist: v })} /></Row>
         <Row title={t('默认网络', 'Default network')} desc={t('浏览器启动时切换到此网络', 'Selected when the browser starts')}>
           <select data-testid="pref-network" value={p.defaultNetwork} onChange={(e) => upd({ defaultNetwork: e.target.value })}>
             {Object.values(NETWORKS).map((n) => <option key={n.id} value={n.id}>{n.id === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}</option>)}

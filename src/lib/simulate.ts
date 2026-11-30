@@ -229,9 +229,12 @@ interface Acc {
   deltas: Map<string, SimAmount>;
   fees: Map<string, SimAmount>;
   unknown: Simulation['unknown'];
+  /** true while applying ops nested in a proposal: their fees are charged only if the proposal executes */
+  nested?: boolean;
 }
 
 function takeFee(acc: Acc, payload: Record<string, unknown>, ctx: SimulateCtx, payer?: unknown) {
+  if (acc.nested) return;
   if (payer != null && !isMine(payer, ctx)) return;
   const fee = feeOf(payload);
   if (!fee || fee.amount === 0n) return;
@@ -478,11 +481,14 @@ export function simulateOperations(ops: Operation[], ctx: SimulateCtx): Simulati
   // Apply top-level ops (flatten already includes nested; skip applying proposal inners twice
   // by applying every unique op in `flat`, but proposal_create itself only takes the fee).
   const applied = new Set<Operation>();
+  const topSet = new Set<Operation>(top);
   for (const op of flat) {
     if (applied.has(op)) continue;
     applied.add(op);
+    acc.nested = !topSet.has(op);
     applyOp(op, ctx, acc);
   }
+  acc.nested = false;
 
   const reasons: HighRiskReason[] = [];
   let confirmName = ctx.accountName;

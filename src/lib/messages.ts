@@ -133,6 +133,11 @@ export type UiRequest =
   | { type: 'registerAccount'; name: string; phrase: string; walletPassword?: string }
   | { type: 'previewKeys'; name: string; phrase: string }
   | { type: 'searchAssets'; query: string }
+  | { type: 'getWhitelist'; force?: boolean }
+  | { type: 'searchAssetsRanked'; query: string }
+  | { type: 'getCustomAssets' }
+  | { type: 'setCustomAsset'; id: string; add: boolean }
+  | { type: 'getMarketMid'; sell: string; receive: string }
   | { type: 'swapPools'; asset: string }
   | { type: 'prepareSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
   | { type: 'executeSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
@@ -453,3 +458,8 @@ export interface VotingInfo {
   witnesses: VoteCandidate[];
   committee: VoteCandidate[];
 }
+
+import type { WhitelistEntry } from './whitelist';
+export interface WhitelistItem extends WhitelistEntry { logoUrl: string | null }
+export interface WhitelistView { network: 'mainnet' | 'testnet'; source: 'bundled' | 'remote'; fetchedAt: number | null; error: string | null; assets: WhitelistItem[] }
+export interface RankedAsset { id: string; symbol: string; precision: number; tvl_bts: number; pools: number; lookalike: string | null }

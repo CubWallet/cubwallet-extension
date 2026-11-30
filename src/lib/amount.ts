@@ -25,7 +25,12 @@ export function parseAmount(input: string, precision: number): bigint {
 /** Receive raw amount: `price` is receive units per 1 sell unit. */
 export function amountFromPrice(sellRaw: bigint, sellPrecision: number, receivePrecision: number, price: string): bigint {
   if (sellRaw <= 0n) throw new Error('卖出数量必须大于 0');
-  const priceRaw = parseAmount(price, receivePrecision);
-  if (priceRaw <= 0n) throw new Error('价格必须大于 0');
-  return (sellRaw * priceRaw) / (10n ** BigInt(sellPrecision));
+  // The price may have more decimals than the receive asset (e.g. 0.0000123 per unit): exact rational math.
+  const t = price.trim();
+  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('价格格式无效');
+  const [i, f = ''] = t.split('.') as [string, string?];
+  if (f.length > 18) throw new Error('价格最多 18 位小数');
+  const num = BigInt(i + f);
+  if (num <= 0n) throw new Error('价格必须大于 0');
+  return (sellRaw * num * 10n ** BigInt(receivePrecision)) / (10n ** BigInt(f.length) * 10n ** BigInt(sellPrecision));
 }

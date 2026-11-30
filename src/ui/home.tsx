@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { send, useAsync, ErrorBox } from './common';
+import { send, useAsync, useTxSettled, ErrorBox } from './common';
+import { useWhitelist } from './whitelist-store';
 import { useT, usePrefs } from './prefs';
 import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow } from './kit';
 import { formatAmount } from '../lib/amount';
@@ -73,6 +74,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
+  useWhitelist(state.network); // registers whitelist logos for the asset list
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
   const { error, run } = useAsync();
   useEffect(() => {
@@ -80,6 +82,14 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     setPrices(null);
     if (account) void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
   }, [account?.id, state.network]);
+  // refresh after any wallet transaction is included (swap, order, transfer…), and when the popup regains focus
+  const refresh = () => { if (account) void send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then(setBalances, () => {}); };
+  useTxSettled(() => { refresh(); setTimeout(refresh, 3000); });
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === 'visible') refresh(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [account?.id]);
   useEffect(() => {
     if (!balances || !balances.length) return;
     if (currency === 'none') { setPrices(null); return; }

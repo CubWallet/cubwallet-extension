@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 export { send } from '../lib/messages';
 
 export function useAsync() {
@@ -32,4 +32,45 @@ export function Field(props: { label: string; children: React.ReactNode; hint?: 
       {props.hint ? <span className="hint">{props.hint}</span> : null}
     </label>
   );
+}
+
+type PendingLite = { txid: string; status: 'pending' | 'completed' | 'failed' | string };
+
+/**
+ * Calls `onSettled(txid)` whenever a wallet-broadcast transaction is included in a block (the service
+ * worker flips its pending record to 'completed'). Used to refresh balances after swaps and orders.
+ */
+export function useTxSettled(onSettled: (txid: string) => void) {
+  const cb = useRef(onSettled);
+  cb.current = onSettled;
+  useEffect(() => {
+    if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) return;
+    const fn = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area !== 'local' || !changes.pendingTxs) return;
+      const before = new Map(((changes.pendingTxs.oldValue ?? []) as PendingLite[]).map((x) => [x.txid, x.status]));
+      for (const x of (changes.pendingTxs.newValue ?? []) as PendingLite[]) {
+        if (x.status === 'completed' && before.get(x.txid) !== 'completed') cb.current(x.txid);
+      }
+    };
+    chrome.storage.onChanged.addListener(fn);
+    return () => chrome.storage.onChanged.removeListener(fn);
+  }, []);
+}
+
+/** Status of one broadcast transaction ('pending' until included, then 'completed' or 'failed'). */
+export function useTxStatus(txid: string | null): string {
+  const [status, setStatus] = useState('pending');
+  useEffect(() => {
+    setStatus('pending');
+    if (!txid || typeof chrome === 'undefined' || !chrome.storage?.local) return;
+    const read = () => void chrome.storage.local.get('pendingTxs').then((r) => {
+      const hit = ((r.pendingTxs ?? []) as PendingLite[]).find((x) => x.txid === txid);
+      if (hit) setStatus(hit.status);
+    });
+    read();
+    const fn = (changes: Record<string, chrome.storage.StorageChange>, area: string) => { if (area === 'local' && changes.pendingTxs) read(); };
+    chrome.storage.onChanged.addListener(fn);
+    return () => chrome.storage.onChanged.removeListener(fn);
+  }, [txid]);
+  return status;
 }

@@ -272,8 +272,12 @@ export function CopyClearButton({ text, label, testid = 'copy-clear' }: { text: 
 
 /** Centered success card after an in-wallet broadcast (swap / send). */
 export function TxSuccess({
-  title, message, txid, txUrl, pendingLabel, doneLabel, onDone, onBack, pageTestId, cardTestId, txidTestId, doneTestId,
+  title, message, txid, txUrl, pendingLabel, doneLabel, onDone, onBack, pageTestId, cardTestId, txidTestId, doneTestId, status, confirmedLabel, failedLabel, children,
 }: {
+  status?: string;
+  confirmedLabel?: string;
+  failedLabel?: string;
+  children?: React.ReactNode;
   title: string;
   message: string;
   txid: string;
@@ -294,10 +298,15 @@ export function TxSuccess({
         <div className="tx-success-card" data-testid={cardTestId}>
           <div className="tx-success-icon" aria-hidden>✓</div>
           <div className="tx-success-msg">{message}</div>
-          <span className="tx-status status-pending" data-testid="tx-status" data-status="pending">{pendingLabel}</span>
+          {status === 'completed'
+            ? <span className="tx-status status-completed" data-testid="tx-status" data-status="completed">{confirmedLabel ?? pendingLabel}</span>
+            : status === 'failed'
+              ? <span className="tx-status status-failed" data-testid="tx-status" data-status="failed">{failedLabel ?? pendingLabel}</span>
+              : <span className="tx-status status-pending" data-testid="tx-status" data-status="pending">{pendingLabel}</span>}
           {txUrl
             ? <a href={txUrl} target="_blank" rel="noreferrer noopener" data-testid={txidTestId}>{txid}</a>
             : <span className="mono" data-testid={txidTestId}>{txid}</span>}
+          {children}
           <div className="row">
             <button type="button" className="primary" data-testid={doneTestId} onClick={onDone}>{doneLabel}</button>
           </div>

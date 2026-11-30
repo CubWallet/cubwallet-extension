@@ -1,0 +1,462 @@
+{
+  "$schema": "./whitelist.schema.json",
+  "version": 1,
+  "updated": "2026-11-30",
+  "assets": [
+    {
+      "network": "mainnet",
+      "id": "1.3.0",
+      "symbol": "BTS",
+      "name": "BitShares",
+      "issuer": "null-account",
+      "logo": "logos/bts.png",
+      "website": "https://bitshares.org",
+      "tags": [
+        "core"
+      ],
+      "rank": 1,
+      "tvl_bts": 59880451,
+      "volume_7d_bts": 9017973
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.4157",
+      "symbol": "XBTSX.BTC",
+      "name": "Bitcoin (XBTS gateway)",
+      "issuer": "xbtsx-wallet",
+      "logo": "logos/xbtsx.btc.png",
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway",
+        "btc"
+      ],
+      "rank": 2,
+      "tvl_bts": 80342158,
+      "volume_7d_bts": 2873104
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.4760",
+      "symbol": "XBTSX.ETH",
+      "name": "Ether (XBTS gateway)",
+      "issuer": "xbtsx-eth",
+      "logo": "logos/xbtsx.eth.png",
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway",
+        "eth"
+      ],
+      "rank": 3,
+      "tvl_bts": 28472877,
+      "volume_7d_bts": 607914
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.6013",
+      "symbol": "XBTSX.HIVE",
+      "name": "HIVE (XBTS gateway)",
+      "issuer": "xbts-hive",
+      "logo": "logos/xbtsx.hive.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 4,
+      "tvl_bts": 26372481,
+      "volume_7d_bts": 387155
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5589",
+      "symbol": "XBTSX.USDT",
+      "name": "Tether USD (XBTS gateway)",
+      "issuer": "xbtsx-eth",
+      "logo": "logos/xbtsx.usdt.png",
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway",
+        "stablecoin"
+      ],
+      "rank": 5,
+      "tvl_bts": 19397194,
+      "volume_7d_bts": 4362945
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.2241",
+      "symbol": "GDEX.BTC",
+      "name": "Bitcoin (GDEX gateway)",
+      "issuer": "gdex-team",
+      "logo": "logos/gdex.btc.png",
+      "website": "https://gdex.io",
+      "tags": [
+        "gateway",
+        "btc"
+      ],
+      "rank": 6,
+      "tvl_bts": 19759323,
+      "volume_7d_bts": 435576
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5286",
+      "symbol": "GDEX.USDT",
+      "name": "Tether USD (GDEX gateway)",
+      "issuer": "gdex-team",
+      "logo": "logos/gdex.usdt.png",
+      "website": "https://gdex.io",
+      "tags": [
+        "gateway",
+        "stablecoin"
+      ],
+      "rank": 7,
+      "tvl_bts": 14774669,
+      "volume_7d_bts": 685941
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.4099",
+      "symbol": "XBTSX.STH",
+      "name": "SmartHoldem (XBTS gateway)",
+      "issuer": "xbtsx",
+      "logo": "logos/xbtsx.sth.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 8,
+      "tvl_bts": 9946727,
+      "volume_7d_bts": 687731
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5537",
+      "symbol": "IOB.XRP",
+      "name": "XRP (IOB gateway)",
+      "issuer": "ioxbank-gateway",
+      "logo": "logos/iob.xrp.png",
+      "logo_placeholder": true,
+      "website": "https://ioxbank.com",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 9,
+      "tvl_bts": 6448925,
+      "volume_7d_bts": 3458441
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5902",
+      "symbol": "XBTSX.USDC",
+      "name": "USD Coin (XBTS gateway)",
+      "issuer": "xbtsx-eth",
+      "logo": "logos/xbtsx.usdc.png",
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway",
+        "stablecoin"
+      ],
+      "rank": 10,
+      "tvl_bts": 8522871,
+      "volume_7d_bts": 626277
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.3291",
+      "symbol": "TWENTIX",
+      "name": "TWENTIX index fund token",
+      "issuer": "johnr",
+      "logo": "logos/twentix.png",
+      "logo_placeholder": true,
+      "tags": [
+        "token"
+      ],
+      "rank": 11,
+      "tvl_bts": 7611596,
+      "volume_7d_bts": 1326746
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.2598",
+      "symbol": "GDEX.ETH",
+      "name": "Ether (GDEX gateway)",
+      "issuer": "gdex-team",
+      "logo": "logos/gdex.eth.png",
+      "website": "https://gdex.io",
+      "tags": [
+        "gateway",
+        "eth"
+      ],
+      "rank": 12,
+      "tvl_bts": 7560214,
+      "volume_7d_bts": 150443
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.4156",
+      "symbol": "XBTSX.DOGE",
+      "name": "Dogecoin (XBTS gateway)",
+      "issuer": "xbtsx-wallet",
+      "logo": "logos/xbtsx.doge.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 13,
+      "tvl_bts": 4470454,
+      "volume_7d_bts": 492464
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.120",
+      "symbol": "EUR",
+      "name": "bitEUR (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/eur.png",
+      "tags": [
+        "smartcoin",
+        "stablecoin"
+      ],
+      "rank": 14,
+      "tvl_bts": 3662362,
+      "volume_7d_bts": 750625
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.113",
+      "symbol": "CNY",
+      "name": "bitCNY (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/cny.png",
+      "tags": [
+        "smartcoin",
+        "stablecoin"
+      ],
+      "rank": 15,
+      "tvl_bts": 3170293,
+      "volume_7d_bts": 117862
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.6301",
+      "symbol": "HONEST.MONEY",
+      "name": "Honest Money",
+      "issuer": "honest-quorum",
+      "logo": "logos/honest.money.png",
+      "logo_placeholder": true,
+      "tags": [
+        "smartcoin"
+      ],
+      "rank": 16,
+      "tvl_bts": 2298607,
+      "volume_7d_bts": 297284
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.6444",
+      "symbol": "IOB.XLM",
+      "name": "Stellar Lumens (IOB gateway)",
+      "issuer": "ioxbank-gateway",
+      "logo": "logos/iob.xlm.png",
+      "logo_placeholder": true,
+      "website": "https://ioxbank.com",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 17,
+      "tvl_bts": 1582685,
+      "volume_7d_bts": 259960
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.4159",
+      "symbol": "XBTSX.LTC",
+      "name": "Litecoin (XBTS gateway)",
+      "issuer": "xbtsx-wallet",
+      "logo": "logos/xbtsx.ltc.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 18,
+      "tvl_bts": 1260325,
+      "volume_7d_bts": 194637
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.4274",
+      "symbol": "XBTSX.BCH",
+      "name": "Bitcoin Cash (XBTS gateway)",
+      "issuer": "xbtsx-wallet",
+      "logo": "logos/xbtsx.bch.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 19,
+      "tvl_bts": 1012730,
+      "volume_7d_bts": 180782
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.6139",
+      "symbol": "XBTSX.XAUT",
+      "name": "Tether Gold (XBTS gateway)",
+      "issuer": "xbtsx-eth",
+      "logo": "logos/xbtsx.xaut.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 20,
+      "tvl_bts": 1123583,
+      "volume_7d_bts": 18261
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5649",
+      "symbol": "HONEST.USD",
+      "name": "HONEST.USD (smartcoin)",
+      "issuer": "honest-quorum",
+      "logo": "logos/honest.usd.png",
+      "logo_placeholder": true,
+      "tags": [
+        "smartcoin",
+        "stablecoin"
+      ],
+      "rank": 21,
+      "tvl_bts": 997489,
+      "volume_7d_bts": 118107
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5650",
+      "symbol": "HONEST.BTC",
+      "name": "HONEST.BTC (smartcoin)",
+      "issuer": "honest-quorum",
+      "logo": "logos/honest.btc.png",
+      "tags": [
+        "smartcoin",
+        "btc"
+      ],
+      "rank": 22,
+      "tvl_bts": 983478,
+      "volume_7d_bts": 112533
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.6241",
+      "symbol": "XBTSX.ETC",
+      "name": "Ethereum Classic (XBTS gateway)",
+      "issuer": "xbts-etc",
+      "logo": "logos/xbtsx.etc.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 23,
+      "tvl_bts": 880991,
+      "volume_7d_bts": 77594
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5541",
+      "symbol": "XBTSX.BNB",
+      "name": "BNB (XBTS gateway)",
+      "issuer": "xbts-binance",
+      "logo": "logos/xbtsx.bnb.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 24,
+      "tvl_bts": 602733,
+      "volume_7d_bts": 57107
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.121",
+      "symbol": "USD",
+      "name": "bitUSD (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/usd.png",
+      "tags": [
+        "smartcoin",
+        "stablecoin"
+      ],
+      "rank": 25,
+      "tvl_bts": 430862,
+      "volume_7d_bts": 11115
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.4176",
+      "symbol": "XBTSX.DASH",
+      "name": "Dash (XBTS gateway)",
+      "issuer": "xbtsx-wallet",
+      "logo": "logos/xbtsx.dash.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 26,
+      "tvl_bts": 290398,
+      "volume_7d_bts": 64798
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.5597",
+      "symbol": "XBTSX.RVN",
+      "name": "Ravencoin (XBTS gateway)",
+      "issuer": "xbtsx-wallet",
+      "logo": "logos/xbtsx.rvn.png",
+      "logo_placeholder": true,
+      "website": "https://xbts.io",
+      "tags": [
+        "gateway"
+      ],
+      "rank": 27,
+      "tvl_bts": 146516,
+      "volume_7d_bts": 188351
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.118",
+      "symbol": "GBP",
+      "name": "bitGBP (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/gbp.png",
+      "logo_placeholder": true,
+      "tags": [
+        "smartcoin",
+        "stablecoin"
+      ],
+      "rank": 28,
+      "tvl_bts": 31995,
+      "volume_7d_bts": 63091
+    },
+    {
+      "network": "testnet",
+      "id": "1.3.0",
+      "symbol": "TEST",
+      "name": "BitShares testnet core asset",
+      "issuer": "null-account",
+      "logo": "logos/bts.png",
+      "tags": [
+        "core"
+      ],
+      "rank": 1,
+      "tvl_bts": 0,
+      "volume_7d_bts": 0
+    }
+  ]
+}

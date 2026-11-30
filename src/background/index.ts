@@ -31,10 +31,14 @@ import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthorit
 import { applyDeltas, asBig, collateralRatioX1000, ratioWarning } from '../lib/smartcoin';
 import { loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
-import type { SwapCheck, SwapPoolsView } from '../lib/messages';
+import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
 import type { AccountSecurityView, ProposalParams, ProposalView, SecurityPreview, SecurityUpdateRequest } from '../lib/messages';
 import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, LifetimeStatus, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletOpsPreview, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
+import bundledWhitelistJson from '../../assets/whitelist.json';
+import { lookalikeOf, MAX_LOGO_BYTES, MAX_WHITELIST_BYTES, mergeWhitelist, pngDataUrl, pngProblem, validateWhitelist, WHITELIST_REMOTE_BASE, WHITELIST_REMOTE_URL, WhitelistEntry, WhitelistFile } from '../lib/whitelist';
+import { AssetLiquidity, poolLiquidity, PoolLite } from '../lib/asset-rank';
+import { marketMid, MarketMid } from '../lib/market-mid';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
 import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk } from '../lib/simulate';
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalFiatValue } from '../lib/prices';
@@ -1056,6 +1060,180 @@ async function searchAssets(query: string) {
   if (!/^[A-Z0-9.]{1,16}$/.test(q)) return [];
   const r = await client(n).call<any[]>('database', 'list_assets', [q, 10]);
   return r.filter((a) => a.symbol.startsWith(q)).map((a) => ({ id: a.id, symbol: a.symbol, precision: a.precision }));
+}
+
+// ---------------- swap asset whitelist, liquidity ranking, custom assets ----------------
+
+const WHITELIST_CACHE_KEY = 'whitelistRemote';
+const WHITELIST_TTL_MS = 24 * 3600 * 1000;
+const WHITELIST_RETRY_MS = 3 * 3600 * 1000;
+const BUNDLED_WHITELIST: WhitelistEntry[] = (() => {
+  try { return validateWhitelist(bundledWhitelistJson).file.assets; } catch { return []; }
+})();
+const BUNDLED_LOGOS = new Set(BUNDLED_WHITELIST.map((e) => e.logo));
+interface WhitelistCache { fetchedAt: number; ok: boolean; file: WhitelistFile | null; logos: Record<string, string>; error?: string }
+let whitelistRefreshing: Promise<void> | null = null;
+
+async function readWhitelistCache(): Promise<WhitelistCache | null> {
+  const r = await chrome.storage.local.get(WHITELIST_CACHE_KEY);
+  return (r[WHITELIST_CACHE_KEY] as WhitelistCache | undefined) ?? null;
+}
+
+async function fetchBytes(url: string, maxBytes: number, timeoutMs = 8000): Promise<Uint8Array> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, credentials: 'omit', cache: 'no-cache', redirect: 'error' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const len = Number(res.headers.get('content-length') || 0);
+    if (len > maxBytes) throw new Error('too large');
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length > maxBytes) throw new Error('too large');
+    return buf;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshWhitelist(): Promise<void> {
+  const prev = await readWhitelistCache();
+  try {
+    const bytes = await fetchBytes(WHITELIST_REMOTE_URL, MAX_WHITELIST_BYTES);
+    const { file } = validateWhitelist(JSON.parse(new TextDecoder().decode(bytes)));
+    const logos: Record<string, string> = {};
+    let fetched = 0;
+    for (const e of file.assets) {
+      if (BUNDLED_LOGOS.has(e.logo) || logos[e.logo]) continue;
+      if (prev?.logos?.[e.logo]) { logos[e.logo] = prev.logos[e.logo]!; continue; }
+      if (fetched++ >= 50) break;
+      try {
+        const img = await fetchBytes(WHITELIST_REMOTE_BASE + e.logo, MAX_LOGO_BYTES);
+        if (!pngProblem(img)) logos[e.logo] = pngDataUrl(img);
+      } catch { /* entry keeps the identicon */ }
+    }
+    await chrome.storage.local.set({ [WHITELIST_CACHE_KEY]: { fetchedAt: Date.now(), ok: true, file, logos } satisfies WhitelistCache });
+  } catch (e) {
+    await chrome.storage.local.set({ [WHITELIST_CACHE_KEY]: { fetchedAt: Date.now(), ok: false, file: prev?.file ?? null, logos: prev?.logos ?? {}, error: (e as Error).message.slice(0, 120) } satisfies WhitelistCache });
+  }
+}
+
+async function getWhitelist(force = false): Promise<WhitelistView> {
+  const [meta, settings] = await Promise.all([store.getMeta(), store.getSettings()]);
+  const n = meta.network;
+  let cache = settings.preferences.remoteWhitelist ? await readWhitelistCache() : null;
+  if (settings.preferences.remoteWhitelist) {
+    const age = cache ? Date.now() - cache.fetchedAt : Infinity;
+    const stale = !cache || age > (cache.ok ? WHITELIST_TTL_MS : WHITELIST_RETRY_MS);
+    if (force || stale) {
+      whitelistRefreshing ??= refreshWhitelist().finally(() => { whitelistRefreshing = null; });
+      if (force) { await whitelistRefreshing; cache = await readWhitelistCache(); }
+    }
+  }
+  const remote = cache?.file?.assets ?? null;
+  const merged = mergeWhitelist(BUNDLED_WHITELIST, remote).filter((e) => e.network === n);
+  const assets: WhitelistItem[] = merged.map((e) => ({
+    ...e,
+    logoUrl: BUNDLED_LOGOS.has(e.logo) ? `whitelist/${e.logo}` : cache?.logos?.[e.logo] ?? null,
+  }));
+  return { network: n, source: remote ? 'remote' : 'bundled', fetchedAt: cache?.fetchedAt ?? null, error: cache?.ok === false ? cache.error ?? null : null, assets };
+}
+
+/** Pool-based liquidity per asset (BTS), cached 10 minutes per network. */
+const liquidityCache = new Map<NetworkId, { at: number; map: Map<string, AssetLiquidity> }>();
+async function assetLiquidity(n: NetworkId): Promise<Map<string, AssetLiquidity>> {
+  const c = liquidityCache.get(n);
+  if (c && Date.now() - c.at < 10 * 60 * 1000) return c.map;
+  const pools: PoolLite[] = [];
+  let start: string | null = null;
+  for (let guard = 0; guard < 30; guard++) {
+    const page: PoolLite[] = await client(n).call<PoolLite[]>('database', 'list_liquidity_pools', [101, start, false]);
+    pools.push(...(start ? page.filter((p) => p.id !== start) : page));
+    if (page.length < 101) break;
+    start = page[page.length - 1]!.id;
+  }
+  const ids = [...new Set(pools.flatMap((p) => [p.asset_a, p.asset_b]))];
+  for (let i = 0; i < ids.length; i += 100) await resolveAssets(n, ids.slice(i, i + 100));
+  const map = poolLiquidity(pools, (id) => assetCache.get(`${n}:${id}`)?.precision);
+  liquidityCache.set(n, { at: Date.now(), map });
+  return map;
+}
+
+/**
+ * Search for the swap picker. Whitelisted matches come from the UI (it has the list); this returns
+ * the other on-chain matches ranked by pool liquidity, with a lookalike hint, capped to `limit`.
+ */
+async function searchAssetsRanked(query: string, limit = 8): Promise<{ results: RankedAsset[]; more: number; hidden: number }> {
+  const n = (await store.getMeta()).network;
+  const q = query.trim().toUpperCase();
+  if (!q) return { results: [], more: 0, hidden: 0 };
+  const wl = (await getWhitelist()).assets;
+  const verified = wl.map((e) => ({ id: e.id, symbol: e.symbol }));
+  const wlIds = new Set(wl.map((e) => e.id));
+  let cands: { id: string; symbol: string; precision: number; issuer: string }[] = [];
+  if (/^1\.3\.\d+$/.test(q)) {
+    const r = await client(n).call<any[]>('database', 'get_assets', [[q]]);
+    cands = r.filter(Boolean);
+  } else if (/^[A-Z0-9.]{1,16}$/.test(q)) {
+    const prefixes = [...new Set(wl.map((e) => e.symbol.split('.')).filter((p) => p.length === 2).map((p) => p[0]!))];
+    const queries = [q, ...(q.includes('.') ? [] : prefixes.map((p) => `${p}.${q}`))].slice(0, 8);
+    const pages = await Promise.all(queries.map((s) => client(n).call<any[]>('database', 'list_assets', [s, 25]).then((r) => r.filter((a) => a.symbol.startsWith(s)), () => [])));
+    const seen = new Set<string>();
+    for (const a of pages.flat()) if (!seen.has(a.id)) { seen.add(a.id); cands.push(a); }
+  }
+  let liq = new Map<string, AssetLiquidity>();
+  try { liq = await assetLiquidity(n); } catch { /* rank by name only */ }
+  const ranked: RankedAsset[] = cands
+    .filter((a) => !wlIds.has(a.id))
+    .map((a) => ({ id: a.id, symbol: a.symbol, precision: a.precision, tvl_bts: Math.round(liq.get(a.id)?.tvl_bts ?? 0), pools: liq.get(a.id)?.pools ?? 0, lookalike: lookalikeOf(a.symbol, verified, a.id) }))
+    .sort((a, b) => b.tvl_bts - a.tvl_bts || (a.symbol === q ? -1 : b.symbol === q ? 1 : 0) || a.symbol.length - b.symbol.length || a.symbol.localeCompare(b.symbol));
+  // Hide assets with no pool liquidity unless the user typed their exact symbol / id: that is most of the noise.
+  const visible = ranked.filter((a) => a.tvl_bts > 0 || a.symbol === q || a.id === q);
+  const hidden = ranked.length - visible.length;
+  return { results: visible.slice(0, limit), more: Math.max(0, visible.length - limit), hidden };
+}
+
+const CUSTOM_ASSETS_KEY = 'customAssets';
+type CustomAsset = { id: string; symbol: string; precision: number };
+async function getCustomAssets(): Promise<CustomAsset[]> {
+  const n = (await store.getMeta()).network;
+  const r = await chrome.storage.local.get(CUSTOM_ASSETS_KEY);
+  const all = (r[CUSTOM_ASSETS_KEY] ?? {}) as Record<string, CustomAsset[]>;
+  return Array.isArray(all[n]) ? all[n]! : [];
+}
+async function setCustomAsset(id: string, add: boolean): Promise<CustomAsset[]> {
+  if (!/^1\.3\.\d+$/.test(id)) throw new Error('资产 ID 格式不正确');
+  const n = (await store.getMeta()).network;
+  const r = await chrome.storage.local.get(CUSTOM_ASSETS_KEY);
+  const all = { ...((r[CUSTOM_ASSETS_KEY] ?? {}) as Record<string, CustomAsset[]>) };
+  let list = (all[n] ?? []).filter((a) => a.id !== id);
+  if (add) {
+    // symbol and precision always come from the chain, never from the caller
+    const a = (await resolveAssets(n, [id]))[id];
+    if (!a) throw new Error('链上没有这个资产');
+    list = [...list, { id, symbol: a.symbol, precision: a.precision }].slice(-50);
+  }
+  all[n] = list;
+  await chrome.storage.local.set({ [CUSTOM_ASSETS_KEY]: all });
+  return list;
+}
+
+/** Market mid price for a limit order: receive units per 1 sold unit. */
+async function getMarketMid(sell: string, receive: string): Promise<MarketMid> {
+  if (!/^1\.3\.\d+$/.test(sell) || !/^1\.3\.\d+$/.test(receive) || sell === receive) throw new Error('资产 ID 格式不正确');
+  const n = (await store.getMeta()).network;
+  // get_ticker(base, quote) quotes base per 1 quote: base = receive, quote = sell
+  const [ticker, pools, assets] = await Promise.all([
+    client(n).call<any>('database', 'get_ticker', [receive, sell]).catch(() => null),
+    client(n).call<any[]>('database', 'get_liquidity_pools_by_both_assets', [sell, receive, 20]).catch(() => [] as any[]),
+    resolveAssets(n, [sell, receive]),
+  ]);
+  let pool: number | null = null, depth = 0n;
+  const ps = assets[sell]?.precision ?? 0, pr = assets[receive]?.precision ?? 0;
+  for (const p of pools ?? []) {
+    const bs = BigInt(p.asset_a === sell ? p.balance_a : p.balance_b), br = BigInt(p.asset_a === sell ? p.balance_b : p.balance_a);
+    if (bs > 0n && br > 0n && bs > depth) { depth = bs; pool = (Number(br) / 10 ** pr) / (Number(bs) / 10 ** ps); }
+  }
+  return marketMid({ bid: ticker?.highest_bid, ask: ticker?.lowest_ask, last: ticker?.latest, pool });
 }
 
 async function prepareSwap(_req: Extract<UiRequest, { type: 'prepareSwap' }>) {
@@ -2336,6 +2514,16 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return executeTransfer(req);
     case 'searchAssets':
       return searchAssets(req.query);
+    case 'getWhitelist':
+      return getWhitelist(!!req.force);
+    case 'searchAssetsRanked':
+      return searchAssetsRanked(req.query);
+    case 'getCustomAssets':
+      return getCustomAssets();
+    case 'setCustomAsset':
+      return setCustomAsset(req.id, req.add);
+    case 'getMarketMid':
+      return getMarketMid(req.sell, req.receive);
     case 'swapPools':
       return swapPools(req.asset);
     case 'prepareSwap':

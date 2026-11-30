@@ -30,6 +30,8 @@ export interface Preferences {
   defaultNetwork: NetworkId;
   /** When false (default), the derived vault key stays in service-worker memory only. */
   persistUnlock: boolean;
+  /** Fetch the latest swap asset whitelist from the project repo (once a day; bundled copy otherwise). */
+  remoteWhitelist: boolean;
 }
 export interface Settings {
   version: 1;
@@ -50,7 +52,7 @@ export const DEFAULT_EXPLORER: Record<NetworkId, string> = {
   mainnet: 'https://bitsharescan.deed.page/',
   testnet: 'https://bitsharescan.deed.page/?network=testnet',
 };
-export const DEFAULT_PREFERENCES: Preferences = { currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet', persistUnlock: false };
+export const DEFAULT_PREFERENCES: Preferences = { currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet', persistUnlock: false, remoteWhitelist: true };
 
 /** First-install language: browser locale if English, otherwise zh. */
 export function detectBrowserLanguage(): Language {
@@ -174,6 +176,7 @@ export function normalizePreferences(p: Partial<Preferences>): Preferences {
     theme: pick(p.theme, ['light', 'dark', 'system'] as const, DEFAULT_PREFERENCES.theme),
     defaultNetwork: pick(p.defaultNetwork, Object.keys(NETWORKS) as NetworkId[], DEFAULT_PREFERENCES.defaultNetwork),
     persistUnlock: typeof p.persistUnlock === 'boolean' ? p.persistUnlock : DEFAULT_PREFERENCES.persistUnlock,
+    remoteWhitelist: typeof p.remoteWhitelist === 'boolean' ? p.remoteWhitelist : DEFAULT_PREFERENCES.remoteWhitelist,
   };
 }
 

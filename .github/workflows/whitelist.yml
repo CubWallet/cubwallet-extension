@@ -1,0 +1,21 @@
+name: whitelist
+on:
+  pull_request:
+    paths: ['assets/**', 'src/lib/whitelist.ts', 'scripts/validate-whitelist.ts']
+  push:
+    branches: [main]
+    paths: ['assets/**']
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts
+      - name: Schema, unique ids, logo files
+        run: npx vite-node scripts/validate-whitelist.ts
+      - name: Ids, symbols and issuers on chain (api.bitshares.dev)
+        run: npx vite-node scripts/validate-whitelist.ts -- --chain

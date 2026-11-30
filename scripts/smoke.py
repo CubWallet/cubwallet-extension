@@ -547,6 +547,12 @@ async def main():
         if 'BTS' not in await popup.inner_text('[data-testid=swap-from]'):
             await popup.click('[data-testid=swap-flip]')
         await popup.click('[data-testid=swap-to]')
+        await popup.wait_for_selector('[data-testid=picker-sec-verified] [data-testid=verified-badge]', timeout=20000)
+        nb = await popup.locator('[data-testid=picker-sec-verified] [data-testid=verified-badge]').count()
+        ok('swap picker: default list is the verified whitelist (badges)', nb >= 10, f'{nb} verified')
+        await popup.fill('[data-testid=asset-search]', 'XBBCX.BTC')
+        await popup.wait_for_selector('[data-testid=lookalike-warn]', timeout=20000)
+        ok('swap picker: unverified lookalike is warned', 'XBTSX.BTC' in await popup.inner_text('[data-testid=lookalike-warn]'))
         await popup.fill('[data-testid=asset-search]', 'CNY')
         await popup.locator('[data-testid=pick-asset][data-symbol=CNY]').first.click(timeout=30000)
         await popup.fill('[data-testid=swap-amount]', '10')
@@ -597,6 +603,16 @@ async def main():
         }""")
         await popup.screenshot(path=f'{SHOTS}/51-swap-success.png', full_page=True)
         ok('swap confirmed only in the UI mock (not broadcast)', await popup.locator('[data-testid=swap-success]').count() == 1)
+
+        # limit order: price prefilled with the market mid (best bid + best ask) / 2
+        await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        await popup.wait_for_selector('[data-testid=tab-swap]', timeout=30000)
+        await popup.click('[data-testid=tab-swap]')
+        await popup.click('[data-testid=swap-tab-orders]')
+        await popup.wait_for_selector('[data-testid=order-mid-value]', timeout=30000)
+        midp = await popup.input_value('[data-testid=order-price]')
+        mtxt = await popup.inner_text('[data-testid=order-mid]')
+        ok('orders: price prefilled with the market mid price', bool(midp) and float(midp) > 0 and midp in mtxt, f'{midp} | {mtxt}')
 
         # testnet: switch network, add watch-only account, fetch balances from a testnet node (chain_id checked)
         await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')

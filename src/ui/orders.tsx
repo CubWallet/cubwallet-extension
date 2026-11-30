@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { send, useAsync, ErrorBox } from './common';
+import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { AssetIcon, PageHeader, TxSuccess } from './kit';
 import { amountFromPrice, formatAmount, parseAmount } from '../lib/amount';
 import type { AssetRef, BalanceView, OpenOrderView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { displayPrice, formatOrderPrice, MarketMid } from '../lib/market-mid';
 
 function utcPlusDays(days: number): string {
   return new Date(Date.now() + days * 86400000).toISOString().slice(0, 19);
@@ -26,7 +27,24 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
   const [fok, setFok] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [balances, setBalances] = useState<BalanceView[]>([]);
-  useEffect(() => { void send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => {}); }, [accountId]);
+  const [mid, setMid] = useState<MarketMid | null>(null);
+  const [midBusy, setMidBusy] = useState(false);
+  const [priceAuto, setPriceAuto] = useState(true);
+  const loadBalances = () => send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => {});
+  useEffect(() => { void loadBalances(); }, [accountId]);
+  useTxSettled(() => { void loadBalances(); void reload(); setTimeout(() => { void loadBalances(); void reload(); }, 3000); });
+  const loadMid = (applyPrice: boolean) => {
+    if (!sellAst || !recvAst || sellAst.id === recvAst.id) { setMid(null); return; }
+    const pair = `${sellAst.id}/${recvAst.id}`;
+    setMidBusy(true);
+    void send<MarketMid>({ type: 'getMarketMid', sell: sellAst.id, receive: recvAst.id }).then((m) => {
+      if (`${sellAst.id}/${recvAst.id}` !== pair) return;
+      setMid(m);
+      if (applyPrice && m.mid != null) { setPrice(formatOrderPrice(m.mid, recvAst.precision)); setPriceAuto(true); }
+    }, () => setMid(null)).finally(() => setMidBusy(false));
+  };
+  // new market pair: fetch its mid price and prefill (unless the user typed a price for this pair)
+  useEffect(() => { setPriceAuto(true); loadMid(true); }, [sellAst?.id, recvAst?.id]);
   const reload = () => load.run(async () => { setOrders(await send<OpenOrderView[]>({ type: 'getOpenOrders', accountId })); });
   useEffect(() => { void reload(); void resolve('BTS', setSellAst); void resolve('CNY', setRecvAst); }, [accountId]);
   const resolve = async (q: string, set: (a: AssetRef | null) => void) => {
@@ -87,8 +105,19 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
               <span className="small muted">{t('每 1 卖出资产可收', 'received per 1 sold')}</span>
             </div>
             <div className="swap-row">
-              <input className="swap-amount" data-testid="order-price" value={price} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" placeholder="0" />
+              <input className="swap-amount" data-testid="order-price" value={price} onChange={(e) => { setPrice(e.target.value.trim()); setPriceAuto(false); }} inputMode="decimal" placeholder="0" />
               <span className="unit-pill">{recvAst?.symbol ?? '—'}</span>
+            </div>
+            <div className="swap-side-foot order-mid" data-testid="order-mid">
+              <span className="small muted">
+                {mid?.mid != null ? (
+                  <>
+                    {mid.source === 'book' ? t('中间价', 'Mid') : mid.source === 'last' ? t('最新成交价', 'Last price') : t('流动池价格', 'Pool price')} <b data-testid="order-mid-value">{displayPrice(mid.mid)}</b>
+                    <span className="mid-sides"> · {t('买一', 'Bid')} <span data-testid="order-bid">{displayPrice(mid.bid)}</span> / {t('卖一', 'Ask')} <span data-testid="order-ask">{displayPrice(mid.ask)}</span></span>
+                  </>
+                ) : midBusy ? t('读取市场价格…', 'Loading market price…') : t('这个市场暂无价格', 'No market price')}
+              </span>
+              {mid?.mid != null ? <button type="button" className="link small" data-testid="order-mid-reset" disabled={priceAuto && price === formatOrderPrice(mid.mid, recvAst?.precision ?? 8)} onClick={() => loadMid(true)} title={t('重新读取并填入中间价', 'Reload and use the mid price')}>↺ {t('中间价', 'Mid')}</button> : null}
             </div>
           </div>
           <div className="swap-side">
@@ -110,7 +139,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
         {watchOnly ? <div className="warn">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
         <ErrorBox error={formError || flow.previewRun.error} />
         <div className="row">
-          <button type="button" onClick={() => { setAmount(''); setPrice(''); setFormError(null); }}>{t('重置', 'Reset')}</button>
+          <button type="button" onClick={() => { setAmount(''); setFormError(null); loadMid(true); }}>{t('重置', 'Reset')}</button>
           <button type="button" className="primary" data-testid="order-continue" disabled={watchOnly || flow.previewRun.busy || !sellAst || !recvAst || !amount || !price} onClick={go}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('挂单', 'Place order')}</button>
         </div>
         <div className="section-head"><h3 className="defi-sub">{t('我的挂单', 'My open orders')}</h3>{orders.length ? <span className="small muted">{orders.length}</span> : null}</div>
