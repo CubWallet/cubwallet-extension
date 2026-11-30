@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { AssetIcon, Avatar, Icon, PageHeader, TxSuccess } from './kit';
+import { DetailsFold } from './confirm-card';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
@@ -201,6 +202,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
             </div>
           ) : (
             <div className="send-confirm" data-testid="send-confirm">
+              <div className="confirm-headline" data-testid="headline">{t(`转账 ${formatAmount(preview.amount, preview.precision)} ${preview.symbol} 给 ${preview.to.name}`, `Send ${formatAmount(preview.amount, preview.precision)} ${preview.symbol} to ${preview.to.name}`)}</div>
               <div className="send-confirm-party">
                 <div className="send-party" data-testid="send-confirm-from">
                   <Avatar name={account.name} size={40} />
@@ -216,7 +218,6 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               </div>
               <div className="send-confirm-amt" data-testid="send-confirm-amount">{formatAmount(preview.amount, preview.precision)} {preview.symbol}</div>
               {fiatLine ? <div className="fiat-total center-text">{fiatLine}</div> : null}
-              {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
               <dl className="kv-list">
                 <dt>{t('网络手续费', 'Network fee')}</dt><dd data-testid="send-confirm-fee">{formatAmount(preview.fee, preview.feePrecision)} {preview.feeSymbol}</dd>
                 {preview.memo ? <dt>{t('备注', 'Memo')}</dt> : null}
@@ -225,6 +226,11 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               {sim.entireBalance ? <div className="note" data-testid="send-entire-note">{t('这将发送该资产的全部可用余额(已扣除同资产手续费,如适用)。', 'This sends the entire available balance of this asset (minus the fee when it is paid in the same asset).')}</div> : null}
               {preview.txError ? <div className="error" data-testid="tx-error">{preview.txError}</div> : null}
               <ErrorBox error={submit.error} />
+              {sim ? (
+                <DetailsFold>
+                  <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div>
+                </DetailsFold>
+              ) : null}
             </div>
           )}
         </div>

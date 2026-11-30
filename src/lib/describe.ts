@@ -5,6 +5,7 @@
  */
 import { formatAmount } from './amount';
 import { OPS_BY_ID, Operation, Risk, Transaction, requiredAuthorities, MAX_PROPOSAL_DEPTH } from './ops';
+import { confirmVisual, headlineOf } from './confirm-visual';
 
 export interface Resolved {
   accounts: Record<string, string>; // id -> name
@@ -24,6 +25,9 @@ export interface OpView {
   label: string;
   risk: Risk;
   summary: string;
+  /** Plain confirm headline (no object ids). Language follows Resolved.lang. */
+  headline: string;
+  visual: import('./confirm-visual').ConfirmVisual;
   rows: [string, string][];
   warnings: string[];
   nested?: OpView[];
@@ -376,7 +380,9 @@ export function describeOperation(op: Operation, index: number, r: Resolved, pat
     }
   }
   if (warnings.some((w) => w.startsWith('⚠️'))) risk = 'high';
-  return { path, index, name: def.name, label: def.label, risk, summary, rows, warnings, nested, nestedTitle, virtual: def.virtual };
+  const visual = confirmVisual(op, r);
+  const headline = headlineOf(op, r);
+  return { path, index, name: def.name, label: def.label, risk, summary, headline, visual, rows, warnings, nested, nestedTitle, virtual: def.virtual };
 }
 
 export function describeTransaction(tx: Transaction, r: Resolved) {

@@ -6,9 +6,15 @@ import type { ApprovalView, SwapCheck, WalletState } from '../lib/messages';
 import { formatAmount } from '../lib/amount';
 import { deserializeTransaction } from '../lib/ops';
 import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
+import { isDangerWarning, txFeeSummary } from '../lib/confirm-visual';
 import { hexToBytes } from '../lib/bytes';
 import { NETWORKS } from '../lib/networks';
 import { PrefsProvider, usePrefs, useT } from './prefs';
+import { useWhitelist } from './whitelist-store';
+import {
+  ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, OpLine, OriginBar, RiskBanner,
+  fiatOfAsset, type PriceMap,
+} from './confirm-card';
 
 const id = new URLSearchParams(location.search).get('id') ?? '';
 const RISK_LABEL_EN: Record<string, string> = { normal: 'Normal', caution: 'Caution', high: 'High' };
@@ -40,12 +46,7 @@ function App() {
 
   const reject = () => run(async () => { await send({ type: 'resolveApproval', id, approved: false }); window.close(); });
   return (
-    <div className="page">
-      <div className="origin-box">
-        <div className="muted small">{t('请求来源', 'Request origin')}</div>
-        <div className="origin" data-testid="origin">{view.origin === 'internal:popup' ? t('本钱包(你发起的转账)', 'This wallet (a transfer you started)') : view.origin}</div>
-        <div className="muted small">{NETWORKS[view.network].label} · chain {view.chainId.slice(0, 12)}…</div>
-      </div>
+    <div className="approval-page">
       {view.kind === 'connect' ? (
         <Connect view={view} busy={busy} onApprove={(ids) => run(async () => {
           await send({ type: 'resolveApproval', id, approved: true, accountIds: ids });
@@ -86,33 +87,43 @@ function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy
   const [sel, setSel] = useState<string[]>(cands.slice(0, 1).map((c) => c.id));
   return (
     <>
-      <h1>{t('连接请求', 'Connection request')}</h1>
-      <p>{t('该站点请求查看以下账户的账户名和 ID,并可向你', 'This site wants to see the account names and IDs below, and may ')}<b>{t('请求', 'request')}</b>{t('签名(每次签名仍需你确认)。', ' signatures (each one still needs your confirmation).')}</p>
-      {cands.length === 0 ? <div className="error">{t('当前网络没有账户', 'No accounts on this network')}</div> : null}
-      <ul className="list">
-        {cands.map((c) => (
-          <li key={c.id}>
-            <label>
-              <input type="checkbox" checked={sel.includes(c.id)} onChange={(e) => setSel(e.target.checked ? [...sel, c.id] : sel.filter((x) => x !== c.id))} />
-              {' '}{c.name} <span className="muted small">{c.id}{c.watchOnly ? t(' 观察', ' watch-only') : ''}</span>
-            </label>
-          </li>
-        ))}
-      </ul>
-      <div className="row">
-        <button onClick={onReject} data-testid="reject">{t('拒绝', 'Reject')}</button>
-        <button className="primary" data-testid="approve" disabled={busy || sel.length === 0} onClick={() => onApprove(sel)}>{t('连接', 'Connect')}</button>
+      <div className="approval-body">
+        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <h1>{t('连接请求', 'Connection request')}</h1>
+        <p>{t('该站点请求查看以下账户的账户名和 ID,并可向你', 'This site wants to see the account names and IDs below, and may ')}<b>{t('请求', 'request')}</b>{t('签名(每次签名仍需你确认)。', ' signatures (each one still needs your confirmation).')}</p>
+        {cands.length === 0 ? <div className="error">{t('当前网络没有账户', 'No accounts on this network')}</div> : null}
+        <ul className="list">
+          {cands.map((c) => (
+            <li key={c.id}>
+              <label>
+                <input type="checkbox" checked={sel.includes(c.id)} onChange={(e) => setSel(e.target.checked ? [...sel, c.id] : sel.filter((x) => x !== c.id))} />
+                {' '}{c.name} <span className="muted small">{c.id}{c.watchOnly ? t(' 观察', ' watch-only') : ''}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
       </div>
+      <ConfirmFooter
+        onReject={onReject}
+        onApprove={() => onApprove(sel)}
+        rejectLabel={t('拒绝', 'Reject')}
+        approveLabel={t('连接', 'Connect')}
+        disabled={busy || sel.length === 0}
+        busy={busy}
+      />
     </>
   );
 }
 
 function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: (extra?: { ownerPassword?: string; confirmName?: string }) => void; onReject: () => void }) {
   const t = useT();
-  const { lang } = usePrefs();
+  const { lang, settings } = usePrefs();
+  const currency = settings?.preferences.currency ?? 'CNY';
   const [typed, setTyped] = useState('');
   const [ownerPw, setOwnerPw] = useState('');
   const [showRaw, setShowRaw] = useState(false);
+  const [prices, setPrices] = useState<PriceMap | null>(null);
+  useWhitelist(view.network);
   const decoded = useMemo(() => {
     try {
       const tx = deserializeTransaction(hexToBytes(view.txHex ?? ''), view.prefix);
@@ -127,6 +138,20 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       return { tx: null, desc: null, err: (e as Error).message };
     }
   }, [view, lang]);
+
+  useEffect(() => {
+    if (!decoded.tx || currency === 'none') { setPrices(null); return; }
+    const ids = new Set<string>();
+    for (const op of decoded.desc?.ops ?? []) {
+      if (op.visual.send) ids.add(op.visual.send.assetId);
+      if (op.visual.receive) ids.add(op.visual.receive.assetId);
+    }
+    const fee = decoded.tx ? txFeeSummary(decoded.tx, { accounts: view.accounts ?? {}, assets: view.assets ?? {}, myAccounts: [] }) : null;
+    if (fee) ids.add(fee.assetId);
+    if (!ids.size) return;
+    void send<{ assets: PriceMap }>({ type: 'getPrices', assetIds: [...ids] }).then((r) => setPrices(r.assets), () => setPrices(null));
+  }, [decoded.tx, currency, view]);
+
   if (decoded.err || !decoded.tx || !decoded.desc) return <div className="error">{t('无法解析待签名数据,已拒绝:', 'Could not parse the data to be signed; rejected:')}{decoded.err}<button onClick={onReject}>{t('拒绝', 'Reject')}</button></div>;
   const { tx, desc } = decoded;
   const sim = view.simulation;
@@ -136,37 +161,33 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   const acked = !high || (nameOk && (!view.requiresOwner || !!ownerPw));
   const riskWord = lang === 'en' ? (RISK_LABEL_EN[desc.risk] ?? desc.risk) : RISK_LABEL[desc.risk];
   const weightProblems = (view.signers ?? []).filter((s) => !s.enoughWeight);
-  const summary = lang === 'en' ? (sim?.summaryEn ?? '') : (sim?.summaryZh ?? '');
+  const missingKeys = (view.keys ?? []).filter((k) => !k.have);
+  const resolved = { accounts: view.accounts ?? {}, assets: view.assets ?? {}, myAccounts: view.myAccounts ?? [] };
+  const fee = txFeeSummary(tx, resolved);
 
-  const details = (
-    <>
-      {summary ? (
-        <div className="sim-preview" data-testid="sim-preview">
-          <div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div>
-          <div className="sim-body">{summary}</div>
-        </div>
-      ) : null}
-      {desc.ops.map((op) => (
-        <React.Fragment key={op.path}>
-          <OpCard op={op} lang={lang} />
-          {(view.swaps ?? []).filter((w) => w.path === op.path).map((w) => <SwapBox key={w.path} check={w} view={view} />)}
-        </React.Fragment>
-      ))}
-      {(view.keys ?? []).filter((k) => !k.have).map((k) => (
-        <div className="warn" key={k.pub}>{t(`本钱包没有公钥 ${k.pub} 对应的私钥,签名会失败。`, `This wallet does not have the private key for ${k.pub}; signing will fail.`)}</div>
-      ))}
-      {weightProblems.map((s) => (
-        <div className="warn" key={s.accountId + s.role}>{t(`账户 ${s.accountId} 的 ${s.role} 权限:本钱包的密钥权重不足阈值,签名可能不足以通过链上验证(多签)。`, `Account ${s.accountId} ${s.role}: keys in this wallet do not meet the weight threshold (multisig).`)}</div>
-      ))}
-      <div className="muted small">{t('过期时间(UTC):', 'Expiration (UTC):')}{tx.expiration} · ref_block {tx.ref_block_num}/{tx.ref_block_prefix}</div>
-      <button className="link" type="button" onClick={() => setShowRaw(!showRaw)}>{showRaw ? t('隐藏原始数据', 'Hide raw data') : t('查看原始数据', 'View raw data')}</button>
-      {showRaw ? <pre className="raw">{JSON.stringify(tx, null, 2)}{'\n\nhex: '}{view.txHex}</pre> : null}
-    </>
-  );
+  const dangerNotes: string[] = [];
+  for (const op of desc.ops) {
+    for (const w of op.warnings) if (isDangerWarning(w)) dangerNotes.push(w);
+    for (const n of op.nested ?? []) for (const w of n.warnings) if (isDangerWarning(w)) dangerNotes.push(w);
+  }
+  for (const k of missingKeys) dangerNotes.push(t(`本钱包没有公钥 ${k.pub} 对应的私钥,签名会失败。`, `This wallet does not have the private key for ${k.pub}; signing will fail.`));
+  for (const s of weightProblems) {
+    dangerNotes.push(t(`账户 ${s.accountId} 的 ${s.role} 权限:本钱包的密钥权重不足阈值,签名可能不足以通过链上验证(多签)。`, `Account ${s.accountId} ${s.role}: keys in this wallet do not meet the weight threshold (multisig).`));
+  }
+  for (const w of view.swaps ?? []) {
+    if (w.enough === false) dangerNotes.push(t('按当前池子状态,可得数量已低于最低接收,节点会拒绝这笔交易(不会成交)。', 'The current pool would pay less than the minimum received; the node will reject this transaction.'));
+  }
+  const uniqueNotes = [...new Set(dangerNotes)];
+  const showBanner = high || desc.risk !== 'normal' || uniqueNotes.length > 0;
+
+  const approve = () => onApprove({ ownerPassword: ownerPw || undefined, confirmName: typed });
+  const approveLabel = view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign');
+  const rejectLabel = t('拒绝', 'Reject');
 
   if (high && !acked) {
     return (
       <div className="risk-wall" data-testid="risk-wall">
+        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
         <h1>{t('高风险操作', 'High-risk operation')}</h1>
         <div className={`risk risk-high`} data-testid="risk">{t('风险等级', 'Risk')}:{riskWord}</div>
         <ul className="risk-reasons">
@@ -174,8 +195,14 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         </ul>
         {desc.ops.map((op) => (
           <div key={op.path} className="risk-wall-op">
-            <div className="summary" data-testid="summary">{op.summary}</div>
-            {op.warnings.map((w, i) => <div className="warn" key={w + i}>{w}</div>)}
+            <div className="summary" data-testid="headline">{op.headline}</div>
+            <div className="summary" data-testid="summary" hidden>{op.summary}</div>
+            {op.warnings.filter(isDangerWarning).map((w, i) => <div className="warn" key={w + i}>{w}</div>)}
+            {op.nested?.length ? (
+              <ol className="risk-nested">
+                {op.nested.map((n) => <li key={n.path} data-testid="nested-op">{n.headline}{n.risk === 'high' ? <span className="badge risk-high">{t('高', 'High')}</span> : null}</li>)}
+              </ol>
+            ) : null}
           </div>
         ))}
         {view.requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。owner 密钥单独加密存储,不会在普通解锁时解密。请输入账户名并重新输入钱包密码;签名后密钥会立即从内存清除。', 'This transaction needs the owner private key. Owner keys are stored in a separate encrypted blob and are not decrypted on a normal unlock. Type the account name and re-enter the wallet password; the key is wiped after signing.')}</p> : null}
@@ -184,30 +211,109 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         {view.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
         {view.txError ? <div className="error" data-testid="tx-error">{view.txError}</div> : null}
         <div className="row">
-          <button onClick={onReject} data-testid="reject">{t('拒绝', 'Reject')}</button>
-          <button className="primary" data-testid="approve" disabled={busy || !acked || !!view.txError} onClick={() => onApprove({ ownerPassword: ownerPw || undefined, confirmName: typed })}>{view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign')}</button>
+          <button onClick={onReject} data-testid="reject">{rejectLabel}</button>
+          <button className="primary" data-testid="approve" disabled={busy || !acked || !!view.txError} onClick={approve}>{approveLabel}</button>
         </div>
       </div>
     );
   }
 
+  const details = (
+    <>
+      {desc.ops.map((op) => (
+        <React.Fragment key={op.path}>
+          <OpDetails op={op} lang={lang} />
+          {(view.swaps ?? []).filter((w) => w.path === op.path).map((w) => <SwapBox key={w.path} check={w} view={view} />)}
+        </React.Fragment>
+      ))}
+      <div className="muted small" data-testid="tx-meta">{t('过期时间(UTC):', 'Expiration (UTC):')}{tx.expiration} · ref_block {tx.ref_block_num}/{tx.ref_block_prefix} · chain_id {view.chainId}</div>
+      <button className="link" type="button" data-testid="raw-toggle" onClick={() => setShowRaw(!showRaw)}>{showRaw ? t('隐藏原始数据', 'Hide raw data') : t('查看原始数据', 'View raw data')}</button>
+      {showRaw ? <pre className="raw" data-testid="raw-json">{JSON.stringify(tx, null, 2)}{'\n\nhex: '}{view.txHex}</pre> : null}
+    </>
+  );
+
+  const bannerKind = high || desc.risk === 'high' ? 'high' : desc.risk === 'caution' ? 'caution' : 'warn';
+
   return (
     <>
-      <h1>{view.broadcast ? t('签名并广播交易', 'Sign and broadcast') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
-      <div className={`risk risk-${desc.risk}`} data-testid="risk">{t('风险等级', 'Risk')}:{riskWord}</div>
-      {high ? (
-        <div className="risk-banner">
-          <b>{t('已确认高风险操作', 'High-risk operation confirmed')}</b>
-          <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+      <div className="approval-body">
+        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+        {desc.ops.length === 1 ? (
+          <ConfirmSummaryCard
+            visual={desc.ops[0]!.visual}
+            lang={lang}
+            fiatSend={fiatOfAsset(desc.ops[0]!.visual.send, prices, currency)}
+            fiatReceive={fiatOfAsset(desc.ops[0]!.visual.receive, prices, currency)}
+          />
+        ) : (
+          <div className="op-list" data-testid="op-list">
+            {desc.ops.map((op) => (
+              <OpLine key={op.path} visual={op.visual} lang={lang} risk={op.risk} index={op.index} defaultOpen={op.risk === 'high'}>
+                <ConfirmSummaryCard
+                  visual={op.visual}
+                  lang={lang}
+                  fiatSend={fiatOfAsset(op.visual.send, prices, currency)}
+                  fiatReceive={fiatOfAsset(op.visual.receive, prices, currency)}
+                />
+                {op.warnings.filter(isDangerWarning).map((w, i) => <div className="warn" key={w + i}>{w}</div>)}
+              </OpLine>
+            ))}
+          </div>
+        )}
+        {fee ? <FeeLine display={fee.display} fiat={fiatOfAsset(fee, prices, currency)} /> : null}
+        {showBanner ? (
+          <RiskBanner kind={bannerKind} testid="risk">
+            {high ? <b>{t('已确认高风险操作', 'High-risk operation confirmed')} · {riskWord}</b> : desc.risk !== 'normal' ? <b>{t('风险等级', 'Risk')}:{riskWord}</b> : null}
+            {uniqueNotes.length ? <ul className="risk-reasons">{uniqueNotes.map((n) => <li key={n}>{n}</li>)}</ul> : null}
+          </RiskBanner>
+        ) : null}
+        {high ? (
+          <div className="risk-banner-inputs">
+            <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+            {view.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+          </div>
+        ) : null}
+        {view.txError ? <div className="error" data-testid="tx-error">{view.txError}</div> : null}
+        <DetailsFold defaultOpen={high || desc.risk === 'high'}>{details}</DetailsFold>
+      </div>
+      <ConfirmFooter
+        onReject={onReject}
+        onApprove={approve}
+        rejectLabel={rejectLabel}
+        approveLabel={approveLabel}
+        disabled={!acked || !!view.txError}
+        busy={busy}
+      />
+    </>
+  );
+}
+
+function opLabel(op: OpView, lang: 'zh' | 'en') {
+  if (lang !== 'en') return op.label;
+  return op.name.split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+function OpDetails({ op, lang, nested = false }: { op: OpView; lang: 'zh' | 'en'; nested?: boolean }) {
+  const riskWord = lang === 'en' ? (RISK_LABEL_EN[op.risk] ?? op.risk) : RISK_LABEL[op.risk];
+  return (
+    <div className={`op op-${op.risk}${nested ? ' nested' : ''}`} data-testid={nested ? 'nested-op' : 'op'} data-op={op.name}>
+      <div className="op-title">#{op.path.split('/').map((x) => (x.startsWith('p') ? Number(x.slice(1)) + 1 : Number(x) + 1)).join('.')} {opLabel(op, lang)} <span className="muted small">{op.name}</span> <span className={`badge risk-${op.risk}`}>{riskWord}</span></div>
+      <div className="summary" data-testid="summary">{op.summary}</div>
+      <table><tbody>{op.rows.map(([k, v], i) => {
+        const label = lang === 'en' && /\(([^)]+)\)$/.test(k)
+          ? (k.match(/\(([^)]+)\)$/)?.[1] ?? k).replace(/_/g, ' ')
+          : k;
+        return <tr key={k + i}><th>{label}</th><td>{v}</td></tr>;
+      })}</tbody></table>
+      {op.warnings.map((w, i) => <div className={isDangerWarning(w) ? 'warn' : 'muted small'} key={w + i}>{w}</div>)}
+      {op.nested ? (
+        <div className="nested-box" data-testid="nested">
+          <div className="muted small">{lang === 'en' ? (op.nestedTitle?.startsWith('提案') ? 'Operations in this proposal' : op.nestedTitle) : op.nestedTitle}</div>
+          {op.nested.map((n) => <OpDetails op={n} nested key={n.path} lang={lang} />)}
         </div>
       ) : null}
-      {view.txError ? <div className="error" data-testid="tx-error">{view.txError}</div> : null}
-      {details}
-      <div className="row">
-        <button onClick={onReject} data-testid="reject">{t('拒绝', 'Reject')}</button>
-        <button className="primary" data-testid="approve" disabled={busy || !acked || !!view.txError} onClick={() => onApprove({ ownerPassword: ownerPw || undefined, confirmName: typed })}>{view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign')}</button>
-      </div>
-    </>
+    </div>
   );
 }
 
@@ -237,34 +343,6 @@ function SwapBox({ check, view }: { check: SwapCheck; view: ApprovalView }) {
       </tbody></table>
       {check.enough === false ? <div className="warn">{t('按当前池子状态,可得数量已低于最低接收,节点会拒绝这笔交易(不会成交)。', 'The current pool would pay less than the minimum received; the node will reject this transaction.')}</div> : null}
       <div className="muted small">{t('实际成交以上链时的池子状态为准;低于“最低接收”时交易失败。', 'The fill uses the pool state at inclusion; the transaction fails if it would pay less than the minimum.')}</div>
-    </div>
-  );
-}
-
-function opLabel(op: OpView, lang: 'zh' | 'en') {
-  if (lang !== 'en') return op.label;
-  return op.name.split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
-}
-
-function OpCard({ op, nested = false, lang }: { op: OpView; nested?: boolean; lang: 'zh' | 'en' }) {
-  const riskWord = lang === 'en' ? (RISK_LABEL_EN[op.risk] ?? op.risk) : RISK_LABEL[op.risk];
-  return (
-    <div className={`op op-${op.risk}${nested ? ' nested' : ''}`} data-testid={nested ? 'nested-op' : 'op'} data-op={op.name}>
-      <div className="op-title">#{op.path.split('/').map((x) => (x.startsWith('p') ? Number(x.slice(1)) + 1 : Number(x) + 1)).join('.')} {opLabel(op, lang)} <span className="muted small">{op.name}</span> <span className={`badge risk-${op.risk}`}>{riskWord}</span></div>
-      <div className="summary" data-testid="summary">{op.summary}</div>
-      <table><tbody>{op.rows.map(([k, v], i) => {
-        const label = lang === 'en' && /\(([^)]+)\)$/.test(k)
-          ? (k.match(/\(([^)]+)\)$/)?.[1] ?? k).replace(/_/g, ' ')
-          : k;
-        return <tr key={k + i}><th>{label}</th><td>{v}</td></tr>;
-      })}</tbody></table>
-      {op.warnings.map((w, i) => <div className="warn" key={w + i}>{w}</div>)}
-      {op.nested ? (
-        <div className="nested-box" data-testid="nested">
-          <div className="muted small">{lang === 'en' ? (op.nestedTitle?.startsWith('提案') ? 'Operations in this proposal' : op.nestedTitle) : op.nestedTitle}</div>
-          {op.nested.map((n) => <OpCard op={n} nested key={n.path} lang={lang} />)}
-        </div>
-      ) : null}
     </div>
   );
 }
