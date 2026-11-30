@@ -34,7 +34,7 @@ function amountFiat(raw: string | bigint, precision: number, assetId: string, pr
   return fiatLine(dummy, prices, currency);
 }
 
-export function SwapScreen({ state, nav, assetId: initialAsset }: { state: WalletState; nav: Nav; assetId?: string }) {
+export function SwapScreen({ state, nav, assetId: initialAsset, embedded }: { state: WalletState; nav: Nav; assetId?: string; embedded?: boolean }) {
   const t = useT();
   const { lang, settings } = usePrefs();
   const explorer = useExplorer(state.network);
@@ -174,7 +174,7 @@ export function SwapScreen({ state, nav, assetId: initialAsset }: { state: Walle
 
   return (
     <div className="screen" data-testid="swap-screen">
-      <PageHeader title={t('兑换', 'Swap')} onBack={nav.back} />
+      {embedded ? null : <PageHeader title={t('兑换', 'Swap')} onBack={nav.back} />}
       <div className="screen-body">
         <div className="swap-box">
           <div className="swap-side">

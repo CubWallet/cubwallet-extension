@@ -3,6 +3,8 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, useExplorer } from './prefs';
 import { CopyChip, Icon, Modal, fmtRelative, fmtTime } from './kit';
 import type { NetworkId } from '../lib/networks';
+import type { WalletState } from '../lib/messages';
+import type { Nav } from './nav';
 import type { HistoryEntry, HistoryResult } from '../lib/messages';
 
 /** Activity tab: ES first (newest first, paged by operation id), node history API as fallback. */
@@ -74,5 +76,29 @@ function TxDetail({ it, network, onClose }: { it: HistoryEntry; network: Network
         </details>
       </div>
     </Modal>
+  );
+}
+
+export function HistoryScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+  const t = useT();
+  const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
+  if (!account) {
+    return (
+      <div className="home empty-home" data-testid="history-empty">
+        <div className="hero-card">
+          <h2>{t('还没有账户', 'No account yet')}</h2>
+          <p className="muted">{t('添加账户后即可查看链上历史记录。', 'Add an account to view on-chain history.')}</p>
+          <button className="primary big" onClick={() => nav.go('add-account')}>{t('添加账户', 'Add account')}</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="history-page" data-testid="history-page">
+      <div className="screen-body">
+        <h2 className="defi-title">{t('历史记录', 'History')}</h2>
+        <ActivityList accountId={account.id} network={state.network} />
+      </div>
+    </div>
   );
 }

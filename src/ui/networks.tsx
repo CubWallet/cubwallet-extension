@@ -3,6 +3,7 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs } from './prefs';
 import { Icon, PageHeader, Toggle } from './kit';
 import { NETWORKS, NetworkId } from '../lib/networks';
+import { DEFAULT_ES } from '../lib/settings';
 import type { NodeProbe } from '../lib/chain';
 import type { WalletState } from '../lib/messages';
 
@@ -18,6 +19,18 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
   const [confirmReset, setConfirmReset] = useState(false);
   const { error, run } = useAsync();
   useEffect(() => { if (!settings) void reload(); }, []);
+  useEffect(() => {
+    const list = settings?.networks[network]?.nodes;
+    if (!list) return;
+    const urls = (compact ? list.slice(0, 5) : list).map((n) => n.url);
+    for (const url of urls) {
+      setProbes((p) => ({ ...p, [url]: 'testing' }));
+      send<NodeProbe>({ type: 'testNode', network, url }).then(
+        (r) => setProbes((p) => ({ ...p, [url]: r })),
+        (e) => setProbes((p) => ({ ...p, [url]: { url, ok: false, error: (e as Error).message } })),
+      );
+    }
+  }, [network, compact, settings?.networks[network]?.nodes.map((n) => n.url).join('|')]);
   if (!settings) return <ErrorBox error={error} />;
   const ns = settings.networks[network];
   const edit = (e: unknown) => run(async () => { apply(await send({ type: 'editNodes', network, edit: e as never })); return true; });
@@ -91,7 +104,26 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
   const t = useT();
   const { settings } = usePrefs();
   const [manage, setManage] = useState<NetworkId | null>(initialManage ? state.network : null);
+  const [pings, setPings] = useState<Record<string, NodeProbe | 'testing'>>({});
   const { error, run } = useAsync();
+  const currentUrl = (id: NetworkId) => {
+    const ns = settings?.networks[id];
+    return id === state.network
+      ? (state.node || ns?.connected || ns?.active || ns?.nodes[0]?.url)
+      : (ns?.connected || ns?.active || ns?.nodes[0]?.url);
+  };
+  useEffect(() => {
+    if (!settings) return;
+    for (const n of Object.values(NETWORKS)) {
+      const url = currentUrl(n.id);
+      if (!url) continue;
+      setPings((p) => (p[url] ? p : { ...p, [url]: 'testing' }));
+      send<NodeProbe>({ type: 'testNode', network: n.id, url }).then(
+        (r) => setPings((p) => ({ ...p, [url]: r })),
+        (e) => setPings((p) => ({ ...p, [url]: { url, ok: false, error: (e as Error).message } })),
+      );
+    }
+  }, [settings, state.network, state.node]);
   if (manage) {
     return (
       <div className="screen" data-testid="manage-nodes">
@@ -116,11 +148,17 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
                   <span className="menu-sub">{n.coreSymbol} · {n.id}</span>
                   <span className="menu-sub network-node" data-testid={'network-node-' + n.id}>
                     {(() => {
-                      const ns = settings?.networks[n.id];
-                      const url = n.id === state.network
-                        ? (state.node || ns?.connected || ns?.active || ns?.nodes[0]?.url)
-                        : (ns?.connected || ns?.active || ns?.nodes[0]?.url);
+                      const url = currentUrl(n.id);
                       return url || t('未连接', 'not connected');
+                    })()}
+                  </span>
+                  <span className="menu-sub network-ping" data-testid={'network-ping-' + n.id}>
+                    {(() => {
+                      const url = currentUrl(n.id);
+                      const pr = url ? pings[url] : undefined;
+                      if (!url) return '';
+                      if (!pr || pr === 'testing') return t('测速中…', 'Pinging…');
+                      return pr.ok ? `${pr.latencyMs} ms` : t(`不可达${pr.error ? ' · ' + pr.error : ''}`, `Unreachable${pr.error ? ' · ' + pr.error : ''}`);
                     })()}
                   </span>
                 </span>
@@ -137,39 +175,52 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
   );
 }
 
-export function EsSettings() {
+
+export function EsSettings({ network }: { network?: NetworkId } = {}) {
+  const t = useT();
+  const ids: NetworkId[] = network ? [network] : ['mainnet', 'testnet'];
+  return (
+    <div className="es-settings-wrap">
+      {ids.map((id) => <EsNetworkSettings key={id} network={id} />)}
+    </div>
+  );
+}
+
+function EsNetworkSettings({ network }: { network: NetworkId }) {
   const t = useT();
   const { settings, apply } = usePrefs();
   const [val, setVal] = useState<string | null>(null);
   const [probe, setProbe] = useState<string>('');
   const { busy, error, run } = useAsync();
   if (!settings) return null;
-  const cur = settings.networks.mainnet.es;
+  const cur = settings.networks[network].es;
   const v = val ?? cur;
-  const save = (url: string) => run(async () => { apply(await send({ type: 'editNodes', network: 'mainnet', edit: { op: 'setEs', url } })); setVal(null); });
+  const fallback = DEFAULT_ES[network] || '';
+  const save = (url: string) => run(async () => { apply(await send({ type: 'editNodes', network, edit: { op: 'setEs', url } })); setVal(null); });
+  const label = network === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet');
   return (
-    <div className="es-settings" data-testid="es-settings">
+    <div className="es-settings" data-testid={network === 'mainnet' ? 'es-settings' : 'es-settings-' + network}>
       <div className="setting-row">
-        <div><b>{t('用 Elasticsearch 查询账户历史', 'Use Elasticsearch for account history')}</b>
-          <div className="small muted">{t('ES 失败时自动改用节点 history API。', 'Falls back to the node history API when ES fails.')}</div></div>
-        <Toggle label="ES" testid="es-toggle" checked={!!cur} onChange={(on) => void save(on ? 'https://es.bitshares.dev' : '')} />
+        <div><b>{t(`用 Elasticsearch 查询${label}账户历史`, `Use Elasticsearch for ${label} account history`)}</b>
+          <div className="small muted">{t('ES 失败时自动改用节点 history API。测试网若未配置公共 ES,将只用节点历史接口。', 'Falls back to the node history API when ES fails. If no public testnet ES is configured, only the node history API is used.')}</div></div>
+        <Toggle label="ES" testid={network === 'mainnet' ? 'es-toggle' : 'es-toggle-' + network} checked={!!cur} onChange={(on) => void save(on ? (fallback || v || '') : '')} />
       </div>
       <label className="field">
-        <span className="field-label">{t('ES 地址(主网)', 'ES endpoint (mainnet)')}</span>
+        <span className="field-label">{t(`ES 地址(${label})`, `ES endpoint (${label})`)}</span>
         <div className="row">
-          <input data-testid="es-url" value={v} onChange={(e) => setVal(e.target.value)} placeholder="https://es.bitshares.dev" spellCheck={false} />
+          <input data-testid={network === 'mainnet' ? 'es-url' : 'es-url-' + network} value={v} onChange={(e) => setVal(e.target.value)} placeholder={fallback || 'https://'} spellCheck={false} />
         </div>
         <span className="hint">{t('只读匿名查询 /bitshares-*/_search;只接受 https://,不能包含用户名密码。', 'Anonymous read-only /bitshares-*/_search; https:// only, no credentials.')}</span>
       </label>
       <div className="row wrap">
-        <button type="button" data-testid="es-test" disabled={busy || !v} onClick={() => void run(async () => {
+        <button type="button" data-testid={network === 'mainnet' ? 'es-test' : 'es-test-' + network} disabled={busy || !v} onClick={() => void run(async () => {
           const r: any = await send({ type: 'testEs', url: v });
           setProbe(r.ok ? t(`可用 · ${r.latencyMs} ms · 最新数据 ${r.latest ?? '-'} UTC`, `OK · ${r.latencyMs} ms · latest ${r.latest ?? '-'} UTC`) : t(`不可用:${r.error}`, `Unavailable: ${r.error}`));
         })}>{t('测试', 'Test')}</button>
-        <button type="button" className="primary" data-testid="es-save" disabled={busy || v === cur} onClick={() => void save(v)}>{t('保存', 'Save')}</button>
-        <button type="button" onClick={() => void save('https://es.bitshares.dev')}>{t('恢复默认', 'Default')}</button>
+        <button type="button" className="primary" data-testid={network === 'mainnet' ? 'es-save' : 'es-save-' + network} disabled={busy || v === cur} onClick={() => void save(v)}>{t('保存', 'Save')}</button>
+        {fallback ? <button type="button" onClick={() => void save(fallback)}>{t('恢复默认', 'Default')}</button> : null}
       </div>
-      {probe ? <div className="small muted" data-testid="es-probe">{probe}</div> : null}
+      {probe ? <div className="small muted" data-testid={network === 'mainnet' ? 'es-probe' : 'es-probe-' + network}>{probe}</div> : null}
       <ErrorBox error={error} />
     </div>
   );

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, LanguageSelect } from './prefs';
-import { MenuRow, PageHeader, Toggle } from './kit';
+import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
 import { NETWORKS, NetworkId } from '../lib/networks';
@@ -169,7 +169,7 @@ function About({ nav }: { nav: Nav }) {
     <div className="screen" data-testid="settings-about-page">
       <PageHeader title={t('关于', 'About')} onBack={nav.back} />
       <div className="screen-body center-text">
-        <span className="logo-mark big">B</span>
+        <BrandLogo size={72} />
         <h2>BTS Wallet</h2>
         <div data-testid="about-version">{t('版本', 'Version')} {m.version}</div>
         <div className="small muted">{t('扩展 ID', 'Extension ID')}:{chrome.runtime.id}</div>

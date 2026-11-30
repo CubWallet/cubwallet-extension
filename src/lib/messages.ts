@@ -140,6 +140,11 @@ export type UiRequest =
   | { type: 'lookupAccounts'; prefix: string; limit?: number }
   | { type: 'estimateTransferFee'; from: string; to?: string; assetId: string; memo?: string }
   | { type: 'getPrices'; assetIds: string[] }
+  | { type: 'getAccountFiatTotals'; accountIds: string[] }
+  | { type: 'previewWalletOps'; accountId: string; operations: unknown[] }
+  | { type: 'executeWalletOps'; accountId: string; operations: unknown[]; ownerPassword?: string; confirmName?: string }
+  | { type: 'getLifetimeStatus'; accountId: string }
+  | { type: 'getChainObject'; id: string }
   | { type: 'getPendingTxs' }
   | { type: 'verifyPassword'; password: string }
   | { type: 'resolveAccount'; name: string }
@@ -163,6 +168,28 @@ export interface SwapCheck {
   error?: string;
 }
 
+
+
+export interface WalletOpsPreview {
+  simulation: import('./simulate').SimulationView;
+  requiresOwner: boolean;
+  ownerAccounts?: string[];
+  confirmName: string;
+  txError?: string;
+  fee: string;
+  feeAsset: string;
+  feeSymbol: string;
+  feePrecision: number;
+}
+
+export interface LifetimeStatus {
+  isLifetime: boolean;
+  accountId: string;
+  fee: string;
+  feeAsset: string;
+  feeSymbol: string;
+  feePrecision: number;
+}
 
 export interface TransferPreview {
   to: { name: string; id: string };

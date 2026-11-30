@@ -6,12 +6,15 @@ import type { WalletState } from '../lib/messages';
 import { Onboarding } from './onboarding';
 import { PrefsProvider, useT, LanguageSelect } from './prefs';
 import { SwapScreen } from './swap';
+import { BrandLogo, Icon } from './kit';
 import { Header, Home } from './home';
 import { AccountsScreen, AddAccountScreen, RevealScreen } from './accounts';
 import { SendScreen, ReceiveScreen, ContactsScreen, PermissionsScreen } from './screens';
 import { AssetDetailScreen } from './asset-detail';
 import { NetworksScreen } from './networks';
 import { SettingsScreen, SettingsPage } from './settings';
+import { DefiScreen } from './defi';
+import { HistoryScreen } from './history';
 import type { Nav } from './nav';
 
 /** home.html = full-page view (onboarding + expanded wallet); popup.html = toolbar popup */
@@ -20,10 +23,13 @@ const FULL = document.body.classList.contains('full');
 interface Route { name: string; arg?: string }
 
 /** routes are mirrored in location.hash (#/settings/security) so the expanded view can be reloaded / linked */
+const TAB_ROUTES = new Set(['home', 'swap', 'defi', 'history']);
+
 function parseHash(): Route[] {
   const m = /^#\/([a-z-]+)(?:\/(.+))?$/.exec(location.hash);
   if (!m || m[1] === 'home') return [{ name: 'home' }];
   const r: Route = { name: m[1] as string, arg: m[2] ? decodeURIComponent(m[2]) : undefined };
+  if (TAB_ROUTES.has(r.name) && !r.arg) return [r];
   return r.name === 'settings' && r.arg ? [{ name: 'home' }, { name: 'settings' }, r] : [{ name: 'home' }, r];
 }
 
@@ -63,10 +69,13 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     go: (name, arg) => setStack((s) => [...s, { name, arg }]),
     back: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
     home: () => setStack([{ name: 'home' }]),
+    tab: (name) => setStack([{ name }]),
     setState,
   }), [setState]);
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
-  const needsAccount = ['send', 'receive', 'swap', 'asset'].includes(route.name) && !account;
+  const isTab = TAB_ROUTES.has(route.name) && stack.length === 1;
+  const needsAccount = ['send', 'receive', 'asset'].includes(route.name) && !account;
+  const swapEmbedded = isTab && route.name === 'swap';
   let body: React.ReactNode;
   switch (needsAccount ? 'home' : route.name) {
     case 'accounts': body = <AccountsScreen state={state} nav={nav} />; break;
@@ -74,19 +83,44 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'reveal': body = <RevealScreen state={state} nav={nav} accountId={route.arg ?? ''} />; break;
     case 'send': body = <SendScreen state={state} nav={nav} assetId={route.arg} />; break;
     case 'receive': body = <ReceiveScreen state={state} nav={nav} />; break;
-    case 'swap': body = <SwapScreen state={state} nav={nav} assetId={route.arg} />; break;
+    case 'swap': body = account ? <SwapScreen state={state} nav={nav} assetId={route.arg} embedded={swapEmbedded} /> : <Home state={state} nav={nav} />; break;
     case 'asset': body = <AssetDetailScreen state={state} nav={nav} assetId={route.arg ?? ''} />; break;
     case 'contacts': body = <ContactsScreen nav={nav} />; break;
     case 'permissions': body = <PermissionsScreen nav={nav} />; break;
     case 'networks': body = <NetworksScreen state={state} onState={setState} onBack={nav.back} initialManage={route.arg === 'manage'} />; break;
     case 'settings': body = <SettingsScreen state={state} nav={nav} page={route.arg as SettingsPage | undefined} />; break;
-    default: body = <><Header state={state} nav={nav} full={FULL} /><Home state={state} nav={nav} /></>;
+    case 'defi': body = <DefiScreen state={state} nav={nav} />; break;
+    case 'history': body = <HistoryScreen state={state} nav={nav} />; break;
+    default: body = <Home state={state} nav={nav} />;
   }
   return (
     <div className="app" data-route={route.name}>
-      {FULL ? <div className="full-brand"><span className="logo-mark">B</span> BTS Wallet</div> : null}
-      <div className="app-col">{body}</div>
+      {FULL ? <div className="full-brand"><BrandLogo size={28} /> BTS Wallet</div> : null}
+      <div className={`app-col${isTab ? ' has-tabs' : ''}`}>
+        {isTab ? <Header state={state} nav={nav} full={FULL} /> : null}
+        <div className={isTab ? 'tab-body' : undefined}>{body}</div>
+        {isTab ? <TabBar current={route.name} nav={nav} /> : null}
+      </div>
     </div>
+  );
+}
+
+function TabBar({ current, nav }: { current: string; nav: Nav }) {
+  const t = useT();
+  const items: [string, string, string][] = [
+    ['home', 'home', t('首页', 'Home')],
+    ['swap', 'swap', t('兑换', 'Swap')],
+    ['defi', 'defi', t('去中心化金融', 'DeFi')],
+    ['history', 'history', t('历史记录', 'History')],
+  ];
+  return (
+    <nav className="tabbar" data-testid="tabbar">
+      {items.map(([name, icon, label]) => (
+        <button type="button" key={name} className={current === name ? 'active' : ''} data-testid={'tab-' + name} onClick={() => nav.tab(name)}>
+          <Icon name={icon} size={20} /><span>{label}</span>
+        </button>
+      ))}
+    </nav>
   );
 }
 
@@ -116,7 +150,7 @@ function Unlock({ onDone }: { onDone: (s: WalletState) => void }) {
     <div className="unlock-wrap">
       <div className="unlock-lang"><LanguageSelect testid="unlock-lang" /></div>
       <form className="unlock" data-testid="unlock" onSubmit={(e) => { e.preventDefault(); void run(async () => onDone(await send({ type: 'unlock', password: pw }))); }}>
-        <span className="logo-mark big">B</span>
+        <BrandLogo size={72} className="brand-logo-unlock" />
         <h1>{t('欢迎回来', 'Welcome back')}</h1>
         <p className="muted">{t('去中心化交易,从这里开始', 'The decentralized exchange awaits')}</p>
         <input type="password" data-testid="unlock-pw" placeholder={t('输入密码', 'Enter your password')} value={pw} onChange={(e) => setPw(e.target.value)} autoFocus />

@@ -25,13 +25,14 @@ import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
+import { assertWalletDefiOps, isLifetimeMember } from '../lib/defi-ops';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { SwapCheck, SwapPoolsView } from '../lib/messages';
-import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletState } from '../lib/messages';
+import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, LifetimeStatus, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletOpsPreview, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
 import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk } from '../lib/simulate';
-import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid } from '../lib/prices';
+import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalFiatValue } from '../lib/prices';
 import { mergePendingHistory, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import * as store from './store';
@@ -1280,6 +1281,139 @@ async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer'
 
 
 
+
+const accountFiatCache = new Map<string, { usd: number | null; at: number }>();
+
+async function getAccountFiatTotals(accountIds: string[]): Promise<{ totals: Record<string, { usd: number | null }> }> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const totals: Record<string, { usd: number | null }> = {};
+  const jobs = accountIds.filter((id, i, a) => a.indexOf(id) === i).map(async (id) => {
+    const key = `${n}:${id}`;
+    const hit = accountFiatCache.get(key);
+    if (hit && Date.now() - hit.at < PRICE_CACHE_MS) {
+      totals[id] = { usd: hit.usd };
+      return;
+    }
+    try {
+      const bals = await getBalances(id);
+      const priced = await getPrices(bals.map((b) => b.asset_id));
+      const usd = totalFiatValue(bals, priced.assets, 'USD');
+      accountFiatCache.set(key, { usd, at: Date.now() });
+      totals[id] = { usd };
+    } catch {
+      totals[id] = { usd: null };
+    }
+  });
+  await Promise.all(jobs);
+  return { totals };
+}
+
+function sumOpFees(ops: Operation[]): { amount: string; asset_id: string } {
+  const by = new Map<string, bigint>();
+  for (const o of ops) {
+    const fee = (o[1] as { fee?: { amount?: string | number; asset_id?: string } }).fee;
+    const id = String(fee?.asset_id ?? '1.3.0');
+    by.set(id, (by.get(id) ?? 0n) + BigInt(String(fee?.amount ?? 0)));
+  }
+  const first = [...by.entries()][0] ?? ['1.3.0', 0n];
+  // if multiple fee assets, still report the first (core) plus we rely on simulation for detail
+  const core = by.get('1.3.0');
+  if (core != null) return { amount: core.toString(), asset_id: '1.3.0' };
+  return { amount: first[1].toString(), asset_id: first[0] };
+}
+
+async function buildInternalWalletOps(accountId: string, operations: unknown[]) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  const ops = normalizeOperations(operations as any);
+  assertWalletDefiOps(ops, acct.id);
+  const { tx, bytes } = await buildTransaction(n, ops);
+  return { meta, n, acct, ops: tx.operations, tx, bytes };
+}
+
+async function previewWalletOps(req: Extract<UiRequest, { type: 'previewWalletOps' }>): Promise<WalletOpsPreview> {
+  const { n, acct, ops, tx, bytes } = await buildInternalWalletOps(req.accountId, req.operations);
+  const view = await viewForSign(n, 'internal:wallet', tx, bytes, true);
+  const fee = sumOpFees(ops);
+  const feeMeta = (view.assets ?? {})[fee.asset_id] ?? (await resolveAssets(n, [fee.asset_id]))[fee.asset_id];
+  return {
+    simulation: view.simulation!,
+    requiresOwner: !!view.requiresOwner,
+    ownerAccounts: view.ownerAccounts,
+    confirmName: view.simulation?.confirmName || (view.requiresOwner ? acct.name : ''),
+    txError: view.txError,
+    fee: fee.amount,
+    feeAsset: fee.asset_id,
+    feeSymbol: feeMeta?.symbol ?? NETWORKS[n].coreSymbol,
+    feePrecision: feeMeta?.precision ?? 5,
+  };
+}
+
+async function executeWalletOps(req: Extract<UiRequest, { type: 'executeWalletOps' }>): Promise<{ txid: string }> {
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  const { n, acct, bytes } = await buildInternalWalletOps(req.accountId, req.operations);
+  const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
+  const auth = txAuthorities(decoded.operations);
+  const needOwner = auth.owner.length > 0 || auth.active.some((a) => {
+    if (a === TEMP_ACCOUNT) return false;
+    const mine = acct.id === a ? acct : null;
+    return mine ? !(mine.pubs ?? []).some((p) => p.role === 'active') && !!mine.hasOwnerKey : false;
+  });
+  if (needOwner) {
+    if (!req.confirmName || req.confirmName.trim().toLowerCase() !== acct.name.trim().toLowerCase()) {
+      throw new Error('请输入账户名以确认使用 owner 私钥');
+    }
+    if (!req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
+  }
+  const { signed, txid } = await signBytes(n, bytes, req.ownerPassword);
+  let brief = '去中心化金融';
+  try {
+    brief = decoded.operations.map((o) => compactOpLine(o, { accounts: { [acct.id]: acct.name }, assets: {}, myAccounts: [acct.id] }, acct.id)).join('; ');
+  } catch { /* keep */ }
+  await broadcastAndTrack(n, acct.id, brief, signed, txid);
+  return { txid };
+}
+
+async function getLifetimeStatus(accountId: string): Promise<LifetimeStatus> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const c = client(n);
+  const acc = await c.call<any>('database', 'get_accounts', [[accountId]]).then((r) => r?.[0]);
+  if (!acc) throw new Error('账户不存在');
+  const isLifetime = isLifetimeMember({ id: acc.id, lifetime_referrer: acc.lifetime_referrer, membership_expiration_date: acc.membership_expiration_date });
+  const ops = normalizeOperations([['account_upgrade', {
+    fee: { amount: 0, asset_id: '1.3.0' },
+    account_to_upgrade: accountId,
+    upgrade_to_lifetime_member: true,
+    extensions: [],
+  }]]);
+  const fees = await c.getRequiredFees(ops, '1.3.0');
+  const top = Array.isArray(fees[0]) ? fees[0][0] : fees[0];
+  const feeAsset = String(top?.asset_id ?? '1.3.0');
+  const feeAmt = String(top?.amount ?? 0);
+  const assets = await resolveAssets(n, [feeAsset]);
+  const metaA = assets[feeAsset];
+  return {
+    isLifetime,
+    accountId,
+    fee: feeAmt,
+    feeAsset,
+    feeSymbol: metaA?.symbol ?? NETWORKS[n].coreSymbol,
+    feePrecision: metaA?.precision ?? 5,
+  };
+}
+
+async function getChainObject(id: string): Promise<any> {
+  if (!/^\d+\.\d+\.\d+$/.test(id)) throw new Error('对象 ID 格式不正确');
+  const meta = await store.getMeta();
+  const [obj] = await client(meta.network).call<any[]>('database', 'get_objects', [[id]]);
+  if (!obj) throw new Error('对象不存在');
+  return obj;
+}
+
 // ---------------- simulation / prices / pending -----------------
 async function buildSimulation(
   n: NetworkId,
@@ -1799,6 +1933,16 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return estimateTransferFee(req);
     case 'getPrices':
       return getPrices(req.assetIds);
+    case 'getAccountFiatTotals':
+      return getAccountFiatTotals(req.accountIds);
+    case 'previewWalletOps':
+      return previewWalletOps(req);
+    case 'executeWalletOps':
+      return executeWalletOps(req);
+    case 'getLifetimeStatus':
+      return getLifetimeStatus(req.accountId);
+    case 'getChainObject':
+      return getChainObject(req.id);
     case 'getPendingTxs':
       return store.getPendingTxs();
     case 'getApproval': {

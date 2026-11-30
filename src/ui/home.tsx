@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs } from './prefs';
-import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, Tabs } from './kit';
-import { ActivityList } from './history';
+import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow } from './kit';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
@@ -75,9 +74,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
-  const [tab, setTab] = useState<'assets' | 'activity'>(() => (sessionStorage.getItem('homeTab') === 'activity' ? 'activity' : 'assets'));
   const { error, run } = useAsync();
-  useEffect(() => { sessionStorage.setItem('homeTab', tab); }, [tab]);
   useEffect(() => {
     setBalances(null);
     setPrices(null);
@@ -136,32 +133,27 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         {account.watchOnly ? <div className="small muted">{t('观察账户:只能查看,不能签名', 'Watch-only: view only, cannot sign')}</div> : null}
       </div>
       <div className="action-row">
-        <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" disabled={account.watchOnly} onClick={() => nav.go('swap')} />
+        <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" disabled={account.watchOnly} onClick={() => nav.tab('swap')} />
         <ActionButton icon="send" label={t('发送', 'Send')} testid="act-send" disabled={account.watchOnly} onClick={() => nav.go('send')} />
         <ActionButton icon="receive" label={t('接收', 'Receive')} testid="act-receive" onClick={() => nav.go('receive')} />
       </div>
-      <Tabs value={tab} onChange={setTab} items={[['assets', t('资产', 'Assets')], ['activity', t('活动', 'Activity')]]} testid="home-tabs" />
-      {tab === 'assets' ? (
-        <div className="assets">
-          <ErrorBox error={error} />
-          {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
-          {balances && shown.length === 0 ? <div className="empty">{t('没有余额', 'No balances')}</div> : null}
-          <ul className="asset-list" data-testid="balances">
-            {shown.map((b) => (
-              <li key={b.asset_id}>
-                <button type="button" className="asset-row" data-testid="asset-row" data-asset={b.asset_id} onClick={() => nav.go('asset', b.asset_id)}>
-                  <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
-                  <span className="asset-main"><b>{b.symbol}</b><span className="small muted">{b.asset_id}</span></span>
-                  <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-          {balances && hideZero && shown.length < balances.length ? <div className="small muted center-text">{t(`已隐藏 ${balances.length - shown.length} 个零余额资产`, `${balances.length - shown.length} zero balances hidden`)}</div> : null}
-        </div>
-      ) : (
-        <ActivityList accountId={account.id} network={state.network} />
-      )}
+      <div className="assets">
+        <ErrorBox error={error} />
+        {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
+        {balances && shown.length === 0 ? <div className="empty">{t('没有余额', 'No balances')}</div> : null}
+        <ul className="asset-list" data-testid="balances">
+          {shown.map((b) => (
+            <li key={b.asset_id}>
+              <button type="button" className="asset-row" data-testid="asset-row" data-asset={b.asset_id} onClick={() => nav.go('asset', b.asset_id)}>
+                <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
+                <span className="asset-main"><b>{b.symbol}</b><span className="small muted">{b.asset_id}</span></span>
+                <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {balances && hideZero && shown.length < balances.length ? <div className="small muted center-text">{t(`已隐藏 ${balances.length - shown.length} 个零余额资产`, `${balances.length - shown.length} zero balances hidden`)}</div> : null}
+      </div>
     </div>
   );
 }

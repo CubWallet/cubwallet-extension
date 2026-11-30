@@ -1,0 +1,356 @@
+import React, { useEffect, useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
+import { useT, useExplorer, usePrefs } from './prefs';
+import { Icon, PageHeader, TxSuccess } from './kit';
+import { formatAmount, parseAmount } from '../lib/amount';
+import { NETWORKS } from '../lib/networks';
+import { TICKET_TYPES, buildFlashLoanPair, fundFeeAmount } from '../lib/defi-ops';
+import type { BalanceView, LifetimeStatus, WalletOpsPreview, WalletState } from '../lib/messages';
+import type { Nav } from './nav';
+
+type Section = 'menu' | 'lock' | 'flash' | 'ltm';
+type FlashKind = 'borrow' | 'create' | 'update' | 'delete';
+
+export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+  const t = useT();
+  const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
+  const [section, setSection] = useState<Section>('menu');
+  if (!account) {
+    return (
+      <div className="home empty-home" data-testid="defi-empty">
+        <div className="hero-card">
+          <h2>{t('还没有账户', 'No account yet')}</h2>
+          <p className="muted">{t('添加账户后即可使用锁仓、闪电贷和终身会员。', 'Add an account to use lock, flash loans and lifetime membership.')}</p>
+          <button className="primary big" onClick={() => nav.go('add-account')}>{t('添加账户', 'Add account')}</button>
+        </div>
+      </div>
+    );
+  }
+  if (section === 'lock') return <LockForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'flash') return <FlashForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'ltm') return <LtmForm state={state} account={account} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  return (
+    <div className="defi" data-testid="defi">
+      <div className="screen-body">
+        <h2 className="defi-title">{t('去中心化金融', 'DeFi')}</h2>
+        <p className="muted small">{t('在钱包内直接构造并确认原生操作。闪电贷必须在同一笔交易内借入并还清。', 'Build and confirm native operations in the wallet. A flash loan must be borrowed and repaid in the same transaction.')}</p>
+        <button type="button" className="defi-card" data-testid="defi-lock" onClick={() => setSection('lock')}>
+          <span className="action-icon"><Icon name="lock" /></span>
+          <span className="grow left"><b>{t('锁仓 (投票票)', 'Lock (voting ticket)')}</b>
+            <span className="menu-sub">{t('ticket_create / ticket_update：将资产锁定为投票票,可选 180/360/720 天或永久。', 'ticket_create / ticket_update: lock assets as a voting ticket for 180/360/720 days or forever.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => setSection('flash')}>
+          <span className="action-icon"><Icon name="defi" /></span>
+          <span className="grow left"><b>{t('闪电贷', 'Flash loan')}</b>
+            <span className="menu-sub">{t('创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。', 'Create or manage a fund; a borrow always includes the matching repay in the same transaction.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => setSection('ltm')}>
+          <span className="action-icon"><Icon name="shield" /></span>
+          <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b>
+            <span className="menu-sub">{t('account_upgrade：支付一次性会费,成为终身会员。', 'account_upgrade: pay the one-time fee to become a lifetime member.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        {account.watchOnly ? <div className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+function ConfirmOps({
+  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit,
+}: {
+  title: string;
+  preview: WalletOpsPreview;
+  busy: boolean;
+  error: string | null;
+  txError?: string;
+  accountName: string;
+  requiresOwner: boolean;
+  onBack: () => void;
+  onSubmit: (ownerPassword?: string, confirmName?: string) => void;
+}) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const sim = preview.simulation;
+  const high = !!(sim?.highRisk || requiresOwner);
+  const confirmName = preview.confirmName || accountName;
+  const [typed, setTyped] = useState('');
+  const [ownerPw, setOwnerPw] = useState('');
+  const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
+  const acked = !high || (nameOk && (!requiresOwner || !!ownerPw));
+  return (
+    <div className="screen" data-testid="defi-confirm">
+      <PageHeader title={title} onBack={onBack} />
+      <div className="screen-body">
+        {high && !acked ? (
+          <div className="risk-wall" data-testid="risk-wall">
+            <h1>{t('高风险操作', 'High-risk operation')}</h1>
+            {requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。请输入账户名并重新输入钱包密码。', 'This transaction needs the owner key. Type the account name and re-enter the wallet password.')}</p> : null}
+            <ul className="risk-reasons">{(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
+            <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
+            {requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+            {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
+            <div className="row">
+              <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
+              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !acked || !!txError} onClick={() => onSubmit(ownerPw, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
+            <dl className="kv-list">
+              <dt>{t('网络手续费', 'Network fee')}</dt>
+              <dd data-testid="defi-fee">{formatAmount(preview.fee, preview.feePrecision)} {preview.feeSymbol}</dd>
+            </dl>
+            {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
+            <ErrorBox error={error} />
+            <div className="row">
+              <button type="button" onClick={onBack}>{t('返回', 'Back')}</button>
+              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !!txError} onClick={() => onSubmit(ownerPw || undefined, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function useOpsFlow(accountId: string) {
+  const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
+  const [preview, setPreview] = useState<WalletOpsPreview | null>(null);
+  const [ops, setOps] = useState<unknown[] | null>(null);
+  const [txid, setTxid] = useState<string | null>(null);
+  const previewRun = useAsync();
+  const submit = useAsync();
+  const runPreview = (operations: unknown[]) => previewRun.run(async () => {
+    const p = await send<WalletOpsPreview>({ type: 'previewWalletOps', accountId, operations });
+    setOps(operations);
+    setPreview(p);
+    setStep('confirm');
+  });
+  const runExecute = (ownerPassword?: string, confirmName?: string) => submit.run(async () => {
+    if (!ops) return;
+    const r = await send<{ txid: string }>({ type: 'executeWalletOps', accountId, operations: ops, ownerPassword, confirmName });
+    setTxid(r.txid);
+    setStep('success');
+  });
+  const backToForm = () => { setStep('form'); setPreview(null); };
+  return { step, preview, txid, previewRun, submit, runPreview, runExecute, backToForm, setStep };
+}
+
+function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
+  const t = useT();
+  const explorer = useExplorer(state.network);
+  const net = NETWORKS[state.network];
+  const flow = useOpsFlow(accountId);
+  const [mode, setMode] = useState<'create' | 'update'>('create');
+  const [balances, setBalances] = useState<BalanceView[]>([]);
+  const [assetId, setAssetId] = useState('1.3.0');
+  const [amount, setAmount] = useState('');
+  const [target, setTarget] = useState(1);
+  const [ticketId, setTicketId] = useState('');
+  useEffect(() => { void send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => setBalances([])); }, [accountId]);
+  const asset = balances.find((b) => b.asset_id === assetId) ?? { asset_id: '1.3.0', symbol: net.coreSymbol, precision: 5, amount: '0' };
+  if (flow.step === 'success' && flow.txid) {
+    return <TxSuccess title={t('锁仓已提交', 'Lock submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
+  }
+  if (flow.step === 'confirm' && flow.preview) {
+    return <ConfirmOps title={t('确认锁仓', 'Confirm lock')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+  }
+  const submit = () => {
+    if (mode === 'create') {
+      const raw = parseAmount(amount, asset.precision);
+      void flow.runPreview([['ticket_create', {
+        fee: { amount: 0, asset_id: '1.3.0' }, account: accountId, target_type: target,
+        amount: { amount: raw.toString(), asset_id: asset.asset_id }, extensions: [],
+      }]]);
+    } else {
+      void flow.runPreview([['ticket_update', {
+        fee: { amount: 0, asset_id: '1.3.0' }, ticket: ticketId.trim(), account: accountId, target_type: target,
+        amount_for_new_target: amount.trim() ? { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.asset_id } : undefined,
+        extensions: [],
+      }]]);
+    }
+  };
+  return (
+    <div className="screen" data-testid="defi-lock-form">
+      <PageHeader title={t('锁仓', 'Lock')} onBack={onBack} />
+      <div className="screen-body">
+        <div className="seg-tabs" data-testid="lock-mode">
+          <button type="button" className={`seg ${mode === 'create' ? 'active' : ''}`} data-testid="lock-create-tab" onClick={() => setMode('create')}>{t('新建锁仓', 'New lock')}</button>
+          <button type="button" className={`seg ${mode === 'update' ? 'active' : ''}`} data-testid="lock-update-tab" onClick={() => setMode('update')}>{t('修改票', 'Update ticket')}</button>
+        </div>
+        {mode === 'update' ? (
+          <label className="field"><span className="field-label">{t('票 ID', 'Ticket id')}</span>
+            <input data-testid="lock-ticket-id" value={ticketId} onChange={(e) => setTicketId(e.target.value)} placeholder="1.18.…" spellCheck={false} />
+          </label>
+        ) : null}
+        <label className="field"><span className="field-label">{t('锁仓类型', 'Lock type')}</span>
+          <select data-testid="lock-type" value={target} onChange={(e) => setTarget(Number(e.target.value))}>
+            {TICKET_TYPES.filter((x) => mode === 'update' || x.id !== 0).map((x) => <option key={x.id} value={x.id}>{t(x.zh, x.en)}</option>)}
+          </select>
+        </label>
+        <label className="field"><span className="field-label">{t('资产', 'Asset')}</span>
+          <select data-testid="lock-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+            {(balances.length ? balances : [asset]).map((b) => <option key={b.asset_id} value={b.asset_id}>{b.symbol}</option>)}
+          </select>
+        </label>
+        <label className="field"><span className="field-label">{mode === 'update' && !amount ? t('数量(可选,转入新目标)', 'Amount (optional, move to new target)') : t('数量', 'Amount')}</span>
+          <input data-testid="lock-amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0" />
+          <span className="hint">{t('可用', 'Available')} {formatAmount(asset.amount, asset.precision)} {asset.symbol}</span>
+        </label>
+        <p className="small muted">{t('提前将锁仓改为活期需要等待解锁期。永久锁定无法再解锁。', 'Changing a lock back to liquid requires a waiting period. A forever lock cannot be unlocked.')}</p>
+        <ErrorBox error={flow.previewRun.error} />
+        <button className="primary big" data-testid="lock-continue" disabled={watchOnly || flow.previewRun.busy || (mode === 'create' && !amount) || (mode === 'update' && !ticketId.trim())} onClick={submit}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+      </div>
+    </div>
+  );
+}
+
+function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
+  const t = useT();
+  const explorer = useExplorer(state.network);
+  const net = NETWORKS[state.network];
+  const flow = useOpsFlow(accountId);
+  const [kind, setKind] = useState<FlashKind>('borrow');
+  const [fundId, setFundId] = useState('');
+  const [amount, setAmount] = useState('');
+  const [feeRate, setFeeRate] = useState('10000');
+  const [fund, setFund] = useState<any>(null);
+  const [fundErr, setFundErr] = useState<string | null>(null);
+  const [assetId, setAssetId] = useState('1.3.0');
+  const [precision, setPrecision] = useState(5);
+  const [symbol, setSymbol] = useState(net.coreSymbol);
+  useEffect(() => {
+    const id = fundId.trim();
+    if (!/^1\.20\.\d+$/.test(id) || kind === 'create') { setFund(null); setFundErr(null); return; }
+    let alive = true;
+    send<any>({ type: 'getChainObject', id }).then((o) => {
+      if (!alive) return;
+      setFund(o); setFundErr(null);
+      if (o.asset_type) setAssetId(String(o.asset_type));
+      if (typeof o.fee_rate === 'number') setFeeRate(String(o.fee_rate));
+    }, (e) => { if (alive) { setFund(null); setFundErr((e as Error).message); } });
+    return () => { alive = false; };
+  }, [fundId, kind]);
+  useEffect(() => {
+    if (!assetId) return;
+    void send<{ id: string; symbol: string; precision: number }[] | any>({ type: 'searchAssets', query: assetId }).then((rows) => {
+      const a = Array.isArray(rows) ? rows.find((x: any) => x.id === assetId) : null;
+      if (a) { setPrecision(a.precision); setSymbol(a.symbol); }
+    }, () => {});
+  }, [assetId]);
+  if (flow.step === 'success' && flow.txid) {
+    return <TxSuccess title={t('闪电贷交易已提交', 'Flash-loan transaction submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
+  }
+  if (flow.step === 'confirm' && flow.preview) {
+    return <ConfirmOps title={t('确认闪电贷', 'Confirm flash loan')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+  }
+  const rate = Number(feeRate || '0');
+  const submit = () => {
+    if (kind === 'borrow') {
+      const raw = parseAmount(amount, precision);
+      const pair = buildFlashLoanPair({ accountId, fundId: fundId.trim(), assetId, amount: raw, feeRate: Number.isFinite(rate) ? rate : 0 });
+      void flow.runPreview([['samet_fund_borrow', pair[0][1]], ['samet_fund_repay', pair[1][1]]]);
+    } else if (kind === 'create') {
+      const raw = parseAmount(amount, precision);
+      void flow.runPreview([['samet_fund_create', {
+        fee: { amount: 0, asset_id: '1.3.0' }, owner_account: accountId,
+        balance: raw.toString(), asset_type: assetId, fee_rate: rate, extensions: [],
+      }]]);
+    } else if (kind === 'delete') {
+      void flow.runPreview([['samet_fund_delete', {
+        fee: { amount: 0, asset_id: '1.3.0' }, owner_account: accountId, fund_id: fundId.trim(), extensions: [],
+      }]]);
+    } else {
+      void flow.runPreview([['samet_fund_update', {
+        fee: { amount: 0, asset_id: '1.3.0' }, owner_account: accountId, fund_id: fundId.trim(),
+        delta_amount: amount.trim() ? { amount: parseAmount(amount, precision).toString(), asset_id: assetId } : undefined,
+        new_fee_rate: feeRate.trim() ? rate : undefined,
+        extensions: [],
+      }]]);
+    }
+  };
+  const borrowFee = (() => {
+    try {
+      if (kind !== 'borrow' || !amount) return null;
+      return fundFeeAmount(parseAmount(amount, precision), Number.isFinite(rate) ? rate : 0);
+    } catch { return null; }
+  })();
+  return (
+    <div className="screen" data-testid="defi-flash-form">
+      <PageHeader title={t('闪电贷', 'Flash loan')} onBack={onBack} />
+      <div className="screen-body">
+        <div className="seg-tabs wrap" data-testid="flash-kind">
+          {([['borrow', t('借款并还款', 'Borrow and repay')], ['create', t('创建资金池', 'Create fund')], ['update', t('修改资金池', 'Update fund')], ['delete', t('删除资金池', 'Delete fund')]] as const).map(([k, lab]) => (
+            <button type="button" key={k} className={`seg ${kind === k ? 'active' : ''}`} data-testid={`flash-tab-${k}`} onClick={() => setKind(k)}>{lab}</button>
+          ))}
+        </div>
+        {kind === 'borrow' ? <p className="note">{t('借款和还款会放在同一笔交易里。如果漏掉还款,整笔交易会失败,不会留下未还的债。', 'Borrow and repay are placed in the same transaction. If repay is missing the whole transaction fails and no loan is left outstanding.')}</p> : null}
+        {kind !== 'create' ? (
+          <label className="field"><span className="field-label">{t('资金池 ID', 'Fund id')}</span>
+            <input data-testid="flash-fund-id" value={fundId} onChange={(e) => setFundId(e.target.value)} placeholder="1.20.…" spellCheck={false} />
+            {fund ? <span className="hint">{t('余额', 'Balance')} {fund.balance ?? '—'} · {t('费率', 'Fee rate')} {fund.fee_rate ?? '—'} / 1,000,000</span> : null}
+            {fundErr ? <span className="hint bad">{fundErr}</span> : null}
+          </label>
+        ) : null}
+        {kind === 'create' || kind === 'update' || kind === 'borrow' ? (
+          <label className="field"><span className="field-label">{kind === 'update' ? t('数量变化(可选)', 'Delta amount (optional)') : t('数量', 'Amount')}</span>
+            <input data-testid="flash-amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0" />
+            <span className="hint">{symbol} ({assetId})</span>
+          </label>
+        ) : null}
+        {kind === 'create' || kind === 'update' || kind === 'borrow' ? (
+          <label className="field"><span className="field-label">{t('费率(百万分比)', 'Fee rate (millionths)')}</span>
+            <input data-testid="flash-fee-rate" value={feeRate} onChange={(e) => setFeeRate(e.target.value)} inputMode="numeric" />
+            <span className="hint">{t('10000 = 1%。借款时用于计算同一笔交易中的还款费用。', '10000 = 1%. Used to compute the repay fee in the same transaction.')}</span>
+          </label>
+        ) : null}
+        {borrowFee != null ? <div className="small" data-testid="flash-fee-preview">{t('预计资金池费用', 'Estimated fund fee')} {formatAmount(borrowFee.toString(), precision)} {symbol}</div> : null}
+        <ErrorBox error={flow.previewRun.error} />
+        <button className="primary big" data-testid="flash-continue" disabled={watchOnly || flow.previewRun.busy || (kind !== 'create' && !fundId.trim()) || ((kind === 'borrow' || kind === 'create') && !amount)} onClick={submit}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+      </div>
+    </div>
+  );
+}
+
+function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; account: { id: string; name: string }; watchOnly: boolean; onBack: () => void }) {
+  const t = useT();
+  const explorer = useExplorer(state.network);
+  const flow = useOpsFlow(account.id);
+  const [status, setStatus] = useState<LifetimeStatus | null>(null);
+  const load = useAsync();
+  useEffect(() => { void load.run(async () => setStatus(await send({ type: 'getLifetimeStatus', accountId: account.id }))); }, [account.id]);
+  if (flow.step === 'success' && flow.txid) {
+    return <TxSuccess title={t('升级已提交', 'Upgrade submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
+  }
+  if (flow.step === 'confirm' && flow.preview) {
+    return <ConfirmOps title={t('确认升级终身会员', 'Confirm lifetime upgrade')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={account.name} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+  }
+  return (
+    <div className="screen" data-testid="defi-ltm-form">
+      <PageHeader title={t('升级终身会员', 'Upgrade to lifetime member')} onBack={onBack} />
+      <div className="screen-body">
+        {load.busy && !status ? <div className="small muted">{t('正在读取会费…', 'Loading fee…')}</div> : null}
+        <ErrorBox error={load.error} />
+        {status?.isLifetime ? (
+          <div className="ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div>
+        ) : status ? (
+          <>
+            <p>{t('升级为终身会员需要支付一次性会费,之后不必再缴年费。', 'Upgrading to a lifetime member requires a one-time fee; no annual fee afterwards.')}</p>
+            <dl className="kv-list">
+              <dt>{t('终身会费', 'Lifetime fee')}</dt>
+              <dd data-testid="ltm-fee">{formatAmount(status.fee, status.feePrecision)} {status.feeSymbol}</dd>
+            </dl>
+          </>
+        ) : null}
+        <ErrorBox error={flow.previewRun.error} />
+        <button className="primary big" data-testid="ltm-continue" disabled={watchOnly || flow.previewRun.busy || !status || status.isLifetime} onClick={() => void flow.runPreview([['account_upgrade', {
+          fee: { amount: 0, asset_id: '1.3.0' }, account_to_upgrade: account.id, upgrade_to_lifetime_member: true, extensions: [],
+        }]])}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+      </div>
+    </div>
+  );
+}

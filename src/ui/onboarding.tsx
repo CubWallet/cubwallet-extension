@@ -8,7 +8,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, LanguageSelect, usePrefs } from './prefs';
-import { Toggle } from './kit';
+import { BrandLogo, Toggle } from './kit';
 import { passwordStrength } from '../lib/password';
 import { CreateAccountFlow } from './create-account';
 import { ImportAccountForm } from './import-account';
@@ -29,7 +29,7 @@ export function Onboarding({ network, onFinished }: { network: NetworkId; onFini
   return (
     <div className="ob-shell" data-testid="onboarding">
       <header className="ob-top">
-        <div className="ob-logo"><span className="logo-mark">B</span> BTS Wallet</div>
+        <div className="ob-logo"><BrandLogo size={28} /> BTS Wallet</div>
         <LanguageSelect testid="ob-lang" />
       </header>
       <main className="ob-card">
@@ -52,7 +52,7 @@ function Welcome({ onChoose }: { onChoose: (p: Path) => void }) {
   const t = useT();
   return (
     <div className="ob-step center-text" data-testid="ob-welcome">
-      <div className="ob-hero"><span className="logo-mark big">B</span></div>
+      <div className="ob-hero"><BrandLogo size={88} /></div>
       <h1 className="ob-title">{t('欢迎使用 BTS Wallet', 'Welcome to BTS Wallet')}</h1>
       <p className="muted">{t('开源、自托管的 BitShares 浏览器钱包。私钥只加密保存在这台设备上。', 'An open-source, self-custody BitShares wallet. Your keys stay encrypted on this device.')}</p>
       <div className="ob-actions col">

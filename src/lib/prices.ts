@@ -74,3 +74,22 @@ export function formatFiatFixed(value: number, currency: 'USD' | 'CNY'): string 
 export function formatFiatApprox(value: number, currency: 'USD' | 'CNY'): string {
   return formatFiatFixed(value, currency);
 }
+
+/** Sum display-unit balances into fiat using per-asset unit prices. Returns null if nothing priced. */
+export function totalFiatValue(
+  balances: Array<{ asset_id: string; amount: string; precision: number }>,
+  prices: Record<string, { USD?: number | null; CNY?: number | null }>,
+  currency: 'USD' | 'CNY',
+): number | null {
+  let sum = 0;
+  let any = false;
+  for (const b of balances) {
+    const per = prices[b.asset_id]?.[currency];
+    const amt = Number(b.amount) / 10 ** b.precision;
+    if (per != null && Number.isFinite(per) && Number.isFinite(amt)) {
+      sum += amt * per;
+      any = true;
+    }
+  }
+  return any ? sum : null;
+}

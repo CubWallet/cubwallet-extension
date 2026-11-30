@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
 import { NETWORKS } from '../lib/networks';
+import { formatFiatFixed } from '../lib/prices';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 
@@ -17,7 +18,14 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const { error, run } = useAsync();
+  const [fiat, setFiat] = useState<Record<string, { usd: number | null }>>({});
   const list = state.accounts.filter((a) => !q || a.name.includes(q.toLowerCase()) || (a.label ?? '').toLowerCase().includes(q.toLowerCase()) || a.id.includes(q));
+  useEffect(() => {
+    const ids = state.accounts.map((a) => a.id);
+    if (!ids.length) { setFiat({}); return; }
+    void send<{ totals: Record<string, { usd: number | null }> }>({ type: 'getAccountFiatTotals', accountIds: ids })
+      .then((r) => setFiat(r.totals), () => setFiat({}));
+  }, [state.accounts.map((a) => a.id).join(','), state.network]);
   return (
     <div className="screen" data-testid="accounts">
       <PageHeader title={t('账户', 'Accounts')} onBack={nav.back} />
@@ -39,6 +47,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                     <Avatar name={a.name} />
                     <span className="grow left"><b>{a.label || a.name}</b>
                       <span className="menu-sub">{a.label ? `${a.name} · ` : ''}{a.id}{a.watchOnly ? ` · ${t('观察', 'watch-only')}` : ''}</span></span>
+                    <span className="acct-fiat" data-testid="account-fiat">{(() => { const v = fiat[a.id]; if (!v) return '…'; return v.usd != null ? formatFiatFixed(v.usd, 'USD') : t('—', '—'); })()}</span>
                     {a.id === state.selectedAccountId ? <Icon name="check" /> : null}
                   </button>
                   <IconButton icon="more" label={t('账户选项', 'Account options')} testid="account-menu" onClick={() => setMenu(menu === a.id ? null : a.id)} />

@@ -15,6 +15,7 @@ EXT = os.path.join(ROOT, EXT_NAME)
 SMOKE_BUILD = EXT_NAME != 'dist'
 OUT = os.path.join(ROOT, 'screenshots-docs', 'v0.9-ui')
 os.makedirs(OUT, exist_ok=True)
+PKG_VER = json.load(open(os.path.join(ROOT, 'package.json'))).get('version', '')
 PW = 'ui-smoke-password-456'
 PW2 = 'ui-smoke-password-789'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, test only
@@ -195,14 +196,14 @@ async def main():
         await pop.fill('[data-testid=imp-name]', 'init0')
         await pop.click('[data-testid=imp-submit]')
         await pop.wait_for_selector('[data-testid=home]')
-        await pop.click('[data-testid=tab-activity]')
+        await pop.click('[data-testid=tab-history]')
         await pop.wait_for_selector('[data-testid=history-item]', timeout=45000)
         await shot(pop, '23-home-activity')
         await pop.locator('[data-testid=history-item]').first.click()
         await pop.wait_for_selector('[data-testid=tx-detail]')
         await shot(pop, '24-tx-detail')
         await pop.click('[data-testid=modal-close]')
-        await pop.click('[data-testid=tab-assets]')
+        await pop.click('[data-testid=tab-home]')
 
         await pop.click('[data-testid=account-switcher]')
         await pop.wait_for_selector('[data-testid=accounts]')
@@ -259,7 +260,7 @@ async def main():
             await shot(pop, fname, full=key in ('advanced',))
             if key == 'about':
                 v = await pop.inner_text('[data-testid=about-version]')
-                ok('about shows version 0.8.0', '0.8.0' in v, v)
+                ok(f'about shows version {PKG_VER}', PKG_VER in v, v)
             if key == 'advanced':
                 cur = await pop.input_value('[data-testid=explorer-url]')
                 ok('advanced: explorer defaults to BitSharesScan', cur == 'https://bitsharescan.deed.page/', cur)

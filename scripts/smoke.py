@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(ROOT, 'screenshots-docs', 'v0.10')
+SHOTS = os.path.join(tempfile.gettempdir(), 'bts-wallet-smoke-shots')
 os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
@@ -172,7 +172,7 @@ async def main():
         ok('network menu shows a testnet node under the testnet entry', 'wss://' in test_node, test_node)
         await popup.screenshot(path=f'{SHOTS}/22-network-menu.png', full_page=True)
         await popup.click('[data-testid=back]')
-        await popup.click('[data-testid=tab-activity]')
+        await popup.click('[data-testid=tab-history]')
         await popup.wait_for_selector('[data-testid=history-item]', timeout=45000)
         src = await popup.locator('[data-testid=history]').get_attribute('data-source')
         n_hist = await popup.locator('[data-testid=history-item]').count()
@@ -200,7 +200,7 @@ async def main():
         h = await popup.evaluate("chrome.runtime.sendMessage({type:'getHistory', accountId:'1.2.0', limit:5})")
         ok('history: falls back to node history API when ES fails', bool(h.get('ok') and h['result']['source'] == 'node' and len(h['result']['items']) == 5 and h['result'].get('esError')), str(h.get('result', h))[:160])
         await popup.evaluate("chrome.runtime.sendMessage({type:'editNodes', network:'mainnet', edit:{op:'setEs', url:'https://es.bitshares.dev'}})")
-        await popup.click('[data-testid=tab-assets]')
+        await popup.click('[data-testid=tab-home]')
 
         await popup.click('[data-testid=network-pill]')
         await popup.click('[data-testid=network-row][data-network=mainnet] [data-testid=network-manage]')
@@ -498,7 +498,7 @@ async def main():
             'status': 'pending', 'createdAt': now, 'updatedAt': now,
         }])
         ok('debugInjectPending accepted in smoke build', bool(inj.get('ok') if isinstance(inj, dict) else inj), str(inj)[:120])
-        await popup.click('[data-testid=tab-activity]')
+        await popup.click('[data-testid=tab-history]')
         await popup.wait_for_selector('[data-testid=tx-status][data-status=pending]', timeout=15000)
         await popup.screenshot(path=f'{SHOTS}/11-activity-pending.png', full_page=True)
         await popup.evaluate("""(items) => chrome.runtime.sendMessage({type:'debugInjectPending', items})""", [{
@@ -506,7 +506,7 @@ async def main():
             'status': 'completed', 'createdAt': now, 'updatedAt': now + 1000, 'blockNum': 1,
         }])
         await popup.goto(f'chrome-extension://{ext_id}/popup.html')
-        await popup.click('[data-testid=tab-activity]')
+        await popup.click('[data-testid=tab-history]')
         await popup.wait_for_selector('[data-testid=tx-status][data-status=completed]', timeout=15000)
         await popup.screenshot(path=f'{SHOTS}/12-activity-completed.png', full_page=True)
         ok('activity shows pending then completed (mocked)', True)
@@ -593,9 +593,9 @@ async def main():
         await popup.click('[data-testid=tab-watch]')
         await popup.fill('[data-testid=imp-name]', 'committee-account')
         await popup.click('[data-testid=imp-submit]')
-        await popup.wait_for_selector('[data-testid=home], [data-testid=balances], [data-testid=home-tabs]', timeout=45000)
-        if await popup.locator('[data-testid=tab-assets]').count():
-            await popup.click('[data-testid=tab-assets]')
+        await popup.wait_for_selector('[data-testid=home], [data-testid=balances], [data-testid=tabbar]', timeout=45000)
+        if await popup.locator('[data-testid=tab-home]').count():
+            await popup.click('[data-testid=tab-home]')
         await popup.wait_for_function("() => (document.querySelector('[data-testid=network-pill]')?.getAttribute('data-node') || '').includes('testnet')", timeout=45000)
         await popup.locator('[data-testid=balances] li').or_(popup.locator('.assets .empty')).first.wait_for(timeout=45000)
         ok('testnet: connected to testnet node and loaded balances', 'testnet' in ((await popup.get_attribute('[data-testid=network-pill]', 'data-node')) or ''))

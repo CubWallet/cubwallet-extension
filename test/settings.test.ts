@@ -64,6 +64,31 @@ describe('node settings', () => {
     expect(s.preferences.language).toBe('zh');
     expect(normalizeSettings(undefined)).toEqual(defaultSettings());
   });
+  it('drops retired built-in nodes that are no longer in defaults', () => {
+    const stored = {
+      networks: {
+        mainnet: {
+          nodes: [
+            { url: 'wss://api.bitshares.dev', builtin: true },
+            { url: 'wss://cloud.xbts.io/ws', builtin: true },
+            { url: 'wss://public.xbts.io/ws', builtin: true },
+            { url: 'wss://btsws.roelandp.nl/ws', builtin: true },
+            { url: 'wss://my-custom.example/ws' },
+          ],
+          active: 'wss://cloud.xbts.io/ws',
+          es: 'https://es.bitshares.dev',
+        },
+      },
+    };
+    const s = normalizeSettings(stored);
+    const urls = s.networks.mainnet.nodes.map((n) => n.url);
+    expect(urls).not.toContain('wss://cloud.xbts.io/ws');
+    expect(urls).not.toContain('wss://public.xbts.io/ws');
+    expect(urls).not.toContain('wss://btsws.roelandp.nl/ws');
+    expect(urls).toContain('wss://api.bitshares.dev');
+    expect(urls).toContain('wss://my-custom.example/ws');
+    expect(s.networks.mainnet.active).toBe('wss://api.bitshares.dev');
+  });
 });
 
 describe('preferences', () => {

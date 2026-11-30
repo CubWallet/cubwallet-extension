@@ -30,6 +30,8 @@ const PATHS: Record<string, string> = {
   globe: 'M12 21a9 9 0 100-18 9 9 0 000 18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
   sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
   history: 'M3 12a9 9 0 103-6.7L3 8M3 3v5h5M12 7v5l3 3',
+  home: 'M4 12l8-8 8 8M6 10.5V20h4v-6h4v6h4v-9.5',
+  defi: 'M12 3l8 4v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V7zM8 12h8M12 8v8',
   wrench: 'M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
 };
 
@@ -303,3 +305,9 @@ export function TxSuccess({
   );
 }
 
+
+/** In-app brand mark (low-poly bear). Uses the bundled extension icon. */
+export function BrandLogo({ size = 28, className, testid }: { size?: number; className?: string; testid?: string }) {
+  const src = size <= 24 ? 'icons/icon32.png' : size <= 48 ? 'icons/icon48.png' : size <= 96 ? 'icons/icon128.png' : 'icons/icon256.png';
+  return <img src={src} width={size} height={size} alt="" className={`brand-logo${className ? ` ${className}` : ''}`} data-testid={testid ?? 'brand-logo'} />;
+}
