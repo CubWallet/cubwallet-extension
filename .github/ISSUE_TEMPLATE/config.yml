@@ -1,1 +1,8 @@
 blank_issues_enabled: true
+contact_links:
+  - name: CubWallet website (Trade + test dApp)
+    url: https://cubwallet.github.io/
+    about: CubWallet Trade is at /trade/, the dApp test page at /test-dapp/.
+  - name: Releases / download
+    url: https://github.com/CubWallet/cubwallet-extension/releases
+    about: Download the latest CubWallet extension build.

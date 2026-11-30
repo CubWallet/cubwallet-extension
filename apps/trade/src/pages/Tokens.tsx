@@ -63,7 +63,7 @@ export function TokensPage() {
         <div className="filter"><Icon name="search" size={15} /><input placeholder={t('筛选', 'Filter')} value={q} onChange={(e) => setQ(e.target.value)} data-testid="tokens-filter" /></div>
       </div>
       <section className="panel"><TokenTable tokens={list} /></section>
-      <p className="muted small">{t('想把资产加入白名单?', 'Want an asset listed?')} <a href="https://github.com/xiao93/bts-wallet/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">{t('提交申请', 'Submit a request')}</a></p>
+      <p className="muted small">{t('想把资产加入白名单?', 'Want an asset listed?')} <a href="https://github.com/CubWallet/cubwallet-extension/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">{t('提交申请', 'Submit a request')}</a></p>
     </div>
   );
 }

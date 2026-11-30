@@ -1,9 +1,12 @@
-name: Deploy GitHub Pages (dApp test page + BTS Trade)
+name: Deploy project Pages (redirects to cubwallet.github.io)
 
+# The website lives in CubWallet/cubwallet.github.io (https://cubwallet.github.io/, trade at /trade/, test dApp at
+# /test-dapp/); that repo's workflow builds from this repo's main. This repo's own project Pages URL
+# (https://cubwallet.github.io/cubwallet-extension/) only serves redirects there, keeping the #hash (e.g. #/token/DEFI).
 on:
   push:
     branches: [main]
-    paths: ['examples/dapp-test/**', 'apps/trade/**', 'assets/whitelist.json', 'assets/logos/**', 'src/lib/swap.ts', 'src/lib/amount.ts', 'src/lib/market-mid.ts', 'src/lib/asset-rank.ts', '.github/workflows/pages.yml']
+    paths: ['.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,22 +25,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Build BTS Trade (served at /bts-wallet/trade/)
-        run: npm run trade:build
-        env:
-          TRADE_BASE: /bts-wallet/trade/
-      - name: Assemble site
+      - name: Build redirect pages
         run: |
-          mkdir -p _site
-          cp -r examples/dapp-test/. _site/
-          mkdir -p _site/trade
-          cp -r apps/trade/dist/. _site/trade/
+          page() { mkdir -p "_site/$1"; cat > "_site/$1/index.html" <<HTML
+          <!doctype html><html><head><meta charset="utf-8"><title>CubWallet</title>
+          <meta http-equiv="refresh" content="0; url=$2">
+          <script>location.replace('$2' + location.search + location.hash);</script></head>
+          <body><a href="$2">$2</a></body></html>
+          HTML
+          }
+          page . https://cubwallet.github.io/test-dapp/
+          page trade https://cubwallet.github.io/trade/
+          cp _site/index.html _site/404.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -30,7 +30,7 @@ export function AccountCard() {
         {!w.account ? (
           <div className="empty-state" data-testid="no-wallet">
             <img src={`${import.meta.env.BASE_URL}logo.png`} width={56} height={56} alt="" />
-            <p className="muted">{w.status === 'none' ? t('未检测到 BTS 钱包', 'No BTS Wallet detected') : t('连接钱包开始交易', 'Connect your wallet to trade')}</p>
+            <p className="muted">{w.status === 'none' ? t('未检测到小熊钱包', 'No CubWallet detected') : t('连接钱包开始交易', 'Connect your wallet to trade')}</p>
             <ConnectButton />
           </div>
         ) : tab === 'holdings' ? (

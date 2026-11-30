@@ -1,10 +1,10 @@
-# BTS Wallet dApp 测试页
+# CubWallet(小熊钱包) dApp 测试页
 
-一个零构建的静态页面(`index.html` + `app.js` + `forms.js` + `style.css`,以及自动生成的 `op-forms.js`、`op-templates.js`),用来在桌面版 Chrome 中测试 BTS Wallet 扩展的 `window.bitshares` 提供者。
+一个零构建的静态页面(`index.html` + `app.js` + `forms.js` + `style.css`,以及自动生成的 `op-forms.js`、`op-templates.js`),用来在桌面版 Chrome 中测试 CubWallet(小熊钱包) 扩展的 `window.bitshares` 提供者。
 
 ## 运行
 
-**在线版**(GitHub Pages,https,可以直接用):https://xiao93.github.io/bts-wallet/
+**在线版**(GitHub Pages,https,可以直接用):https://cubwallet.github.io/test-dapp/
 
 本地运行:
 

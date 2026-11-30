@@ -116,7 +116,7 @@ function PhraseStep({ words, name, onNext, onBack }: { words: string[]; name: st
         </div>
       )}
       <div className="note small">{t(
-        '兼容性:按 BitShares 参考钱包的「账户名 + 密码」规则派生(sha256(账户名 + 角色 + 短语))。在 BTS Wallet 或参考钱包里用「账户名 + 密码」登录时,把这 12 个单词用空格分隔作为密码。这不是 BIP44 助记词。',
+        '兼容性:按 BitShares 参考钱包的「账户名 + 密码」规则派生(sha256(账户名 + 角色 + 短语))。在小熊钱包或参考钱包里用「账户名 + 密码」登录时,把这 12 个单词用空格分隔作为密码。这不是 BIP44 助记词。',
         'Compatibility: keys follow the BitShares reference-wallet "account + password" rule (sha256(name + role + phrase)). To restore, use "account name + password" login with these 12 words separated by single spaces. It is not a BIP44 seed.')}</div>
       <div className="ob-actions col">
         <button className="primary big" data-testid="ob-phrase-next" disabled={!seen} onClick={onNext}>{t('我已抄写,继续', 'I wrote it down, continue')}</button>
@@ -165,7 +165,7 @@ function QuizStep({ words, onNext, onBack }: { words: string[]; onNext: () => vo
       </div>
       {perfect && (
         <Modal onClose={() => setPerfect(false)} testid="ob-quiz-perfect" title={t('完全正确!', 'Perfect')}>
-          <p>{t('请记住:永远不要把备份短语告诉任何人,BTS Wallet 也不会向你索要。', 'Remember: never share this phrase with anyone. BTS Wallet will never ask for it.')}</p>
+          <p>{t('请记住:永远不要把备份短语告诉任何人,小熊钱包也不会向你索要。', 'Remember: never share this phrase with anyone. CubWallet will never ask for it.')}</p>
           <button className="primary big" data-testid="ob-quiz-gotit" onClick={() => { setPerfect(false); onNext(); }}>{t('知道了', 'Got it')}</button>
         </Modal>
       )}

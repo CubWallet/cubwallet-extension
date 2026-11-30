@@ -26,7 +26,7 @@ export function PortfolioPage() {
       <div className="page" data-testid="portfolio-page">
         <div className="hero-empty panel">
           <img src={`${import.meta.env.BASE_URL}logo.png`} width={72} height={72} alt="" />
-          <h2>{t('连接 BTS 钱包查看资产', 'Connect BTS Wallet to see your portfolio')}</h2>
+          <h2>{t('连接小熊钱包查看资产', 'Connect CubWallet to see your portfolio')}</h2>
           <p className="muted">{t('余额、美元估值和挂单都直接从 BitShares 主网读取。网页只读取公开数据,签名在钱包中完成。', 'Balances, USD values and open orders are read straight from BitShares mainnet. This page only reads public data; signing happens in the wallet.')}</p>
           <ConnectButton big />
         </div>

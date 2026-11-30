@@ -18,9 +18,9 @@ export function Header({ route }: { route: Route }) {
   const active = route.page === 'token' ? 'tokens' : route.page;
   return (
     <header className="topbar" data-testid="topbar">
-      <a className="brand" href="#/" aria-label="BTS Trade">
+      <a className="brand" href="#/" aria-label="CubWallet Trade">
         <img src={`${import.meta.env.BASE_URL}logo.png`} width={30} height={30} alt="" />
-        <span>BTS <b>Trade</b></span>
+        <span>CubWallet <b>Trade</b></span>
       </a>
       <nav className="mainnav">
         {nav.map((n) => (
@@ -95,7 +95,7 @@ export function ConnectButton({ big }: { big?: boolean }) {
   const w = useWallet();
   const [menu, setMenu] = useState(false);
   if (w.status === 'detecting') return <button className="connect" disabled>{t('检测钱包…', 'Detecting…')}</button>;
-  if (w.status === 'none') return <a className={`connect ${big ? 'big' : ''}`} href={WALLET_URL} target="_blank" rel="noreferrer" data-testid="install-wallet"><Icon name="wallet" />{t('安装 BTS 钱包', 'Install BTS Wallet')}</a>;
+  if (w.status === 'none') return <a className={`connect ${big ? 'big' : ''}`} href={WALLET_URL} target="_blank" rel="noreferrer" data-testid="install-wallet"><Icon name="wallet" />{t('安装小熊钱包', 'Install CubWallet')}</a>;
   if (!w.account) {
     return <button className={`connect ${big ? 'big' : ''}`} onClick={() => void w.connect()} disabled={w.connecting} data-testid="connect">
       <Icon name="wallet" />{w.connecting ? t('请在钱包中确认…', 'Confirm in wallet…') : t('连接钱包', 'Connect wallet')}

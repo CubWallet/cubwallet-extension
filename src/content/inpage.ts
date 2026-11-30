@@ -30,7 +30,8 @@
   });
 
   const provider = Object.freeze({
-    isBtsWallet: true,
+    isCubWallet: true,
+    isBtsWallet: true, // kept for dApps written against BTS Wallet <= 0.16
     request(args: { method: string; params?: unknown }): Promise<unknown> {
       if (!args || typeof args.method !== 'string') return Promise.reject(new Error('method required'));
       const id = ++seq;

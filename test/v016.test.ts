@@ -15,7 +15,7 @@ const look = (id: string) => META[id];
 
 describe('v0.16 trade links', () => {
   it('home + token deep links, mainnet only', () => {
-    expect(tradeUrl()).toBe('https://xiao93.github.io/bts-wallet/trade/');
+    expect(tradeUrl()).toBe('https://cubwallet.github.io/trade/');
     expect(tradeUrl('DEFI')).toBe(`${TRADE_SITE}#/token/DEFI`);
     expect(tradeUrl('XBTSX.USDT')).toBe(`${TRADE_SITE}#/token/XBTSX.USDT`);
     expect(tradeAvailable('mainnet')).toBe(true);

@@ -1,4 +1,4 @@
-/** Line-icon paths (24×24 viewBox, stroked) shared by the wallet UI and the BTS Trade site. */
+/** Line-icon paths (24×24 viewBox, stroked) shared by the wallet UI and the CubWallet Trade site. */
 export const PATHS: Record<string, string> = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   down: 'M6 9l6 6 6-6',

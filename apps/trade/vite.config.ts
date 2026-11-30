@@ -28,7 +28,7 @@ function whitelistLogos(): Plugin {
 
 export default defineConfig({
   root: import.meta.dirname,
-  base: process.env.TRADE_BASE ?? '/bts-wallet/trade/',
+  base: process.env.TRADE_BASE ?? '/trade/',
   plugins: [whitelistLogos()],
   esbuild: { jsx: 'automatic' },
   server: { port: 5180, host: '127.0.0.1', fs: { allow: [path.resolve(import.meta.dirname, '../..')] } },

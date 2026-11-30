@@ -1,5 +1,5 @@
-/** Links from the wallet to the BTS Trade web app (GitHub Pages). Mainnet only: the site reads mainnet data. */
-export const TRADE_SITE = 'https://xiao93.github.io/bts-wallet/trade/';
+/** Links from the wallet to the CubWallet Trade web app (https://cubwallet.github.io/trade/). Mainnet only: the site reads mainnet data. */
+export const TRADE_SITE = 'https://cubwallet.github.io/trade/';
 
 /** Site home, or a token page deep link (#/token/<SYMBOL>). `utm`-style tags are deliberately not added. */
 export function tradeUrl(symbol?: string): string {

@@ -29,7 +29,7 @@ export function Onboarding({ network, onFinished }: { network: NetworkId; onFini
   return (
     <div className="ob-shell" data-testid="onboarding">
       <header className="ob-top">
-        <div className="ob-logo"><BrandLogo size={32} /> BTS Wallet</div>
+        <div className="ob-logo"><BrandLogo size={32} /> CubWallet <span className="ob-logo-zh">小熊钱包</span></div>
         <LanguageSelect testid="ob-lang" />
       </header>
       <main className="ob-card">
@@ -53,15 +53,15 @@ function Welcome({ onChoose }: { onChoose: (p: Path) => void }) {
   return (
     <div className="ob-step center-text" data-testid="ob-welcome">
       <div className="ob-hero"><BrandLogo size={144} /></div>
-      <h1 className="ob-title">{t('欢迎使用 BTS Wallet', 'Welcome to BTS Wallet')}</h1>
+      <h1 className="ob-title">{t('欢迎使用小熊钱包', 'Welcome to CubWallet')}</h1>
       <p className="muted">{t('开源、自托管的 BitShares 浏览器钱包。私钥只加密保存在这台设备上。', 'An open-source, self-custody BitShares wallet. Your keys stay encrypted on this device.')}</p>
       <div className="ob-actions col">
         <button className="primary big" data-testid="ob-create" onClick={() => onChoose('create')}>{t('创建新钱包', 'Create a new wallet')}</button>
         <button className="big" data-testid="ob-import" onClick={() => onChoose('import')}>{t('我已有 BitShares 账户', 'I have an existing account')}</button>
       </div>
       <p className="small muted terms" data-testid="ob-terms">{t(
-        '继续即表示你理解:BTS Wallet 是 MIT 许可的开源软件,按“原样”提供;私钥和密码只由你本人保管,开发者无法访问或恢复。',
-        'By continuing you understand that BTS Wallet is MIT-licensed open-source software provided "as is"; only you hold your keys and password, and the developers cannot access or recover them.')}</p>
+        '继续即表示你理解:小熊钱包(CubWallet)是 MIT 许可的开源软件,按“原样”提供;私钥和密码只由你本人保管,开发者无法访问或恢复。',
+        'By continuing you understand that CubWallet is MIT-licensed open-source software provided "as is"; only you hold your keys and password, and the developers cannot access or recover them.')}</p>
     </div>
   );
 }
@@ -81,7 +81,7 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
     <form className="ob-step" data-testid="ob-password" onSubmit={(e) => { e.preventDefault(); if (valid) void run(async () => { await send({ type: 'createWallet', password: pw }); const keep = pw; setPw(''); setPw2(''); onCreated(keep); }); }}>
       <button type="button" className="ob-back" data-testid="ob-back" aria-label={t('返回', 'Back')} onClick={onBack}>‹</button>
       <h1 className="ob-title">{t('设置钱包密码', 'Create a wallet password')}</h1>
-      <p className="muted">{t('只用于在这台设备上解锁 BTS Wallet。', 'Unlocks BTS Wallet on this device only.')}{path === 'import' ? '' : ''}</p>
+      <p className="muted">{t('只用于在这台设备上解锁小熊钱包。', 'Unlocks CubWallet on this device only.')}{path === 'import' ? '' : ''}</p>
       <label className="field">
         <span className="field-label">{t('新密码', 'New password')}</span>
         <input type={show ? 'text' : 'password'} data-testid="ob-pw" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" autoFocus />
@@ -103,7 +103,7 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
       </label>
       <label className="check">
         <input type="checkbox" data-testid="ob-pw-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} />
-        <span>{t('我明白如果忘记这个密码,BTS Wallet 无法帮我重置。', 'I understand that if I lose this password, BTS Wallet cannot reset it.')}</span>
+        <span>{t('我明白如果忘记这个密码,小熊钱包无法帮我重置。', 'I understand that if I lose this password, CubWallet cannot reset it.')}</span>
       </label>
       <ErrorBox error={error} />
       <div className="ob-actions col">
@@ -166,10 +166,10 @@ function Done({ result, onOpen }: { result: { names: string[]; pendingName?: str
       {result.pendingName ? <p className="muted" data-testid="ob-done-pending">{t(`账户「${result.pendingName}」尚未注册。注册后在钱包里用「账户名 + 密码」和 12 个单词导入。`, `"${result.pendingName}" is not registered yet. Once it is, import it with "account name + password" and the 12 words.`)}</p> : null}
       {!result.names.length && !result.pendingName ? <p className="muted">{t('可以随时在钱包里添加账户。', 'You can add accounts in the wallet at any time.')}</p> : null}
       <div className="ob-pin" data-testid="ob-pin">
-        <b>{t('把 BTS Wallet 固定到工具栏', 'Pin BTS Wallet to the toolbar')}</b>
+        <b>{t('把小熊钱包固定到工具栏', 'Pin CubWallet to the toolbar')}</b>
         <ol>
           <li>{t('点击浏览器右上角的扩展程序图标 🧩', 'Click the Extensions icon 🧩 at the top right')}</li>
-          <li>{t('找到 BTS Wallet,点击旁边的图钉 📌', 'Find BTS Wallet and click the pin 📌')}</li>
+          <li>{t('找到 CubWallet · 小熊钱包,点击旁边的图钉 📌', 'Find CubWallet and click the pin 📌')}</li>
           <li>{t('之后点击工具栏图标即可打开钱包', 'Then open the wallet from the toolbar icon')}</li>
         </ol>
       </div>

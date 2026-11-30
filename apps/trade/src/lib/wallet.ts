@@ -1,5 +1,5 @@
 /**
- * BTS Wallet extension provider (window.bitshares). The page only asks the extension to connect and to
+ * CubWallet extension provider (window.bitshares). The page only asks the extension to connect and to
  * sign-and-broadcast operations; private keys never touch this page. Fees are left empty so the wallet
  * fills them, and the wallet shows its own confirmation screen for every transaction.
  */
@@ -7,6 +7,7 @@ import { MAINNET_CHAIN_ID } from './chain';
 
 export interface Provider {
   isBtsWallet?: boolean;
+  isCubWallet?: boolean;
   request(args: { method: string; params?: unknown }): Promise<any>;
   on(event: string, fn: (d: unknown) => void): void;
   removeListener(event: string, fn: (d: unknown) => void): void;

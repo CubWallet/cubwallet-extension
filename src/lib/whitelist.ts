@@ -21,7 +21,7 @@ export interface WhitelistEntry {
 
 export interface WhitelistFile { version: number; updated?: string; assets: WhitelistEntry[] }
 
-export const WHITELIST_REMOTE_BASE = 'https://raw.githubusercontent.com/xiao93/bts-wallet/main/assets/';
+export const WHITELIST_REMOTE_BASE = 'https://raw.githubusercontent.com/CubWallet/cubwallet-extension/main/assets/';
 export const WHITELIST_REMOTE_URL = `${WHITELIST_REMOTE_BASE}whitelist.json`;
 export const MAX_WHITELIST_BYTES = 256 * 1024;
 export const MAX_WHITELIST_ENTRIES = 500;

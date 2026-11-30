@@ -32,7 +32,7 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
         <MenuRow icon="shield" label={t('隐私与历史数据', 'Privacy and history data')} sub={t('Elasticsearch 地址、已连接站点', 'Elasticsearch endpoint, connected sites')} testid="settings-privacy" onClick={() => nav.go('settings', 'privacy')} />
         <div className="drawer-group">{t('更多', 'More')}</div>
         <MenuRow icon="wrench" label={t('高级', 'Advanced')} sub={t('节点、网络参数', 'Nodes, network parameters')} testid="settings-advanced" onClick={() => nav.go('settings', 'advanced')} />
-        <MenuRow icon="info" label={t('关于 BTS Wallet', 'About BTS Wallet')} testid="settings-about" onClick={() => nav.go('settings', 'about')} />
+        <MenuRow icon="info" label={t('关于小熊钱包', 'About CubWallet')} testid="settings-about" onClick={() => nav.go('settings', 'about')} />
       </div>
     </div>
   );
@@ -160,7 +160,7 @@ function Advanced({ state, nav }: { state: WalletState; nav: Nav }) {
           <dt>{t('地址前缀', 'Prefix')}</dt><dd>{net.prefix}</dd>
           <dt>{t('注册水龙头', 'Faucet')}</dt><dd>{net.faucet || t('无', 'none')}</dd>
         </dl>
-        <a className="btn" href="https://xiao93.github.io/bts-wallet/" target="_blank" rel="noreferrer noopener">{t('dApp 测试页面', 'dApp test page')}</a>
+        <a className="btn" href="https://cubwallet.github.io/test-dapp/" target="_blank" rel="noreferrer noopener">{t('dApp 测试页面', 'dApp test page')}</a>
       </div>
     </div>
   );
@@ -174,11 +174,11 @@ function About({ nav }: { nav: Nav }) {
       <PageHeader title={t('关于', 'About')} onBack={nav.back} />
       <div className="screen-body center-text">
         <BrandLogo size={96} />
-        <h2>BTS Wallet</h2>
+        <h2>CubWallet · 小熊钱包</h2>
         <div data-testid="about-version">{t('版本', 'Version')} {m.version}</div>
         <div className="small muted">{t('扩展 ID', 'Extension ID')}:{chrome.runtime.id}</div>
         <p className="small muted">{t('开源 BitShares 浏览器钱包(MIT)。私钥只在后台 service worker 中解密使用。', 'Open-source BitShares wallet (MIT). Keys are decrypted only inside the background service worker.')}</p>
-        <a className="btn" href="https://github.com/xiao93/bts-wallet" target="_blank" rel="noreferrer noopener">GitHub</a>
+        <a className="btn" href="https://github.com/CubWallet/cubwallet-extension" target="_blank" rel="noreferrer noopener">GitHub</a>
       </div>
     </div>
   );

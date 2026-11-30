@@ -1,6 +1,6 @@
-# BTS Trade (比特股交易)
+# CubWallet Trade
 
-A desktop-first web app for trading on the BitShares DEX. It works with the BTS Wallet browser extension. The layout follows the familiar "trade site next to a wallet" pattern: discovery, token pages with charts, a buy/sell panel and a portfolio view.
+A desktop-first web app for trading on the BitShares DEX. It works with the CubWallet (小熊钱包) browser extension. The layout follows the familiar "trade site next to a wallet" pattern: discovery, token pages with charts, a buy/sell panel and a portfolio view.
 
 The page **never handles private keys**:
 - It reads public chain data over WebSocket.
@@ -41,14 +41,14 @@ The page **never handles private keys**:
 ## Run locally
 ```bash
 npm ci
-npm run trade:dev        # http://127.0.0.1:5180/bts-wallet/trade/  (dev server)
+npm run trade:dev        # http://127.0.0.1:5180/trade/  (dev server)
 npm run trade:build      # typecheck + build into apps/trade/dist
-npm run trade:preview    # http://127.0.0.1:5181/bts-wallet/trade/  (serves the build)
+npm run trade:preview    # http://127.0.0.1:5181/trade/  (serves the build)
 ```
 The extension injects its provider on `https://` pages and on `http://localhost` / `http://127.0.0.1`, so a local preview can connect to the wallet. Set `TRADE_BASE=/` to build for a domain root.
 
 ## Deploy
-`.github/workflows/pages.yml` builds the app and publishes it at `https://xiao93.github.io/bts-wallet/trade/`, next to the dApp test page.
+The org site repo [CubWallet/cubwallet.github.io](https://github.com/CubWallet/cubwallet.github.io) builds this app from `main` and publishes it at `https://cubwallet.github.io/trade/` (the dApp test page is at `/test-dapp/`).
 
 ## Data and limits
 - Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, node.xbts.io, api.dex.trading.

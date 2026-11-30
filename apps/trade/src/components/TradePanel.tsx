@@ -130,7 +130,7 @@ function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) 
           {w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : insufficient ? t(`${sell.symbol} 余额不足`, `Insufficient ${sell.symbol}`) : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`买入 ${token.symbol}`, `Buy ${token.symbol}`) : t(`卖出 ${token.symbol}`, `Sell ${token.symbol}`)}
         </button>
       )}
-      <p className="fine muted">{t('交易由 BTS 钱包签名,网页不接触私钥。手续费由钱包自动计算。', 'Signed in BTS Wallet; this page never sees your keys. The wallet fills in the network fee.')}</p>
+      <p className="fine muted">{t('交易由小熊钱包签名,网页不接触私钥。手续费由钱包自动计算。', 'Signed in CubWallet; this page never sees your keys. The wallet fills in the network fee.')}</p>
     </div>
   );
 }

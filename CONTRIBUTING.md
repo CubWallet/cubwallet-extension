@@ -1,4 +1,7 @@
-# 参与贡献 / Contributing
+# 参与贡献 CubWallet · 小熊钱包 / Contributing to CubWallet
+
+
+Repository: https://github.com/CubWallet/cubwallet-extension · Website: https://cubwallet.github.io/
 
 ## 申请把资产加入兑换白名单 / Asset listing requests
 

@@ -1,42 +1,63 @@
 #!/usr/bin/env python3
-"""Cut the bear out of bear-logo-source.jpg and write tight, transparent icons.
+"""Cut the CubWallet bear (blue low-poly cub head) out of cub-logo-source.jpg and write tight, transparent icons.
 
-The bear fills ~92–96% of each square (MetaMask-like: almost edge-to-edge,
-~0–2px padding at 16/32). No rounded white card.
+Background removal: flood-fill the near-white background from the image border (scipy.ndimage.label), so the
+white muzzle facets inside the head stay opaque. A 3px band around the head gets soft alpha (un-mixed from white)
+for clean antialiased edges. The bear fills ~92-96% of each square (MetaMask-like, almost edge-to-edge).
 """
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
+from scipy import ndimage
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = Path(__file__).resolve().parent / 'bear-logo-source.jpg'
+SRC = Path(__file__).resolve().parent / 'cub-logo-source.jpg'
 
-# chroma below this is treated as background (white / soft shadow)
-CHROMA_LO = 12
-CHROMA_HI = 28
-# keep a couple of source pixels of antialiasing around the tight bbox
+# a pixel is "background-like" if it is bright and nearly grey
+BG_MIN = 232
+BG_CHROMA = 18
+EDGE_BAND = 3
 BBOX_PAD = 2
 
-# max(content) / canvas for each size — match MetaMask's 16/32 ~0.94–1.0 fill
-FILL = {16: 15 / 16, 32: 30 / 32, 48: 46 / 48, 128: 122 / 128, 256: 244 / 256, 1024: 0.94}
+# max(content) / canvas for each size
+FILL = {16: 16 / 16, 32: 31 / 32, 48: 46 / 48, 128: 122 / 128, 256: 244 / 256, 1024: 0.92}
 
 
 def extract_bear(src: Image.Image) -> Image.Image:
-    rgb = src.convert('RGB')
-    arr = np.array(rgb)
-    r, g, b = (arr[:, :, i].astype(np.int16) for i in range(3))
-    chroma = np.maximum(np.maximum(np.abs(r - g), np.abs(r - b)), np.abs(g - b))
-    alpha = np.clip((chroma.astype(np.float32) - CHROMA_LO) / (CHROMA_HI - CHROMA_LO) * 255, 0, 255).astype(np.uint8)
-    rgba = np.dstack([arr, alpha])
+    arr = np.array(src.convert('RGB')).astype(np.float32)
+    r, g, b = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
+    mn = np.minimum(np.minimum(r, g), b)
+    chroma = np.maximum(np.maximum(r, g), b) - mn
+    bgish = (mn >= BG_MIN) & (chroma <= BG_CHROMA)
+    lab, _ = ndimage.label(bgish)
+    border = set(np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))) - {0}
+    bg = np.isin(lab, list(border))
+    fg = ~bg
+    fg = ndimage.binary_fill_holes(fg)  # anything enclosed by the head is the head (muzzle, eye glints)
+    alpha = np.where(fg, 255.0, 0.0)
+    # soft edge: pixels near the boundary on either side get alpha from how much white is mixed in
+    band = ndimage.binary_dilation(fg, iterations=EDGE_BAND) & ~ndimage.binary_erosion(fg, iterations=EDGE_BAND)
+    # local foreground colour: nearest fully-inside pixel
+    inner = ndimage.binary_erosion(fg, iterations=EDGE_BAND + 1)
+    _, (iy, ix) = ndimage.distance_transform_edt(~inner, return_indices=True)
+    fgc = arr[iy, ix]
+    # white = t*255 + (1-t)*fg  ->  a = 1 - t, estimated on the channel with the most contrast to white
+    ch = np.argmin(fgc, axis=2)
+    c = np.take_along_axis(arr, ch[..., None], 2)[..., 0]
+    f = np.take_along_axis(fgc, ch[..., None], 2)[..., 0]
+    a_est = np.clip((255.0 - c) / np.maximum(1.0, 255.0 - f), 0, 1) * 255
+    alpha = np.where(band, a_est, alpha)
+    alpha = np.where(inner, 255.0, alpha)
+    # un-premultiply against white so edges carry the bear colour, not a white fringe
+    a = (alpha / 255.0)[..., None]
+    col = np.where(a > 0.02, (arr - (1 - a) * 255.0) / np.maximum(a, 0.02), fgc)
+    col = np.where(band[..., None], col, arr)
+    rgba = np.dstack([np.clip(col, 0, 255), alpha]).astype(np.uint8)
     ys, xs = np.where(alpha > 32)
-    if len(xs) == 0:
-        raise SystemExit('no bear pixels found in source')
-    x0, x1 = int(xs.min()) - BBOX_PAD, int(xs.max()) + BBOX_PAD
-    y0, y1 = int(ys.min()) - BBOX_PAD, int(ys.max()) + BBOX_PAD
-    x0, y0 = max(0, x0), max(0, y0)
-    x1, y1 = min(arr.shape[1] - 1, x1), min(arr.shape[0] - 1, y1)
+    x0, x1 = max(0, int(xs.min()) - BBOX_PAD), min(arr.shape[1] - 1, int(xs.max()) + BBOX_PAD)
+    y0, y1 = max(0, int(ys.min()) - BBOX_PAD), min(arr.shape[0] - 1, int(ys.max()) + BBOX_PAD)
     cropped = Image.fromarray(rgba[y0:y1 + 1, x0:x1 + 1], 'RGBA')
-    print(f'bear bbox {x0,y0,x1,y1} crop {cropped.size}')
+    print(f'bear bbox {x0, y0, x1, y1} crop {cropped.size}')
     return cropped
 
 
@@ -70,7 +91,7 @@ def main():
     out_logo = ROOT / 'static' / 'brand' / 'logo.png'
     brand_logo = ROOT / 'brand' / 'logo.png'
     out_logo.parent.mkdir(parents=True, exist_ok=True)
-    master.save(out_logo, 'PNG', optimize=True)
+    master.resize((512, 512), Image.Resampling.LANCZOS).save(out_logo, 'PNG', optimize=True)  # in-extension copy: 512px is plenty
     master.save(brand_logo, 'PNG', optimize=True)
     print(f'logo 1024 fill={content_fill(master):.3f} -> {out_logo} and {brand_logo}')
     icons = ROOT / 'static' / 'icons'
@@ -80,6 +101,12 @@ def main():
         path = icons / f'icon{size}.png'
         im.save(path, 'PNG', optimize=True)
         print(f'icon{size} fill={content_fill(im):.3f} {im.size} -> {path}')
+    # CubWallet Trade site: header logo + favicon
+    pub = ROOT / 'apps' / 'trade' / 'public'
+    if pub.is_dir():
+        fit(cropped, 256, FILL[256]).save(pub / 'logo.png', 'PNG', optimize=True)
+        fit(cropped, 64, 62 / 64).save(pub / 'favicon.png', 'PNG', optimize=True)
+        print(f'trade site logo/favicon -> {pub}')
 
 
 if __name__ == '__main__':

@@ -30,7 +30,7 @@ function App() {
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    document.title = t('BTS Wallet - 确认', 'BTS Wallet - Confirm');
+    document.title = t('小熊钱包 - 确认', 'CubWallet - Confirm');
   }, [lang, t]);
 
   if (done) return <div className="page"><h1>{t('完成', 'Done')}</h1><div className="ok" data-testid="done">{done}</div><button onClick={() => window.close()}>{t('关闭', 'Close')}</button></div>;
