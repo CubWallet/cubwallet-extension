@@ -1,0 +1,121 @@
+import React, { useEffect, useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
+import { useT, useExplorer } from './prefs';
+import { PageHeader, TxSuccess } from './kit';
+import { formatAmount } from '../lib/amount';
+import { buildVotingOptions, isSelfVoting, PROXY_TO_SELF } from '../lib/voting';
+import type { VoteCandidate, VotingInfo, WalletState } from '../lib/messages';
+import { ConfirmOps, useOpsFlow } from './ops-flow';
+
+export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
+  const t = useT();
+  const explorer = useExplorer(state.network);
+  const flow = useOpsFlow(accountId);
+  const load = useAsync();
+  const [info, setInfo] = useState<VotingInfo | null>(null);
+  const [proxy, setProxy] = useState('');
+  const [useProxy, setUseProxy] = useState(false);
+  const [votes, setVotes] = useState<string[]>([]);
+  const [qW, setQW] = useState('');
+  const [qC, setQC] = useState('');
+  const [extraW, setExtraW] = useState<VoteCandidate[]>([]);
+  const [extraC, setExtraC] = useState<VoteCandidate[]>([]);
+  const reload = () => load.run(async () => {
+    const v = await send<VotingInfo>({ type: 'getVotingInfo', accountId });
+    setInfo(v);
+    setVotes([...(v.options.votes ?? [])]);
+    const self = isSelfVoting(v.options.voting_account, accountId);
+    setUseProxy(!self);
+    setProxy(self ? '' : (v.proxyName || v.options.voting_account));
+    return v;
+  });
+  useEffect(() => { void reload(); }, [accountId]);
+
+  if (flow.step === 'success' && flow.txid) {
+    return <TxSuccess title={t('投票已提交', 'Vote submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
+  }
+  if (flow.step === 'confirm' && flow.preview) {
+    return <ConfirmOps title={t('确认投票', 'Confirm vote')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+  }
+
+  const toggle = (id: string) => setVotes((v) => v.includes(id) ? v.filter((x) => x !== id) : [...v, id]);
+  const search = (kind: 'witness' | 'committee', q: string) => void send<VoteCandidate[]>({ type: 'lookupVoteCandidates', kind, prefix: q }).then((r) => kind === 'witness' ? setExtraW(r) : setExtraC(r));
+  const submit = async () => {
+    if (!info) return;
+    let votingAccount = PROXY_TO_SELF;
+    if (useProxy) {
+      const name = proxy.trim().toLowerCase();
+      if (!name) throw new Error(t('请填写代理账户', 'Enter a proxy account'));
+      const rows = await send<{ name: string; id: string }[]>({ type: 'lookupAccounts', prefix: name, limit: 5 });
+      const acc = rows.find((a) => a.name.toLowerCase() === name);
+      if (!acc) throw new Error(t('找不到该代理账户', 'Proxy account not found'));
+      votingAccount = acc.id;
+    }
+    const opts = buildVotingOptions(info.options, { votingAccount, votes });
+    void flow.runPreview([['account_update', {
+      fee: { amount: 0, asset_id: '1.3.0' },
+      account: accountId,
+      new_options: opts,
+      extensions: [],
+    }]]);
+  };
+  const prec = 5;
+  const list = (items: VoteCandidate[], extra: VoteCandidate[], kind: 'witness' | 'committee') => {
+    const seen = new Set<string>();
+    const rows = [...items, ...extra].filter((x) => { if (seen.has(x.voteId)) return false; seen.add(x.voteId); return true; });
+    return (
+      <ul className="list vote-list" data-testid={`vote-list-${kind}`}>
+        {rows.map((x) => (
+          <li key={x.voteId}>
+            <label className="check-row">
+              <input type="checkbox" data-testid={`vote-${kind}`} checked={votes.includes(x.voteId)} onChange={() => toggle(x.voteId)} />
+              <span className="grow left">
+                <b>{x.name}</b>{x.active ? <span className="tag">{t('在任', 'active')}</span> : null}
+                <span className="menu-sub">{x.voteId} · {t('得票', 'votes')} {formatAmount(x.totalVotes, prec)}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+    );
+  };
+
+  return (
+    <div className="screen" data-testid="defi-voting">
+      <PageHeader title={t('投票', 'Voting')} onBack={onBack} />
+      <div className="screen-body">
+        <ErrorBox error={load.error} />
+        {info ? (
+          <>
+            <dl className="kv-list" data-testid="vote-power">
+              <dt>{t('投票权(含锁仓票)', 'Voting power (incl. tickets)')}</dt>
+              <dd>{formatAmount(info.power.total, prec)} BTS</dd>
+              <dt>{t('余额 / 挂单中 / 锁仓票', 'Balance / in orders / tickets')}</dt>
+              <dd>{formatAmount(info.power.balance, prec)} / {formatAmount(info.power.inOrders, prec)} / {formatAmount(info.power.tickets, prec)}</dd>
+            </dl>
+            <label className="ack"><input type="checkbox" data-testid="vote-use-proxy" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} /> {t('将投票权委托给代理', 'Delegate voting to a proxy')}</label>
+            {useProxy ? (
+              <label className="field"><span className="field-label">{t('代理账户', 'Proxy account')}</span>
+                <input data-testid="vote-proxy" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="account-name" spellCheck={false} />
+              </label>
+            ) : (
+              <>
+                <h3 className="defi-sub">{t('见证人', 'Witnesses')}</h3>
+                <label className="search"><input data-testid="vote-search-witness" placeholder={t('搜索见证人', 'Search witnesses')} value={qW} onChange={(e) => setQW(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search('witness', qW); }} /></label>
+                <button type="button" className="small-btn" onClick={() => search('witness', qW)}>{t('搜索', 'Search')}</button>
+                {list(info.witnesses, extraW, 'witness')}
+                <h3 className="defi-sub">{t('理事会', 'Committee')}</h3>
+                <label className="search"><input data-testid="vote-search-committee" placeholder={t('搜索理事', 'Search committee')} value={qC} onChange={(e) => setQC(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search('committee', qC); }} /></label>
+                <button type="button" className="small-btn" onClick={() => search('committee', qC)}>{t('搜索', 'Search')}</button>
+                {list(info.committee, extraC, 'committee')}
+              </>
+            )}
+          </>
+        ) : load.busy ? <p className="small muted">{t('正在读取投票数据…', 'Loading voting data…')}</p> : null}
+        {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
+        <ErrorBox error={flow.previewRun.error} />
+        <button className="primary big" data-testid="vote-continue" disabled={watchOnly || flow.previewRun.busy || !info} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+      </div>
+    </div>
+  );
+}

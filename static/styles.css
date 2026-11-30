@@ -426,3 +426,22 @@ select option { background: var(--bg); color: var(--fg); }
 .defi-card:hover:not(:disabled) { background: var(--bg3); }
 .defi-card .action-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .seg-tabs.wrap { flex-wrap: wrap; }
+
+.defi-sub { font-size: 14px; margin: 16px 0 8px; color: var(--fg); }
+.defi-section { margin: 8px 0 12px; }
+.position-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--bg2); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.position-card.level-near { border-color: var(--warn); }
+.position-card.level-danger { border-color: var(--bad); }
+.ratio { font-weight: 600; }
+.ratio.ok { color: var(--good); }
+.ratio.near, .warn-inline.near { color: var(--warn); }
+.ratio.danger, .warn-inline.danger { color: var(--bad); font-weight: 700; }
+.warn-inline { display: block; font-size: 12px; margin-top: 4px; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.vote-list .check-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; }
+.vote-list .tag { text-transform: none; letter-spacing: 0; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.list { list-style: none; padding: 0; margin: 0; }
+.list.compact li { padding: 4px 0; font-size: 13px; display: block; }
+.swap-hub-tabs { padding: 0 12px; flex: none; }
+.swap-hub { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; width: 100%; }

@@ -32,6 +32,7 @@ const PATHS: Record<string, string> = {
   history: 'M3 12a9 9 0 103-6.7L3 8M3 3v5h5M12 7v5l3 3',
   home: 'M4 12l8-8 8 8M6 10.5V20h4v-6h4v6h4v-9.5',
   defi: 'M12 3l8 4v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V7zM8 12h8M12 8v8',
+  list: 'M7 6h14M7 12h14M7 18h14M3 6h.01M3 12h.01M3 18h.01',
   wrench: 'M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
 };
 

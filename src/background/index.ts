@@ -25,7 +25,10 @@ import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
-import { assertWalletDefiOps, isLifetimeMember } from '../lib/defi-ops';
+import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
+import { assertVotingOnlyUpdate } from '../lib/voting';
+import { applyDeltas, asBig, collateralRatioX1000, ratioWarning } from '../lib/smartcoin';
+import { loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { SwapCheck, SwapPoolsView } from '../lib/messages';
 import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, LifetimeStatus, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletOpsPreview, WalletState } from '../lib/messages';
@@ -1336,14 +1339,52 @@ async function buildInternalWalletOps(accountId: string, operations: unknown[]) 
 
 async function previewWalletOps(req: Extract<UiRequest, { type: 'previewWalletOps' }>): Promise<WalletOpsPreview> {
   const { n, acct, ops, tx, bytes } = await buildInternalWalletOps(req.accountId, req.operations);
+  const c = client(n);
+  for (const o of ops) {
+    if (opName(o) === 'account_update') {
+      const [acc] = await c.call<any[]>('database', 'get_accounts', [[acct.id]]);
+      if (!acc?.options) throw new Error('无法读取链上账户选项');
+      assertVotingOnlyUpdate(o[1] as Record<string, unknown>, acct.id, acc.options);
+    }
+  }
   const view = await viewForSign(n, 'internal:wallet', tx, bytes, true);
+  const simulation = view.simulation!;
+  for (const o of ops) {
+    if (opName(o) !== 'call_order_update') continue;
+    try {
+      const d = o[1] as any;
+      const debtId = String(d.delta_debt?.asset_id ?? '');
+      const colId = String(d.delta_collateral?.asset_id ?? '');
+      const [asset] = await c.call<any[]>('database', 'get_assets', [[debtId]]);
+      if (!asset?.bitasset_data_id) continue;
+      const [ba] = await c.getObjects([asset.bitasset_data_id]);
+      if (!ba?.current_feed?.settlement_price) continue;
+      const fullRows = await c.call<any[]>('database', 'get_full_accounts', [[acct.id], false]);
+      const full = Array.isArray(fullRows?.[0]) ? fullRows[0][1] : fullRows?.[0];
+      const existing = (full?.call_orders ?? []).find((x: any) => String(x.call_price?.quote?.asset_id) === debtId);
+      const cur = { collateral: asBig(existing?.collateral ?? 0), debt: asBig(existing?.debt ?? 0) };
+      const next = applyDeltas(cur, asBig(d.delta_collateral?.amount ?? 0), asBig(d.delta_debt?.amount ?? 0));
+      if (next.debt === 0n && next.collateral === 0n) continue;
+      const cr = collateralRatioX1000(next.collateral, next.debt, ba.current_feed.settlement_price, debtId);
+      const mcr = Number(ba.current_feed.maintenance_collateral_ratio ?? 1750);
+      const tcr = d.extensions && !Array.isArray(d.extensions) ? d.extensions.target_collateral_ratio : undefined;
+      const warn = ratioWarning(cr, mcr, tcr != null ? Number(tcr) : undefined);
+      if (warn) {
+        simulation.highRiskReasons = [...(simulation.highRiskReasons ?? []), { zh: warn.zh, en: warn.en }];
+        if (warn.level === 'danger') {
+          simulation.highRisk = true;
+          simulation.confirmName = simulation.confirmName || acct.name;
+        }
+      }
+    } catch { /* keep preview even if ratio check fails */ }
+  }
   const fee = sumOpFees(ops);
   const feeMeta = (view.assets ?? {})[fee.asset_id] ?? (await resolveAssets(n, [fee.asset_id]))[fee.asset_id];
   return {
-    simulation: view.simulation!,
+    simulation,
     requiresOwner: !!view.requiresOwner,
     ownerAccounts: view.ownerAccounts,
-    confirmName: view.simulation?.confirmName || (view.requiresOwner ? acct.name : ''),
+    confirmName: simulation.confirmName || (view.requiresOwner ? acct.name : ''),
     txError: view.txError,
     fee: fee.amount,
     feeAsset: fee.asset_id,
@@ -1943,6 +1984,18 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getLifetimeStatus(req.accountId);
     case 'getChainObject':
       return getChainObject(req.id);
+    case 'getSmartcoinState':
+      return loadSmartcoinState(client((await store.getMeta()).network), req.accountId, req.assetId);
+    case 'searchBitassets':
+      return searchBitassets(client((await store.getMeta()).network), req.query);
+    case 'getPoolLiquidity':
+      return loadPoolLiquidity(client((await store.getMeta()).network), req.poolId, req.accountId);
+    case 'getOpenOrders':
+      return loadOpenOrders(client((await store.getMeta()).network), req.accountId);
+    case 'getVotingInfo':
+      return loadVotingInfo(client((await store.getMeta()).network), req.accountId);
+    case 'lookupVoteCandidates':
+      return lookupWitnessOrCommittee(client((await store.getMeta()).network), req.kind, req.prefix);
     case 'getPendingTxs':
       return store.getPendingTxs();
     case 'getApproval': {

@@ -9,6 +9,8 @@ import { minToReceive, rankPools, marketRestriction, PRICE_IMPACT_HIGH_BPS, PRIC
 import type { BalanceView, SwapPoolsView, WalletState } from '../lib/messages';
 import type { SimulationView } from '../lib/simulate';
 import type { Nav } from './nav';
+import { OrdersScreen } from './orders';
+import { PoolLpScreen } from './pool-lp';
 
 type AssetLite = { id: string; symbol: string; precision: number };
 type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
@@ -34,7 +36,7 @@ function amountFiat(raw: string | bigint, precision: number, assetId: string, pr
   return fiatLine(dummy, prices, currency);
 }
 
-export function SwapScreen({ state, nav, assetId: initialAsset, embedded }: { state: WalletState; nav: Nav; assetId?: string; embedded?: boolean }) {
+function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: WalletState; nav: Nav; assetId?: string; embedded?: boolean }) {
   const t = useT();
   const { lang, settings } = usePrefs();
   const explorer = useExplorer(state.network);
@@ -329,5 +331,29 @@ function AssetPicker({ mode, balances, counterparts, prices, currency, exclude, 
         {list.length === 0 && extra.length === 0 ? <li className="muted small">{t('没有匹配的资产', 'No matching assets')}</li> : null}
       </ul>
     </Modal>
+  );
+}
+
+
+export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletState; nav: Nav; assetId?: string; embedded?: boolean }) {
+  const t = useT();
+  const [hub, setHub] = useState<'swap' | 'orders' | 'pool'>('swap');
+  const account = state.accounts.find((a) => a.id === state.selectedAccountId);
+  if (!account) return <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />;
+  return (
+    <div className="swap-hub" data-testid="swap-hub">
+      <div className="seg-tabs swap-hub-tabs" data-testid="swap-hub-tabs">
+        <button type="button" className={`seg ${hub === 'swap' ? 'active' : ''}`} data-testid="swap-tab-swap" onClick={() => setHub('swap')}>{t('兑换', 'Swap')}</button>
+        <button type="button" className={`seg ${hub === 'orders' ? 'active' : ''}`} data-testid="swap-tab-orders" onClick={() => setHub('orders')}>{t('挂单', 'Orders')}</button>
+        <button type="button" className={`seg ${hub === 'pool' ? 'active' : ''}`} data-testid="swap-tab-pool" onClick={() => setHub('pool')}>{t('流动池', 'Pools')}</button>
+      </div>
+      {hub === 'orders' ? (
+        <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded />
+      ) : hub === 'pool' ? (
+        <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded />
+      ) : (
+        <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />
+      )}
+    </div>
   );
 }

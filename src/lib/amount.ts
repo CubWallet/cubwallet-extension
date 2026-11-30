@@ -21,3 +21,11 @@ export function parseAmount(input: string, precision: number): bigint {
   if (v >= 2n ** 63n) throw new Error('金额过大');
   return v;
 }
+
+/** Receive raw amount: `price` is receive units per 1 sell unit. */
+export function amountFromPrice(sellRaw: bigint, sellPrecision: number, receivePrecision: number, price: string): bigint {
+  if (sellRaw <= 0n) throw new Error('卖出数量必须大于 0');
+  const priceRaw = parseAmount(price, receivePrecision);
+  if (priceRaw <= 0n) throw new Error('价格必须大于 0');
+  return (sellRaw * priceRaw) / (10n ** BigInt(sellPrecision));
+}

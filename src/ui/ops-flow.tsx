@@ -1,0 +1,88 @@
+import React, { useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
+import { useT, usePrefs } from './prefs';
+import { PageHeader } from './kit';
+import { formatAmount } from '../lib/amount';
+import type { WalletOpsPreview } from '../lib/messages';
+
+export function ConfirmOps({
+  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit,
+}: {
+  title: string;
+  preview: WalletOpsPreview;
+  busy: boolean;
+  error: string | null;
+  txError?: string;
+  accountName: string;
+  requiresOwner: boolean;
+  onBack: () => void;
+  onSubmit: (ownerPassword?: string, confirmName?: string) => void;
+}) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const sim = preview.simulation;
+  const high = !!(sim?.highRisk || requiresOwner);
+  const confirmName = preview.confirmName || accountName;
+  const [typed, setTyped] = useState('');
+  const [ownerPw, setOwnerPw] = useState('');
+  const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
+  const acked = !high || (nameOk && (!requiresOwner || !!ownerPw));
+  return (
+    <div className="screen" data-testid="defi-confirm">
+      <PageHeader title={title} onBack={onBack} />
+      <div className="screen-body">
+        {high && !acked ? (
+          <div className="risk-wall" data-testid="risk-wall">
+            <h1>{t('高风险操作', 'High-risk operation')}</h1>
+            {requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。请输入账户名并重新输入钱包密码。', 'This transaction needs the owner key. Type the account name and re-enter the wallet password.')}</p> : null}
+            <ul className="risk-reasons">{(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
+            <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
+            {requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+            {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
+            <div className="row">
+              <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
+              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !acked || !!txError} onClick={() => onSubmit(ownerPw, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
+            <dl className="kv-list">
+              <dt>{t('网络手续费', 'Network fee')}</dt>
+              <dd data-testid="defi-fee">{formatAmount(preview.fee, preview.feePrecision)} {preview.feeSymbol}</dd>
+            </dl>
+            {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
+            <ErrorBox error={error} />
+            <div className="row">
+              <button type="button" onClick={onBack}>{t('返回', 'Back')}</button>
+              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !!txError} onClick={() => onSubmit(ownerPw || undefined, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function useOpsFlow(accountId: string) {
+  const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
+  const [preview, setPreview] = useState<WalletOpsPreview | null>(null);
+  const [ops, setOps] = useState<unknown[] | null>(null);
+  const [txid, setTxid] = useState<string | null>(null);
+  const previewRun = useAsync();
+  const submit = useAsync();
+  const runPreview = (operations: unknown[]) => previewRun.run(async () => {
+    const p = await send<WalletOpsPreview>({ type: 'previewWalletOps', accountId, operations });
+    setOps(operations);
+    setPreview(p);
+    setStep('confirm');
+  });
+  const runExecute = (ownerPassword?: string, confirmName?: string) => submit.run(async () => {
+    if (!ops) return;
+    const r = await send<{ txid: string }>({ type: 'executeWalletOps', accountId, operations: ops, ownerPassword, confirmName });
+    setTxid(r.txid);
+    setStep('success');
+  });
+  const backToForm = () => { setStep('form'); setPreview(null); };
+  return { step, preview, txid, previewRun, submit, runPreview, runExecute, backToForm, setStep };
+}

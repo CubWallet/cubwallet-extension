@@ -7,8 +7,13 @@ import { NETWORKS } from '../lib/networks';
 import { TICKET_TYPES, buildFlashLoanPair, fundFeeAmount } from '../lib/defi-ops';
 import type { BalanceView, LifetimeStatus, WalletOpsPreview, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { SmartcoinScreen } from './smartcoin';
+import { PoolLpScreen } from './pool-lp';
+import { OrdersScreen } from './orders';
+import { VotingScreen } from './voting';
+import { ConfirmOps, useOpsFlow } from './ops-flow';
 
-type Section = 'menu' | 'lock' | 'flash' | 'ltm';
+type Section = 'menu' | 'lock' | 'flash' | 'ltm' | 'smartcoin' | 'pool' | 'orders' | 'voting';
 type FlashKind = 'borrow' | 'create' | 'update' | 'delete';
 
 export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
@@ -20,7 +25,7 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
       <div className="home empty-home" data-testid="defi-empty">
         <div className="hero-card">
           <h2>{t('还没有账户', 'No account yet')}</h2>
-          <p className="muted">{t('添加账户后即可使用锁仓、闪电贷和终身会员。', 'Add an account to use lock, flash loans and lifetime membership.')}</p>
+          <p className="muted">{t('添加账户后即可使用智能币、流动池、挂单、投票、锁仓和闪电贷。', 'Add an account to use smartcoins, pools, orders, voting, lock and flash loans.')}</p>
           <button className="primary big" onClick={() => nav.go('add-account')}>{t('添加账户', 'Add account')}</button>
         </div>
       </div>
@@ -29,6 +34,10 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   if (section === 'lock') return <LockForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   if (section === 'flash') return <FlashForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   if (section === 'ltm') return <LtmForm state={state} account={account} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'voting') return <VotingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   return (
     <div className="defi" data-testid="defi">
       <div className="screen-body">
@@ -52,93 +61,37 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
             <span className="menu-sub">{t('account_upgrade：支付一次性会费,成为终身会员。', 'account_upgrade: pay the one-time fee to become a lifetime member.')}</span></span>
           <Icon name="right" size={16} />
         </button>
+        <button type="button" className="defi-card" data-testid="defi-smartcoin" onClick={() => setSection('smartcoin')}>
+          <span className="action-icon"><Icon name="shield" /></span>
+          <span className="grow left"><b>{t('智能币', 'Smartcoins')}</b>
+            <span className="menu-sub">{t('用 BTS 抵押借入 CNY/USD 等智能币,还款、调整抵押,或在全局清算后竞价。', 'Borrow MPAs such as CNY/USD against BTS, repay, adjust collateral, or bid after a global settlement.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-pool" onClick={() => setSection('pool')}>
+          <span className="action-icon"><Icon name="swap" /></span>
+          <span className="grow left"><b>{t('流动池注资 / 撤资', 'Pool deposit / withdraw')}</b>
+            <span className="menu-sub">{t('向流动池注入或赎回份额,显示池内储备和预估数量。', 'Deposit into or withdraw from a liquidity pool; reserves and estimated amounts are shown.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-orders" onClick={() => setSection('orders')}>
+          <span className="action-icon"><Icon name="list" /></span>
+          <span className="grow left"><b>{t('限价挂单', 'Limit orders')}</b>
+            <span className="menu-sub">{t('创建或取消限价单,并查看“我的挂单”。', 'Create or cancel a limit order, and review your open orders.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-voting" onClick={() => setSection('voting')}>
+          <span className="action-icon"><Icon name="check" /></span>
+          <span className="grow left"><b>{t('投票', 'Voting')}</b>
+            <span className="menu-sub">{t('设置投票代理,或为见证人与理事会投票。只需 active 密钥,保留其它账户选项。', 'Set a voting proxy, or vote for witnesses and committee. Only the active key is needed; other account options are preserved.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
         {account.watchOnly ? <div className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
       </div>
     </div>
   );
 }
 
-function ConfirmOps({
-  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit,
-}: {
-  title: string;
-  preview: WalletOpsPreview;
-  busy: boolean;
-  error: string | null;
-  txError?: string;
-  accountName: string;
-  requiresOwner: boolean;
-  onBack: () => void;
-  onSubmit: (ownerPassword?: string, confirmName?: string) => void;
-}) {
-  const t = useT();
-  const { lang } = usePrefs();
-  const sim = preview.simulation;
-  const high = !!(sim?.highRisk || requiresOwner);
-  const confirmName = preview.confirmName || accountName;
-  const [typed, setTyped] = useState('');
-  const [ownerPw, setOwnerPw] = useState('');
-  const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
-  const acked = !high || (nameOk && (!requiresOwner || !!ownerPw));
-  return (
-    <div className="screen" data-testid="defi-confirm">
-      <PageHeader title={title} onBack={onBack} />
-      <div className="screen-body">
-        {high && !acked ? (
-          <div className="risk-wall" data-testid="risk-wall">
-            <h1>{t('高风险操作', 'High-risk operation')}</h1>
-            {requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。请输入账户名并重新输入钱包密码。', 'This transaction needs the owner key. Type the account name and re-enter the wallet password.')}</p> : null}
-            <ul className="risk-reasons">{(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
-            <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
-            {requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
-            {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
-            <div className="row">
-              <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
-              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !acked || !!txError} onClick={() => onSubmit(ownerPw, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
-            <dl className="kv-list">
-              <dt>{t('网络手续费', 'Network fee')}</dt>
-              <dd data-testid="defi-fee">{formatAmount(preview.fee, preview.feePrecision)} {preview.feeSymbol}</dd>
-            </dl>
-            {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
-            <ErrorBox error={error} />
-            <div className="row">
-              <button type="button" onClick={onBack}>{t('返回', 'Back')}</button>
-              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !!txError} onClick={() => onSubmit(ownerPw || undefined, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function useOpsFlow(accountId: string) {
-  const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
-  const [preview, setPreview] = useState<WalletOpsPreview | null>(null);
-  const [ops, setOps] = useState<unknown[] | null>(null);
-  const [txid, setTxid] = useState<string | null>(null);
-  const previewRun = useAsync();
-  const submit = useAsync();
-  const runPreview = (operations: unknown[]) => previewRun.run(async () => {
-    const p = await send<WalletOpsPreview>({ type: 'previewWalletOps', accountId, operations });
-    setOps(operations);
-    setPreview(p);
-    setStep('confirm');
-  });
-  const runExecute = (ownerPassword?: string, confirmName?: string) => submit.run(async () => {
-    if (!ops) return;
-    const r = await send<{ txid: string }>({ type: 'executeWalletOps', accountId, operations: ops, ownerPassword, confirmName });
-    setTxid(r.txid);
-    setStep('success');
-  });
-  const backToForm = () => { setStep('form'); setPreview(null); };
-  return { step, preview, txid, previewRun, submit, runPreview, runExecute, backToForm, setStep };
-}
+export { ConfirmOps, useOpsFlow } from './ops-flow';
 
 function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
   const t = useT();

@@ -285,7 +285,14 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       }
       return;
     }
-    case 'account_create': {
+    case 'bid_collateral': {
+      takeFee(acc, payload, ctx, payload.bidder);
+      const col = amtOf(payload.additional_collateral);
+      if (col && isMine(payload.bidder, ctx)) addDelta(acc.deltas, col.assetId, -col.amount, ctx);
+      acc.unknown.push({ name, labelZh: '竞价抵押（成交后获得的结算份额取决于清算结果）', labelEn: 'Collateral bid (settlement proceeds depend on the auction outcome)' });
+      return;
+    }
+        case 'account_create': {
       takeFee(acc, payload, ctx, payload.registrar);
       return;
     }

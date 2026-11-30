@@ -145,6 +145,12 @@ export type UiRequest =
   | { type: 'executeWalletOps'; accountId: string; operations: unknown[]; ownerPassword?: string; confirmName?: string }
   | { type: 'getLifetimeStatus'; accountId: string }
   | { type: 'getChainObject'; id: string }
+  | { type: 'getSmartcoinState'; accountId: string; assetId?: string }
+  | { type: 'searchBitassets'; query: string }
+  | { type: 'getPoolLiquidity'; poolId: string; accountId: string }
+  | { type: 'getOpenOrders'; accountId: string }
+  | { type: 'getVotingInfo'; accountId: string }
+  | { type: 'lookupVoteCandidates'; kind: 'witness' | 'committee'; prefix: string }
   | { type: 'getPendingTxs' }
   | { type: 'verifyPassword'; password: string }
   | { type: 'resolveAccount'; name: string }
@@ -271,4 +277,104 @@ export async function send<T = any>(req: UiRequest): Promise<T> {
   if (!res) throw new Error('后台无响应');
   if (!res.ok) throw new Error(res.error);
   return res.result;
+}
+
+export interface AssetRef { id: string; symbol: string; precision: number }
+
+export interface CallPositionView {
+  id: string;
+  debtAsset: AssetRef;
+  backingAsset: AssetRef;
+  collateral: string;
+  debt: string;
+  crX1000: string | null;
+  crText: string;
+  mcr: number;
+  mssr: number;
+  feedText: string;
+  callPriceText: string;
+  targetRatio?: number;
+  level: 'ok' | 'near' | 'danger';
+  warningZh?: string;
+  warningEn?: string;
+}
+
+export interface BitassetMarketView {
+  asset: AssetRef;
+  backing: AssetRef;
+  bitassetId: string;
+  mcr: number;
+  mssr: number;
+  feedText: string;
+  feed?: { base: { amount: string; asset_id: string }; quote: { amount: string; asset_id: string } };
+  feedTime?: string;
+  feedExpired: boolean;
+  globallySettled: boolean;
+  individualSettled: boolean;
+  settlementFund?: string;
+}
+
+export interface CollateralBidView {
+  id?: string;
+  bidder: string;
+  bidderName?: string;
+  additionalCollateral: string;
+  debtCovered: string;
+}
+
+export interface SmartcoinState {
+  accountId: string;
+  balances: BalanceView[];
+  positions: CallPositionView[];
+  market?: BitassetMarketView;
+  bids?: CollateralBidView[];
+}
+
+export interface PoolLiquidityView {
+  pool: import('./swap').PoolObject;
+  assetA: AssetRef;
+  assetB: AssetRef;
+  share: AssetRef;
+  shareSupply: string;
+  maxSupply: string;
+  userShares: string;
+  balanceA: string;
+  balanceB: string;
+}
+
+export interface OpenOrderView {
+  id: string;
+  sellAsset: AssetRef;
+  receiveAsset: AssetRef;
+  forSale: string;
+  minReceive: string;
+  priceText: string;
+  expiration: string;
+}
+
+export interface VoteCandidate {
+  id: string;
+  accountId: string;
+  name: string;
+  voteId: string;
+  totalVotes: string;
+  url?: string;
+  active: boolean;
+}
+
+export interface VotingInfo {
+  accountId: string;
+  options: {
+    memo_key: string;
+    voting_account: string;
+    num_witness: number;
+    num_committee: number;
+    votes: string[];
+    extensions?: unknown;
+  };
+  proxyName?: string;
+  selfVoting: boolean;
+  power: { balance: string; inOrders: string; tickets: string; total: string; vpActive: string | null };
+  witnesses: VoteCandidate[];
+  committee: VoteCandidate[];
 }

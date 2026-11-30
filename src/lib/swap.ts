@@ -152,3 +152,77 @@ export function preExchangeState(post: PoolObject, sellAssetId: string, amountTo
 
 export const PRICE_IMPACT_WARN_BPS = 300;
 export const PRICE_IMPACT_HIGH_BPS = 1000;
+
+export interface DepositQuote {
+  poolId: string;
+  paidA: bigint;
+  paidB: bigint;
+  shares: bigint;
+  shareAsset: string;
+  initial: boolean;
+}
+
+export interface WithdrawQuote {
+  poolId: string;
+  shares: bigint;
+  shareAsset: string;
+  receiveA: bigint;
+  receiveB: bigint;
+  feeA: bigint;
+  feeB: bigint;
+  fullExit: boolean;
+}
+
+const HUNDRED_PCT = 10000n;
+
+/** Exact on-chain result of liquidity_pool_deposit (core evaluator). */
+export function quoteDeposit(pool: PoolObject, amountA: bigint, amountB: bigint, shareSupply: bigint, maxSupply: bigint): DepositQuote {
+  if (amountA <= 0n || amountB <= 0n) throw new Error('注资数量必须大于 0');
+  const balA = big(pool.balance_a), balB = big(pool.balance_b);
+  if ((balA === 0n) !== (balB === 0n)) throw new Error('流动池余额异常');
+  if ((balA === 0n) !== (shareSupply === 0n)) throw new Error('份额供给与池余额不一致');
+  if (shareSupply >= maxSupply) throw new Error('份额资产已达到最大供给');
+  if (balA === 0n) {
+    const shares = amountA > amountB ? amountA : amountB;
+    if (shares > maxSupply) throw new Error('首次注资数量不能超过份额资产的最大供给');
+    return { poolId: pool.id, paidA: amountA, paidB: amountB, shares, shareAsset: pool.share_asset, initial: true };
+  }
+  const maxNew = maxSupply - shareSupply;
+  const ifA = (shareSupply * amountA) / balA;
+  const ifB = (shareSupply * amountB) / balB;
+  let neu = ifA < ifB ? ifA : ifB;
+  if (neu > maxNew) neu = maxNew;
+  if (neu <= 0n) throw new Error('按当前比例注资得到的份额为 0,请增加数量');
+  const paidA = (neu * balA + shareSupply - 1n) / shareSupply; // round up
+  const paidB = (neu * balB + shareSupply - 1n) / shareSupply;
+  if (paidA > amountA || paidB > amountB) throw new Error('注资数量不足以按池内比例分配');
+  return { poolId: pool.id, paidA, paidB, shares: neu, shareAsset: pool.share_asset, initial: false };
+}
+
+/** Suggested amount of the other side so it is not the limiting factor (round up). */
+export function proportionalDeposit(pool: PoolObject, knownIsA: boolean, known: bigint): bigint {
+  if (known <= 0n) return 0n;
+  const balA = big(pool.balance_a), balB = big(pool.balance_b);
+  if (balA <= 0n || balB <= 0n) return 0n;
+  return knownIsA ? (known * balB + balA - 1n) / balA : (known * balA + balB - 1n) / balB;
+}
+
+/** Exact on-chain result of liquidity_pool_withdraw (core evaluator). */
+export function quoteWithdraw(pool: PoolObject, shareAmount: bigint, shareSupply: bigint): WithdrawQuote {
+  if (shareAmount <= 0n) throw new Error('赎回份额必须大于 0');
+  const balA = big(pool.balance_a), balB = big(pool.balance_b);
+  if (balA <= 0n || balB <= 0n) throw new Error('流动池尚未注资');
+  if (shareSupply < shareAmount) throw new Error('赎回份额超过当前供给');
+  if (shareSupply === shareAmount) {
+    return { poolId: pool.id, shares: shareAmount, shareAsset: pool.share_asset, receiveA: balA, receiveB: balB, feeA: 0n, feeB: 0n, fullExit: true };
+  }
+  let a = (shareAmount * balA) / shareSupply;
+  let b = (shareAmount * balB) / shareSupply;
+  if (a >= balA || b >= balB) throw new Error('内部错误:赎回超过池余额');
+  const feeA = (a * BigInt(pool.withdrawal_fee_percent)) / HUNDRED_PCT;
+  const feeB = (b * BigInt(pool.withdrawal_fee_percent)) / HUNDRED_PCT;
+  if (feeA > a || feeB > b) throw new Error('撤出费率过高');
+  a -= feeA; b -= feeB;
+  if (a <= 0n && b <= 0n) throw new Error('赎回结果为 0,请增加份额');
+  return { poolId: pool.id, shares: shareAmount, shareAsset: pool.share_asset, receiveA: a, receiveB: b, feeA, feeB, fullExit: false };
+}
