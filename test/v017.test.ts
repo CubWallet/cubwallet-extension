@@ -12,7 +12,7 @@ describe('v0.17 rebrand: CubWallet · 小熊钱包', () => {
     expect(m.name).toBe('CubWallet · 小熊钱包');
     expect(m.short_name).toBe('CubWallet');
     expect(m.action.default_title).toBe('CubWallet');
-    expect(m.version).toBe('0.17.0');
+    expect(m.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(m.key).toMatch(/^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuKqNqsA9xLZgjkR4/);
   });
   it('new URLs', () => {

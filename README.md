@@ -1,6 +1,6 @@
 # CubWallet · 小熊钱包
 
-BitShares MV3 浏览器扩展钱包(0.17.0)。网站:https://cubwallet.github.io/ · 交易:https://cubwallet.github.io/trade/ · dApp 测试页:https://cubwallet.github.io/test-dapp/ · 开发者文档:https://cubwallet.github.io/docs/
+BitShares MV3 浏览器扩展钱包(0.18.0)。网站:https://cubwallet.github.io/ · 交易:https://cubwallet.github.io/trade/ · dApp 测试页:https://cubwallet.github.io/test-dapp/ · 开发者文档:https://cubwallet.github.io/docs/
 
 <p align="center"><img src="brand/logo.png" width="128" height="128" alt="CubWallet" /></p>
 
@@ -16,6 +16,14 @@ BitShares MV3 浏览器扩展钱包(0.17.0)。网站:https://cubwallet.github.io
 ## CubWallet Trade 交易网页(apps/trade)
 
 配合钱包使用的 BitShares 交易网页:发现页、代币列表、K 线/分时图、订单簿、最近成交、流动池兑换、限价单、资产页,合约页显示「即将推出」。网页不接触私钥,所有交易都通过钱包确认和签名。本地运行:`npm run trade:dev`;构建:`npm run trade:build`;截图:`screenshots-docs/trade/`。部署地址:https://cubwallet.github.io/trade/ (由 [CubWallet/cubwallet.github.io](https://github.com/CubWallet/cubwallet.github.io) 构建发布)。详见 [apps/trade/README.md](apps/trade/README.md)。
+
+## 0.18.0 新内容(开发者文档与简化确认页)
+
+截图:`screenshots-docs/v0.18-docs/`、`screenshots-docs/v0.18-confirm/`。
+
+- **开发者文档:** 独立站点 https://cubwallet.github.io/docs/ (中文默认,可切换 English)。说明如何检测 `window.bitshares`、调用现有的 `bts_*` 方法、构造操作、处理错误,以及安全模型和 TypeScript 类型声明(`docs/typings/bitshares-provider.d.ts`)。只描述源码里已经实现的接口。
+- **dApp 测试页补全:** 每个方法和事件都有独立区块并链到文档;新增流动池兑换和创建提案表单;右侧展示请求/响应 JSON;页头有网络指示;「签名并广播」按钮明确标成会广播。
+- **确认页简化:** 转账、兑换、挂单和 dApp 请求的确认窗口先显示白话摘要(金额、资产图标、法币估值、手续费),只有真正有风险时才突出警告。原始操作、过期时间、chain_id 和字段表收到可展开的「详情」里。高风险流程仍然要输入账户名,权限变更对比和 owner 密钥提示保持可见。
 
 ## 0.17.0 新内容(改名 CubWallet · 小熊钱包)
 
@@ -288,7 +296,7 @@ npm run package   # 打包为 release/cubwallet-extension.zip
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 单元测试(vitest,383 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
+| `npm test` | 单元测试(vitest,480 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
 | `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
 | `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |
