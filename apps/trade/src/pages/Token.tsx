@@ -1,0 +1,236 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useLang, useT } from '../lib/i18n';
+import { chain } from '../lib/chain';
+import { useMarket, usePoll, wlById, type ChainAsset } from '../lib/data';
+import { useWallet } from '../lib/wallet-ctx';
+import { TIMEFRAMES, bookSide, bucketToCandle, fmtCompact, fmtPrice, fmtUsd, fromChainTime, groupCandles, orderPrice, spread, toChainTime, type Bucket, type Candle, type Timeframe } from '../lib/market';
+import { href } from '../lib/router';
+import { PriceChart } from '../components/Chart';
+import { TradePanel } from '../components/TradePanel';
+import { Icon, Panel, Pct, Tabs, TokenIcon, Verified, explorer, useToast } from '../components/ui';
+import { cancelOrderOp } from '../lib/wallet';
+import { formatAmount } from '../../../../src/lib/amount';
+import { deepestPool, poolSwaps, swapsToCandles } from '../lib/poolhist';
+import type { PoolObject } from '../../../../src/lib/swap';
+
+const QUOTES = ['BTS', 'XBTSX.USDT', 'GDEX.USDT', 'CNY', 'USD'];
+
+async function loadCandles(token: ChainAsset, quote: ChainAsset, tf: Timeframe, pools: PoolObject[]): Promise<{ candles: Candle[]; source: 'book' | 'pool' }> {
+  const book = await loadBookCandles(token, quote, tf);
+  if (book.length >= 3) return { candles: book, source: 'book' };
+  // pool-only markets: build candles from liquidity_pool_exchange history of the deepest pool
+  const pool = deepestPool(pools, token.id, quote.id);
+  if (!pool) return { candles: book, source: 'book' };
+  const sw = await poolSwaps(pool.id, Date.now() - tf.span * 1000, token.id, quote.id, { [token.id]: token.precision, [quote.id]: quote.precision });
+  const pc = swapsToCandles(sw, tf.bucket * tf.group);
+  return pc.length > book.length ? { candles: pc, source: 'pool' } : { candles: book, source: 'book' };
+}
+
+async function loadBookCandles(token: ChainAsset, quote: ChainAsset, tf: Timeframe): Promise<Candle[]> {
+  const end = Date.now();
+  let start = end - tf.span * 1000;
+  const prec = { [token.id]: token.precision, [quote.id]: quote.precision };
+  const out: Candle[] = [];
+  for (let i = 0; i < 5 && start < end; i++) {
+    const page = await chain.history<Bucket[]>('get_market_history', token.id, quote.id, tf.bucket, toChainTime(start), toChainTime(end));
+    if (!page.length) break;
+    for (const b of page) { const c = bucketToCandle(b, token.id, prec); if (c && !out.some((x) => x.t === c.t)) out.push(c); }
+    const lastT = fromChainTime(page[page.length - 1]!.key.open);
+    if (page.length < 200) break;
+    start = lastT + tf.bucket * 1000;
+  }
+  out.sort((a, b) => a.t - b.t);
+  return groupCandles(out, tf.group, tf.bucket);
+}
+
+export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: string }) {
+  const t = useT();
+  const { lang } = useLang();
+  const m = useMarket();
+  const w = useWallet();
+  const toast = useToast();
+  const [pair, setPair] = useState<{ token: ChainAsset; quote: ChainAsset } | null>(null);
+  const [err, setErr] = useState('');
+  const [tf, setTf] = useState<Timeframe['key']>('1W');
+  const [chartMode, setChartMode] = useState<'candle' | 'line'>('candle');
+  const [side, setSide] = useState<'book' | 'trades'>('book');
+  const [bottom, setBottom] = useState<'orders' | 'pools' | 'about'>('orders');
+  const [mode, setMode] = useState<'swap' | 'limit'>('swap');
+  const [picked, setPicked] = useState<{ v: number; n: number } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setPair(null); setErr('');
+    const qs = quoteSym ?? (symbol === 'BTS' ? 'XBTSX.USDT' : 'BTS');
+    m.loadAssets([symbol, qs]).then((as) => {
+      if (!alive) return;
+      const token = as.find((a) => a.symbol === symbol), quote = as.find((a) => a.symbol === qs);
+      if (!token) setErr(t(`找不到资产 ${symbol}`, `Asset ${symbol} not found`));
+      else if (!quote) setErr(t(`找不到资产 ${qs}`, `Asset ${qs} not found`));
+      else setPair({ token, quote });
+    }).catch((e) => alive && setErr((e as Error).message));
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, quoteSym]);
+
+  const tid = pair?.token.id ?? '', qid = pair?.quote.id ?? '';
+  const ticker = usePoll(() => (pair ? chain.db('get_ticker', qid, tid) : Promise.resolve(null)), [tid, qid], 15000);
+  const book = usePoll(() => (pair ? chain.db('get_order_book', qid, tid, 25) : Promise.resolve(null)), [tid, qid], 10000);
+  const trades = usePoll(() => (pair ? chain.db<any[]>('get_trade_history', qid, tid, toChainTime(Date.now()), toChainTime(Date.now() - 30 * 86400_000), 40) : Promise.resolve([])), [tid, qid], 15000);
+  const tfObj = TIMEFRAMES.find((x) => x.key === tf)!;
+  const poolsReady = m.pools.length > 0;
+  const candles = usePoll(() => (pair ? loadCandles(pair.token, pair.quote, tfObj, m.pools) : Promise.resolve({ candles: [] as Candle[], source: 'book' as const })), [tid, qid, tf, poolsReady], 60000);
+
+  const bids = useMemo(() => bookSide(book.data?.bids ?? []), [book.data]);
+  const asks = useMemo(() => bookSide(book.data?.asks ?? []), [book.data]);
+  const poolIds = useMemo(() => m.pools.filter((p) => (p.asset_a === tid && p.asset_b === qid) || (p.asset_a === qid && p.asset_b === tid)).map((p) => p.id), [m.pools, tid, qid]);
+  const pairPools = useMemo(() => m.pools.filter((p) => p.asset_a === tid || p.asset_b === tid), [m.pools, tid]);
+  const poolPrice = useMemo(() => {
+    let best: number | null = null, depth = 0;
+    for (const p of m.pools) {
+      if (!pair) break;
+      const aIsT = p.asset_a === tid && p.asset_b === qid, bIsT = p.asset_b === tid && p.asset_a === qid;
+      if (!aIsT && !bIsT) continue;
+      const tb = Number(aIsT ? p.balance_a : p.balance_b) / 10 ** pair.token.precision, qb = Number(aIsT ? p.balance_b : p.balance_a) / 10 ** pair.quote.precision;
+      if (qb > depth && tb > 0) { depth = qb; best = qb / tb; }
+    }
+    return best;
+  }, [m.pools, pair, tid, qid]);
+
+  if (err) return <div className="page"><div className="empty-state"><Icon name="info" size={28} /><p>{err}</p><a href="#/tokens">{t('返回代币列表', 'Back to tokens')}</a></div></div>;
+  if (!pair) return <div className="page"><div className="empty-state muted">{t('加载中…', 'Loading…')}</div></div>;
+  const { token, quote } = pair;
+  const wl = wlById.get(token.id);
+  const last = Number(ticker.data?.latest) || null;
+  const quoteUsd = quote.id === '1.3.0' ? m.btsUsd : m.tokens.find((x) => x.id === quote.id)?.priceUsd ?? null;
+  const priceUsd = last && quoteUsd ? last * quoteUsd : m.tokens.find((x) => x.id === token.id)?.priceUsd ?? null;
+  const liq = m.liquidity.get(token.id);
+  const tvlUsd = liq && m.btsUsd ? liq.tvl_bts * m.btsUsd : null;
+  const tokRow = m.tokens.find((x) => x.id === token.id);
+  const vol24Usd = quote.id === '1.3.0' && tokRow && m.btsUsd ? tokRow.volume24hBts * m.btsUsd : quoteUsd ? (Number(ticker.data?.base_volume) || 0) * quoteUsd : null;
+  const sp = spread(bids[0]?.price, asks[0]?.price);
+  const myOrders = w.orders.filter((o) => { const ids = [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]; return ids.includes(tid) && ids.includes(qid); });
+  const maxCum = Math.max(bids[bids.length - 1]?.cum ?? 0, asks[asks.length - 1]?.cum ?? 0, 1e-12);
+  const pick = (v: number) => { setMode('limit'); setPicked({ v, n: Date.now() }); };
+  const cancel = async (id: string) => {
+    try { const r = await w.sign([cancelOrderOp(w.account!.id, id)]); toast({ kind: 'ok', text: t('取消挂单已提交', 'Cancel submitted'), link: explorer('tx', r.txid) }); }
+    catch (e) { toast({ kind: 'err', text: (e as Error).message }); }
+  };
+
+  return (
+    <div className="page token-page" data-testid="token-page" data-symbol={token.symbol}>
+      <div className="token-head">
+        <TokenIcon id={token.id} symbol={token.symbol} size={40} />
+        <div className="th-name">
+          <h1>{token.symbol} {wl ? <Verified title={t('白名单资产', 'Whitelisted')} /> : <span className="tag-unverified">{t('未验证', 'Unverified')}</span>}</h1>
+          <span className="muted small">{wl?.name ?? token.id} · <a href={explorer('asset', token.symbol)} target="_blank" rel="noreferrer">{token.id}</a></span>
+        </div>
+        <div className="th-price" data-testid="token-price">
+          <div className="big">{fmtPrice(last)} <span className="muted small">{quote.symbol}</span></div>
+          <div className="small">{fmtUsd(priceUsd)} · <Pct v={ticker.data ? Number(ticker.data.percent_change) : null} /></div>
+        </div>
+        <div className="stats">
+          <div><span className="muted small">{t('24h 成交量', '24h volume')}</span><b data-testid="token-vol">{vol24Usd != null ? fmtCompact(vol24Usd, '$') : '—'}</b></div>
+          <div><span className="muted small">{t('流动池 TVL', 'Pool TVL')}</span><b data-testid="token-tvl">{tvlUsd != null ? fmtCompact(tvlUsd, '$') : '—'}</b></div>
+          <div><span className="muted small">{t('流动池', 'Pools')}</span><b>{liq?.pools ?? 0}</b></div>
+          <div><span className="muted small">{t('买卖价差', 'Spread')}</span><b>{sp ? `${sp.pct.toFixed(2)}%` : '—'}</b></div>
+        </div>
+        <label className="quote-select">
+          <span className="muted small">{t('计价', 'Quote')}</span>
+          <select value={quote.symbol} onChange={(e) => { location.hash = href({ page: 'token', symbol: token.symbol, quote: e.target.value }); }} data-testid="quote-select">
+            {[...new Set([...QUOTES, quote.symbol])].filter((s) => s !== token.symbol).map((s) => <option key={s}>{s}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <div className="trade-grid">
+        <div className="col-main">
+          <Panel className="chart-panel" testid="chart-panel" title={<span>{token.symbol}/{quote.symbol} {candles.data ? <span className="src-tag" data-testid="chart-source">{candles.data.source === 'pool' ? t('流动池成交', 'Pool swaps') : t('订单簿成交', 'Order book')}</span> : null}</span>} right={
+            <div className="chart-tools">
+              <Tabs value={tf} onChange={setTf} testid="tf" className="pill" items={TIMEFRAMES.map((x) => ({ id: x.key, label: x.key }))} />
+              <Tabs value={chartMode} onChange={setChartMode} testid="chart-mode" className="pill" items={[{ id: 'candle', label: <Icon name="candle" size={14} /> }, { id: 'line', label: <Icon name="line" size={14} /> }]} />
+            </div>
+          }>
+            {candles.data ? <PriceChart candles={candles.data.candles} mode={chartMode} span={tfObj.span} bucket={tfObj.bucket * tfObj.group} lang={lang} quote={quote.symbol} /> : <div className="chart"><div className="chart-empty muted">{candles.error ?? t('加载图表…', 'Loading chart…')}</div></div>}
+          </Panel>
+          <Panel className="bottom-panel" testid="bottom-panel">
+            <Tabs value={bottom} onChange={setBottom} testid="bottom" items={[
+              { id: 'orders', label: `${t('我的挂单', 'Open orders')}${w.account ? ` (${myOrders.length})` : ''}` },
+              { id: 'pools', label: `${t('流动池', 'Pools')} (${pairPools.length})` },
+              { id: 'about', label: t('关于', 'About') },
+            ]} />
+            {bottom === 'orders' ? (
+              !w.account ? <div className="empty-state small muted">{t('连接钱包后查看你在此市场的挂单', 'Connect your wallet to see your orders in this market')}</div> :
+              !myOrders.length ? <div className="empty-state small muted" data-testid="no-orders">{t('此市场没有挂单', 'No open orders in this market')}</div> : (
+                <table className="tbl" data-testid="open-orders">
+                  <thead><tr><th>{t('方向', 'Side')}</th><th>{t('价格', 'Price')}</th><th>{t('数量', 'Amount')}</th><th>{t('过期', 'Expires')}</th><th /></tr></thead>
+                  <tbody>{myOrders.map((o) => {
+                    const op = orderPrice(o, tid, { [tid]: token.precision, [qid]: quote.precision });
+                    const forSale = Number(o.for_sale) / 10 ** (o.sell_price.base.asset_id === tid ? token.precision : quote.precision);
+                    const amt = op.side === 'sell' ? forSale : forSale / op.price;
+                    return <tr key={o.id}><td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td><button className="small-btn" onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button></td></tr>;
+                  })}</tbody>
+                </table>
+              )
+            ) : bottom === 'pools' ? (
+              <table className="tbl" data-testid="pools-table">
+                <thead><tr><th>{t('流动池', 'Pool')}</th><th>{t('交易对', 'Pair')}</th><th>{t('余额', 'Balances')}</th><th>{t('手续费', 'Fee')}</th></tr></thead>
+                <tbody>{pairPools.slice().sort((a, b) => Number(b.asset_a === tid ? b.balance_a : b.balance_b) - Number(a.asset_a === tid ? a.balance_a : a.balance_b)).slice(0, 12).map((p) => {
+                  const A = m.assets.get(p.asset_a), B = m.assets.get(p.asset_b);
+                  return <tr key={p.id}><td><a href={explorer('pool', p.id)} target="_blank" rel="noreferrer">{p.id}</a></td><td>{A?.symbol}/{B?.symbol}</td><td className="muted">{A ? fmtCompact(Number(p.balance_a) / 10 ** A.precision) : ''} {A?.symbol} · {B ? fmtCompact(Number(p.balance_b) / 10 ** B.precision) : ''} {B?.symbol}</td><td>{(p.taker_fee_percent / 100).toFixed(2)}%</td></tr>;
+                })}</tbody>
+              </table>
+            ) : (
+              <div className="about small">
+                <p><b>{wl?.name ?? token.symbol}</b></p>
+                <p className="muted">{t('发行账户', 'Issuer')}: {wl?.issuer ?? token.issuer} · {t('精度', 'Precision')}: {token.precision}{wl?.website ? <> · <a href={wl.website} target="_blank" rel="noreferrer">{wl.website}</a></> : null}</p>
+                {!wl ? <p className="warn-box">{t('此资产不在白名单中。请核对资产 ID 和发行账户,谨防仿冒。', 'This asset is not on the whitelist. Check the asset ID and issuer; beware of imitations.')}</p> : null}
+              </div>
+            )}
+          </Panel>
+        </div>
+
+        <Panel className="col-book" testid="book-panel">
+          <Tabs value={side} onChange={setSide} testid="book-tab" items={[{ id: 'book', label: t('订单簿', 'Order book') }, { id: 'trades', label: t('最近成交', 'Trades') }]} />
+          {side === 'book' ? (
+            <div className="book" data-testid="order-book">
+              <div className="book-row head muted small"><span>{t('价格', 'Price')} ({quote.symbol})</span><span>{t('数量', 'Size')} ({token.symbol})</span><span>{t('合计', 'Total')}</span></div>
+              <div className="asks">{asks.slice(0, 12).reverse().map((r) => (
+                <button key={`a${r.price}`} className="book-row ask" onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
+                  <span className="down">{fmtPrice(r.price)}</span><span>{fmtCompact(r.amount)}</span><span className="muted">{fmtCompact(r.total)}</span>
+                </button>))}
+              </div>
+              <div className="book-mid"><b className={ticker.data && Number(ticker.data.percent_change) < 0 ? 'down' : 'up'}>{fmtPrice(last)}</b><span className="muted small">{fmtUsd(priceUsd)}</span>{sp ? <span className="muted small">{t('价差', 'Spread')} {sp.pct.toFixed(2)}%</span> : null}</div>
+              <div className="bids">{bids.slice(0, 12).map((r) => (
+                <button key={`b${r.price}`} className="book-row bid" onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
+                  <span className="up">{fmtPrice(r.price)}</span><span>{fmtCompact(r.amount)}</span><span className="muted">{fmtCompact(r.total)}</span>
+                </button>))}
+              </div>
+              {!bids.length && !asks.length ? <div className="empty-state small muted">{t('订单簿为空', 'Order book is empty')}</div> : null}
+            </div>
+          ) : (
+            <div className="book trades" data-testid="trades">
+              <div className="book-row head muted small"><span>{t('价格', 'Price')}</span><span>{t('数量', 'Size')}</span><span>{t('时间', 'Time')}</span></div>
+              {(trades.data ?? []).map((x: any) => (
+                <div key={`${x.sequence}-${x.date}`} className="book-row">
+                  <span className={x.type === 'buy' ? 'up' : 'down'}>{fmtPrice(Number(x.price))}</span><span>{fmtCompact(Number(x.amount))}</span>
+                  <span className="muted">{new Date(fromChainTime(x.date)).toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US', { hour12: false })}</span>
+                </div>
+              ))}
+              {trades.data && !trades.data.length ? <div className="empty-state small muted">{t('近 30 天没有订单簿成交', 'No order-book trades in 30 days')}</div> : null}
+            </div>
+          )}
+        </Panel>
+
+        <div className="col-trade">
+          <TradePanel token={token} quote={quote} poolIds={poolIds} book={{ bid: bids[0]?.price, ask: asks[0]?.price }} last={last} poolPrice={poolPrice} pickedPrice={picked} mode={mode} setMode={setMode} />
+          {w.account ? (
+            <Panel className="mini-bal" testid="mini-balances" title={t('你的余额', 'Your balances')}>
+              {[token, quote].map((a) => <div key={a.id} className="mini-row"><TokenIcon id={a.id} symbol={a.symbol} size={20} /><span className="grow">{a.symbol}</span><b>{formatAmount(w.balanceOf(a.id), a.precision)}</b></div>)}
+            </Panel>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

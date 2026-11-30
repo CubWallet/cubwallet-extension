@@ -11,6 +11,10 @@
 
 
 
+## BTS Trade 交易网页(apps/trade)
+
+配合钱包使用的 BitShares 交易网页:发现页、代币列表、K 线/分时图、订单簿、最近成交、流动池兑换、限价单、资产页,合约页显示「即将推出」。网页不接触私钥,所有交易都通过钱包确认和签名。本地运行:`npm run trade:dev`;构建:`npm run trade:build`;截图:`screenshots-docs/trade/`。部署地址(GitHub Pages):https://xiao93.github.io/bts-wallet/trade/ 。详见 [apps/trade/README.md](apps/trade/README.md)。
+
 ## 0.15.0 新内容(历史记录操作图标)
 
 截图:`screenshots-docs/v0.15/`。包括:

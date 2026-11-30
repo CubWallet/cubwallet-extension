@@ -1,0 +1,101 @@
+import React, { useEffect, useState } from 'react';
+import { useT } from '../lib/i18n';
+import { useMarket } from '../lib/data';
+import { useWallet } from '../lib/wallet-ctx';
+import { usePortfolio } from '../lib/portfolio';
+import { fmtPrice, fmtUsd, fromChainTime } from '../lib/market';
+import { href } from '../lib/router';
+import { cancelOrderOp } from '../lib/wallet';
+import { ConnectButton } from '../components/Header';
+import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
+import { formatAmount } from '../../../../src/lib/amount';
+
+export function PortfolioPage() {
+  const t = useT();
+  const w = useWallet();
+  const m = useMarket();
+  const pf = usePortfolio();
+  const toast = useToast();
+  const [showSmall, setShowSmall] = useState(false);
+  const orderAssets = w.orders.flatMap((o) => [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]).join(',');
+  useEffect(() => { if (orderAssets) void m.loadAssets(orderAssets.split(',')); /* eslint-disable-next-line */ }, [orderAssets]);
+
+  if (!w.account) {
+    return (
+      <div className="page" data-testid="portfolio-page">
+        <div className="hero-empty panel">
+          <img src={`${import.meta.env.BASE_URL}logo.png`} width={72} height={72} alt="" />
+          <h2>{t('连接 BTS 钱包查看资产', 'Connect BTS Wallet to see your portfolio')}</h2>
+          <p className="muted">{t('余额、美元估值和挂单都直接从 BitShares 主网读取。网页只读取公开数据,签名在钱包中完成。', 'Balances, USD values and open orders are read straight from BitShares mainnet. This page only reads public data; signing happens in the wallet.')}</p>
+          <ConnectButton big />
+        </div>
+      </div>
+    );
+  }
+  const cancel = async (id: string) => {
+    try { const r = await w.sign([cancelOrderOp(w.account!.id, id)]); toast({ kind: 'ok', text: t('取消挂单已提交', 'Cancel submitted'), link: explorer('tx', r.txid) }); }
+    catch (e) { toast({ kind: 'err', text: (e as Error).message }); }
+  };
+  const isSmall = (h: (typeof pf.holdings)[number]) => h.id !== '1.3.0' && !(h.usd != null && h.usd >= 0.01);
+  const small = pf.holdings.filter(isSmall);
+  const shown = showSmall ? pf.holdings : pf.holdings.filter((h) => !isSmall(h));
+  const sym = (id: string) => m.assets.get(id)?.symbol ?? id;
+  const prec = (id: string) => m.assets.get(id)?.precision ?? 0;
+  return (
+    <div className="page" data-testid="portfolio-page">
+      <div className="pf-head">
+        <div className="panel pf-total">
+          <div className="muted small">{w.account.name} · {w.account.id}</div>
+          <div className="huge" data-testid="pf-total">{fmtUsd(pf.total)}</div>
+          <div className="small"><Pct v={pf.total ? (pf.change24hUsd / (pf.total - pf.change24hUsd)) * 100 : null} /> <span className="muted">24h ({fmtUsd(pf.change24hUsd)})</span></div>
+        </div>
+        <div className="panel pf-stat"><span className="muted small">{t('资产种类', 'Assets')}</span><b>{pf.holdings.length}</b></div>
+        <div className="panel pf-stat"><span className="muted small">{t('挂单', 'Open orders')}</span><b>{w.orders.length}</b><span className="muted small">{fmtUsd(pf.inOrders)}</span></div>
+        <div className="panel pf-stat"><span className="muted small">BTS / USD</span><b>{fmtUsd(m.btsUsd)}</b></div>
+        <div className="pf-actions">
+          <button onClick={() => void w.refresh()}><Icon name="refresh" />{t('刷新', 'Refresh')}</button>
+          <a className="btn" href={explorer('account', w.account.name)} target="_blank" rel="noreferrer" data-testid="history-link"><Icon name="clock" />{t('交易历史', 'History')}<Icon name="external" size={13} /></a>
+        </div>
+      </div>
+      <Panel title={t('持仓', 'Holdings')} testid="holdings">
+        <table className="tbl" data-testid="holdings-table">
+          <thead><tr><th>{t('资产', 'Asset')}</th><th className="r">{t('数量', 'Amount')}</th><th className="r">{t('价格', 'Price')}</th><th className="r">24h</th><th className="r">{t('价值', 'Value')}</th><th className="r">{t('占比', 'Share')}</th><th /></tr></thead>
+          <tbody>{shown.map((h) => (
+            <tr key={h.id} data-testid="holding-row">
+              <td><div className="tok"><TokenIcon id={h.id} symbol={h.symbol} size={26} /><div><b>{h.symbol}</b> {h.whitelisted ? <Verified title={t('已验证', 'Verified')} /> : null}<div className="muted small">{h.id}</div></div></div></td>
+              <td className="r">{formatAmount(h.amount, h.precision)}</td>
+              <td className="r">{h.priceBts != null && m.btsUsd ? fmtUsd(h.priceBts * m.btsUsd) : '—'}<div className="muted small">{h.id === '1.3.0' ? '' : h.priceBts != null ? `${fmtPrice(h.priceBts)} BTS` : ''}</div></td>
+              <td className="r"><Pct v={h.change24h} /></td>
+              <td className="r"><b>{fmtUsd(h.usd)}</b></td>
+              <td className="r"><div className="share"><span style={{ width: `${pf.total ? Math.max(1, ((h.usd ?? 0) / pf.total) * 100) : 0}%` }} /></div><span className="muted small">{pf.total && h.usd ? `${((h.usd / pf.total) * 100).toFixed(1)}%` : ''}</span></td>
+              <td className="r"><a className="small-btn" href={href({ page: 'token', symbol: h.symbol })}>{t('交易', 'Trade')}</a></td>
+            </tr>
+          ))}</tbody>
+        </table>
+        {small.length ? <button className="link small show-small" onClick={() => setShowSmall((x) => !x)} data-testid="toggle-small">{showSmall ? t('隐藏小额和无报价资产', 'Hide small and unpriced balances') : t(`显示 ${small.length} 个小额或无报价资产(< $0.01)`, `Show ${small.length} small or unpriced balances (< $0.01)`)}</button> : null}
+        {!pf.holdings.length ? <div className="empty-state muted">{t('该账户没有余额', 'No balances')}</div> : null}
+      </Panel>
+      <Panel title={t('挂单', 'Open orders')} testid="orders">
+        {!w.orders.length ? <div className="empty-state muted small">{t('没有挂单', 'No open orders')}</div> : (
+          <table className="tbl" data-testid="orders-table">
+            <thead><tr><th>{t('订单', 'Order')}</th><th>{t('卖出', 'Selling')}</th><th>{t('价格', 'Price')}</th><th>{t('过期', 'Expires')}</th><th /></tr></thead>
+            <tbody>{w.orders.map((o) => {
+              const b = o.sell_price.base, q = o.sell_price.quote;
+              const price = (Number(q.amount) / 10 ** prec(q.asset_id)) / (Number(b.amount) / 10 ** prec(b.asset_id));
+              return (
+                <tr key={o.id}>
+                  <td className="muted">{o.id}</td>
+                  <td>{formatAmount(o.for_sale, prec(b.asset_id))} {sym(b.asset_id)} → {sym(q.asset_id)}</td>
+                  <td>{fmtPrice(price)} {sym(q.asset_id)}/{sym(b.asset_id)}</td>
+                  <td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleString()}</td>
+                  <td className="r"><a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a> <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="pf-cancel">{t('取消', 'Cancel')}</button></td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        )}
+      </Panel>
+      <p className="muted small">{t('价格:白名单资产来自订单簿/流动池;其他资产按最深流动池估算,可能不准确。', 'Prices: whitelisted assets from order books/pools; other assets estimated from their deepest pool and may be inaccurate.')}</p>
+    </div>
+  );
+}

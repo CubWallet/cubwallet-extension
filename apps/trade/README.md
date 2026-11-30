@@ -1,0 +1,57 @@
+# BTS Trade (比特股交易)
+
+A desktop-first web app for trading on the BitShares DEX. It works with the BTS Wallet browser extension. The layout follows the familiar "trade site next to a wallet" pattern: discovery, token pages with charts, a buy/sell panel and a portfolio view.
+
+The page **never handles private keys**:
+- It reads public chain data over WebSocket.
+- To trade, it asks the extension (`window.bitshares`) to connect and to sign and broadcast operations.
+- The wallet shows its own confirmation for every transaction and fills in the network fee.
+
+## Features
+- **Discover** (`#/`):
+  - Balance card and holdings.
+  - Trending list (24h volume, sparklines).
+  - Token table and top gainers.
+  - Perpetuals teaser and node status.
+- **Tokens** (`#/tokens`):
+  - Assets from the wallet's swap whitelist (`assets/whitelist.json`, the same logos), ranked by pool TVL and 7-day volume.
+  - Sortable price (USD and BTS), 24h %, 24h volume, pool TVL, 24h chart.
+- **Token page** (`#/token/SYMBOL?quote=BTS`):
+  - Price chart: candles or line, 1H / 1D / 1W / 1M, from `get_market_history`. Markets that only trade in pools fall back to `liquidity_pool_exchange` history.
+  - Order book, which you can click to set the limit price.
+  - Recent trades.
+  - 24h change and volume, pool TVL, spread.
+  - Quote selector: BTS, XBTSX.USDT, GDEX.USDT, CNY, USD.
+  - Your open orders in that market, with cancel.
+  - The pools that contain the token.
+- **Swap:**
+  - Picks the best liquidity pool, with an exact quote using the wallet's `src/lib/swap.ts`.
+  - Slippage 0.5 / 1 / 2 % or a custom value, minimum received, price impact warnings.
+  - Signs `liquidity_pool_exchange`.
+- **Limit orders:**
+  - Defaults to the market mid price (bid/ask, else last trade, else pool price), with a 25–100 % balance shortcut and expiry in days.
+  - Signs `limit_order_create`; cancelling signs `limit_order_cancel`.
+- **Portfolio** (`#/portfolio`):
+  - Balances with USD values and 24h change.
+  - Small and unpriced balances are folded away.
+  - Open orders with cancel, and a link to the account history in the block explorer.
+- **Perps** (`#/perps`): a "Coming soon" page.
+- **UI language:** Chinese by default, with an English toggle (saved in `localStorage`).
+
+## Run locally
+```bash
+npm ci
+npm run trade:dev        # http://127.0.0.1:5180/bts-wallet/trade/  (dev server)
+npm run trade:build      # typecheck + build into apps/trade/dist
+npm run trade:preview    # http://127.0.0.1:5181/bts-wallet/trade/  (serves the build)
+```
+The extension injects its provider on `https://` pages and on `http://localhost` / `http://127.0.0.1`, so a local preview can connect to the wallet. Set `TRADE_BASE=/` to build for a domain root.
+
+## Deploy
+`.github/workflows/pages.yml` builds the app and publishes it at `https://xiao93.github.io/bts-wallet/trade/`, next to the dApp test page.
+
+## Data and limits
+- Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, node.xbts.io, api.dex.trading.
+- USD values use BTS/XBTSX.USDT, falling back to GDEX.USDT and then USD. Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
+- 24h change comes from the order-book ticker. For tokens with no order-book trades it comes from the deepest BTS pool's swaps.
+- Pool TVL is the token's own balance across pools, valued in BTS, which is the same method as the whitelist ranking.

@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "types": [], "lib": ["ES2022", "DOM", "DOM.Iterable"] },
+  "include": ["src", "../../src/lib/swap.ts", "../../src/lib/amount.ts", "../../src/lib/market-mid.ts", "../../src/lib/asset-rank.ts"]
+}

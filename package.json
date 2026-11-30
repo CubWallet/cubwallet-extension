@@ -20,7 +20,10 @@
     "gen:templates": "vite-node scripts/gen-op-templates.ts",
     "gen:forms": "vite-node scripts/gen-op-forms.ts",
     "test:history-live": "vite-node test/history.live.ts",
-    "test:swap-live": "vite-node test/swap.live.ts"
+    "test:swap-live": "vite-node test/swap.live.ts",
+    "trade:dev": "vite --config apps/trade/vite.config.ts",
+    "trade:build": "tsc --noEmit -p apps/trade/tsconfig.json && vite build --config apps/trade/vite.config.ts",
+    "trade:preview": "vite preview --config apps/trade/vite.config.ts"
   },
   "dependencies": {
     "@noble/curves": "2.4.0",
@@ -42,6 +45,7 @@
     "copy-webpack-plugin": "14.0.0",
     "esbuild-loader": "4.5.0",
     "typescript": "7.0.2",
+    "vite": "8.4.0",
     "vite-node": "6.0.0",
     "vitest": "5.1.2",
     "webpack": "5.113.0",

@@ -1,0 +1,54 @@
+/**
+ * BTS Wallet extension provider (window.bitshares). The page only asks the extension to connect and to
+ * sign-and-broadcast operations; private keys never touch this page. Fees are left empty so the wallet
+ * fills them, and the wallet shows its own confirmation screen for every transaction.
+ */
+import { MAINNET_CHAIN_ID } from './chain';
+
+export interface Provider {
+  isBtsWallet?: boolean;
+  request(args: { method: string; params?: unknown }): Promise<any>;
+  on(event: string, fn: (d: unknown) => void): void;
+  removeListener(event: string, fn: (d: unknown) => void): void;
+}
+export interface Account { id: string; name: string }
+export type Operation = [string, Record<string, unknown>];
+
+export function getProvider(): Provider | null {
+  return ((window as any).bitshares as Provider | undefined) ?? null;
+}
+
+/** Wait briefly for the content script to inject the provider. */
+export function waitForProvider(ms = 1500): Promise<Provider | null> {
+  const p = getProvider();
+  if (p) return Promise.resolve(p);
+  return new Promise((resolve) => {
+    const done = () => { window.removeEventListener('bitshares#initialized', done); clearTimeout(t); resolve(getProvider()); };
+    const t = setTimeout(done, ms);
+    window.addEventListener('bitshares#initialized', done);
+  });
+}
+
+export async function chainInfo(p: Provider): Promise<{ chainId: string; network: string; mainnet: boolean }> {
+  const r = await p.request({ method: 'bts_chainId' });
+  return { chainId: r.chainId, network: r.network, mainnet: r.chainId === MAINNET_CHAIN_ID };
+}
+
+export const connectedAccounts = (p: Provider): Promise<Account[]> => p.request({ method: 'bts_accounts' });
+export const requestAccounts = (p: Provider): Promise<Account[]> => p.request({ method: 'bts_requestAccounts' });
+
+export async function signAndBroadcast(p: Provider, operations: Operation[]): Promise<{ txid: string; broadcasted: boolean }> {
+  return p.request({ method: 'bts_signAndBroadcast', params: { operations } });
+}
+
+export const swapOp = (account: string, pool: string, sell: { amount: bigint; asset_id: string }, minReceive: { amount: bigint; asset_id: string }): Operation => [
+  'liquidity_pool_exchange',
+  { account, pool, amount_to_sell: { amount: sell.amount.toString(), asset_id: sell.asset_id }, min_to_receive: { amount: minReceive.amount.toString(), asset_id: minReceive.asset_id }, extensions: [] },
+];
+
+export const limitOrderOp = (seller: string, sell: { amount: bigint; asset_id: string }, receive: { amount: bigint; asset_id: string }, expiration: string): Operation => [
+  'limit_order_create',
+  { seller, amount_to_sell: { amount: sell.amount.toString(), asset_id: sell.asset_id }, min_to_receive: { amount: receive.amount.toString(), asset_id: receive.asset_id }, expiration, fill_or_kill: false, extensions: [] },
+];
+
+export const cancelOrderOp = (account: string, order: string): Operation => ['limit_order_cancel', { fee_paying_account: account, order, extensions: [] }];
