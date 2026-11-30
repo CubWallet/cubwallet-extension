@@ -41,7 +41,6 @@
       "name": "DEFI (DAOswap governance token)",
       "issuer": "btsdao",
       "logo": "logos/defi.png",
-      "logo_placeholder": true,
       "tags": [
         "defi",
         "governance"
