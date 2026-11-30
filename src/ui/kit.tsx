@@ -34,6 +34,36 @@ const PATHS: Record<string, string> = {
   home: 'M4 12l8-8 8 8M6 10.5V20h4v-6h4v6h4v-9.5',
   defi: 'M12 3l8 4v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V7zM8 12h8M12 8v8',
   list: 'M7 6h14M7 12h14M7 18h14M3 6h.01M3 12h.01M3 18h.01',
+  loop: 'M17 2l4 4-4 4M3 11V9a4 4 0 014-4h14M7 22l-4-4 4-4M21 13v2a4 4 0 01-4 4H3',
+  order: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6M9 16h3',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+  filled: 'M12 21a9 9 0 100-18 9 9 0 000 18zM8 12l3 3 5-6',
+  cancel: 'M12 21a9 9 0 100-18 9 9 0 000 18zM9 9l6 6M15 9l-6 6',
+  coins: 'M12 8c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
+  gavel: 'M14 3l7 7-3 3-7-7zM12.5 8.5L4 17l3 3 8.5-8.5M3 21h9',
+  scale: 'M12 3v18M7 21h10M5 7h14M5 7l-3 6a3 3 0 006 0zM19 7l-3 6a3 3 0 006 0z',
+  ballot: 'M3 14h18v7H3zM7 14V4h10v10M9.5 9l2 2 3.5-4',
+  'shield-key': 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6zM12 8.5a2 2 0 100 4 2 2 0 000-4zM12 12.5v4M12 15h2',
+  'doc-plus': 'M14 3H6v18h12V7zM14 3v4h4M12 11v6M9 14h6',
+  'doc-sign': 'M14 3H6v18h12V7zM14 3v4h4M9 15l2 2 4-4',
+  'doc-x': 'M14 3H6v18h12V7zM14 3v4h4M10 12l4 4M14 12l-4 4',
+  star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
+  'user-plus': 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21v-1a6 6 0 0112 0v1M19 8v6M16 11h6',
+  user: 'M12 11a4 4 0 100-8 4 4 0 000 8zM4 21v-1a8 8 0 0116 0v1',
+  pool: 'M12 3s6 6.5 6 11a6 6 0 01-12 0c0-4.5 6-11 6-11z',
+  'pool-in': 'M15 8s5 5.2 5 8.6a5 5 0 01-10 0C10 13.2 15 8 15 8zM5 3v9M2 9l3 3 3-3',
+  'pool-out': 'M15 8s5 5.2 5 8.6a5 5 0 01-10 0C10 13.2 15 8 15 8zM5 12V3M2 6l3-3 3 3',
+  bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  handshake: 'M2 11l4-4 5 2 3-2 4 1 4 4M6 7v6l5 5 2-2M13 18l2-2M15 16l2-2M11 9l-3 3',
+  gift: 'M3 8h18v4H3zM5 12v9h14v-9M12 8v13M12 8c-2-4-6-4-6-1.5S10 8 12 8zM12 8c2-4 6-4 6-1.5S14 8 12 8z',
+  'coin-plus': 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 8v8M8 12h8',
+  coin: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 6.5v11M15 9c0-1-1.3-1.5-3-1.5S9 8.2 9 9.5s1.3 1.7 3 2 3 .8 3 2-1.3 2-3 2-3-.5-3-1.5',
+  flame: 'M12 3c1 4 5 5.5 5 10a5 5 0 01-10 0c0-2.5 1.5-3.5 2-5 1 1.5 2 2 3 2 0-2.5-1-4.5 0-7z',
+  feed: 'M3 3v18h18M7 15l4-4 3 3 5-6',
+  badge: 'M12 15a6 6 0 100-12 6 6 0 000 12zM8.5 14L7 22l5-3 5 3-1.5-8',
+  briefcase: 'M3 7h18v13H3zM8 7V4h8v3M3 13h18',
+  hourglass: 'M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9',
+  'eye-off': 'M3 3l18 18M10.6 6.1A9.6 9.6 0 0112 6c6 0 10 6 10 6a17 17 0 01-3.2 3.8M6.6 6.6C3.9 8.3 2 12 2 12s4 6 10 6a9.6 9.6 0 004.4-1',
   wrench: 'M14.7 6.3a4 4 0 00-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 005.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z',
 };
 
@@ -132,7 +162,7 @@ export function MenuRow({ icon, label, onClick, testid, right, danger, sub }: { 
   );
 }
 
-export function Modal({ children, onClose, testid, title }: { children: React.ReactNode; onClose: () => void; testid?: string; title?: string }) {
+export function Modal({ children, onClose, testid, title }: { children: React.ReactNode; onClose: () => void; testid?: string; title?: React.ReactNode }) {
   const t = useT();
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };

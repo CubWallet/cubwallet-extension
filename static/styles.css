@@ -134,6 +134,20 @@ body.full .drawer-overlay { position: absolute; border-radius: 16px; }
 .tx-row.compact { padding: 8px 8px; gap: 8px; }
 .tx-row.compact .tx-icon { width: 28px; height: 28px; }
 .tx-icon.swap { background: var(--accent-soft); color: var(--accent); }
+/* v0.15 per-category tints (badge = tinted circle, icon in the tint colour) */
+.tx-icon[class*="tint-"] { color: var(--tint); background: color-mix(in srgb, var(--tint) 15%, transparent); }
+.tx-icon.tint-green { --tint: #16a34a; } .tx-icon.tint-blue { --tint: #2563eb; } .tx-icon.tint-gray { --tint: #6b7280; }
+.tx-icon.tint-teal { --tint: #0d9488; } .tx-icon.tint-amber { --tint: #d97706; } .tx-icon.tint-purple { --tint: #7c3aed; }
+.tx-icon.tint-indigo { --tint: #4f46e5; } .tx-icon.tint-red { --tint: #dc2626; } .tx-icon.tint-slate { --tint: #475569; }
+.tx-icon.tint-gold { --tint: #ca8a04; } .tx-icon.tint-cyan { --tint: #0891b2; } .tx-icon.tint-orange { --tint: #ea580c; }
+.tx-icon.tint-pink { --tint: #db2777; }
+[data-theme="dark"] .tx-icon.tint-green { --tint: #4ade80; } [data-theme="dark"] .tx-icon.tint-blue { --tint: #60a5fa; } [data-theme="dark"] .tx-icon.tint-gray { --tint: #9ca3af; }
+[data-theme="dark"] .tx-icon.tint-teal { --tint: #2dd4bf; } [data-theme="dark"] .tx-icon.tint-amber { --tint: #fbbf24; } [data-theme="dark"] .tx-icon.tint-purple { --tint: #a78bfa; }
+[data-theme="dark"] .tx-icon.tint-indigo { --tint: #818cf8; } [data-theme="dark"] .tx-icon.tint-red { --tint: #f87171; } [data-theme="dark"] .tx-icon.tint-slate { --tint: #94a3b8; }
+[data-theme="dark"] .tx-icon.tint-gold { --tint: #facc15; } [data-theme="dark"] .tx-icon.tint-cyan { --tint: #22d3ee; } [data-theme="dark"] .tx-icon.tint-orange { --tint: #fb923c; }
+[data-theme="dark"] .tx-icon.tint-pink { --tint: #f472b6; }
+.tx-icon.risk-high { box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 75%, transparent); }
+.tx-detail-title { display: inline-flex; align-items: center; gap: 10px; }
 .tx-brief { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kv-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
 .kv-list dt { color: var(--fg2); } .kv-list dd { margin: 0; min-width: 0; word-break: break-all; }

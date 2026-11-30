@@ -167,6 +167,8 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
       const v = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts });
       summary = v.summary;
       risk = v.risk;
+      // History shows executed ops: the "virtual op, can't be signed" warning is a signing concern, not a risk.
+      if (def?.virtual && risk === 'high' && !v.warnings.some((w) => w.startsWith('⚠️') && !w.includes('虚拟操作'))) risk = def.baseRisk;
     } catch {
       /* unknown/unexpected shape: keep label */
     }

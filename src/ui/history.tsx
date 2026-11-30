@@ -7,6 +7,13 @@ import type { NetworkId } from '../lib/networks';
 import type { WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import type { HistoryEntry, HistoryResult } from '../lib/messages';
+import { historyIcon } from '../lib/history-icons';
+
+/** Round tinted badge with the operation's icon (shared by the list and the detail header). */
+export function TxIcon({ it, size = 16 }: { it: HistoryEntry; size?: number }) {
+  const m = historyIcon(it);
+  return <span className={`tx-icon tint-${m.tint} risk-${it.risk}`} data-testid="tx-icon" data-icon={m.icon} data-cat={m.category}><Icon name={m.icon} size={size} /></span>;
+}
 
 /** Activity tab: ES first (newest first, paged by operation id), node history API as fallback. */
 export function ActivityList({ accountId, network }: { accountId: string; network: NetworkId }) {
@@ -24,7 +31,6 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
     setMeta({ source: r.source, esError: r.esError });
   });
   useEffect(() => { setItems([]); setNext(null); setMeta(null); void load(null, true); }, [accountId, network]);
-  const iconOf = (it: HistoryEntry) => it.name === 'liquidity_pool_exchange' ? 'swap' : it.direction === 'in' ? 'receive' : it.direction === 'out' ? 'send' : 'history';
   return (
     <div className="activity" data-testid="history" data-source={meta?.source ?? ''} data-es-error={meta?.esError ?? ''}>
       <ErrorBox error={error} />
@@ -33,7 +39,7 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
         {items.map((it) => (
           <li key={it.id}>
             <button type="button" className="tx-row compact" data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
-              <span className={`tx-icon ${it.direction ?? ''} ${it.name === 'liquidity_pool_exchange' ? 'swap' : ''} risk-${it.risk}`}><Icon name={iconOf(it)} size={16} /></span>
+              <TxIcon it={it} />
               <span className="tx-brief">{it.brief || it.label}</span>
               {it.status ? <span className={`tx-status status-${it.status}`} data-testid="tx-status" data-status={it.status}>{it.status === 'pending' ? t('处理中', 'Pending') : it.status === 'failed' ? t('失败', 'Failed') : t('已完成', 'Completed')}</span> : null}
               <span className="tx-time small muted">{it.time ? fmtRelative(it.time, lang) : it.block_num ? `#${it.block_num}` : ''}</span>
@@ -56,7 +62,7 @@ function TxDetail({ it, network, onClose }: { it: HistoryEntry; network: Network
   const opUrl = explorer('op', it.id);
   const blockUrl = explorer('block', it.block_num);
   return (
-    <Modal onClose={onClose} testid="tx-detail" title={it.label}>
+    <Modal onClose={onClose} testid="tx-detail" title={<span className="tx-detail-title"><TxIcon it={it} /><span>{it.label}</span></span>}>
       <div className="tx-detail">
         <div className="tx-sum big">{it.summary}</div>
         <dl className="kv-list">
