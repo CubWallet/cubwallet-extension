@@ -1,4 +1,4 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.15.0)
+# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.16.0)
 
 <p align="center"><img src="static/brand/logo.png" width="128" height="128" alt="BTS Wallet" /></p>
 
@@ -14,6 +14,23 @@
 ## BTS Trade 交易网页(apps/trade)
 
 配合钱包使用的 BitShares 交易网页:发现页、代币列表、K 线/分时图、订单簿、最近成交、流动池兑换、限价单、资产页,合约页显示「即将推出」。网页不接触私钥,所有交易都通过钱包确认和签名。本地运行:`npm run trade:dev`;构建:`npm run trade:build`;截图:`screenshots-docs/trade/`。部署地址(GitHub Pages):https://xiao93.github.io/bts-wallet/trade/ 。详见 [apps/trade/README.md](apps/trade/README.md)。
+
+## 0.16.0 新内容(钱包内的交易站入口、盘口对齐、交易记录、默认滑点 0.5%)
+
+截图:`screenshots-docs/v0.16/`(钱包)和 `screenshots-docs/trade/13-*` 到 `19-*`(交易网页)。
+
+- **钱包里的 BTS Trade 入口**(位置参考 Phantom 扩展:它在顶栏放一个 "Phantom Terminal" 按钮打开 trade.phantom.com,代币详情页的操作按钮里有 "Terminal" 打开该代币的交易页):
+  - 首页顶栏网络标签旁新增 K 线图标按钮,新标签页打开 https://xiao93.github.io/bts-wallet/trade/ 。
+  - 资产详情页「发送 / 兑换」旁新增「交易」按钮,打开该币的交易页 `#/token/<代号>`。
+  - 只在主网显示(交易网页只读主网数据)。
+- **兑换默认滑点改为 0.5%**(钱包和交易网页)。
+- **默认节点**:钱包和交易网页默认都是 `wss://api.bitshares.dev`,其他节点按顺序作为备用。
+- **交易网页**:
+  - 盘口和最近成交的价格、数量按市场固定小数位、等宽数字、右对齐,列对齐。
+  - 今天以前的成交显示日期。
+  - 最新价标签不再压住坐标轴价格。
+  - K 线数据源:订单簿成交和流动池成交哪个点多用哪个(不合并),并标出来源。
+  - 资产页新增「交易记录」:兑换、成交、挂单 / 撤单、转账,可筛选、加载更多,数据来自 ES(es.bitshares.dev),失败时改用节点,和钱包历史页逻辑相同;图标和钱包历史页一致。
 
 ## 0.15.0 新内容(历史记录操作图标)
 
@@ -256,7 +273,7 @@ npm run package   # 打包为 release/bts-wallet-mvp.zip
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 单元测试(vitest,349 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
+| `npm test` | 单元测试(vitest,373 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
 | `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
 | `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |

@@ -9,6 +9,7 @@ import { cancelOrderOp } from '../lib/wallet';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { formatAmount } from '../../../../src/lib/amount';
+import { ActivityPanel } from '../components/Activity';
 
 export function PortfolioPage() {
   const t = useT();
@@ -54,7 +55,7 @@ export function PortfolioPage() {
         <div className="panel pf-stat"><span className="muted small">BTS / USD</span><b>{fmtUsd(m.btsUsd)}</b></div>
         <div className="pf-actions">
           <button onClick={() => void w.refresh()}><Icon name="refresh" />{t('刷新', 'Refresh')}</button>
-          <a className="btn" href={explorer('account', w.account.name)} target="_blank" rel="noreferrer" data-testid="history-link"><Icon name="clock" />{t('交易历史', 'History')}<Icon name="external" size={13} /></a>
+          <button onClick={() => document.querySelector('[data-testid=activity]')?.scrollIntoView({ behavior: 'smooth' })} data-testid="history-link"><Icon name="clock" />{t('交易记录', 'Activity')}</button>
         </div>
       </div>
       <Panel title={t('持仓', 'Holdings')} testid="holdings">
@@ -95,6 +96,7 @@ export function PortfolioPage() {
           </table>
         )}
       </Panel>
+      <ActivityPanel />
       <p className="muted small">{t('价格:白名单资产来自订单簿/流动池;其他资产按最深流动池估算,可能不准确。', 'Prices: whitelisted assets from order books/pools; other assets estimated from their deepest pool and may be inaccurate.')}</p>
     </div>
   );

@@ -1,7 +1,9 @@
 /** Minimal BitShares WebSocket JSON-RPC client with node fallback (read-only; the page never signs). */
 export const MAINNET_CHAIN_ID = '4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8';
+/** Default node first: wss://api.bitshares.dev; the rest are fallbacks tried in order. */
+export const DEFAULT_NODE = 'wss://api.bitshares.dev';
 export const NODES = [
-  'wss://api.bitshares.dev',
+  DEFAULT_NODE,
   'wss://api.bts.mobi/ws',
   'wss://dex.iobanker.com/ws',
   'wss://node.xbts.io/ws',

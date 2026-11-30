@@ -78,7 +78,8 @@ export function PriceChart({ candles, mode, span, bucket, lang, quote }: { candl
           {g.ticks.map((p) => (
             <g key={p}>
               <line x1={PAD.l} x2={w - PAD.r} y1={g.y(p)} y2={g.y(p)} className="grid" />
-              <text x={w - PAD.r + 6} y={g.y(p) + 4} className="axis">{fmtPrice(p, g.sig)}</text>
+              {/* hide an axis label that the last-price tag would cover */}
+              {last && Math.abs(g.y(p) - g.y(last.close)) < 16 ? null : <text x={w - PAD.r + 6} y={g.y(p) + 4} className="axis">{fmtPrice(p, g.sig)}</text>}
             </g>
           ))}
           {[0.1, 0.35, 0.6, 0.85].map((f) => {

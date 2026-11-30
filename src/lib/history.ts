@@ -32,6 +32,8 @@ export interface HistoryQuery {
   limit?: number;
   /** only ops with instance < before */
   before?: number | null;
+  /** only these operation types (ES: server-side `operation_type` filter; node: filtered after fetching a page) */
+  opTypes?: number[];
 }
 
 type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<any>; text(): Promise<string> }>;
@@ -53,6 +55,7 @@ function parseMaybeJson(v: unknown): any {
 export function esQuery(q: HistoryQuery) {
   const filter: unknown[] = [{ term: { 'account_history.account.keyword': q.accountId } }];
   if (q.before != null) filter.push({ range: { operation_id_num: { lt: q.before } } });
+  if (q.opTypes?.length) filter.push({ terms: { operation_type: q.opTypes.filter((n) => Number.isInteger(n) && n >= 0) } });
   return {
     size: Math.min(MAX_LIMIT, Math.max(1, q.limit ?? 20)),
     track_total_hits: false,
@@ -118,7 +121,9 @@ export async function fetchNodeHistory(call: NodeCall, q: HistoryQuery): Promise
   if (q.before != null && q.before <= 0) return { items: [], next: null, source: 'node' };
   // get_account_history(account, stop, limit, start): newest first, from `start` (1.11.0 = most recent) down to `stop` (exclusive)
   const start = q.before != null ? `1.11.${q.before - 1}` : '1.11.0';
-  const raw: any[] = await call('history', 'get_account_history', [q.accountId, '1.11.0', limit, start]);
+  const rawAll: any[] = await call('history', 'get_account_history', [q.accountId, '1.11.0', limit, start]);
+  const lastRaw = rawAll[rawAll.length - 1];
+  const raw = q.opTypes?.length ? rawAll.filter((o) => q.opTypes!.includes(Number(o?.op?.[0]))) : rawAll;
   const blocks = [...new Set(raw.map((o) => Number(o.block_num)))];
   const headers = await Promise.all(blocks.map((b) => call('database', 'get_block_header', [b]).catch(() => null)));
   const time = new Map(blocks.map((b, i) => [b, headers[i]?.timestamp as string | undefined]));
@@ -131,8 +136,8 @@ export async function fetchNodeHistory(call: NodeCall, q: HistoryQuery): Promise
     op: o.op,
     result: o.result,
   }));
-  const last = items[items.length - 1];
-  return { items, next: items.length === limit && last && instance(last.id) > 0 ? instance(last.id) : null, source: 'node' };
+  // cursor from the unfiltered page, so a filtered page can be short (even empty) and still have more behind it
+  return { items, next: rawAll.length === limit && lastRaw && instance(lastRaw.id) > 0 ? instance(lastRaw.id) : null, source: 'node' };
 }
 
 /** ES first (if configured), node fallback. */

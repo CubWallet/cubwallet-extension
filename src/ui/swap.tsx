@@ -55,7 +55,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [fromId, setFromId] = useState(() => (initialAsset && initialAsset !== '1.3.0' ? initialAsset : '1.3.0'));
   const [toId, setToId] = useState<string | null>(() => (initialAsset && initialAsset !== '1.3.0' ? '1.3.0' : null));
   const [amount, setAmount] = useState('');
-  const [slip, setSlip] = useState(10);
+  const [slip, setSlip] = useState(50); // default 0.5%
   const [customSlip, setCustomSlip] = useState('');
   const [data, setData] = useState<SwapPoolsView | null>(null);
   const [poolPick, setPoolPick] = useState<string | null>(null);

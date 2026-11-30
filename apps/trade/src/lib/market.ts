@@ -97,6 +97,41 @@ export function fmtPrice(v: number | null | undefined, maxSig = 6): string {
   return v.toFixed(digits).replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
 }
 
+/** Fixed number of decimals for a column of prices so the digits line up: ~5 significant digits on the
+ *  smallest price, at least `min`, at most `max`. */
+export function priceDecimals(values: number[], sig = 5, min = 0, max = 10): number {
+  const pos = values.filter((v) => Number.isFinite(v) && v > 0);
+  if (!pos.length) return Math.max(min, 2);
+  const ref = Math.min(...pos);
+  return Math.min(max, Math.max(min, sig - 1 - Math.floor(Math.log10(ref))));
+}
+
+/** Fixed decimals for a column of amounts: by the largest value, never beyond the asset precision. */
+export function amountDecimals(values: number[], precision = 8): number {
+  const pos = values.filter((v) => Number.isFinite(v) && v > 0);
+  const top = pos.length ? Math.max(...pos) : 0;
+  const d = top >= 1e5 ? 0 : top >= 100 ? 2 : top >= 1 ? 4 : 6;
+  return Math.max(0, Math.min(precision, d));
+}
+
+/** Fixed-decimals with thousands separators (for aligned, tabular columns). */
+export function fmtFixed(v: number | null | undefined, decimals: number): string {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const unit = 10 ** -decimals;
+  if (v > 0 && v < unit / 2) return '<' + unit.toFixed(decimals); // a non-zero amount never shows as 0
+  return v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+/** Trade time: HH:mm:ss for today, MM-DD HH:mm for older trades. */
+export function fmtTradeTime(ms: number, now = Date.now()): string {
+  const d = new Date(ms), n = new Date(now);
+  const p2 = (x: number) => String(x).padStart(2, '0');
+  const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+  if (sameDay) return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+  const md = `${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  return d.getFullYear() === n.getFullYear() ? `${md} ${p2(d.getHours())}:${p2(d.getMinutes())}` : `${d.getFullYear()}-${md}`;
+}
+
 export function fmtCompact(v: number | null | undefined, prefix = ''): string {
   if (v == null || !Number.isFinite(v)) return '—';
   const a = Math.abs(v);
@@ -136,4 +171,10 @@ export function orderPrice(o: { sell_price: { base: { amount: string | number; a
   const b = o.sell_price.base, q = o.sell_price.quote;
   const vb = Number(b.amount) / 10 ** (precision[b.asset_id] ?? 0), vq = Number(q.amount) / 10 ** (precision[q.asset_id] ?? 0);
   return b.asset_id === tokenId ? { side: 'sell', price: vq / vb } : { side: 'buy', price: vb / vq };
+}
+
+/** Chart source rule: whichever of order-book history and pool-swap history has MORE candles in the range (no merging);
+ *  ties go to the order book. */
+export function pickDenser(book: Candle[], pool: Candle[]): { candles: Candle[]; source: 'book' | 'pool' } {
+  return pool.length > book.length ? { candles: pool, source: 'pool' } : { candles: book, source: 'book' };
 }

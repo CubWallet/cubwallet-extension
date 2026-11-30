@@ -75,7 +75,7 @@ function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) 
   const t = useT();
   const w = useWallet();
   const [amount, setAmount] = useState('');
-  const [slip, setSlip] = useState(100);
+  const [slip, setSlip] = useState(50); // default 0.5%
   const [custom, setCustom] = useState('');
   const sell = side === 'buy' ? quote : token, recv = side === 'buy' ? token : quote;
   useEffect(() => setAmount(''), [side, token.id, quote.id]);

@@ -5,7 +5,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 
 const OP_NAMES = ALL_OPS.map((d) => d.name);
-const PATHS_SRC = readFileSync(join(__dirname, '../src/ui/kit.tsx'), 'utf8');
+const PATHS_SRC = readFileSync(join(__dirname, '../src/ui/icon-paths.ts'), 'utf8');
 
 describe('history icon mapping', () => {
   it('transfers by direction', () => {
