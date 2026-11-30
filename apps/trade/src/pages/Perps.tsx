@@ -8,7 +8,7 @@ export function PerpsPage() {
     { icon: 'chart', title: t('杠杆交易', 'Leverage trading'), text: t('在主流市场上做多或做空。', 'Go long or short on major markets.') },
     { icon: 'shield', title: t('链上结算', 'Settled on chain'), text: t('保证金和仓位都在 BitShares 链上,资产始终由你掌控。', 'Margin and positions live on BitShares; you keep custody.') },
     { icon: 'bolt', title: t('快速确认', 'Fast confirmation'), text: t('BitShares 区块约 3 秒一个,手续费低。', 'BitShares blocks come about every 3 seconds, with low fees.') },
-    { icon: 'lock', title: t('钱包签名', 'Wallet signing'), text: t('每笔交易都在 BTS 钱包中确认。', 'Every trade is confirmed in BTS Wallet.') },
+    { icon: 'lock', title: t('钱包签名', 'Wallet signing'), text: t('每笔交易都在小熊钱包中确认。', 'Every trade is confirmed in CubWallet.') },
   ];
   return (
     <div className="page perps" data-testid="perps-page">
@@ -24,7 +24,7 @@ export function PerpsPage() {
           </div>
           <div className="perps-cta">
             <a className="cta buy" href="#/tokens">{t('先去交易现货', 'Trade spot now')}</a>
-            <a className="btn" href="https://github.com/xiao93/bts-wallet" target="_blank" rel="noreferrer">{t('关注进展', 'Follow progress')} <Icon name="external" size={13} /></a>
+            <a className="btn" href="https://github.com/CubWallet/cubwallet-extension" target="_blank" rel="noreferrer">{t('关注进展', 'Follow progress')} <Icon name="external" size={13} /></a>
           </div>
         </div>
         <div className="perps-preview" aria-hidden="true">

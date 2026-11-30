@@ -95,7 +95,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
   }
   return (
     <div className="app" data-route={route.name}>
-      {FULL ? <div className="full-brand"><BrandLogo size={32} /> BTS Wallet</div> : null}
+      {FULL ? <div className="full-brand"><BrandLogo size={32} /> CubWallet</div> : null}
       <div className={`app-col${isTab ? ' has-tabs' : ''}`}>
         {isTab ? <Header state={state} nav={nav} full={FULL} /> : null}
         <div className={isTab ? 'tab-body' : undefined}>{body}</div>
@@ -134,7 +134,7 @@ function OpenOnboarding() {
   useEffect(() => { open(); }, [open]);
   return (
     <div className="page center-text" data-testid="popup-onboarding">
-      <h1>{t('欢迎使用 BTS Wallet', 'Welcome to BTS Wallet')}</h1>
+      <h1>{t('欢迎使用小熊钱包', 'Welcome to CubWallet')}</h1>
       <p className="muted">{t('正在浏览器标签页中打开创建 / 导入钱包页面…', 'Opening the setup page in a browser tab…')}</p>
       <ErrorBox error={err} />
       <button className="primary" onClick={open}>{t('打开创建钱包页面', 'Open setup page')}</button>
@@ -162,5 +162,5 @@ function Unlock({ onDone }: { onDone: (s: WalletState) => void }) {
   );
 }
 
-document.title = 'BTS Wallet';
+document.title = 'CubWallet';
 createRoot(document.getElementById('root')!).render(<PrefsProvider><App /></PrefsProvider>);

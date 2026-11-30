@@ -1,6 +1,8 @@
-# BTS Wallet:BitShares MV3 浏览器扩展钱包(0.16.0)
+# CubWallet · 小熊钱包
 
-<p align="center"><img src="static/brand/logo.png" width="128" height="128" alt="BTS Wallet" /></p>
+BitShares MV3 浏览器扩展钱包(0.17.0)。网站:https://cubwallet.github.io/ · 交易:https://cubwallet.github.io/trade/ · dApp 测试页:https://cubwallet.github.io/test-dapp/
+
+<p align="center"><img src="brand/logo.png" width="128" height="128" alt="CubWallet" /></p>
 
 
 一个面向 BitShares 的 Chrome MV3 扩展钱包最小可用版本,目标是接近 MetaMask 的安全模型:**私钥只在 service worker 里解密**,**签名前把将要签名的字节反序列化后逐项展示**,**dApp 按来源授权,没有静默自动签名**。
@@ -11,9 +13,20 @@
 
 
 
-## BTS Trade 交易网页(apps/trade)
+## CubWallet Trade 交易网页(apps/trade)
 
-配合钱包使用的 BitShares 交易网页:发现页、代币列表、K 线/分时图、订单簿、最近成交、流动池兑换、限价单、资产页,合约页显示「即将推出」。网页不接触私钥,所有交易都通过钱包确认和签名。本地运行:`npm run trade:dev`;构建:`npm run trade:build`;截图:`screenshots-docs/trade/`。部署地址(GitHub Pages):https://xiao93.github.io/bts-wallet/trade/ 。详见 [apps/trade/README.md](apps/trade/README.md)。
+配合钱包使用的 BitShares 交易网页:发现页、代币列表、K 线/分时图、订单簿、最近成交、流动池兑换、限价单、资产页,合约页显示「即将推出」。网页不接触私钥,所有交易都通过钱包确认和签名。本地运行:`npm run trade:dev`;构建:`npm run trade:build`;截图:`screenshots-docs/trade/`。部署地址:https://cubwallet.github.io/trade/ (由 [CubWallet/cubwallet.github.io](https://github.com/CubWallet/cubwallet.github.io) 构建发布)。详见 [apps/trade/README.md](apps/trade/README.md)。
+
+## 0.17.0 新内容(改名 CubWallet · 小熊钱包)
+
+截图:`screenshots-docs/v0.17/`。
+
+- **新名字和新图标:** BTS Wallet 改名为 **CubWallet**(中文 **小熊钱包**),换成蓝色低多边形小熊头图标(`brand/cub-logo-source.jpg`,用 `brand/gen-icons.py` 去白底、生成 16/32/48/128/256 图标和交易网页图标)。
+- **新地址:** 仓库搬到 GitHub 组织 [CubWallet](https://github.com/CubWallet),改名 `cubwallet-extension`(参照 MetaMask/metamask-extension 的命名)。旧地址 github.com/xiao93/bts-wallet 自动跳转。
+- **网站:** https://cubwallet.github.io/ 首页;交易网页改名 **CubWallet Trade**,地址 https://cubwallet.github.io/trade/ ;dApp 测试页 https://cubwallet.github.io/test-dapp/ (参照 MetaMask 的 test-dapp)。
+- **钱包里的链接**(交易入口、dApp 测试页、GitHub、白名单远程地址)都换成新地址。
+- **dApp 接口不变:** 仍是 `window.bitshares` 和 `bts_*` 方法;提供者新增 `isCubWallet: true`,`isBtsWallet: true` 保留。
+- **打包文件名:** `release/cubwallet-extension.zip`。扩展 ID 不变(manifest `key` 未改),已安装的用户升级后数据保留。
 
 ## 0.16.0 新内容(钱包内的交易站入口、盘口对齐、交易记录、默认滑点 0.5%)
 
@@ -206,7 +219,7 @@ python3 scripts/letter-logo.py SYMBOL assets/logos/symbol.png   # 没有官方�
 
 **引导(全页面,参照 MetaMask 13 的流程,针对 BitShares 调整)**
 1. 欢迎页:右上角语言下拉(简体中文 / English),「创建新钱包」/「我已有 BitShares 账户」;条款以一行说明代替单独的条款页(少一步)。
-2. 钱包密码:新密码 + 确认 + 强度条 + 必须勾选「忘记密码 BTS Wallet 无法帮我重置」。
+2. 钱包密码:新密码 + 确认 + 强度条 + 必须勾选「忘记密码小熊钱包无法帮我重置」。
 3. 创建路径:
    - **选择账户名**:实时按 graphene 规则校验,并只读查询链上是否已被注册;提示「高级名称」(不含数字/连字符,注册贵,公共水龙头不支持)。
    - **备份短语**:12 个 BIP39 英文单词(128 位熵),模糊遮罩,点击后显示。**它是该账户的“密码”**:按参考钱包规则 `sha256(账户名 + 角色 + 短语)` 派生 owner/active/memo,所以在本钱包或 bitshares-ui 里用「账户名 + 密码」登录(密码 = 12 个单词用空格分隔)即可恢复。**这不是 BIP32/BIP44 助记词。**
@@ -250,7 +263,7 @@ python3 scripts/letter-logo.py SYMBOL assets/logos/symbol.png   # 没有官方�
 ## 1. 在 Chrome 中加载
 
 ### 方式 A:使用打包好的 zip
-1. 解压 `release/bts-wallet-mvp.zip` 到任意目录(zip 根目录就是 `manifest.json`)。
+1. 解压 `release/cubwallet-extension.zip`(v0.16 及以前叫 `bts-wallet-mvp.zip`) 到任意目录(zip 根目录就是 `manifest.json`)。
 2. 打开 `chrome://extensions`,打开右上角“开发者模式”。
 3. 点“加载已解压的扩展程序”,选择解压后的目录。
 4. **首次安装会自动打开“创建 / 导入钱包”标签页**(`home.html#onboarding`,类似 MetaMask)。按步骤完成即可;完成页会提示把扩展固定到工具栏。
@@ -262,12 +275,12 @@ python3 scripts/letter-logo.py SYMBOL assets/logos/symbol.png   # 没有官方�
 ```bash
 npm ci            # npm 11 默认不执行依赖的 install scripts
 npm run build     # tsc 严格类型检查 + webpack(LavaMoat + SES) → dist/
-npm run package   # 打包为 release/bts-wallet-mvp.zip
+npm run package   # 打包为 release/cubwallet-extension.zip
 ```
 然后在 `chrome://extensions` 中加载 `dist/` 目录。要求 Chrome ≥ 116(使用 `world: "MAIN"` 内容脚本)。
 
 ### dApp 测试页
-在线版:https://xiao93.github.io/bts-wallet/ 。
+在线版:https://cubwallet.github.io/test-dapp/ 。
 `examples/dapp-test/` 是零构建的测试页(连接、转账(含明文备注)、挂单/撤单、**每种操作一个独立表单(71 种可提交 + 7 种虚拟操作说明)**、高级原始 JSON 面板、仅签名/广播、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
 
 ### 其它命令
@@ -481,7 +494,7 @@ assets/                 兑换资产白名单 whitelist.json(含 JSON Schema)和
 test/                   vitest 单元测试 + test/node-hex.live.ts 在线对拍;test/fixtures/op-samples.ts 全部操作样例
 scripts/smoke.py        Playwright 冒烟测试;scripts/verify-signed.cjs 签名独立验证;scripts/package.mjs 打包
 screenshots-docs/       截图
-release/bts-wallet-mvp.zip
+release/cubwallet-extension.zip
 ```
 
 许可:MIT。

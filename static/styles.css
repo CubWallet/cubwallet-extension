@@ -1,4 +1,4 @@
-/* BTS Wallet — MetaMask-style layout, light/dark via [data-theme] on <html> */
+/* CubWallet — MetaMask-style layout, light/dark via [data-theme] on <html> */
 :root {
   --bg: #ffffff; --bg2: #f3f5f8; --bg3: #e9edf2; --fg: #121314; --fg2: #5f6670; --fg3: #8b929b;
   --line: #e2e6eb; --accent: #1a56db; --accent-fg: #fff; --accent-soft: #e8efff;
@@ -565,3 +565,4 @@ button.danger-btn { background: var(--bad); border-color: var(--bad); color: #ff
 .picker-sections .picker-list { max-height: none; overflow: visible; }
 .picker-asset .grow.left { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .picker-asset .grow.left > .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-logo-zh { font-weight: 600; font-size: 14px; color: var(--muted); }

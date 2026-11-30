@@ -38,7 +38,7 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
         <button type="button" className={`net-pill ${state.network}`} data-testid="network-pill" data-node={state.node ?? ''} title={t('选择网络', 'Select network')} onClick={() => nav.go('networks')}>
           <span className={`net-dot ${state.network}`} />{state.network === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}
         </button>
-        {tradeAvailable(state.network) ? <IconButton icon="candles" label={t('BTS Trade 交易站', 'BTS Trade')} testid="trade-open" onClick={() => openTrade()} /> : null}
+        {tradeAvailable(state.network) ? <IconButton icon="candles" label={t('CubWallet Trade 交易站', 'CubWallet Trade')} testid="trade-open" onClick={() => openTrade()} /> : null}
         <IconButton icon="menu" label={t('菜单', 'Menu')} testid="menu" onClick={() => setDrawer(true)} />
       </div>
       {drawer && <Drawer state={state} nav={nav} full={full} onClose={() => setDrawer(false)} />}
@@ -61,10 +61,10 @@ function Drawer({ state, nav, full, onClose }: { state: WalletState; nav: Nav; f
         <MenuRow icon="network" label={t('网络', 'Networks')} testid="menu-networks" onClick={() => go('networks')} />
         <div className="drawer-group">{t('帮助与设置', 'Help and settings')}</div>
         <MenuRow icon="settings" label={t('设置', 'Settings')} testid="menu-settings" onClick={() => go('settings')} />
-        <MenuRow icon="info" label={t('支持 / GitHub', 'Support / GitHub')} right={<Icon name="external" size={14} />} onClick={() => { window.open('https://github.com/xiao93/bts-wallet/issues', '_blank', 'noopener'); onClose(); }} />
+        <MenuRow icon="info" label={t('支持 / GitHub', 'Support / GitHub')} right={<Icon name="external" size={14} />} onClick={() => { window.open('https://github.com/CubWallet/cubwallet-extension/issues', '_blank', 'noopener'); onClose(); }} />
         <hr />
         <MenuRow icon="lock" label={t('锁定', 'Lock')} danger testid="menu-lock" right={<span />} onClick={async () => { onClose(); nav.setState(await send({ type: 'lock' })); }} />
-        <div className="drawer-foot small muted">BTS Wallet v{chrome.runtime.getManifest().version} · {state.network}</div>
+        <div className="drawer-foot small muted">CubWallet v{chrome.runtime.getManifest().version} · {state.network}</div>
       </aside>
     </div>
   );

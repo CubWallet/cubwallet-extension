@@ -1,10 +1,10 @@
-# BTS Wallet dApp 测试页
+# CubWallet(小熊钱包) dApp 测试页
 
-一个零构建的静态页面(`index.html` + `app.js` + `forms.js` + `style.css`,以及自动生成的 `op-forms.js`、`op-templates.js`),用来在桌面版 Chrome 中测试 BTS Wallet 扩展的 `window.bitshares` 提供者。
+一个零构建的静态页面(`index.html` + `app.js` + `forms.js` + `style.css`,以及自动生成的 `op-forms.js`、`op-templates.js`),用来在桌面版 Chrome 中测试 CubWallet(小熊钱包) 扩展的 `window.bitshares` 提供者。
 
 ## 运行
 
-**在线版**(GitHub Pages,https,可以直接用):https://xiao93.github.io/bts-wallet/
+**在线版**(GitHub Pages,https,可以直接用):https://cubwallet.github.io/test-dapp/
 
 本地运行:
 
@@ -17,7 +17,7 @@ python3 -m http.server 8080      # 然后打开 http://localhost:8080/
 npx serve -l 8080 .              # 然后打开 http://localhost:8080/
 ```
 
-前提:桌面版 Chrome 已经加载了扩展(`dist/` 或解压后的 `release/bts-wallet-mvp.zip`),钱包已创建,并且添加了一个**带私钥**的账户(观察账户不能签名)。
+前提:桌面版 Chrome 已经加载了扩展(`dist/` 或解压后的 `release/cubwallet-extension.zip`),钱包已创建,并且添加了一个**带私钥**的账户(观察账户不能签名)。
 
 ## 功能
 
@@ -40,7 +40,7 @@ npx serve -l 8080 .              # 然后打开 http://localhost:8080/
 ## 自动化冒烟测试
 
 ```bash
-cd ../..                     # 回到 bts-wallet 根目录
+cd ../..                     # 回到 cubwallet-extension 根目录
 npm run build:smoke
 python3 scripts/smoke-dapp.py   # 或 npm run smoke:dapp
 ```

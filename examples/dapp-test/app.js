@@ -1,4 +1,4 @@
-/* BTS Wallet dApp 测试页 —— 纯原生 JS,无构建步骤。
+/* CubWallet dApp 测试页 —— 纯原生 JS,无构建步骤。
  * 只把 operations 交给钱包;手续费、引用区块、过期时间由钱包补全并弹审批窗口。
  * 本页另外直连一个公共节点(只读)做:账户名→ID、资产符号→ID/精度、查询挂单。 */
 'use strict';
@@ -136,7 +136,7 @@ function fromInteger(amount, precision) {
 // ---------------- 提供者 ----------------
 function setProviderStatus(found) {
   const el = $('#provider-status');
-  el.textContent = found ? '已检测到 window.bitshares ✅' : '未检测到 window.bitshares ❌(请安装/启用 BTS Wallet 扩展,并用 http://localhost 或 https 打开本页)';
+  el.textContent = found ? '已检测到 window.bitshares ✅' : '未检测到 window.bitshares ❌(请安装/启用 CubWallet 小熊钱包扩展,并用 http://localhost 或 https 打开本页)';
   el.className = found ? 'ok-text' : 'err-text';
   for (const b of document.querySelectorAll('button')) if (b.id !== 'btn-clear') b.disabled = !found;
 }
@@ -300,7 +300,7 @@ function attach(provider) {
   if (state.provider) return;
   state.provider = provider;
   setProviderStatus(true);
-  log('ok', `检测到钱包提供者 (isBtsWallet=${!!provider.isBtsWallet})`);
+  log('ok', `检测到钱包提供者 (isCubWallet=${!!provider.isCubWallet}, isBtsWallet=${!!provider.isBtsWallet})`);
   provider.on('lock', () => { log('event', '事件: lock(钱包已锁定)'); renderAccounts([]); });
   provider.on('unlock', () => { log('event', '事件: unlock(钱包已解锁)'); request('bts_accounts').then(renderAccounts).catch(() => {}); });
   provider.on('chainChanged', (d) => {
