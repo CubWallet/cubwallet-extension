@@ -21,12 +21,19 @@ def ok(name, cond, detail=''):
     print(('PASS ' if cond else 'FAIL ') + name + (f' — {detail}' if detail else ''), flush=True)
 
 async def wait_sign_approval(page, name=None, timeout=30000):
-    """Wait until the sign approval has rendered (normal op card or high-risk wall)."""
-    sel = '[data-testid=risk-wall], [data-testid=op]'
+    """Wait until the sign approval has rendered (summary card, high-risk wall, or legacy op card)."""
+    sel = '[data-testid=risk-wall], [data-testid=confirm-summary], [data-testid=headline], [data-testid=op]'
     if name:
-        sel = f'[data-testid=risk-wall], [data-testid=op][data-op={name}]'
+        sel = f'[data-testid=risk-wall], [data-testid=confirm-summary], [data-testid=headline], [data-testid=op][data-op={name}]'
     await page.wait_for_selector(sel, timeout=timeout)
     return page
+
+async def open_details(page):
+    """Expand the collapsed details / raw-data section when present."""
+    btn = page.locator('[data-testid=details-toggle]')
+    if await btn.count() and await page.locator('[data-testid=details-body]').count() == 0:
+        await btn.click()
+        await page.wait_for_selector('[data-testid=details-body], [data-testid=op]', timeout=5000)
 
 
 async def reveal_high_risk_details(page, password=None):
@@ -38,7 +45,7 @@ async def reveal_high_risk_details(page, password=None):
         await page.fill('[data-testid=ack]', ph)
     if password and await page.locator('[data-testid=owner-pw]').count():
         await page.fill('[data-testid=owner-pw]', password)
-    await page.wait_for_selector('[data-testid=op], [data-testid=nested-op]', timeout=15000)
+    await page.wait_for_selector('[data-testid=op], [data-testid=nested-op], [data-testid=confirm-summary], [data-testid=headline]', timeout=15000)
 
 async def reject_or_close(page):
     try:
@@ -115,7 +122,8 @@ async def main():
             await dapp.click('[data-testid=tf-submit]')
         appr = await pinfo.value
         await appr.set_viewport_size({'width': 400, 'height': 680})
-        await appr.wait_for_selector('[data-testid=op]', timeout=30000)
+        await wait_sign_approval(appr)
+        await open_details(appr)
         logtxt = await dapp.inner_text('[data-testid=log]')
         import re
         ok('name/asset resolved via public node (init0 → 1.2.x, 0.00001 BTS → 1)', re.search(r'收款 init0 → 1\.2\.\d+;0\.00001 BTS \(1\.3\.0, 精度 5\) → 1\b', logtxt), [l for l in logtxt.splitlines() if '解析' in l][:1])
@@ -135,7 +143,8 @@ async def main():
             async with ctx.expect_page(timeout=45000) as pinfo:
                 await dapp.click(f'{form} button[type=submit]')
             appr = await pinfo.value
-            await appr.wait_for_selector('[data-testid=op]', timeout=30000)
+            await wait_sign_approval(appr)
+            await open_details(appr)
             ok(f'{label} form reaches approval window', label in await appr.inner_text('body'))
             n = (await dapp.inner_text('[data-testid=log]')).count('用户拒绝了请求')
             await appr.click('[data-testid=reject]')
@@ -172,8 +181,9 @@ async def main():
                     await dapp.click('[data-testid=anyop-submit]', timeout=15000)
                 appr = await pinfo.value
                 await wait_sign_approval(appr, name)
-                risk = await appr.inner_text('[data-testid=risk]')
-                summ = await appr.inner_text('[data-testid=summary]')
+                await open_details(appr)
+                risk = await appr.inner_text('[data-testid=risk]') if await appr.locator('[data-testid=risk]').count() else ''
+                summ = (await appr.inner_text('[data-testid=headline]')) if await appr.locator('[data-testid=headline]').count() else (await appr.inner_text('[data-testid=summary]') if await appr.locator('[data-testid=summary]').count() else await appr.inner_text('body'))
                 extra = ''
                 if name == 'asset_update_issuer':
                     extra = 'OWNER' in await appr.inner_text('body')

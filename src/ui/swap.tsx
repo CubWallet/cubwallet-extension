@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { AssetIcon, Icon, Modal, PageHeader, TxSuccess } from './kit';
+import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
 import { formatAmount, parseAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
@@ -194,28 +195,61 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   }
 
   if (step === 'confirm' && q && chosen && to && from && min) {
+    const payDisp = fmtA(sell!, from);
+    const minDisp = fmtA(min, to);
+    const expectDisp = fmtA(q.receive, to);
+    const visual = {
+      headlineZh: `用 ${payDisp} 换 约 ${expectDisp}`,
+      headlineEn: `Swap ${payDisp} for about ${expectDisp}`,
+      send: { assetId: from.id, symbol: from.symbol, display: payDisp, precision: from.precision, raw: sell!.toString() },
+      receive: { assetId: to.id, symbol: to.symbol, display: expectDisp, precision: to.precision, raw: q.receive.toString(), approx: true },
+    };
     return (
-      <div className="screen" data-testid="swap-confirm-page">
+      <div className="screen confirm-cover" data-testid="swap-confirm-page">
         <PageHeader title={t('确认兑换', 'Confirm swap')} onBack={() => { setStep('form'); submit.setError(null); }} />
-        <div className="screen-body">
-          <div className="swap-confirm" data-testid="swap-confirm">
-            {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
-            <dl className="kv-list">
-              <dt>{t('支付', 'You pay')}</dt><dd data-testid="swap-confirm-pay"><b>{fmtA(sell!, from)}</b>{amountFiat(sell!, from.precision, from.id, prices, currency) ? <span className="fiat-value">{amountFiat(sell!, from.precision, from.id, prices, currency)}</span> : null}</dd>
-              <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-confirm-min"><b>{fmtA(min, to)}</b>{amountFiat(min, to.precision, to.id, prices, currency) ? <span className="fiat-value">{amountFiat(min, to.precision, to.id, prices, currency)}</span> : null} <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
-              <dt>{t('流动池', 'Pool')}</dt><dd data-testid="swap-confirm-pool">{chosen.pool.id}</dd>
-              <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
-              <dt>{t('价格影响', 'Price impact')}</dt><dd className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''} data-testid="swap-confirm-impact">{(impact / 100).toFixed(2)}%</dd>
-            </dl>
-            {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn-confirm">{t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}</div> : null}
+        <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
+          <div className="swap-confirm" data-testid="swap-confirm" style={{ border: 0, background: 'transparent', padding: 0, margin: 0 }}>
+            <ConfirmSummaryCard
+              visual={visual}
+              lang={lang}
+              fiatSend={amountFiat(sell!, from.precision, from.id, prices, currency)}
+              fiatReceive={amountFiat(q.receive, to.precision, to.id, prices, currency)}
+            />
+            <div hidden>
+              <span data-testid="swap-confirm-pay">{payDisp}</span>
+              <span data-testid="swap-confirm-min">{minDisp}</span>
+              <span data-testid="swap-confirm-pool">{chosen.pool.id}</span>
+              <span data-testid="swap-confirm-impact">{(impact / 100).toFixed(2)}%</span>
+            </div>
+            {netFee ? <FeeLine display={`${formatAmount(netFee.amount, netFee.precision)} ${netFee.symbol}`} /> : null}
+            {impact >= PRICE_IMPACT_WARN_BPS ? (
+              <RiskBanner kind={high ? 'high' : 'caution'} testid="swap-impact-warn-confirm">
+                {t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}
+              </RiskBanner>
+            ) : null}
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
             <ErrorBox error={submit.error} />
-            <div className="row">
-              <button type="button" data-testid="swap-confirm-back" onClick={() => { setStep('form'); submit.setError(null); }}>{t('返回', 'Back')}</button>
-              <button type="button" className="primary" data-testid="swap-confirm-go" disabled={!canSubmit} onClick={() => void doSwap()}>{submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}</button>
-            </div>
+            <DetailsFold>
+              {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
+              <dl className="kv-list">
+                <dt>{t('最低接收', 'Minimum received')}</dt><dd>{minDisp} <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
+                <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.pool.id}</dd>
+                <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
+                <dt>{t('价格影响', 'Price impact')}</dt><dd className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
+              </dl>
+            </DetailsFold>
           </div>
         </div>
+        <ConfirmFooter
+          onReject={() => { setStep('form'); submit.setError(null); }}
+          onApprove={() => void doSwap()}
+          rejectLabel={t('返回', 'Back')}
+          approveLabel={submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}
+          disabled={!canSubmit}
+          busy={submit.busy}
+          rejectTestId="swap-confirm-back"
+          approveTestId="swap-confirm-go"
+        />
       </div>
     );
   }

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
+import { ConfirmFooter } from './confirm-card';
 import { formatAmount } from '../lib/amount';
 import { cloneAuthority, sameAuthority, type Authority, type AuthorityDiffLine } from '../lib/authority';
 import type { AccountSecurityView, SecurityPreview, WalletState } from '../lib/messages';
@@ -172,9 +173,10 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
   const wp = new Set(preview.walletPubs);
   const ok = typed.trim().toLowerCase() === accountName.toLowerCase() && (!lose || phrase.trim() === preview.losePhrase) && (!preview.requiresOwner || !!pw) && !preview.txError;
   return (
-    <div className="screen" data-testid="security-confirm">
+    <div className="screen confirm-cover" data-testid="security-confirm">
       <PageHeader title={t('确认修改账户权限', 'Confirm permission change')} onBack={onBack} />
       <div className="screen-body">
+        <div className="confirm-headline" data-testid="headline">{t('修改账户权限', 'Update account permissions')}</div>
         <DiffList title={t('Active 权限变化', 'Active changes')} lines={preview.activeDiff} names={preview.names} walletPubs={wp} testid="diff-active" />
         <DiffList title={t('Owner 权限变化', 'Owner changes')} lines={preview.ownerDiff} names={preview.names} walletPubs={wp} testid="diff-owner" />
         {preview.memo ? (
@@ -203,11 +205,18 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
         ) : null}
         {preview.txError ? <div className="error" data-testid="tx-error">{preview.txError}</div> : null}
         <ErrorBox error={error} />
-        <div className="row">
-          <button type="button" onClick={onBack}>{t('返回', 'Back')}</button>
-          <button type="button" className="primary danger-btn" data-testid="security-go" disabled={busy || !ok} onClick={() => onSubmit(typed, preview.requiresOwner ? pw : undefined, lose ? phrase : undefined)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
-        </div>
       </div>
+      <ConfirmFooter
+        onReject={onBack}
+        onApprove={() => onSubmit(typed, preview.requiresOwner ? pw : undefined, lose ? phrase : undefined)}
+        rejectLabel={t('返回', 'Back')}
+        approveLabel={busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}
+        disabled={busy || !ok}
+        busy={busy}
+        rejectTestId="security-back"
+        approveTestId="security-go"
+        danger
+      />
     </div>
   );
 }

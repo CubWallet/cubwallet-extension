@@ -5,6 +5,7 @@ import { AssetIcon, PageHeader, TxSuccess } from './kit';
 import { amountFromPrice, formatAmount, parseAmount } from '../lib/amount';
 import type { AssetRef, BalanceView, OpenOrderView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import type { ConfirmVisual } from '../lib/confirm-visual';
 import { displayPrice, formatOrderPrice, MarketMid } from '../lib/market-mid';
 
 function utcPlusDays(days: number): string {
@@ -30,6 +31,8 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
   const [mid, setMid] = useState<MarketMid | null>(null);
   const [midBusy, setMidBusy] = useState(false);
   const [priceAuto, setPriceAuto] = useState(true);
+  const [confirmHead, setConfirmHead] = useState('');
+  const [confirmVisual, setConfirmVisual] = useState<ConfirmVisual | undefined>();
   const loadBalances = () => send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => {});
   useEffect(() => { void loadBalances(); }, [accountId]);
   useTxSettled(() => { void loadBalances(); void reload(); setTimeout(() => { void loadBalances(); void reload(); }, 3000); });
@@ -56,7 +59,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
     return <TxSuccess title={t('挂单已提交', 'Order submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={() => { flow.setStep('form'); void reload(); }} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认挂单', 'Confirm order')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+    return <ConfirmOps title={t('确认挂单', 'Confirm order')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} headline={confirmHead} visual={confirmVisual} />;
   }
 
   const place = () => {
@@ -65,6 +68,15 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
     const recvAmt = amountFromPrice(sellAmt, sellAst.precision, recvAst.precision, price);
     if (recvAmt <= 0n) throw new Error(t('买入数量必须大于 0', 'Amount to receive must be greater than 0'));
     const d = Math.max(1, Math.min(365, Number(days) || 28));
+    const sellDisp = `${formatAmount(sellAmt.toString(), sellAst.precision)} ${sellAst.symbol}`;
+    const recvDisp = `${formatAmount(recvAmt.toString(), recvAst.precision)} ${recvAst.symbol}`;
+    setConfirmHead(t(`挂单卖出 ${sellDisp}，至少买入 ${recvDisp}`, `Place order: sell ${sellDisp}, receive at least ${recvDisp}`));
+    setConfirmVisual({
+      headlineZh: `挂单卖出 ${sellDisp}，至少买入 ${recvDisp}`,
+      headlineEn: `Place order: sell ${sellDisp}, receive at least ${recvDisp}`,
+      send: { assetId: sellAst.id, symbol: sellAst.symbol, display: sellDisp, precision: sellAst.precision, raw: sellAmt.toString() },
+      receive: { assetId: recvAst.id, symbol: recvAst.symbol, display: recvDisp, precision: recvAst.precision, raw: recvAmt.toString() },
+    });
     void flow.runPreview([['limit_order_create', {
       fee: { amount: 0, asset_id: '1.3.0' }, seller: accountId,
       amount_to_sell: { amount: sellAmt.toString(), asset_id: sellAst.id },
@@ -74,9 +86,10 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
       extensions: [],
     }]]);
   };
-  const cancel = (id: string) => void flow.runPreview([['limit_order_cancel', {
+  const cancel = (id: string) => { setConfirmHead(t('撤单', 'Cancel order')); setConfirmVisual({ headlineZh: '撤单', headlineEn: 'Cancel order' }); void flow.runPreview([['limit_order_cancel', {
     fee: { amount: 0, asset_id: '1.3.0' }, fee_paying_account: accountId, order: id, extensions: [],
-  }]]);
+  }]]); };
+
 
   const sellBal = sellAst ? balances.find((b) => b.asset_id === sellAst.id) : undefined;
   let recvEst = '';
