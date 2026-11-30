@@ -296,7 +296,7 @@ npm run package   # 打包为 release/cubwallet-extension.zip
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 单元测试(vitest,480 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
+| `npm test` | 单元测试(vitest,481 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
 | `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
 | `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |

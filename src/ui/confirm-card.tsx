@@ -29,18 +29,14 @@ export function fiatOfAsset(
 export function OriginBar({ origin, networkLabel }: { origin: string; networkLabel?: string }) {
   const t = useT();
   const internal = origin === 'internal:popup' || origin.startsWith('internal:');
-  const [favOk, setFavOk] = useState(true);
-  let favicon: string | null = null;
-  if (internal) favicon = 'icons/icon128.png';
-  else {
-    try { favicon = new URL('/favicon.ico', origin).href; } catch { favicon = null; }
-  }
   const label = internal ? t('本钱包', 'This wallet') : origin;
+  // Do not fetch a remote favicon: extension_pages CSP is img-src 'self' data:,
+  // and a request to the dApp origin would leak that an approval is open.
   return (
-    <div className="origin-box origin-bar" data-testid="origin">
-      {favicon && favOk ? <img className="origin-fav" src={favicon} alt="" width={20} height={20} onError={() => setFavOk(false)} onLoad={(e) => { if (e.currentTarget.naturalWidth < 8) setFavOk(false); }} /> : null}
+    <div className="origin-box origin-bar">
+      {internal ? <img className="origin-fav" src="icons/icon128.png" alt="" width={20} height={20} /> : null}
       <div className="origin-meta">
-        <div className="origin" title={origin}>{label}</div>
+        <div className="origin" data-testid="origin" title={origin}>{label}</div>
         {networkLabel ? <div className="muted small">{networkLabel}</div> : null}
       </div>
     </div>

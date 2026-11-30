@@ -27,4 +27,10 @@ describe('v0.18.0: docs, test dApp, simplified confirmation', () => {
     expect(read('src/lib/confirm-visual.ts')).toContain('export function confirmVisual');
     expect(read('src/ui/approval.tsx')).toContain('ConfirmSummaryCard');
   });
+
+  it('origin bar shows the origin string and does not fetch a remote favicon', () => {
+    const src = read('src/ui/confirm-card.tsx');
+    expect(src).toMatch(/className="origin"[^>]*data-testid="origin"/);
+    expect(src).not.toMatch(/favicon\.ico/);
+  });
 });
