@@ -78,3 +78,32 @@ pre.preview { background:#0c111b; color:var(--fg); padding:8px; border-radius:8p
 .note { color:var(--muted); background:#131a29; padding:8px; border-radius:8px; font-size:13px; }
 .hint { font-size:12px; color:var(--muted); margin:0; }
 .muted { color:var(--muted); font-weight:400; font-size:13px; }
+
+.head-row { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; flex-wrap:wrap; }
+.head-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding-top:4px; }
+.net-badge { font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px; border:1px solid var(--line); background:#131a29; white-space:nowrap; }
+.net-badge.mainnet { color:#93c5fd; border-color:#1d4ed8; background:rgba(59,130,246,.15); }
+.net-badge.testnet { color:#fcd34d; border-color:#b45309; background:rgba(245,158,11,.15); }
+.net-badge.unknown { color:var(--muted); }
+.doc-link { font-size:12px; font-weight:600; color:#93c5fd; text-decoration:none; margin-left:8px; }
+h2 .doc-link, h3 .doc-link { font-weight:600; }
+.doc-link:hover { text-decoration:underline; }
+.method { border-top:1px dashed var(--line); padding:10px 0 4px; }
+.method:first-of-type { border-top:0; padding-top:0; }
+.method h3 { margin:0 0 4px; font-size:14px; }
+button.danger { background:#7f1d1d; border-color:#b91c1c; color:#fecaca; }
+button.danger:hover { border-color:#ef4444; }
+.tag { font-size:11px; padding:1px 6px; border-radius:6px; font-weight:600; }
+.danger-tag { background:rgba(239,68,68,.2); color:#fca5a5; }
+.io { display:flex; flex-direction:column; gap:8px; margin-bottom:12px; }
+.io span { color:var(--muted); font-size:12px; }
+.io pre { margin:4px 0 0; background:#0c111b; border:1px solid var(--line); border-radius:8px; padding:8px; font:11px/1.45 ui-monospace, Menlo, monospace; max-height:180px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+.io pre.ok-pre { color:var(--ok); }
+.io pre.err-pre { color:var(--muted); }
+.io pre.has-err { color:var(--err); }
+.event-log { background:#0c111b; border-radius:8px; padding:8px; font:12px/1.5 ui-monospace, Menlo, monospace; min-height:64px; max-height:200px; overflow:auto; color:var(--warn); }
+.event-item { padding:4px 0; border-bottom:1px dashed var(--line); white-space:pre-wrap; word-break:break-all; }
+@media (max-width: 960px) {
+  .page { grid-template-columns: 1fr; }
+  .col-log { position:static; max-height:none; }
+}

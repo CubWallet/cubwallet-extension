@@ -31,7 +31,8 @@
     "test:swap-live": "vite-node test/swap.live.ts",
     "trade:dev": "vite --config apps/trade/vite.config.ts",
     "trade:build": "tsc --noEmit -p apps/trade/tsconfig.json && vite build --config apps/trade/vite.config.ts",
-    "trade:preview": "vite preview --config apps/trade/vite.config.ts"
+    "trade:preview": "vite preview --config apps/trade/vite.config.ts",
+    "docs:build": "node scripts/build-docs.mjs"
   },
   "dependencies": {
     "@noble/curves": "2.4.0",

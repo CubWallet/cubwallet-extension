@@ -4,3 +4,4 @@ dist-smoke/
 release/
 __pycache__/
 *.pem
+docs-dist/

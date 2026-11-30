@@ -1,6 +1,6 @@
 # CubWallet · 小熊钱包
 
-BitShares MV3 浏览器扩展钱包(0.17.0)。网站:https://cubwallet.github.io/ · 交易:https://cubwallet.github.io/trade/ · dApp 测试页:https://cubwallet.github.io/test-dapp/
+BitShares MV3 浏览器扩展钱包(0.17.0)。网站:https://cubwallet.github.io/ · 交易:https://cubwallet.github.io/trade/ · dApp 测试页:https://cubwallet.github.io/test-dapp/ · 开发者文档:https://cubwallet.github.io/docs/
 
 <p align="center"><img src="brand/logo.png" width="128" height="128" alt="CubWallet" /></p>
 
@@ -279,14 +279,16 @@ npm run package   # 打包为 release/cubwallet-extension.zip
 ```
 然后在 `chrome://extensions` 中加载 `dist/` 目录。要求 Chrome ≥ 116(使用 `world: "MAIN"` 内容脚本)。
 
-### dApp 测试页
-在线版:https://cubwallet.github.io/test-dapp/ 。
-`examples/dapp-test/` 是零构建的测试页(连接、转账(含明文备注)、挂单/撤单、**每种操作一个独立表单(71 种可提交 + 7 种虚拟操作说明)**、高级原始 JSON 面板、仅签名/广播、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
+### 开发者文档与 dApp 测试页
+独立开发者文档(中 / 英,静态站点):https://cubwallet.github.io/docs/ 。源码在 `docs/`,构建:`npm run docs:build`(输出 `docs-dist/`,不入库)。TypeScript 类型声明:`docs/typings/bitshares-provider.d.ts`。
+
+在线测试页:https://cubwallet.github.io/test-dapp/ 。
+`examples/dapp-test/` 是零构建的测试页(连接 / 本页断开、转账(含明文备注)、挂单/撤单、流动池兑换、创建提案、**每种操作一个独立表单(71 种可提交 + 7 种虚拟操作说明)**、高级原始 JSON 面板、仅签名/广播、请求与响应 JSON、事件日志),用 `python3 -m http.server` 起本地服务后访问 `http://localhost:8080/`,详见其中的 README。无头测试:`npm run smoke:dapp`。
 
 ### 其它命令
 | 命令 | 作用 |
 |---|---|
-| `npm test` | 单元测试(vitest,373 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
+| `npm test` | 单元测试(vitest,383 项):全部 78 种操作往返、66 种与 bitsharesjs 逐字节对拍、模拟计算与最大金额、助记词/脑密钥派生、资产图标、法币换算、所需权限、虚拟操作拒绝、嵌套提案展示、签名/备注加密、vault、金额 |
 | `npm run test:live` | **在线**对拍:全部 78 种操作 + 11 个边界样例(共 89 个)发给公共节点 `get_transaction_hex`,和节点 C++ 序列化器逐字节比较(只读,不广播) |
 | `npm run check:reflect` | 与 bitshares-core 源码的 `FC_REFLECT` 比对每个操作的字段名和顺序(需要本地 bitshares-core 源码,`BTS_CORE=路径`) |
 | `npm run gen:forms` | 从钱包序列化器类型自动生成测试页的表单 schema `examples/dapp-test/op-forms.js`(中文字段名 + 示例默认值;默认值里的账户/资产名会向公共节点只读查询) |
@@ -297,6 +299,7 @@ npm run package   # 打包为 release/cubwallet-extension.zip
 | `xvfb-run -a -s "-screen 0 1920x1080x24" python3 scripts/smoke_popup_position.py dist` | 有界面(Xvfb)检查确认窗口位置(无头模式没有真实窗口坐标) |
 | `npm run test:history-live` | **在线只读**:api.bitshares.dev chain_id、错误链节点被拒、测试网节点、ES 匿名可读、ES 两页倒序、与节点 history API 逐条一致、ES 失败回退 |
 | `python3 scripts/smoke.py dist` | 对**正式构建** `dist/` 跑冒烟测试(不含测试钩子的子集) |
+| `npm run docs:build` | 把 `docs/` 里的中 / 英文档构建到 `docs-dist/`(零额外依赖) |
 | `npm run policy` | 依赖变化后重新生成 LavaMoat 策略 `lavamoat/webpack/policy.json` |
 
 ---
@@ -329,6 +332,7 @@ npm run package   # 打包为 release/cubwallet-extension.zip
 - **dApp Provider**:`window.bitshares.request({ method, params })`,按 origin + 网络授权账户,设置页可以撤销。
 
 ### dApp 接口示例
+完整的方法、事件、错误和操作示例见[开发者文档](https://cubwallet.github.io/docs/)。下面是最短示例:
 ```js
 await window.bitshares.request({ method: 'bts_chainId' });          // { chainId, network }
 const accounts = await window.bitshares.request({ method: 'bts_requestAccounts' }); // 弹出连接确认

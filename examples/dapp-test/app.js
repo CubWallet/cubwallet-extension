@@ -31,6 +31,33 @@ function log(kind, msg, data) {
     el.append(pre);
   }
   $('#log').prepend(el);
+  if (kind === 'event') logEvent(msg, data);
+}
+function logEvent(msg, data) {
+  const box = $('#event-log');
+  if (!box) return;
+  if (box.dataset.empty !== '0') { box.replaceChildren(); box.dataset.empty = '0'; }
+  const el = document.createElement('div');
+  el.className = 'event-item';
+  const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  el.textContent = time + '  ' + msg + (data !== undefined ? '\n' + (typeof data === 'string' ? data : JSON.stringify(data, null, 2)) : '');
+  box.prepend(el);
+}
+function setIO(req, res, err) {
+  const pretty = (v) => v === undefined ? '' : (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+  if (req !== undefined && $('#last-request')) $('#last-request').textContent = pretty(req) || '(空)';
+  if (res !== undefined && $('#last-response')) {
+    $('#last-response').textContent = pretty(res) || '(无返回值)';
+    $('#last-response').className = 'ok-pre';
+  }
+  if (err !== undefined && $('#last-error')) {
+    $('#last-error').textContent = err || '(无)';
+    $('#last-error').className = err ? 'err-pre has-err' : 'err-pre';
+  }
+  if (err && $('#last-response')) {
+    $('#last-response').textContent = '(失败)';
+    $('#last-response').className = 'err-pre';
+  }
 }
 const errMsg = (e) => (e && e.message) || String(e);
 
@@ -143,12 +170,16 @@ function setProviderStatus(found) {
 
 async function request(method, params) {
   if (!state.provider) throw new Error('未检测到钱包');
+  const payload = params === undefined ? { method } : { method, params };
+  setIO(payload, undefined, '');
   log('', `→ ${method}`, params === undefined ? undefined : params);
   try {
-    const r = await state.provider.request(params === undefined ? { method } : { method, params });
+    const r = await state.provider.request(payload);
+    setIO(payload, r, '');
     log('ok', `← ${method} 成功`, r);
     return r;
   } catch (e) {
+    setIO(payload, undefined, errMsg(e));
     log('err', `← ${method} 失败: ${errMsg(e)}`);
     throw Object.assign(e instanceof Error ? e : new Error(String(e)), { logged: true });
   }
@@ -162,6 +193,12 @@ async function refreshChain() {
   $('#network').textContent = n ? `${n.label} (${r.network})` : r.network;
   $('#chain-id').textContent = r.chainId;
   $('#node-url').textContent = '-';
+  const badge = $('#net-badge');
+  if (badge) {
+    const label = n ? n.label : (r.network || '未知网络');
+    badge.textContent = '网络: ' + label;
+    badge.className = 'net-badge ' + (r.network === 'mainnet' ? 'mainnet' : r.network === 'testnet' ? 'testnet' : 'unknown');
+  }
   try { await node().connect(); } catch (e) { log('err', '查询节点连接失败: ' + errMsg(e)); }
 }
 
@@ -256,6 +293,40 @@ async function onLoadOrders() {
   log('ok', `已加载 ${orders.length} 个挂单(点击可填入撤单)`);
 }
 
+
+async function onSwap(method) {
+  const f = new FormData($('#form-swap'));
+  const pool = String(f.get('pool') || '').trim();
+  if (!/^1\.19\.\d+$/.test(pool)) throw new Error('流动池 ID 应为 1.19.x');
+  const sa = await resolveAsset(f.get('sellAsset'));
+  const ra = await resolveAsset(f.get('recvAsset'));
+  if (sa.id === ra.id) throw new Error('卖出与收到资产不能相同');
+  const op = {
+    account: signer(),
+    pool,
+    amount_to_sell: { amount: toInteger(f.get('sellAmount'), sa.precision), asset_id: sa.id },
+    min_to_receive: { amount: toInteger(f.get('recvAmount'), ra.precision), asset_id: ra.id },
+    extensions: [],
+  };
+  await submitOps([['liquidity_pool_exchange', op]], method);
+}
+
+async function onProposal(method) {
+  const f = new FormData($('#form-proposal'));
+  const from = signer();
+  const to = await resolveAccount(f.get('to'));
+  const asset = await resolveAsset(f.get('asset'));
+  const days = Math.min(30, Math.max(1, parseInt(f.get('days'), 10) || 7));
+  const expiration_time = new Date(Date.now() + days * 86400e3).toISOString().slice(0, 19);
+  const inner = {
+    from, to: to.id,
+    amount: { amount: toInteger(f.get('amount'), asset.precision), asset_id: asset.id },
+    extensions: [],
+  };
+  const op = { fee_paying_account: from, expiration_time, proposed_ops: [['transfer', inner]], extensions: [] };
+  await submitOps([['proposal_create', op]], method);
+}
+
 // ---------------- 任意操作 ----------------
 const TEMPLATES = window.BTS_OP_TEMPLATES || [];
 const RISK_CN = { normal: '普通', caution: '注意', high: '高风险' };
@@ -312,19 +383,31 @@ function attach(provider) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-  $('#btn-clear').addEventListener('click', () => $('#log').replaceChildren());
+  $('#btn-clear').addEventListener('click', () => {
+    $('#log').replaceChildren();
+    const evl = $('#event-log');
+    if (evl) { evl.textContent = '等待事件…'; evl.dataset.empty = '1'; }
+    setIO('(尚未调用)', '(尚未调用)', '(无)');
+  });
   $('#btn-chain').addEventListener('click', guard(refreshChain));
   $('#btn-connect').addEventListener('click', guard(async () => renderAccounts(await request('bts_requestAccounts'))));
+  $('#btn-disconnect').addEventListener('click', () => {
+    renderAccounts([]);
+    log('', '已在本页断开(未调用钱包;站点授权仍保留,可在钱包设置中撤销)');
+  });
   $('#btn-accounts').addEventListener('click', guard(async () => renderAccounts(await request('bts_accounts'))));
   $('#btn-orders').addEventListener('click', guard(onLoadOrders));
   const bindForm = (form, fn, signBtn, broadcastBtn) => {
+    if (!form) return;
     form.addEventListener('submit', guard(async (ev) => { ev.preventDefault(); await fn('bts_signTransaction'); }));
     if (signBtn) signBtn.addEventListener('click', guard(async (ev) => { ev.preventDefault(); await fn('bts_signTransaction'); }));
-    broadcastBtn.addEventListener('click', guard(async (ev) => { ev.preventDefault(); await fn('bts_signAndBroadcast'); }));
+    if (broadcastBtn) broadcastBtn.addEventListener('click', guard(async (ev) => { ev.preventDefault(); await fn('bts_signAndBroadcast'); }));
   };
   bindForm($('#form-transfer'), onTransfer, null, $('[data-testid=tf-broadcast]'));
   bindForm($('#form-order'), onOrder, null, $('[data-testid=order-broadcast]'));
   bindForm($('#form-cancel'), onCancel, null, $('[data-testid=cancel-broadcast]'));
+  bindForm($('#form-swap'), onSwap, null, $('[data-testid=swap-broadcast]'));
+  bindForm($('#form-proposal'), onProposal, null, $('[data-testid=prop-broadcast]'));
   $('#anyop-submit').addEventListener('click', guard(() => onAnyOp('bts_signTransaction')));
   $('#anyop-broadcast').addEventListener('click', guard(() => onAnyOp('bts_signAndBroadcast')));
   initAnyOp();

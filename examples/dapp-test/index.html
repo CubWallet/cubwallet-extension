@@ -12,31 +12,69 @@
 </head>
 <body>
 <header>
-  <h1>CubWallet · 小熊钱包 dApp 测试页</h1>
-  <p class="sub">用于测试 <code>window.bitshares</code> 提供者。交易只把 operations 交给钱包,手续费 / 引用区块 / 过期时间由钱包补全,并在钱包审批窗口确认。</p>
+  <div class="head-row">
+    <div>
+      <h1>CubWallet · 小熊钱包 dApp 测试页</h1>
+      <p class="sub">用于测试 <code>window.bitshares</code> 提供者。交易只把 operations 交给钱包,手续费 / 引用区块 / 过期时间由钱包补全,并在钱包审批窗口确认。标成<span class="tag danger-tag">会广播</span>的按钮才会调用 <code>bts_signAndBroadcast</code>,必须再点一次。</p>
+    </div>
+    <div class="head-tools">
+      <span id="net-badge" class="net-badge unknown" data-testid="net-badge">网络: —</span>
+      <a class="doc-link" href="https://cubwallet.github.io/docs/" target="_blank" rel="noreferrer noopener">开发者文档</a>
+    </div>
+  </div>
 </header>
 
 <div class="page">
 <main class="col-left">
 <section class="card" id="sec-provider">
-  <h2>1. 钱包状态</h2>
+  <h2>1. 钱包状态 <a class="doc-link" href="https://cubwallet.github.io/docs/detect.html" target="_blank" rel="noreferrer noopener">文档</a></h2>
   <div class="kv"><span>提供者</span><b id="provider-status" data-testid="provider-status">检测中…</b></div>
   <div class="kv"><span>网络</span><b id="network" data-testid="network">-</b></div>
   <div class="kv"><span>chainId</span><code id="chain-id" data-testid="chain-id">-</code></div>
   <div class="kv"><span>查询节点</span><code id="node-url" data-testid="node-url">-</code></div>
-  <div class="row">
-    <button id="btn-chain">刷新 chainId</button>
-    <button id="btn-connect" class="primary" data-testid="connect">连接钱包 (bts_requestAccounts)</button>
-    <button id="btn-accounts">查看已授权账户 (bts_accounts)</button>
-  </div>
   <div class="kv"><span>已授权账户</span><b id="accounts" data-testid="accounts">未连接</b></div>
   <label class="field">签名账户
     <select id="signer" data-testid="signer"><option value="">(请先连接)</option></select>
   </label>
+  <p class="hint">本页的“断开”只清掉页面上的账户缓存,不会撤销钱包里的站点授权。要彻底断开,请在钱包设置中撤销本站点。</p>
+</section>
+
+<section class="card" id="sec-methods">
+  <h2>2. 方法 <a class="doc-link" href="https://cubwallet.github.io/docs/api.html" target="_blank" rel="noreferrer noopener">文档</a></h2>
+  <p class="sub">每个已实现的 RPC 方法一栏。签名类方法请用下面的操作表单调用,这里只做读取和连接。</p>
+  <div class="method" id="method-chainId">
+    <h3><code>bts_chainId</code> <a class="doc-link" href="https://cubwallet.github.io/docs/api.html#bts_chainId" target="_blank" rel="noreferrer noopener">文档</a></h3>
+    <p class="hint">读取钱包当前网络。不弹确认窗,也不需要先连接。</p>
+    <div class="row"><button id="btn-chain">调用 bts_chainId</button></div>
+  </div>
+  <div class="method" id="method-requestAccounts">
+    <h3><code>bts_requestAccounts</code> <a class="doc-link" href="https://cubwallet.github.io/docs/api.html#bts_requestAccounts" target="_blank" rel="noreferrer noopener">文档</a></h3>
+    <p class="hint">请求授权。若本站在当前网络已授权且钱包已解锁,会直接返回,否则打开连接确认窗口。</p>
+    <div class="row">
+      <button id="btn-connect" class="primary" data-testid="connect">连接钱包 (bts_requestAccounts)</button>
+      <button id="btn-disconnect" data-testid="disconnect" type="button">本页断开</button>
+    </div>
+  </div>
+  <div class="method" id="method-accounts">
+    <h3><code>bts_accounts</code> <a class="doc-link" href="https://cubwallet.github.io/docs/api.html#bts_accounts" target="_blank" rel="noreferrer noopener">文档</a></h3>
+    <p class="hint">查看已授权账户,不弹窗。钱包锁定时返回空数组。</p>
+    <div class="row"><button id="btn-accounts">查看已授权账户 (bts_accounts)</button></div>
+  </div>
+  <div class="method" id="method-sign">
+    <h3><code>bts_signTransaction</code> / <code>bts_signAndBroadcast</code>
+      <a class="doc-link" href="https://cubwallet.github.io/docs/api.html#bts_signTransaction" target="_blank" rel="noreferrer noopener">文档</a></h3>
+    <p class="hint">通过下方各个操作表单调用。每个表单都有“仅签名(不广播)”和标成“会广播”的按钮,都必须由你再点一次,不会自动发送。</p>
+  </div>
+</section>
+
+<section class="card" id="sec-events">
+  <h2>3. 事件 <a class="doc-link" href="https://cubwallet.github.io/docs/events.html" target="_blank" rel="noreferrer noopener">文档</a></h2>
+  <p class="sub">当前提供者会推送 <code>lock</code>、<code>unlock</code>、<code>chainChanged</code>。页面加载时也会监听 DOM 事件 <code>bitshares#initialized</code>。完整日志在右侧,这里只保留事件。</p>
+  <div id="event-log" class="event-log" data-testid="event-log">等待事件…</div>
 </section>
 
 <section class="card" id="sec-transfer">
-  <h2>2. 转账 transfer</h2>
+  <h2>4. 转账 transfer <a class="doc-link" href="https://cubwallet.github.io/docs/operations.html#transfer" target="_blank" rel="noreferrer noopener">文档</a></h2>
   <form id="form-transfer" autocomplete="off">
     <label class="field">收款账户(账户名或 1.2.x)<input name="to" required placeholder="例如 init0 或 1.2.100" data-testid="tf-to"></label>
     <div class="grid2">
@@ -46,13 +84,13 @@
     <label class="field">备注 memo(可选,明文;由钱包用你的 memo 私钥加密)<input name="memo" maxlength="512" placeholder="例如 order #123" data-testid="tf-memo"></label>
     <div class="row">
       <button type="submit" class="primary" data-testid="tf-submit">仅签名(不广播)</button>
-      <button type="button" data-testid="tf-broadcast">签名并广播</button>
+      <button type="button" class="danger" data-testid="tf-broadcast">签名并广播 <span class="tag danger-tag">会广播</span></button>
     </div>
   </form>
 </section>
 
 <section class="card" id="sec-order">
-  <h2>3. 限价挂单 limit_order_create</h2>
+  <h2>5. 限价挂单 limit_order_create <a class="doc-link" href="https://cubwallet.github.io/docs/operations.html#limit_order_create" target="_blank" rel="noreferrer noopener">文档</a></h2>
   <form id="form-order" autocomplete="off">
     <div class="grid2">
       <label class="field">卖出数量<input name="sellAmount" required placeholder="例如 1" inputmode="decimal"></label>
@@ -66,11 +104,11 @@
     </div>
     <div class="row">
       <button type="submit" class="primary" data-testid="order-sign">仅签名(不广播)</button>
-      <button type="button" data-testid="order-broadcast">签名并广播</button>
+      <button type="button" class="danger" data-testid="order-broadcast">签名并广播 <span class="tag danger-tag">会广播</span></button>
     </div>
   </form>
 
-  <h2>4. 撤单 limit_order_cancel</h2>
+  <h2>6. 撤单 limit_order_cancel <a class="doc-link" href="https://cubwallet.github.io/docs/operations.html#limit_order_cancel" target="_blank" rel="noreferrer noopener">文档</a></h2>
   <form id="form-cancel" autocomplete="off">
     <div class="row">
       <label class="field grow">挂单 ID(1.7.x)<input name="order" required placeholder="1.7.123456"></label>
@@ -79,13 +117,47 @@
     <ul id="orders" class="orders"></ul>
     <div class="row">
       <button type="submit" class="primary" data-testid="cancel-sign">仅签名(不广播)</button>
-      <button type="button" data-testid="cancel-broadcast">签名并广播</button>
+      <button type="button" class="danger" data-testid="cancel-broadcast">签名并广播 <span class="tag danger-tag">会广播</span></button>
+    </div>
+  </form>
+</section>
+
+<section class="card" id="sec-swap">
+  <h2>7. 流动池兑换 liquidity_pool_exchange <a class="doc-link" href="https://cubwallet.github.io/docs/operations.html#liquidity_pool_exchange" target="_blank" rel="noreferrer noopener">文档</a></h2>
+  <form id="form-swap" autocomplete="off">
+    <label class="field">流动池 ID(1.19.x)<input name="pool" required placeholder="1.19.2" data-testid="swap-pool"></label>
+    <div class="grid2">
+      <label class="field">卖出数量<input name="sellAmount" required placeholder="例如 1" inputmode="decimal" data-testid="swap-sell-amount"></label>
+      <label class="field">卖出资产<input name="sellAsset" required value="BTS" data-testid="swap-sell-asset"></label>
+      <label class="field">至少收到<input name="recvAmount" required placeholder="例如 0.01" inputmode="decimal" data-testid="swap-recv-amount"></label>
+      <label class="field">收到资产<input name="recvAsset" required value="CNY" data-testid="swap-recv-asset"></label>
+    </div>
+    <div class="row">
+      <button type="submit" class="primary" data-testid="swap-sign">仅签名(不广播)</button>
+      <button type="button" class="danger" data-testid="swap-broadcast">签名并广播 <span class="tag danger-tag">会广播</span></button>
+    </div>
+  </form>
+</section>
+
+<section class="card" id="sec-proposal">
+  <h2>8. 创建提案 proposal_create <a class="doc-link" href="https://cubwallet.github.io/docs/operations.html#proposal_create" target="_blank" rel="noreferrer noopener">文档</a></h2>
+  <p class="sub">用一笔内部转账组成提案。提案有效期按下面的天数计算(UTC)。内部操作不会立刻上链,需要相关账户后续批准。</p>
+  <form id="form-proposal" autocomplete="off">
+    <label class="field">内部转账收款账户(账户名或 1.2.x)<input name="to" required placeholder="例如 init0" data-testid="prop-to"></label>
+    <div class="grid2">
+      <label class="field">金额<input name="amount" required placeholder="例如 0.00001" inputmode="decimal" data-testid="prop-amount"></label>
+      <label class="field">资产<input name="asset" required value="BTS" data-testid="prop-asset"></label>
+    </div>
+    <label class="field">提案有效期(天)<input name="days" type="number" min="1" max="30" value="7" data-testid="prop-days"></label>
+    <div class="row">
+      <button type="submit" class="primary" data-testid="prop-sign">仅签名(不广播)</button>
+      <button type="button" class="danger" data-testid="prop-broadcast">签名并广播 <span class="tag danger-tag">会广播</span></button>
     </div>
   </form>
 </section>
 
 <section class="card" id="sec-allops">
-  <h2>5. 全部操作表单(<span id="op-count">78 种</span>)</h2>
+  <h2>9. 全部操作表单(<span id="op-count">78 种</span>) <a class="doc-link" href="https://cubwallet.github.io/docs/operations.html#all-ops" target="_blank" rel="noreferrer noopener">文档</a></h2>
   <p class="sub">按 BitShares 操作编号排列。每种操作一个独立表单,点开才渲染。账户可填账户名或 <code>1.2.x</code>(留空 = 当前签名账户);资产可填符号或 <code>1.3.x</code>,金额按资产精度自动换算;时间按本地时区填写,提交时转为 UTC。默认值只是示例,多数需要改成真实对象才能被链上接受。每个表单都有“仅签名(不广播)”和“签名并广播”两个按钮,都会打开钱包审批窗口。</p>
   <div class="grid2">
     <label class="field">跳转到操作<select id="op-jump" data-testid="op-jump"><option value="">(选择)</option></select></label>
@@ -95,7 +167,7 @@
 </section>
 
 <section class="card" id="sec-anyop">
-  <h2>6. 高级:原始 JSON(任意操作)</h2>
+  <h2>10. 高级:原始 JSON(任意操作)</h2>
   <p class="sub">选择操作后会填入一份<b>示例</b> JSON(仅为格式示例,多数数值需按实际修改,否则链上会拒绝)。<code>$ACCOUNT</code> 会替换为当前签名账户,不用填 fee。
   可以填单个操作的数据对象,也可以填完整的 <code>[["op名", {...}], ...]</code> 数组(最多 10 个)。
   转账类操作的 <code>memo</code> 可以直接写字符串明文。标「虚拟」的是链上自动生成的操作,钱包会拒绝签名(用于测试拒绝逻辑)。</p>
@@ -106,12 +178,18 @@
   <div class="row">
     <button type="button" id="anyop-reset">重置为示例</button>
     <button type="button" id="anyop-submit" class="primary" data-testid="anyop-submit">仅签名(不广播)</button>
-    <button type="button" id="anyop-broadcast" data-testid="anyop-broadcast">签名并广播</button>
+    <button type="button" id="anyop-broadcast" class="danger" data-testid="anyop-broadcast">签名并广播 <span class="tag danger-tag">会广播</span></button>
   </div>
 </section>
 </main>
 
 <aside class="card log-card col-log" id="sec-log">
+  <h2>上次请求 / 响应</h2>
+  <div class="io">
+    <div><span>请求</span><pre id="last-request" data-testid="last-request">(尚未调用)</pre></div>
+    <div><span>响应</span><pre id="last-response" data-testid="last-response" class="ok-pre">(尚未调用)</pre></div>
+    <div><span>错误</span><pre id="last-error" data-testid="last-error" class="err-pre">(无)</pre></div>
+  </div>
   <h2>日志 <button id="btn-clear" class="small">清空</button></h2>
   <div id="log" data-testid="log" aria-live="polite"></div>
 </aside>

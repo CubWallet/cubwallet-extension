@@ -2,6 +2,8 @@
 
 一个零构建的静态页面(`index.html` + `app.js` + `forms.js` + `style.css`,以及自动生成的 `op-forms.js`、`op-templates.js`),用来在桌面版 Chrome 中测试 CubWallet(小熊钱包) 扩展的 `window.bitshares` 提供者。
 
+配套说明见独立的[开发者文档](https://cubwallet.github.io/docs/)(中 / 英)。TypeScript 类型声明:[../../docs/typings/bitshares-provider.d.ts](../../docs/typings/bitshares-provider.d.ts)。
+
 ## 运行
 
 **在线版**(GitHub Pages,https,可以直接用):https://cubwallet.github.io/test-dapp/
@@ -23,11 +25,16 @@ npx serve -l 8080 .              # 然后打开 http://localhost:8080/
 
 | 区块 | 说明 |
 |---|---|
-| 钱包状态 | 检测 `window.bitshares`;`bts_chainId` 显示网络和 chainId;`bts_requestAccounts` 连接(弹出钱包连接确认);`bts_accounts` 查看已授权账户;选择签名账户 |
+| 钱包状态 | 检测 `window.bitshares`;页头网络指示;`bts_chainId` 显示网络和 chainId;`bts_requestAccounts` 连接(弹出钱包连接确认);`bts_accounts` 查看已授权账户;“本页断开”只清页面缓存,不撤销钱包授权;选择签名账户。每项都链到[开发者文档](https://cubwallet.github.io/docs/)的对应章节 |
+| 方法 / 事件 | 每个已实现的 RPC 方法一栏;事件区单独记录 `lock` / `unlock` / `chainChanged` / `bitshares#initialized` |
+| 上次请求 / 响应 | 右侧固定展示最近一次 `request` 的 JSON 和错误信息,完整日志仍在下方 |
 | 转账 / 挂单 / 撤单 | 快捷表单,各有「仅签名(不广播)」和「签名并广播」两个按钮,都会打开钱包审批窗口。收款方可填账户名或 `1.2.x`;资产可填符号或 `1.3.x`;按资产精度把人类可读金额换算成整数;转账可填**明文备注**,由钱包加密。挂单可设有效期(天)和 fill_or_kill;撤单可填 `1.7.x`,或点“加载我的挂单”后点选 |
 | 全部操作表单 | **每种操作一个独立表单**,按 BitShares 操作编号排列在左侧,点开才渲染。字段用中文名(附原字段名);账户填账户名或 `1.2.x`(留空 = 当前签名账户);资产填符号或 `1.3.x`,金额按精度自动换算;时间用日期时间选择器(按本地时区填写,提交为 UTC);可选字段有“填写”勾选框;authority、price、资产参数等嵌套结构是子表单;特别复杂的用预填的 JSON 子字段。提案表单可以“添加内部操作”。每个表单都有“仅签名(不广播)”“签名并广播”“预览 JSON”按钮。7 种虚拟操作只显示不能提交的说明。表单由 `npm run gen:forms` 从钱包序列化器类型生成 |
 | 高级:原始 JSON | 下拉框列出全部 **78 种**操作(标出风险基线和虚拟操作),选中后填入可编辑的示例 JSON;`$ACCOUNT` 自动替换为签名账户,不用填 fee。可以填单个操作数据,也可以填 `[["op名", {...}], ...]` 数组。同样有仅签名和签名并广播。模板由 `npm run gen:templates` 生成 |
+| 流动池兑换 / 创建提案 | 快捷表单:`liquidity_pool_exchange`(池 id、买卖资产)和用一笔内部转账组成的 `proposal_create`。同样有仅签名和会广播两个按钮 |
 | 日志 | 固定在右侧。每次请求的参数和结果/错误;`lock` / `unlock` / `chainChanged` 事件 |
+
+所有“签名并广播”按钮都标成了**会广播**,必须由你再点一次,页面不会自动广播。
 
 页面**只构造 operations**,不填手续费、引用区块和过期时间,这些都由钱包补全,并在钱包审批窗口中确认。拒绝或关闭审批窗口时,页面会收到错误(`用户拒绝了请求` / `用户关闭了确认窗口`)。
 
