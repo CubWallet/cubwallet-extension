@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { AssetIcon, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount } from '../lib/amount';
 import { proportionalDeposit, quoteDeposit, quoteWithdraw } from '../lib/swap';
 import type { PoolLiquidityView, WalletState } from '../lib/messages';
@@ -82,59 +82,72 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: 
     }
   };
 
+  const maxStr = (raw: string, prec: number) => formatAmount(raw, prec).replace(/,/g, '');
+  const side = (label: string, sym: string, assetId: string, val: string, onVal: (v: string) => void, avail: string, prec: number, testid: string) => (
+    <div className="swap-side">
+      <div className="swap-side-head">
+        <span className="small muted">{label}</span>
+        <span className="small muted">{t('可用', 'Available')} {formatAmount(avail, prec)} <button type="button" className="link" onClick={() => onVal(maxStr(avail, prec))}>{t('最大', 'Max')}</button></span>
+      </div>
+      <div className="swap-row">
+        <input className="swap-amount" data-testid={testid} value={val} onChange={(e) => onVal(e.target.value.trim())} inputMode="decimal" placeholder="0" />
+        <span className="unit-pill"><AssetIcon symbol={sym} id={assetId} size={20} />{sym}</span>
+      </div>
+    </div>
+  );
   return (
     <div className="screen" data-testid="defi-pool-form">
       {embedded ? null : <PageHeader title={t('流动池注资 / 撤资', 'Pool deposit / withdraw')} onBack={onBack} />}
-      <div className={embedded ? undefined : 'screen-body'}>
-        <label className="field"><span className="field-label">{t('流动池 ID', 'Pool id')}</span>
-          <input data-testid="pool-id" value={poolId} onChange={(e) => setPoolId(e.target.value)} placeholder="1.19.…" spellCheck={false} />
-        </label>
-        <button type="button" className="small-btn" data-testid="pool-load" onClick={() => void reload()}>{load.busy ? t('读取中…', 'Loading…') : t('读取池子', 'Load pool')}</button>
+      <div className="screen-body">
+        <div className="pool-load-row">
+          <label className="search grow"><input data-testid="pool-id" value={poolId} onChange={(e) => setPoolId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void reload(); }} placeholder={t('流动池 ID,如 1.19.60', 'Pool id, e.g. 1.19.60')} spellCheck={false} /></label>
+          <button type="button" data-testid="pool-load" onClick={() => void reload()}>{load.busy ? t('读取中…', 'Loading…') : t('读取', 'Load')}</button>
+        </div>
         <ErrorBox error={load.error} />
         {data ? (
           <>
-            <dl className="kv-list" data-testid="pool-reserves">
-              <dt>{data.assetA.symbol}</dt><dd>{formatAmount(data.pool.balance_a, data.assetA.precision)}</dd>
-              <dt>{data.assetB.symbol}</dt><dd>{formatAmount(data.pool.balance_b, data.assetB.precision)}</dd>
-              <dt>{t('份额资产', 'Share asset')}</dt><dd>{data.share.symbol}</dd>
-              <dt>{t('份额供给', 'Share supply')}</dt><dd>{formatAmount(data.shareSupply, data.share.precision)}</dd>
-              <dt>{t('我的份额', 'Your shares')}</dt><dd data-testid="pool-user-share">{formatAmount(data.userShares, data.share.precision)}</dd>
-            </dl>
-            <div className="seg-tabs" data-testid="pool-mode">
-              <button type="button" className={`seg ${mode === 'deposit' ? 'active' : ''}`} data-testid="pool-tab-deposit" onClick={() => setMode('deposit')}>{t('注资', 'Deposit')}</button>
-              <button type="button" className={`seg ${mode === 'withdraw' ? 'active' : ''}`} data-testid="pool-tab-withdraw" onClick={() => setMode('withdraw')}>{t('撤资', 'Withdraw')}</button>
+            <div className="swap-quote" data-testid="pool-reserves">
+              <div className="pool-head"><b>{data.assetA.symbol} / {data.assetB.symbol}</b><span className="muted small">{data.pool.id}</span></div>
+              <dl className="kv-list">
+                <dt>{t('池内储备', 'Reserves')}</dt><dd>{formatAmount(data.pool.balance_a, data.assetA.precision)} {data.assetA.symbol}<br />{formatAmount(data.pool.balance_b, data.assetB.precision)} {data.assetB.symbol}</dd>
+                <dt>{t('份额资产', 'Share asset')}</dt><dd>{data.share.symbol}</dd>
+                <dt>{t('份额供给', 'Share supply')}</dt><dd>{formatAmount(data.shareSupply, data.share.precision)}</dd>
+                <dt>{t('我的份额', 'Your shares')}</dt><dd data-testid="pool-user-share">{formatAmount(data.userShares, data.share.precision)}</dd>
+              </dl>
+            </div>
+            <div className="seg-pills" data-testid="pool-mode">
+              <button type="button" className={mode === 'deposit' ? 'pill on' : 'pill'} data-testid="pool-tab-deposit" onClick={() => setMode('deposit')}>{t('注资', 'Deposit')}</button>
+              <button type="button" className={mode === 'withdraw' ? 'pill on' : 'pill'} data-testid="pool-tab-withdraw" onClick={() => setMode('withdraw')}>{t('撤资', 'Withdraw')}</button>
             </div>
             {mode === 'deposit' ? (
               <>
-                <label className="field"><span className="field-label">{data.assetA.symbol}</span>
-                  <input data-testid="pool-amount-a" value={aStr} onChange={(e) => onA(e.target.value)} inputMode="decimal" />
-                  <span className="hint">{t('可用', 'Available')} {formatAmount(data.balanceA, data.assetA.precision)}</span>
-                </label>
-                <label className="field"><span className="field-label">{data.assetB.symbol}</span>
-                  <input data-testid="pool-amount-b" value={bStr} onChange={(e) => onB(e.target.value)} inputMode="decimal" />
-                  <span className="hint">{t('可用', 'Available')} {formatAmount(data.balanceB, data.assetB.precision)}</span>
-                </label>
-                <label className="ack"><input type="checkbox" checked={lockProp} onChange={(e) => setLockProp(e.target.checked)} /> {t('按池内比例自动填另一侧', 'Auto-fill the other side at the pool ratio')}</label>
-                {quote && 'q' in quote && quote.kind === 'd' ? <p className="small" data-testid="pool-est-shares">{t('预计获得份额', 'Estimated shares')} {formatAmount(quote.q.shares.toString(), data.share.precision)} {data.share.symbol}</p> : null}
+                <div className="swap-box stack">
+                  {side(t('注入', 'Deposit'), data.assetA.symbol, data.assetA.id, aStr, onA, data.balanceA, data.assetA.precision, 'pool-amount-a')}
+                  {side(t('注入', 'Deposit'), data.assetB.symbol, data.assetB.id, bStr, onB, data.balanceB, data.assetB.precision, 'pool-amount-b')}
+                </div>
+                <label className="check-line"><input type="checkbox" checked={lockProp} onChange={(e) => setLockProp(e.target.checked)} /> {t('按池内比例自动填另一侧', 'Auto-fill the other side at the pool ratio')}</label>
+                {quote && 'q' in quote && quote.kind === 'd' ? <div className="swap-quote"><dl className="kv-list"><dt>{t('预计获得份额', 'Estimated shares')}</dt><dd data-testid="pool-est-shares"><b>{formatAmount(quote.q.shares.toString(), data.share.precision)}</b> {data.share.symbol}</dd></dl></div> : null}
               </>
             ) : (
               <>
-                <label className="field"><span className="field-label">{t('赎回份额', 'Shares to redeem')}</span>
-                  <input data-testid="pool-share-amount" value={shareStr} onChange={(e) => setShareStr(e.target.value)} inputMode="decimal" />
-                  <span className="hint">{t('可用', 'Available')} {formatAmount(data.userShares, data.share.precision)} <button type="button" className="link" onClick={() => setShareStr(formatAmount(data.userShares, data.share.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button></span>
-                </label>
+                {side(t('赎回份额', 'Shares to redeem'), data.share.symbol, data.share.id, shareStr, setShareStr, data.userShares, data.share.precision, 'pool-share-amount')}
                 {quote && 'q' in quote && quote.kind === 'w' ? (
-                  <p className="small" data-testid="pool-est-out">{t('预计取回', 'Estimated return')} {formatAmount(quote.q.receiveA.toString(), data.assetA.precision)} {data.assetA.symbol} + {formatAmount(quote.q.receiveB.toString(), data.assetB.precision)} {data.assetB.symbol}
-                    {quote.q.feeA > 0n || quote.q.feeB > 0n ? ` (${t('含撤出费', 'incl. withdrawal fee')})` : ''}</p>
+                  <div className="swap-quote"><dl className="kv-list" data-testid="pool-est-out">
+                    <dt>{t('预计取回', 'Estimated return')}</dt><dd><b>{formatAmount(quote.q.receiveA.toString(), data.assetA.precision)}</b> {data.assetA.symbol}<br /><b>{formatAmount(quote.q.receiveB.toString(), data.assetB.precision)}</b> {data.assetB.symbol}</dd>
+                    {quote.q.feeA > 0n || quote.q.feeB > 0n ? <><dt>{t('撤出费', 'Withdrawal fee')}</dt><dd>{formatAmount(quote.q.feeA.toString(), data.assetA.precision)} {data.assetA.symbol} · {formatAmount(quote.q.feeB.toString(), data.assetB.precision)} {data.assetB.symbol}</dd></> : null}
+                  </dl></div>
                 ) : null}
               </>
             )}
             {quote && 'error' in quote ? <div className="error">{quote.error}</div> : null}
           </>
         ) : null}
-        {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
+        {watchOnly ? <div className="warn">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
         <ErrorBox error={flow.previewRun.error} />
-        <button className="primary big" data-testid="pool-continue" disabled={watchOnly || flow.previewRun.busy || !quote || 'error' in quote} onClick={submit}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <div className="row">
+          <button type="button" onClick={() => { setAStr(''); setBStr(''); setShareStr(''); }}>{t('重置', 'Reset')}</button>
+          <button type="button" className="primary" data-testid="pool-continue" disabled={watchOnly || flow.previewRun.busy || !quote || 'error' in quote} onClick={submit}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : mode === 'deposit' ? t('注资', 'Deposit') : t('撤资', 'Withdraw')}</button>
+        </div>
       </div>
     </div>
   );

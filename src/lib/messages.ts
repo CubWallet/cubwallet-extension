@@ -155,7 +155,82 @@ export type UiRequest =
   | { type: 'verifyPassword'; password: string }
   | { type: 'resolveAccount'; name: string }
   | { type: 'getAssetDetails'; assetId: string; accountId?: string }
-  | { type: 'removeOwnerKey'; accountId: string; password: string };
+  | { type: 'removeOwnerKey'; accountId: string; password: string }
+  | { type: 'getAccountSecurity'; accountId: string; target?: string }
+  | { type: 'generateAccountKey'; accountId: string; role: 'owner' | 'active' | 'memo'; walletPassword?: string }
+  | ({ type: 'previewSecurityUpdate' } & SecurityUpdateRequest)
+  | ({ type: 'executeSecurityUpdate'; confirmName?: string; ownerPassword?: string; losePhrase?: string } & SecurityUpdateRequest)
+  | { type: 'getProposals'; accountId: string }
+  | { type: 'getProposalParams' }
+  | { type: 'estimateSwapFee'; account: string };
+
+export interface AccountSecurityView {
+  accountId: string;
+  name: string;
+  prefix: string;
+  owner: import('./authority').Authority;
+  active: import('./authority').Authority;
+  memoKey: string;
+  /** account id -> name for every account referenced in owner/active */
+  names: Record<string, string>;
+  /** public keys this wallet holds for the account (owner keys stay in the separate owner vault) */
+  walletPubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
+  hasOwnerKey: boolean;
+  maxMembership: number;
+}
+
+export interface SecurityUpdateRequest {
+  accountId: string;
+  owner?: import('./authority').Authority;
+  active?: import('./authority').Authority;
+  memoKey?: string;
+}
+
+export interface SecurityPreview extends WalletOpsPreview {
+  ownerDiff: import('./authority').AuthorityDiffLine[];
+  activeDiff: import('./authority').AuthorityDiffLine[];
+  memo?: { from: string; to: string };
+  names: Record<string, string>;
+  /** keys in the diff that this wallet holds */
+  walletPubs: string[];
+  warnings: { zh: string; en: string }[];
+  loseOwner: boolean;
+  loseActive: boolean;
+  losePhrase: string;
+}
+
+export interface ProposalOpView { name: string; label: string; summaryZh: string; summaryEn: string; risk: string }
+
+export interface ProposalView {
+  id: string;
+  proposer: string;
+  expiration: string;
+  reviewPeriodTime?: string;
+  inReview: boolean;
+  ops: ProposalOpView[];
+  requiredActive: string[];
+  requiredOwner: string[];
+  availableActive: string[];
+  availableOwner: string[];
+  availableKeys: string[];
+  names: Record<string, string>;
+  /** how the current account relates to it */
+  relation: 'required' | 'member' | 'proposer' | 'other';
+  canApproveActive: boolean;
+  approvedActive: boolean;
+  canApproveOwner: boolean;
+  approvedOwner: boolean;
+  /** current account's keys that appear directly in a required authority */
+  approvableKeys: string[];
+  approvedKeys: string[];
+  ownerKeyMissing: boolean;
+  /** chain rule: fee payer must be in required_active_approvals */
+  canDelete: boolean;
+  /** required authorities with the approvals already given, per required account */
+  status: { accountId: string; role: 'active' | 'owner'; satisfied: boolean }[];
+}
+
+export interface ProposalParams { maxLifetime: number; committeeReview: number; headTime: string }
 
 /** pool + asset parameters needed for an exact quote (UI computes, background re-checks) */
 export interface SwapPoolsView {

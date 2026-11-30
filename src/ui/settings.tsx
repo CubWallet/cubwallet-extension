@@ -8,8 +8,9 @@ import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
 import type { WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { SecurityScreen } from './security';
 
-export type SettingsPage = 'general' | 'security' | 'privacy' | 'advanced' | 'about';
+export type SettingsPage = 'general' | 'security' | 'privacy' | 'advanced' | 'about' | 'permissions';
 
 export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: Nav; page?: SettingsPage }) {
   const t = useT();
@@ -18,6 +19,7 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
   if (page === 'privacy') return <Privacy nav={nav} />;
   if (page === 'advanced') return <Advanced state={state} nav={nav} />;
   if (page === 'about') return <About nav={nav} />;
+  if (page === 'permissions' && state.selectedAccountId) return <SecurityScreen state={state} accountId={state.selectedAccountId} onBack={nav.back} />;
   return (
     <div className="screen" data-testid="settings">
       <PageHeader title={t('设置', 'Settings')} onBack={nav.back} />
@@ -26,6 +28,7 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
         <MenuRow icon="sliders" label={t('偏好与显示', 'Preferences and display')} sub={t('语言、主题、计价货币、零余额、默认网络', 'Language, theme, currency, zero balances, default network')} testid="settings-general" onClick={() => nav.go('settings', 'general')} />
         <div className="drawer-group">{t('安全与隐私', 'Security and privacy')}</div>
         <MenuRow icon="lock" label={t('安全与密码', 'Security and password')} sub={t('自动锁定、修改密码、导出私钥', 'Auto-lock, change password, export keys')} testid="settings-security" onClick={() => nav.go('settings', 'security')} />
+        {state.selectedAccountId ? <MenuRow icon="key" label={t('账户权限 (多签)', 'Account permissions (multi-sig)')} sub={t('active / owner 权限、阈值、密钥轮换、备注密钥', 'Active / owner authorities, thresholds, key rotation, memo key')} testid="settings-permissions" onClick={() => nav.go('settings', 'permissions')} /> : null}
         <MenuRow icon="shield" label={t('隐私与历史数据', 'Privacy and history data')} sub={t('Elasticsearch 地址、已连接站点', 'Elasticsearch endpoint, connected sites')} testid="settings-privacy" onClick={() => nav.go('settings', 'privacy')} />
         <div className="drawer-group">{t('更多', 'More')}</div>
         <MenuRow icon="wrench" label={t('高级', 'Advanced')} sub={t('节点、网络参数', 'Nodes, network parameters')} testid="settings-advanced" onClick={() => nav.go('settings', 'advanced')} />

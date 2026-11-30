@@ -6,8 +6,10 @@ import { formatAmount } from '../lib/amount';
 import type { WalletOpsPreview } from '../lib/messages';
 
 export function ConfirmOps({
-  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit,
+  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details,
 }: {
+  /** optional plain-language summary of what is being signed (shown above the risk wall / fee) */
+  details?: React.ReactNode;
   title: string;
   preview: WalletOpsPreview;
   busy: boolean;
@@ -31,6 +33,7 @@ export function ConfirmOps({
     <div className="screen" data-testid="defi-confirm">
       <PageHeader title={title} onBack={onBack} />
       <div className="screen-body">
+        {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
         {high && !acked ? (
           <div className="risk-wall" data-testid="risk-wall">
             <h1>{t('高风险操作', 'High-risk operation')}</h1>

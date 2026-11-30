@@ -8,7 +8,7 @@ import { ChainClient, probeNode } from '../lib/chain';
 import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
-import { deriveAccountKeys, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
+import { deriveAccountKeys, randomPrivateKey, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
 import { deriveBrainKeySet } from '../lib/brain-key';
 import { accountNameError, isCheapName } from '../lib/account-name';
 import { phrasePublicKeys } from '../lib/backup';
@@ -26,17 +26,19 @@ import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultA
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
-import { assertVotingOnlyUpdate } from '../lib/voting';
+import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
+import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { applyDeltas, asBig, collateralRatioX1000, ratioWarning } from '../lib/smartcoin';
 import { loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { SwapCheck, SwapPoolsView } from '../lib/messages';
+import type { AccountSecurityView, ProposalParams, ProposalView, SecurityPreview, SecurityUpdateRequest } from '../lib/messages';
 import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, LifetimeStatus, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletOpsPreview, WalletState } from '../lib/messages';
 import { parseAmount } from '../lib/amount';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
 import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk } from '../lib/simulate';
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalFiatValue } from '../lib/prices';
-import { mergePendingHistory, type PendingTx } from '../lib/pending';
+import { mergePendingHistory, sortHistoryNewestFirst, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import * as store from './store';
 
@@ -174,6 +176,8 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
   if (before == null) {
     const lang = s.preferences.language === 'en' ? 'en' : 'zh';
     items = mergePendingHistory(items, await store.getPendingTxs(), n, accountId, lang);
+  } else {
+    items = sortHistoryNewestFirst(items);
   }
   return { items, next: page.next, source: page.source, esError: page.esError };
 }
@@ -956,12 +960,7 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     txError = (e as Error).message;
   }
   const ownerAccounts = [...req.owner];
-  for (const a of req.active) {
-    if (a === TEMP_ACCOUNT) continue;
-    const mine = meta.accounts.find((m) => m.id === a && m.network === n);
-    const hasActive = (mine?.pubs ?? []).some((p) => p.role === 'active');
-    if (!hasActive && mine?.hasOwnerKey && !ownerAccounts.includes(a)) ownerAccounts.push(a);
-  }
+  for (const a of await ownerOnlyAccounts(n, meta.accounts, req.active)) if (!ownerAccounts.includes(a)) ownerAccounts.push(a);
   const requiresOwner = ownerAccounts.length > 0;
   return {
     id: crypto.randomUUID(),
@@ -1094,18 +1093,60 @@ async function executeSwap(req: Extract<UiRequest, { type: 'executeSwap' }>): Pr
   return { txid };
 }
 
+/**
+ * Wallet accounts among `activeIds` whose active requirement can only be met with the separately
+ * protected owner key, judged against the CURRENT on-chain authorities (not just vault roles).
+ */
+async function ownerOnlyAccounts(n: NetworkId, accounts: AccountMeta[], activeIds: string[]): Promise<string[]> {
+  const ids = [...new Set(activeIds)].filter((a) => a !== TEMP_ACCOUNT && accounts.some((m) => m.id === a && m.network === n));
+  if (!ids.length) return [];
+  const accs = await client(n).getObjects(ids);
+  return ids.filter((id, i) => {
+    const mine = accounts.find((m) => m.id === id && m.network === n)!;
+    const acc = accs[i];
+    const set = new Set<string>([...(acc?.active?.key_auths ?? []), ...(acc?.owner?.key_auths ?? [])].map(([k]: [string]) => k));
+    const hasActive = (mine.pubs ?? []).some((p) => p.role === 'active' && (!acc || set.has(p.pub)));
+    return !hasActive && !!mine.hasOwnerKey;
+  });
+}
+
 async function signBytes(n: NetworkId, bytes: Uint8Array, ownerPassword?: string): Promise<{ signed: Transaction; txid: string }> {
   const net = NETWORKS[n];
   const decoded = deserializeTransaction(bytes, net.prefix); // re-validate exactly what we sign
   assertSignable(decoded.operations);
   await assertTxGuards(n, decoded);
   const req = txAuthorities(decoded.operations);
+  // Only sign with keys that are in the account's CURRENT on-chain authority: the vault may also hold
+  // newly generated (not yet set) or rotated-out keys, and an extra signature makes the chain reject the tx.
+  const authIds = [...new Set([...req.owner, ...req.active].filter((a) => a !== TEMP_ACCOUNT))];
+  const authAccs = authIds.length ? await client(n).getObjects(authIds) : [];
+  const chainPubs = new Map<string, { owner: Set<string>; active: Set<string> }>();
+  authIds.forEach((id, i) => {
+    const acc = authAccs[i];
+    if (!acc) return;
+    const ownerSet = new Set<string>((acc.owner?.key_auths ?? []).map(([k]: [string]) => k));
+    chainPubs.set(id, { owner: ownerSet, active: new Set<string>([...(acc.active?.key_auths ?? []).map(([k]: [string]) => k), ...ownerSet]) });
+  });
+  const inAuth = (id: string, role: 'owner' | 'active', pub: string) => {
+    const c = chainPubs.get(id);
+    return c ? c[role].has(pub) : true;
+  };
   return withVault(async (data) => {
     const chosen = new Map<string, Uint8Array>(); // pub -> priv
     const add = (k: { pub: string; priv: string }) => {
       if (!chosen.has(k.pub)) chosen.set(k.pub, hexToBytes(k.priv));
     };
-    const mainKeys = (id: string) => (data.accounts.find((a) => a.id === id && a.chainId === net.chainId)?.keys ?? []).filter((k) => k.role !== 'owner');
+    // If none of the held keys is in the on-chain authority, keep the old behaviour (sign with what we
+    // hold): the chain decides, and sign-only dApp flows still get a signature to inspect.
+    const preferInAuth = <K extends { pub: string }>(ks: K[], id: string, role: 'owner' | 'active') => {
+      const f = ks.filter((k) => inAuth(id, role, k.pub));
+      return f.length ? f : ks;
+    };
+    const mainKeys = (id: string) => {
+      const ks = (data.accounts.find((a) => a.id === id && a.chainId === net.chainId)?.keys ?? []).filter((k) => k.role !== 'owner');
+      const act = preferInAuth(ks.filter((k) => k.role === 'active'), id, 'active');
+      return [...act, ...ks.filter((k) => k.role !== 'active')];
+    };
     let ownerData: VaultData | null = null;
     try {
       const needOwner = req.owner.length > 0 || req.active.some((a) => a !== TEMP_ACCOUNT && !mainKeys(a).some((k) => k.role === 'active'));
@@ -1115,7 +1156,7 @@ async function signBytes(n: NetworkId, bytes: Uint8Array, ownerPassword?: string
         if (!rec) throw new Error('钱包中没有单独保护的 owner 私钥');
         ownerData = (await unlockOwnerRecord(ownerPassword, rec)).data;
       }
-      const ownerKeys = (id: string) => ownerData ? ownerKeysFor(ownerData, id, net.chainId) : [];
+      const ownerKeys = (id: string, role: 'owner' | 'active' = 'owner') => ownerData ? preferInAuth(ownerKeysFor(ownerData, id, net.chainId), id, role) : [];
       for (const a of req.owner) {
         const ks = ownerKeys(a);
         if (!ks.length) throw new Error(`本钱包没有账户 ${a} 的 OWNER 私钥`);
@@ -1124,7 +1165,7 @@ async function signBytes(n: NetworkId, bytes: Uint8Array, ownerPassword?: string
       for (const a of req.active) {
         if (a === TEMP_ACCOUNT) continue;
         let ks = mainKeys(a).filter((k) => k.role === 'active');
-        if (!ks.length && ownerPassword) ks = ownerKeys(a); // owner may satisfy active, only after explicit consent
+        if (!ks.length && ownerPassword) ks = ownerKeys(a, 'active'); // owner may satisfy active, only after explicit consent
         if (!ks.length) throw new Error(`本钱包没有账户 ${a} 的 active 私钥`);
         ks.forEach(add);
       }
@@ -1260,11 +1301,7 @@ async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer'
   const { n, from, to, asset, bytes } = await buildInternalTransfer(req);
   const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
   const auth = txAuthorities(decoded.operations);
-  const needOwner = auth.owner.length > 0 || auth.active.some((a) => {
-    if (a === TEMP_ACCOUNT) return false;
-    const mine = from.id === a ? from : null;
-    return mine ? !(mine.pubs ?? []).some((p) => p.role === 'active') && !!mine.hasOwnerKey : false;
-  });
+  const needOwner = auth.owner.length > 0 || (await ownerOnlyAccounts(n, [from], auth.active)).length > 0;
   if (needOwner) {
     if (!req.confirmName || req.confirmName.trim().toLowerCase() !== from.name.trim().toLowerCase()) {
       throw new Error('请输入账户名以确认使用 owner 私钥');
@@ -1347,6 +1384,7 @@ async function previewWalletOps(req: Extract<UiRequest, { type: 'previewWalletOp
       assertVotingOnlyUpdate(o[1] as Record<string, unknown>, acct.id, acc.options);
     }
   }
+  await checkProposalOps(n, acct, ops);
   const view = await viewForSign(n, 'internal:wallet', tx, bytes, true);
   const simulation = view.simulation!;
   for (const o of ops) {
@@ -1395,14 +1433,11 @@ async function previewWalletOps(req: Extract<UiRequest, { type: 'previewWalletOp
 
 async function executeWalletOps(req: Extract<UiRequest, { type: 'executeWalletOps' }>): Promise<{ txid: string }> {
   if (!(await isUnlocked())) throw new Error('请先解锁');
-  const { n, acct, bytes } = await buildInternalWalletOps(req.accountId, req.operations);
+  const { n, acct, bytes, ops: builtOps } = await buildInternalWalletOps(req.accountId, req.operations);
+  await checkProposalOps(n, acct, builtOps);
   const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
   const auth = txAuthorities(decoded.operations);
-  const needOwner = auth.owner.length > 0 || auth.active.some((a) => {
-    if (a === TEMP_ACCOUNT) return false;
-    const mine = acct.id === a ? acct : null;
-    return mine ? !(mine.pubs ?? []).some((p) => p.role === 'active') && !!mine.hasOwnerKey : false;
-  });
+  const needOwner = auth.owner.length > 0 || (await ownerOnlyAccounts(n, [acct], auth.active)).length > 0;
   if (needOwner) {
     if (!req.confirmName || req.confirmName.trim().toLowerCase() !== acct.name.trim().toLowerCase()) {
       throw new Error('请输入账户名以确认使用 owner 私钥');
@@ -1736,6 +1771,16 @@ async function estimateTransferFee(req: Extract<import('../lib/messages').UiRequ
   };
 }
 
+/** Network fee of one liquidity_pool_exchange (flat fee schedule entry), in BTS satoshis. */
+async function estimateSwapFee(account: string): Promise<{ amount: string; asset_id: string; symbol: string; precision: number }> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const id = /^1\.2\.\d+$/.test(account) ? account : '1.2.0';
+  const ops = [[EXCHANGE_OP, { fee: { amount: 0, asset_id: '1.3.0' }, account: id, pool: '1.19.0', amount_to_sell: { amount: 1, asset_id: '1.3.0' }, min_to_receive: { amount: 1, asset_id: '1.3.1' }, extensions: [] }]];
+  const [fee] = await client(n).getRequiredFees(ops, '1.3.0');
+  return { amount: String(fee?.amount ?? 0), asset_id: '1.3.0', symbol: NETWORKS[n].coreSymbol, precision: 5 };
+}
+
 async function previewSwap(req: Extract<import('../lib/messages').UiRequest, { type: 'previewSwap' }>) {
   const meta = await store.getMeta();
   const n = meta.network;
@@ -1765,6 +1810,337 @@ async function previewSwap(req: Extract<import('../lib/messages').UiRequest, { t
 }
 
 // ---------------- UI message router ----------------
+
+// ---------------- account security (owner / active / memo) ----------------
+const chainTimeMs = (s: string) => Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z');
+
+async function chainParams(n: NetworkId): Promise<any> {
+  const gp = await client(n).call<any>('database', 'get_global_properties', []);
+  return gp?.parameters ?? {};
+}
+
+/** Pubs held anywhere in this wallet for the network, and the (non-watch) accounts it controls. */
+function walletControlSets(accounts: AccountMeta[], n: NetworkId) {
+  const mine = accounts.filter((a) => a.network === n && !a.watchOnly);
+  return { pubs: new Set(mine.flatMap((a) => a.pubs.map((p) => p.pub))), accounts: new Set(mine.map((a) => a.id)) };
+}
+
+async function getAccountSecurity(accountId: string, target?: string): Promise<AccountSecurityView> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (!acct) throw new Error('账户不在本钱包中');
+  let acc: any;
+  const raw = String(target ?? '').trim().toLowerCase();
+  if (!raw) acc = (await client(n).getObjects([acct.id]))[0];
+  else if (/^1\.2\.\d+$/.test(raw)) acc = (await client(n).getObjects([raw]))[0];
+  else acc = await client(n).getAccountByName(raw);
+  if (!acc) throw new Error('链上找不到该账户');
+  const params = await chainParams(n);
+  const ids = [...(acc.owner?.account_auths ?? []), ...(acc.active?.account_auths ?? [])].map(([id]: [string]) => id);
+  const names = await resolveAccounts(n, [...new Set([...ids, acc.id])]);
+  const tgt = meta.accounts.find((a) => a.id === acc.id && a.network === n);
+  return {
+    accountId: acc.id,
+    name: acc.name,
+    prefix: NETWORKS[n].prefix,
+    owner: cloneAuthority(acc.owner),
+    active: cloneAuthority(acc.active),
+    memoKey: String(acc.options?.memo_key ?? ''),
+    names,
+    walletPubs: meta.accounts.filter((a) => a.network === n && !a.watchOnly).flatMap((a) => a.pubs),
+    hasOwnerKey: !!tgt?.hasOwnerKey,
+    maxMembership: Number(params.maximum_authority_membership ?? DEFAULT_MAX_MEMBERSHIP),
+  };
+}
+
+async function generateAccountKey(accountId: string, role: 'owner' | 'active' | 'memo', walletPassword?: string): Promise<{ pub: string }> {
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  if (!['owner', 'active', 'memo'].includes(role)) throw new Error('密钥角色无效');
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  if (role === 'owner') {
+    // owner keys go to the separately encrypted owner vault: the wallet password is required
+    if (!walletPassword) throw new Error('生成 owner 密钥需要输入钱包密码');
+    await verifyWalletPassword(walletPassword);
+  }
+  const priv = randomPrivateKey();
+  try {
+    const pub = publicKeyToString(publicKeyFromPrivate(priv), NETWORKS[n].prefix);
+    await addAccountToWallet(n, { id: acct.id, name: acct.name }, [{ role, priv }], false, role === 'owner' ? walletPassword : undefined);
+    return { pub };
+  } finally {
+    wipe(priv);
+  }
+}
+
+async function buildSecurityUpdate(req: SecurityUpdateRequest) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const prefix = NETWORKS[n].prefix;
+  const acct = meta.accounts.find((a) => a.id === req.accountId && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  const [acc] = await client(n).getObjects([acct.id]);
+  if (!acc?.owner || !acc?.active || !acc?.options) throw new Error('无法读取链上账户权限');
+  const params = await chainParams(n);
+  const maxMembership = Number(params.maximum_authority_membership ?? DEFAULT_MAX_MEMBERSHIP);
+  const ownerBefore = cloneAuthority(acc.owner);
+  const activeBefore = cloneAuthority(acc.active);
+  let ownerAfter = ownerBefore, activeAfter = activeBefore;
+  const d: Record<string, unknown> = { fee: { amount: 0, asset_id: '1.3.0' }, account: acct.id, extensions: [] };
+  if (req.owner) {
+    const a = cloneAuthority(req.owner);
+    validateAuthority(a, { prefix, label: 'owner', selfId: acct.id, maxMembership });
+    if (!sameAuthority(a, ownerBefore)) { d.owner = a; ownerAfter = a; }
+  }
+  if (req.active) {
+    const a = cloneAuthority(req.active);
+    validateAuthority(a, { prefix, label: 'active', selfId: acct.id, maxMembership });
+    if (!sameAuthority(a, activeBefore)) { d.active = a; activeAfter = a; }
+  }
+  let memo: { from: string; to: string } | undefined;
+  const newMemo = String(req.memoKey ?? '').trim();
+  if (newMemo && newMemo !== acc.options.memo_key) {
+    let p: { prefix: string };
+    try { p = parsePublicKey(newMemo); } catch { throw new Error('备注公钥格式无效'); }
+    if (p.prefix !== prefix) throw new Error(`备注公钥前缀应为 ${prefix}`);
+    const opts = buildVotingOptions(acc.options, { votingAccount: acc.options.voting_account, votes: [...(acc.options.votes ?? [])] });
+    d.new_options = { ...opts, memo_key: newMemo };
+    memo = { from: acc.options.memo_key, to: newMemo };
+  }
+  if (!d.owner && !d.active && !d.new_options) throw new Error('没有任何修改');
+  const refIds = [...new Set([...ownerAfter.account_auths, ...activeAfter.account_auths].map(([id]) => id))];
+  if (refIds.length) {
+    const objs = await client(n).getObjects(refIds);
+    refIds.forEach((id, i) => { if (!objs[i]) throw new Error(`链上不存在账户 ${id}`); });
+  }
+  const ctl = walletControlSets(meta.accounts, n);
+  ctl.accounts.delete(acct.id);
+  // "lose control": the wallet meets the threshold today and would not after the change
+  const loseOwner = !!d.owner && walletControls(ownerBefore, ctl.pubs, ctl.accounts) && !walletControls(ownerAfter, ctl.pubs, ctl.accounts);
+  const loseActive = !!d.active && walletControls(activeBefore, ctl.pubs, ctl.accounts) && !walletControls(activeAfter, ctl.pubs, ctl.accounts);
+  const warnings: { zh: string; en: string }[] = [];
+  if (d.owner) warnings.push({ zh: '修改 owner 权限需要 owner 私钥签名。owner 是账户的最高权限,设置错误可能永久失去账户。', en: 'Changing the owner authority needs the owner key. Owner is the highest authority; a mistake can lose the account permanently.' });
+  if (loseOwner) warnings.push({ zh: '修改后本钱包将不再满足 owner 阈值,无法再修改账户权限。', en: 'After this change the wallet no longer meets the owner threshold and cannot change permissions again.' });
+  if (loseActive) warnings.push({ zh: '修改后本钱包将不再满足 active 阈值,无法再转账或交易。', en: 'After this change the wallet no longer meets the active threshold and cannot transfer or trade.' });
+  const addedAccounts = [...diffAuthority(ownerBefore, ownerAfter), ...diffAuthority(activeBefore, activeAfter)].filter((l) => l.kind === 'add' && /^1\.2\.\d+$/.test(l.what));
+  if (addedAccounts.length) warnings.push({ zh: '新加入权限的账户可以按权重参与控制你的账户。', en: 'Accounts added to an authority can take part in controlling your account by weight.' });
+  if ((d.active && activeAfter.weight_threshold > 1) || (d.owner && ownerAfter.weight_threshold > 1)) warnings.push({ zh: '阈值大于 1:之后的交易可能需要多个签名(可用提案收集批准)。', en: 'Threshold above 1: later transactions may need several signatures (collect them with a proposal).' });
+  if (memo && !ctl.pubs.has(memo.to)) warnings.push({ zh: '新备注公钥的私钥不在本钱包中,之后收到的备注将无法在本钱包解密。', en: 'The new memo key is not held by this wallet; memos you receive later cannot be decrypted here.' });
+  const ops = normalizeOperations([['account_update', d]]);
+  const { tx, bytes } = await buildTransaction(n, ops);
+  const names = await resolveAccounts(n, [...new Set([...refIds, ...[...ownerBefore.account_auths, ...activeBefore.account_auths].map(([id]) => id)])]);
+  return {
+    meta, n, acct, tx, bytes, ops: tx.operations, names, memo, warnings, loseOwner, loseActive,
+    ownerDiff: diffAuthority(ownerBefore, ownerAfter), activeDiff: diffAuthority(activeBefore, activeAfter), walletPubs: [...ctl.pubs],
+  };
+}
+
+async function previewSecurityUpdate(req: SecurityUpdateRequest): Promise<SecurityPreview> {
+  const b = await buildSecurityUpdate(req);
+  const view = await viewForSign(b.n, 'internal:wallet', b.tx, b.bytes, true);
+  const fee = sumOpFees(b.ops);
+  const feeMeta = (view.assets ?? {})[fee.asset_id] ?? (await resolveAssets(b.n, [fee.asset_id]))[fee.asset_id];
+  const relevant = new Set([...b.ownerDiff, ...b.activeDiff].map((l) => l.what));
+  if (b.memo) relevant.add(b.memo.to);
+  return {
+    simulation: view.simulation!,
+    requiresOwner: !!view.requiresOwner,
+    ownerAccounts: view.ownerAccounts,
+    confirmName: b.acct.name,
+    txError: view.txError,
+    fee: fee.amount,
+    feeAsset: fee.asset_id,
+    feeSymbol: feeMeta?.symbol ?? NETWORKS[b.n].coreSymbol,
+    feePrecision: feeMeta?.precision ?? 5,
+    ownerDiff: b.ownerDiff,
+    activeDiff: b.activeDiff,
+    memo: b.memo,
+    names: b.names,
+    walletPubs: b.walletPubs.filter((p) => relevant.has(p)),
+    warnings: b.warnings,
+    loseOwner: b.loseOwner,
+    loseActive: b.loseActive,
+    losePhrase: LOSE_CONTROL_PHRASE,
+  };
+}
+
+async function executeSecurityUpdate(req: Extract<UiRequest, { type: 'executeSecurityUpdate' }>): Promise<{ txid: string }> {
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  const b = await buildSecurityUpdate(req);
+  // account-security changes ALWAYS require typing the account name
+  if (!req.confirmName || req.confirmName.trim().toLowerCase() !== b.acct.name.trim().toLowerCase()) throw new Error('请输入账户名以确认修改权限');
+  if ((b.loseOwner || b.loseActive) && String(req.losePhrase ?? '').trim() !== LOSE_CONTROL_PHRASE) {
+    throw new Error(`修改后本钱包将失去对账户的控制。请输入 ${LOSE_CONTROL_PHRASE} 确认`);
+  }
+  const decoded = deserializeTransaction(b.bytes, NETWORKS[b.n].prefix);
+  const auth = txAuthorities(decoded.operations);
+  const needOwner = auth.owner.length > 0 || (await ownerOnlyAccounts(b.n, [b.acct], auth.active)).length > 0;
+  if (needOwner && !req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
+  const { signed, txid } = await signBytes(b.n, b.bytes, needOwner ? req.ownerPassword : undefined);
+  await broadcastAndTrack(b.n, b.acct.id, '修改账户权限', signed, txid);
+  return { txid };
+}
+
+// ---------------- proposals ----------------
+async function getProposalParams(): Promise<ProposalParams> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const [params, dgp] = await Promise.all([chainParams(n), client(n).getDynamicGlobalProperties()]);
+  return {
+    maxLifetime: Number(params.maximum_proposal_lifetime ?? 28 * 86400),
+    committeeReview: Number(params.committee_proposal_review_period ?? 3600),
+    headTime: String(dgp?.time ?? ''),
+  };
+}
+
+/** Extra chain-side checks for proposal ops built in the wallet (shape is checked in assertWalletDefiOps). */
+async function checkProposalOps(n: NetworkId, acct: AccountMeta, ops: Operation[]): Promise<void> {
+  const props = ops.filter((o) => ['proposal_create', 'proposal_update', 'proposal_delete'].includes(opName(o)));
+  if (!props.length) return;
+  const c = client(n);
+  const [params, dgp] = await Promise.all([chainParams(n), c.getDynamicGlobalProperties()]);
+  const head = chainTimeMs(String(dgp?.time ?? ''));
+  const prefix = NETWORKS[n].prefix;
+  for (const o of props) {
+    const d = o[1] as any;
+    if (opName(o) === 'proposal_create') {
+      const life = Math.floor((chainTimeMs(String(d.expiration_time)) - head) / 1000);
+      if (!(life > 0)) throw new Error('提案过期时间必须晚于当前链上时间');
+      const maxLife = Number(params.maximum_proposal_lifetime ?? 28 * 86400);
+      if (life > maxLife) throw new Error(`提案有效期不能超过 ${Math.floor(maxLife / 86400)} 天`);
+      const inner: Operation[] = (d.proposed_ops ?? []).map((w: any) => w.op);
+      const need = mergeAuthorities(inner.map((x) => requiredAuthorities(x)));
+      const needsCommittee = need.active.includes('1.2.0') || need.owner.includes('1.2.0');
+      checkReviewPeriod({ reviewSeconds: d.review_period_seconds == null ? null : Number(d.review_period_seconds), lifetimeSeconds: life, needsCommittee, committeeMin: Number(params.committee_proposal_review_period ?? 3600) });
+      for (const x of inner) {
+        if (opName(x) !== 'account_update') continue;
+        const u = x[1] as any;
+        for (const role of ['owner', 'active'] as const) {
+          if (!u[role]) continue;
+          const a = cloneAuthority(u[role]);
+          validateAuthority(a, { prefix, label: role, selfId: String(u.account), maxMembership: Number(params.maximum_authority_membership ?? DEFAULT_MAX_MEMBERSHIP) });
+          const ids = a.account_auths.map(([id]) => id);
+          if (ids.length) {
+            const objs = await c.getObjects(ids);
+            ids.forEach((id, i) => { if (!objs[i]) throw new Error(`链上不存在账户 ${id}`); });
+          }
+        }
+      }
+    } else {
+      const [p] = await c.getObjects([String(d.proposal)]);
+      if (!p) throw new Error('链上找不到该提案(可能已执行或过期)');
+      if (opName(o) === 'proposal_update') {
+        const keys: string[] = [...(d.key_approvals_to_add ?? []), ...(d.key_approvals_to_remove ?? [])];
+        const mine = new Set(acct.pubs.filter((x) => x.role === 'active').map((x) => x.pub));
+        if (keys.some((k) => !mine.has(k))) throw new Error('只能用当前账户的 active 公钥批准');
+        if ((d.owner_approvals_to_add ?? []).length || (d.owner_approvals_to_remove ?? []).length) {
+          if (!acct.hasOwnerKey) throw new Error('本钱包没有该账户的 owner 私钥,无法以 owner 批准');
+        }
+        if (p.review_period_time && head >= chainTimeMs(String(p.review_period_time)) && ((d.active_approvals_to_add ?? []).length || (d.owner_approvals_to_add ?? []).length)) {
+          throw new Error('提案已进入审核期,不能再添加批准');
+        }
+      } else {
+        const req: string[] = (d.using_owner_authority ? p.required_owner_approvals : p.required_active_approvals) ?? [];
+        if (!req.includes(acct.id)) throw new Error('只有提案所需批准中的账户才能删除该提案');
+      }
+    }
+  }
+}
+
+async function getProposals(accountId: string): Promise<{ items: ProposalView[]; error?: string }> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const c = client(n);
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (!acct) throw new Error('账户不在本钱包中');
+  const related = new Set<string>([acct.id]);
+  try { for (const id of await c.call<string[]>('database', 'get_account_references', [acct.id])) related.add(String(id)); } catch { /* optional */ }
+  const myActivePubs = acct.pubs.filter((p) => p.role !== 'memo').map((p) => p.pub);
+  if (myActivePubs.length) {
+    try { for (const row of await c.call<string[][]>('database', 'get_key_references', [myActivePubs])) for (const id of row ?? []) related.add(String(id)); } catch { /* optional */ }
+  }
+  const byId = new Map<string, any>();
+  let error: string | undefined;
+  for (const id of [...related].slice(0, 20)) {
+    try {
+      for (const p of await c.call<any[]>('database', 'get_proposed_transactions', [id])) if (p?.id) byId.set(p.id, p);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
+  const props = [...byId.values()].sort((a, b) => Number(String(b.id).split('.')[2]) - Number(String(a.id).split('.')[2]));
+  if (!props.length) return { items: [], error: related.size && error ? error : undefined };
+  const dgp = await c.getDynamicGlobalProperties();
+  const head = chainTimeMs(String(dgp?.time ?? ''));
+  const reqIds = [...new Set(props.flatMap((p) => [...(p.required_active_approvals ?? []), ...(p.required_owner_approvals ?? [])]))];
+  const reqObjs = reqIds.length ? await c.getObjects(reqIds) : [];
+  const reqMap = new Map(reqIds.map((id, i) => [id, reqObjs[i]]));
+  const ids = collectIds({ operations: props.flatMap((p) => p.proposed_transaction?.operations ?? []) });
+  const accIds = [...new Set([...ids.accounts, ...props.flatMap((p) => [p.proposer, ...(p.required_active_approvals ?? []), ...(p.required_owner_approvals ?? []), ...(p.available_active_approvals ?? []), ...(p.available_owner_approvals ?? [])]), ...reqObjs.flatMap((o: any) => [...(o?.active?.account_auths ?? []), ...(o?.owner?.account_auths ?? [])].map(([id]: [string]) => id))])].filter(Boolean);
+  const accounts = await resolveAccounts(n, accIds);
+  const assets = await resolveAssets(n, ids.assets);
+  const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
+  const activePubsMine = new Set(acct.pubs.filter((p) => p.role === 'active').map((p) => p.pub));
+  const items: ProposalView[] = props.map((p) => {
+    const rA: string[] = p.required_active_approvals ?? [];
+    const rO: string[] = p.required_owner_approvals ?? [];
+    const aA: string[] = p.available_active_approvals ?? [];
+    const aO: string[] = p.available_owner_approvals ?? [];
+    const aK: string[] = p.available_key_approvals ?? [];
+    const opsRaw: Operation[] = p.proposed_transaction?.operations ?? [];
+    const ops = opsRaw.map((o, i) => {
+      let summaryZh = '', summaryEn = '', label = '', risk = 'normal';
+      try { const v = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'zh' }); summaryZh = v.summary; label = v.label; risk = v.risk; } catch { /* keep */ }
+      try { summaryEn = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'en' }).summary; } catch { summaryEn = summaryZh; }
+      return { name: OPS_BY_ID.get(o[0])?.name ?? `op_${o[0]}`, label, summaryZh, summaryEn: summaryEn || summaryZh, risk };
+    });
+    const memberOf = (R: string, role: 'active' | 'owner') => (reqMap.get(R)?.[role]?.account_auths ?? []).some(([id]: [string]) => id === acct.id);
+    const keyIn = (R: string, role: 'active' | 'owner') => (reqMap.get(R)?.[role]?.key_auths ?? []).map(([k]: [string]) => k).filter((k: string) => activePubsMine.has(k));
+    const member = rA.some((R) => memberOf(R, 'active')) || rO.some((R) => memberOf(R, 'owner'));
+    const directActive = rA.includes(acct.id);
+    const directOwner = rO.includes(acct.id);
+    const approvable = [...new Set([...rA.flatMap((R) => keyIn(R, 'active')), ...rO.flatMap((R) => keyIn(R, 'owner'))])];
+    const satisfied = (R: string, role: 'active' | 'owner') => {
+      if (aO.includes(R) || (role === 'active' && aA.includes(R))) return true;
+      const au = reqMap.get(R)?.[role];
+      if (!au) return false;
+      let w = 0;
+      for (const [k, wt] of au.key_auths ?? []) if (aK.includes(k)) w += Number(wt);
+      for (const [id, wt] of au.account_auths ?? []) if (aA.includes(id) || aO.includes(id)) w += Number(wt);
+      return w >= Number(au.weight_threshold ?? 1);
+    };
+    const reviewMs = p.review_period_time ? chainTimeMs(String(p.review_period_time)) : null;
+    return {
+      id: p.id,
+      proposer: p.proposer ?? '',
+      expiration: String(p.expiration_time ?? ''),
+      reviewPeriodTime: p.review_period_time ? String(p.review_period_time) : undefined,
+      inReview: reviewMs != null && head >= reviewMs,
+      ops,
+      requiredActive: rA,
+      requiredOwner: rO,
+      availableActive: aA,
+      availableOwner: aO,
+      availableKeys: aK,
+      names: accounts,
+      relation: directActive || directOwner ? 'required' : member ? 'member' : p.proposer === acct.id ? 'proposer' : approvable.length ? 'member' : 'other',
+      canApproveActive: !acct.watchOnly && (directActive || member),
+      approvedActive: aA.includes(acct.id),
+      canApproveOwner: !acct.watchOnly && directOwner && !!acct.hasOwnerKey,
+      approvedOwner: aO.includes(acct.id),
+      approvableKeys: acct.watchOnly ? [] : approvable.filter((k) => !aK.includes(k)),
+      approvedKeys: approvable.filter((k) => aK.includes(k)),
+      ownerKeyMissing: directOwner && !acct.hasOwnerKey,
+      canDelete: !acct.watchOnly && directActive,
+      status: [...rA.map((R) => ({ accountId: R, role: 'active' as const, satisfied: satisfied(R, 'active') })), ...rO.map((R) => ({ accountId: R, role: 'owner' as const, satisfied: satisfied(R, 'owner') }))],
+    };
+  });
+  return { items, error };
+}
+
 function isExtensionPage(sender: chrome.runtime.MessageSender) {
   return sender.id === chrome.runtime.id && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
 }
@@ -1976,6 +2352,20 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getPrices(req.assetIds);
     case 'getAccountFiatTotals':
       return getAccountFiatTotals(req.accountIds);
+    case 'getAccountSecurity':
+      return getAccountSecurity(req.accountId, req.target);
+    case 'generateAccountKey':
+      return generateAccountKey(req.accountId, req.role, req.walletPassword);
+    case 'previewSecurityUpdate':
+      return previewSecurityUpdate(req);
+    case 'executeSecurityUpdate':
+      return executeSecurityUpdate(req);
+    case 'getProposals':
+      return getProposals(req.accountId);
+    case 'getProposalParams':
+      return getProposalParams();
+    case 'estimateSwapFee':
+      return estimateSwapFee(req.account);
     case 'previewWalletOps':
       return previewWalletOps(req);
     case 'executeWalletOps':

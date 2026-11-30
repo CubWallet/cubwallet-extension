@@ -15,7 +15,11 @@ export const WALLET_DEFI_OPS = [
   'liquidity_pool_deposit', 'liquidity_pool_withdraw',
   'limit_order_create', 'limit_order_cancel',
   'account_update',
+  'proposal_create', 'proposal_update', 'proposal_delete',
 ] as const;
+
+/** Operations a wallet-built proposal may wrap. */
+export const PROPOSABLE_OPS = ['transfer', 'account_update'] as const;
 export type WalletDefiOp = typeof WALLET_DEFI_OPS[number];
 
 export const TICKET_TYPES: { id: number; zh: string; en: string }[] = [
@@ -65,6 +69,9 @@ function accountField(name: string, data: Record<string, unknown>): string | und
     limit_order_create: 'seller',
     limit_order_cancel: 'fee_paying_account',
     account_update: 'account',
+    proposal_create: 'fee_paying_account',
+    proposal_update: 'fee_paying_account',
+    proposal_delete: 'fee_paying_account',
   };
   const k = keys[name];
   return k ? String(data[k] ?? '') : undefined;
@@ -98,6 +105,13 @@ export function assertWalletDefiOps(ops: Operation[], accountId: string): void {
     if (opName(op) === 'limit_order_cancel') {
       const order = String((op[1] as { order?: string }).order ?? '');
       if (!/^1\.7\.\d+$/.test(order)) throw new Error('订单 ID 格式不正确');
+    }
+    if (opName(op) === 'proposal_create') assertProposalCreateShape(op[1] as Record<string, unknown>);
+    if (opName(op) === 'proposal_update') assertProposalUpdateShape(op[1] as Record<string, unknown>, accountId);
+    if (opName(op) === 'proposal_delete') {
+      const d = op[1] as { proposal?: string; using_owner_authority?: unknown };
+      if (!/^1\.10\.\d+$/.test(String(d.proposal ?? ''))) throw new Error('提案 ID 格式不正确');
+      if (typeof d.using_owner_authority !== 'boolean') throw new Error('proposal_delete 须指定 using_owner_authority');
     }
     if (opName(op) === 'liquidity_pool_deposit' || opName(op) === 'liquidity_pool_withdraw') {
       const pool = String((op[1] as { pool?: string }).pool ?? '');
@@ -145,6 +159,49 @@ function assertLimitCreateShape(d: Record<string, unknown>): void {
   assetIdOf(d.amount_to_sell, '卖出');
   assetIdOf(d.min_to_receive, '买入');
   if (!d.expiration) throw new Error('挂单须指定过期时间');
+}
+
+function assertProposalCreateShape(d: Record<string, unknown>): void {
+  const inner = d.proposed_ops as { op: Operation }[] | undefined;
+  if (!Array.isArray(inner) || !inner.length) throw new Error('提案至少包含一个操作');
+  if (inner.length > 10) throw new Error('提案最多 10 个操作');
+  if (!d.expiration_time) throw new Error('提案须指定过期时间');
+  const r = d.review_period_seconds;
+  if (r != null && (!Number.isInteger(Number(r)) || Number(r) < 0)) throw new Error('审核期必须是非负整数(秒)');
+  for (const w of inner) {
+    const op = (w && (w as { op?: Operation }).op) as Operation;
+    const name = opName(op);
+    if (!PROPOSABLE_OPS.includes(name as typeof PROPOSABLE_OPS[number])) throw new Error(`钱包内提案不支持操作 ${name}`);
+    const x = op[1] as Record<string, any>;
+    if (name === 'transfer') {
+      if (!/^1\.2\.\d+$/.test(String(x.from ?? '')) || !/^1\.2\.\d+$/.test(String(x.to ?? ''))) throw new Error('提案转账账户无效');
+      if (x.from === x.to) throw new Error('提案转账的付款方与收款方不能相同');
+      if (signedInt(x.amount, '转账') <= 0n) throw new Error('提案转账数量必须大于 0');
+      assetIdOf(x.amount, '转账');
+    }
+    if (name === 'account_update') {
+      if (!/^1\.2\.\d+$/.test(String(x.account ?? ''))) throw new Error('提案修改的账户无效');
+      if (!x.owner && !x.active) throw new Error('提案修改权限须包含 owner 或 active');
+      if (x.new_options) throw new Error('钱包内权限提案不修改账户选项');
+      const ext = x.extensions;
+      if (ext && !Array.isArray(ext) && (ext.owner_special_authority || ext.active_special_authority)) throw new Error('钱包内提案不得设置特殊权限');
+    }
+  }
+}
+
+function assertProposalUpdateShape(d: Record<string, unknown>, accountId: string): void {
+  if (!/^1\.10\.\d+$/.test(String(d.proposal ?? ''))) throw new Error('提案 ID 格式不正确');
+  const list = (k: string) => ((d[k] as string[] | undefined) ?? []).map(String);
+  for (const k of ['active_approvals_to_add', 'active_approvals_to_remove', 'owner_approvals_to_add', 'owner_approvals_to_remove']) {
+    if (list(k).some((a) => a !== accountId)) throw new Error('只能以当前账户批准或撤销批准');
+  }
+  const total = ['active_approvals_to_add', 'active_approvals_to_remove', 'owner_approvals_to_add', 'owner_approvals_to_remove', 'key_approvals_to_add', 'key_approvals_to_remove']
+    .reduce((s, k) => s + list(k).length, 0);
+  if (!total) throw new Error('提案更新没有任何批准变化');
+  const both = (a: string, b: string) => list(a).some((x) => list(b).includes(x));
+  if (both('active_approvals_to_add', 'active_approvals_to_remove') || both('owner_approvals_to_add', 'owner_approvals_to_remove') || both('key_approvals_to_add', 'key_approvals_to_remove')) {
+    throw new Error('同一批准不能同时添加和撤销');
+  }
 }
 
 function assertVotingShape(d: Record<string, unknown>): void {

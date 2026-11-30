@@ -16,6 +16,13 @@ type AssetLite = { id: string; symbol: string; precision: number };
 type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
 const SLIPPAGES = [10, 50, 100]; // 0.1% / 0.5% / 1%
 
+function fmtRate(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return '—';
+  if (v >= 1000) return v.toFixed(2);
+  if (v >= 1) return v.toPrecision(6).replace(/\.?0+$/, '');
+  return v.toPrecision(4);
+}
+
 function fiatLine(b: BalanceView | undefined, prices: PriceMap | null, currency: string): string | null {
   if (!b || currency === 'none') return null;
   const unit = prices?.[b.asset_id];
@@ -57,6 +64,11 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [txid, setTxid] = useState<string | null>(null);
   const [updated, setUpdated] = useState<number>(0);
   const [sim, setSim] = useState<SimulationView | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [rateInverted, setRateInverted] = useState(false);
+  const [netFee, setNetFee] = useState<{ amount: string; asset_id: string; symbol: string; precision: number } | null>(null);
+  useEffect(() => { void send<{ amount: string; asset_id: string; symbol: string; precision: number }>({ type: 'estimateSwapFee', account: account.id }).then(setNetFee, () => setNetFee(null)); }, [account.id, state.network]);
   const load = useAsync();
   const submit = useAsync();
 
@@ -174,16 +186,49 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     );
   }
 
+  const usd = (raw: bigint | string | null, a: AssetLite | null): string | null => {
+    if (raw == null || !a) return null;
+    const per = prices?.[a.id]?.USD;
+    if (per == null) return null;
+    const v = Number(raw.toString()) / 10 ** a.precision * per;
+    return Number.isFinite(v) ? formatFiatFixed(v, 'USD').replace('≈ ', '') : null;
+  };
+  // spot rate from the best pair pool when there is no amount yet
+  const spot = (() => {
+    if (rate != null) return rate;
+    const p = pairPools[0];
+    if (!p || !from || !to) return null;
+    const bf = BigInt(p.asset_a === fromId ? p.balance_a : p.balance_b), bt = BigInt(p.asset_a === fromId ? p.balance_b : p.balance_a);
+    if (bf <= 0n) return null;
+    return Number(bt) / 10 ** to.precision / (Number(bf) / 10 ** from.precision);
+  })();
+  const rateText = spot != null && from && to
+    ? (rateInverted ? `1 ${to.symbol} = ${fmtRate(1 / spot)} ${from.symbol}` : `1 ${from.symbol} = ${fmtRate(spot)} ${to.symbol}`)
+    : null;
+  const feeUsdRaw = netFee && prices?.['1.3.0']?.USD != null ? Number(netFee.amount) / 10 ** netFee.precision * prices['1.3.0']!.USD! : null;
+  const feeUsd = feeUsdRaw == null ? null : feeUsdRaw > 0 && feeUsdRaw < 0.01 ? '<$0.01' : formatFiatFixed(feeUsdRaw, 'USD').replace('≈ ', '');
+  const feeBts = netFee ? `${formatAmount(netFee.amount, netFee.precision)} ${netFee.symbol}` : '';
   return (
     <div className="screen" data-testid="swap-screen">
       {embedded ? null : <PageHeader title={t('兑换', 'Swap')} onBack={nav.back} />}
       <div className="screen-body">
+        <div className="swap-card-head">
+          <span className="small muted">{t(`滑点 ${slip / 100}%`, `Slippage ${slip / 100}%`)}</span>
+          <button type="button" className="icon-btn swap-gear" data-testid="swap-settings" aria-label={t('兑换设置', 'Swap settings')} onClick={() => setShowSettings((v) => !v)}><Icon name="settings" size={18} /></button>
+          {showSettings ? (
+            <div className="swap-popover" data-testid="swap-settings-pop">
+              <div className="pop-title">{t('最大滑点', 'Max slippage')}</div>
+              <div className="chips">
+                {SLIPPAGES.map((v) => <button type="button" key={v} className={`word-chip${slip === v && !customSlip ? ' on' : ''}`} data-testid={`slip-${v}`} onClick={() => { setSlip(v); setCustomSlip(''); }}>{v / 100}%</button>)}
+                <input className="slip-input" data-testid="slip-custom" placeholder={t('自定义 %', 'Custom %')} value={customSlip} inputMode="decimal" onChange={(e) => { const v = e.target.value; setCustomSlip(v); const n = Math.round(Number(v) * 100); if (v && Number.isFinite(n) && n >= 0 && n <= 5000) setSlip(n); }} />
+              </div>
+              {slip > 300 ? <span className="hint warn-text">{t('滑点较大,成交价可能明显差于报价', 'High slippage: you may get a much worse price')}</span> : <span className="hint">{t('实际得到少于“最低接收”时交易会失败。', 'The swap fails if you would receive less than the minimum.')}</span>}
+            </div>
+          ) : null}
+        </div>
         <div className="swap-box">
           <div className="swap-side">
-            <div className="swap-side-head">
-              <span className="small muted">{t('卖出', 'You pay')}</span>
-              {balFrom ? <span className="small muted" data-testid="swap-bal-from">{t('余额', 'Balance')} {formatAmount(balFrom.amount, balFrom.precision)}{fiatLine(balFrom, prices, currency) ? ` · ${fiatLine(balFrom, prices, currency)}` : ''} <button type="button" className="link" data-testid="swap-max" onClick={() => setAmount(formatAmount(balFrom.amount, balFrom.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button></span> : <span className="small muted">{t('未持有', 'Not held')}</span>}
-            </div>
+            <div className="swap-side-head"><span className="small muted">{t('卖出', 'You pay')}</span></div>
             <div className="swap-row">
               <input className="swap-amount" data-testid="swap-amount" inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value.trim())} />
               <button type="button" className="asset-pick" data-testid="swap-from" onClick={() => setPicker('from')}>
@@ -191,19 +236,24 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
                 {from?.symbol ?? t('选择资产', 'Select')} <Icon name="down" size={14} />
               </button>
             </div>
+            <div className="swap-side-foot">
+              <span className="small muted" data-testid="swap-fiat-from">{usd(sell, from) ?? (sell ? '' : '$0.00')}</span>
+              {from ? <span className="small muted" data-testid="swap-bal-from">{t('余额', 'Balance')} {balFrom ? formatAmount(balFrom.amount, balFrom.precision) : '0'}{balFrom && balFrom.amount !== '0' ? <> <button type="button" className="link" data-testid="swap-max" onClick={() => setAmount(formatAmount(balFrom.amount, balFrom.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button></> : null}</span> : null}
+            </div>
           </div>
           <button type="button" className="swap-flip" data-testid="swap-flip" title={t('上下互换', 'Flip')} onClick={flip}><span className="flip-arrows" aria-hidden>↑↓</span></button>
           <div className="swap-side">
-            <div className="swap-side-head">
-              <span className="small muted">{t('得到(预计)', 'You receive (est.)')}</span>
-              {balTo && balTo.amount !== '0' ? <span className="small muted" data-testid="swap-bal-to">{t('余额', 'Balance')} {formatAmount(balTo.amount, balTo.precision)}{fiatLine(balTo, prices, currency) ? ` · ${fiatLine(balTo, prices, currency)}` : ''}</span> : null}
-            </div>
+            <div className="swap-side-head"><span className="small muted">{t('得到(预计)', 'You receive (est.)')}</span></div>
             <div className="swap-row">
               <div className="swap-amount out" data-testid="swap-out">{q && to ? formatAmount(q.receive.toString(), to.precision) : '0'}</div>
               <button type="button" className="asset-pick" data-testid="swap-to" onClick={() => setPicker('to')}>
                 {to ? <AssetIcon symbol={to.symbol} id={to.id} size={22} /> : null}
                 {to?.symbol ?? t('选择资产', 'Select')} <Icon name="down" size={14} />
               </button>
+            </div>
+            <div className="swap-side-foot">
+              <span className="small muted" data-testid="swap-fiat-to">{q && to ? usd(q.receive, to) ?? '' : '$0.00'}</span>
+              {to ? <span className="small muted" data-testid="swap-bal-to">{t('余额', 'Balance')} {balTo ? formatAmount(balTo.amount, balTo.precision) : '0'}</span> : null}
             </div>
           </div>
         </div>
@@ -214,27 +264,40 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         {toId && fromId && data && pairPools.length === 0 ? <div className="warn" data-testid="swap-nopool">{t('这两个资产之间没有可用的流动池(本钱包只做单池兑换,不做多跳路由)。', 'No liquidity pool for this pair (single-pool swaps only, no multi-hop).')}</div> : null}
         {chosen?.error ? <div className="error">{chosen.error}</div> : null}
 
-        <div className="swap-slip">
-          <span className="small muted">{t('滑点容忍度', 'Slippage tolerance')}</span>
-          <div className="chips">
-            {SLIPPAGES.map((v) => <button type="button" key={v} className={`word-chip${slip === v && !customSlip ? ' on' : ''}`} data-testid={`slip-${v}`} onClick={() => { setSlip(v); setCustomSlip(''); }}>{v / 100}%</button>)}
-            <input className="slip-input" data-testid="slip-custom" placeholder={t('自定义 %', 'Custom %')} value={customSlip} inputMode="decimal" onChange={(e) => { const s = e.target.value; setCustomSlip(s); const n = Math.round(Number(s) * 100); if (s && Number.isFinite(n) && n >= 0 && n <= 5000) setSlip(n); }} />
+        {rateText || netFee ? (
+          <div className="swap-info" data-testid="swap-info">
+            <div className="swap-info-row">
+              {rateText ? <button type="button" className="rate-btn" data-testid="swap-rate" title={t('点击切换方向', 'Tap to invert')} onClick={() => setRateInverted((v) => !v)}>{rateText}</button> : <span />}
+              {netFee ? (
+                <button type="button" className="fee-btn" data-testid="swap-fee-toggle" onClick={() => setShowDetails((v) => !v)}>
+                  <Icon name="gas" size={14} />
+                  <span>{feeBts}</span>
+                  <Icon name="down" size={12} />
+                </button>
+              ) : null}
+            </div>
+            {showDetails ? (
+              <dl className="kv-list swap-details" data-testid="swap-details">
+                {netFee ? <><dt>{t('网络手续费', 'Network fee')}</dt><dd data-testid="swap-netfee">{formatAmount(netFee.amount, netFee.precision)} {netFee.symbol}{feeUsd ? <span className="muted"> ({feeUsd})</span> : null}</dd></> : null}
+                {q && chosen && to && from && min ? (
+                  <>
+                    <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
+                    {q.makerMarketFee > 0n ? <><dt>{t('卖出资产市场费', 'Market fee (sold)')}</dt><dd>{fmtA(q.makerMarketFee, from)}</dd></> : null}
+                    {q.takerMarketFee > 0n ? <><dt>{t('买入资产市场费', 'Market fee (bought)')}</dt><dd>{fmtA(q.takerMarketFee, to)}</dd></> : null}
+                    <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
+                    <dt>{t('价格影响', 'Price impact')}</dt><dd data-testid="swap-impact" className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
+                    <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.pool.id}</dd>
+                  </>
+                ) : <><dt>{t('报价', 'Quote')}</dt><dd className="muted">{t('输入数量后显示池费、最低接收和价格影响', 'Enter an amount to see pool fee, minimum received and price impact')}</dd></>}
+              </dl>
+            ) : null}
           </div>
-          {slip > 300 ? <span className="hint warn-text">{t('滑点较大,成交价可能明显差于报价', 'High slippage: you may get a much worse price')}</span> : null}
-        </div>
+        ) : null}
 
         {q && chosen && to && from && min ? (
-          <div className="swap-quote" data-testid="swap-quote">
-            <dl className="kv-list">
-              <dt>{t('价格', 'Rate')}</dt><dd>1 {from.symbol} ≈ {rate?.toPrecision(6)} {to.symbol}</dd>
-              <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
-              <dt>{t('价格影响', 'Price impact')}</dt><dd data-testid="swap-impact" className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
-              <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
-              {q.makerMarketFee > 0n ? <><dt>{t('卖出资产市场费', 'Market fee (sold)')}</dt><dd>{fmtA(q.makerMarketFee, from)}</dd></> : null}
-              {q.takerMarketFee > 0n ? <><dt>{t('买入资产市场费', 'Market fee (bought)')}</dt><dd>{fmtA(q.takerMarketFee, to)}</dd></> : null}
-            </dl>
-            <PoolCard pool={chosen.pool} data={data!} explorer={explorer} />
-            {ranked.length > 1 ? (
+          <>
+            {showDetails ? <PoolCard pool={chosen.pool} data={data!} explorer={explorer} /> : null}
+            {ranked.length > 1 && showDetails ? (
               <label className="field">
                 <span className="field-label">{t(`可用流动池(${ranked.length} 个,默认选输出最多的)`, `Pools (${ranked.length}; best output preselected)`)}</span>
                 <select data-testid="swap-pool" value={chosen.pool.id} onChange={(e) => setPoolPick(e.target.value)}>
@@ -244,8 +307,8 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             ) : null}
             {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}</div> : null}
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
-            <div className="small muted">{t(`报价按池子当前链上状态精确计算(与 bitshares-core 公式一致),${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新;确认时钱包会再次核对。`, `Exact quote from the pool's current on-chain state (bitshares-core formula), updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago; re-checked before signing.`)}</div>
-          </div>
+            <div className="small muted">{t(`报价按池子当前链上状态精确计算,${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新;确认时钱包会再次核对。`, `Exact quote from the pool's on-chain state, updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago; re-checked before signing.`)}</div>
+          </>
         ) : null}
 
         <ErrorBox error={load.error ?? submit.error} />

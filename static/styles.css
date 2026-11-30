@@ -450,3 +450,85 @@ select option { background: var(--bg); color: var(--fg); }
 [data-testid="smartcoin-mode"] { flex-wrap: nowrap; gap: 0; }
 [data-testid="smartcoin-mode"] .seg { white-space: nowrap; padding: 10px 4px; font-size: 13px; }
 .brand-logo-unlock { margin: 8px auto 4px; }
+/* ---------- v0.13: swap-hub segments (orders / pools) share the swap card system ---------- */
+.swap-box.stack { gap: 8px; }
+.unit-pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 12px; font-weight: 600; white-space: nowrap; background: var(--bg); border: 1px solid var(--line); max-width: 55%; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+.asset-input { padding: 4px 10px; gap: 6px; background: var(--bg); cursor: text; }
+.asset-input input { border: 0; background: transparent; padding: 2px 0; width: 64px; font-weight: 600; font-size: 14px; text-transform: uppercase; }
+.asset-input input:focus { outline: none; }
+.asset-input:focus-within { border-color: var(--accent); }
+.check-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg2); }
+.check-line input { margin: 0; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; margin-top: 4px; }
+.section-head .defi-sub { margin: 0; }
+.empty-card { background: var(--bg2); border: 1px dashed var(--line); border-radius: 12px; padding: 14px; text-align: center; }
+.card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.card-list li { display: flex; align-items: center; gap: 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.card-list li .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pool-load-row { display: flex; gap: 8px; align-items: center; }
+.pool-load-row .search { display: flex; }
+.pool-load-row .search { border: 1px solid var(--line); padding: 0 14px; } .pool-load-row .search input { width: 100%; padding: 9px 0; }
+.pool-load-row button { flex: none; }
+.swap-quote .pool-head { display: flex; justify-content: space-between; align-items: baseline; }
+.seg-pills { display: flex; gap: 4px; background: var(--bg2); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+.seg-pills .pill { flex: 1; border: 0; background: transparent; padding: 7px 10px; font-size: 13px; color: var(--fg2); white-space: nowrap; }
+.seg-pills .pill.on { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+/* ---------- v0.13: proposals / account permissions ---------- */
+.note-text { margin: 0; line-height: 1.5; }
+.info-note { background: var(--accent-soft); color: var(--fg); border-radius: 10px; padding: 9px 11px; font-size: 12.5px; line-height: 1.55; }
+.acct-chip { display: flex; align-items: baseline; gap: 6px; }
+.form-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.field-row { display: flex; gap: 8px; } .field-row.end { align-items: flex-end; } .field-row .grow { flex: 1; min-width: 0; }
+.w-96 { width: 96px; flex: none; }
+.load-btn { height: 38px; padding: 0 14px; font-size: 13px; }
+.defi-sub.tight { margin: 4px 0 0; font-size: 13px; }
+.auth-editor { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.auth-head { display: flex; align-items: center; gap: 8px; }
+.auth-sum { margin-left: auto; font-size: 12px; color: var(--fg2); white-space: nowrap; }
+.auth-num { width: 56px; text-align: center; padding: 6px 4px; flex: none; }
+.auth-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.auth-list li { display: flex; align-items: center; gap: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 6px 8px; min-height: 40px; }
+.auth-ico { color: var(--fg2); display: inline-flex; flex: none; }
+.auth-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.auth-id.mono { font-size: 11.5px; }
+.auth-add { display: flex; gap: 6px; align-items: center; }
+.auth-add select { width: 64px; padding: 7px 4px; flex: none; }
+.auth-add input.grow { flex: 1; min-width: 0; padding: 7px 8px; }
+.auth-add .small-btn { flex: none; padding: 7px 10px; }
+.auth-gen { align-self: flex-start; }
+.tag.ok-tag { background: var(--good-bg); color: var(--good); text-transform: none; }
+.tag.bad-tag { background: var(--bad-bg); color: var(--bad); text-transform: none; }
+.tag.warn-tag { background: var(--warn-bg); color: var(--warn); text-transform: none; }
+.inline-pw { display: flex; flex-direction: column; gap: 6px; background: var(--warn-bg); border-radius: 10px; padding: 10px; }
+.inline-pw .row > button { flex: none; }
+.diff-box { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--bg2); font-size: 12.5px; }
+.diff-title { font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+.diff-line { word-break: break-all; }
+.diff-add { color: var(--good); } .diff-remove { color: var(--bad); } .diff-weight, .diff-threshold { color: var(--warn); }
+.warn-list { background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 8px 10px 8px 26px; margin: 0; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+button.danger-btn { background: var(--bad); border-color: var(--bad); color: #fff; }
+.danger-text { color: var(--bad); }
+.proposal-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.proposal-head { display: flex; align-items: center; gap: 4px; }
+.proposal-head .grow { flex: 1; }
+.proposal-ops { margin: 2px 0; padding-left: 18px; font-size: 13px; display: flex; flex-direction: column; gap: 3px; word-break: break-word; }
+.proposal-approvals { display: flex; flex-wrap: wrap; gap: 4px; }
+.appr { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--bg3); color: var(--fg2); }
+.appr.appr-ok { background: var(--good-bg); color: var(--good); }
+.proposal-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.proposal-actions .small-btn { padding: 6px 12px; }
+.confirm-details { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--bg2); display: flex; flex-direction: column; gap: 4px; font-size: 13px; word-break: break-word; }
+/* ---------- v0.13: Uniswap-style swap card ---------- */
+.swap-card-head { position: relative; display: flex; align-items: center; justify-content: space-between; margin-bottom: -6px; }
+.swap-gear { padding: 6px; color: var(--fg2); }
+.swap-popover { position: absolute; right: 0; top: 36px; z-index: 5; width: 280px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.14); padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.swap-popover .pop-title { font-weight: 600; font-size: 13px; }
+.swap-popover .word-chip.on { background: var(--accent-soft); border-color: var(--accent); }
+.swap-popover .slip-input { width: 84px; }
+.swap-side-foot { display: flex; justify-content: space-between; align-items: center; min-height: 18px; }
+.swap-info { border: 1px solid var(--line); border-radius: 14px; padding: 4px 6px; display: flex; flex-direction: column; }
+.swap-info-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rate-btn, .fee-btn { border: 0; background: transparent; padding: 8px 6px; font-size: 13px; font-weight: 500; color: var(--fg); border-radius: 8px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fee-btn { color: var(--fg2); gap: 4px; flex: none; display: inline-flex; align-items: center; }
+.rate-btn:hover, .fee-btn:hover { background: var(--bg2); }
+.swap-details { padding: 6px 6px 10px; border-top: 1px solid var(--line); font-size: 13px; }

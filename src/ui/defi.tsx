@@ -11,9 +11,11 @@ import { SmartcoinScreen } from './smartcoin';
 import { PoolLpScreen } from './pool-lp';
 import { OrdersScreen } from './orders';
 import { VotingScreen } from './voting';
+import { ProposalsScreen } from './proposals';
+import { SecurityScreen } from './security';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 
-type Section = 'menu' | 'lock' | 'flash' | 'ltm' | 'smartcoin' | 'pool' | 'orders' | 'voting';
+type Section = 'menu' | 'lock' | 'flash' | 'ltm' | 'smartcoin' | 'pool' | 'orders' | 'voting' | 'proposals' | 'security';
 type FlashKind = 'borrow' | 'create' | 'update' | 'delete';
 
 export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
@@ -37,6 +39,8 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => setSection('menu')} />;
   if (section === 'voting') return <VotingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   return (
     <div className="defi" data-testid="defi">
@@ -71,6 +75,18 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
           <span className="action-icon"><Icon name="check" /></span>
           <span className="grow left"><b>{t('投票', 'Voting')}</b>
             <span className="menu-sub">{t('设置投票代理,或为见证人与理事会投票。只需 active 密钥,保留其它账户选项。', 'Set a voting proxy, or vote for witnesses and committee. Only the active key is needed; other account options are preserved.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-proposals" onClick={() => setSection('proposals')}>
+          <span className="action-icon"><Icon name="contacts" /></span>
+          <span className="grow left"><b>{t('提案 / 多签', 'Proposals / multi-sig')}</b>
+            <span className="menu-sub">{t('发起转账或权限修改提案,查看并批准、撤销或删除与你相关的提案。', 'Propose a transfer or permission change; review, approve, revoke or delete proposals that involve you.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-security" onClick={() => setSection('security')}>
+          <span className="action-icon"><Icon name="key" /></span>
+          <span className="grow left"><b>{t('账户权限', 'Account permissions')}</b>
+            <span className="menu-sub">{t('查看和修改 active / owner 权限、多签阈值与备注密钥,支持在钱包内轮换密钥。', 'View and edit active / owner authorities, multi-sig thresholds and the memo key; rotate keys inside the wallet.')}</span></span>
           <Icon name="right" size={16} />
         </button>
         <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => setSection('flash')}>
@@ -293,6 +309,7 @@ function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; ac
         ) : status ? (
           <>
             <p>{t('升级为终身会员需要支付一次性会费,之后不必再缴年费。', 'Upgrading to a lifetime member requires a one-time fee; no annual fee afterwards.')}</p>
+            <div className="info-note" data-testid="ltm-cashback">{t('成为终身会员后,你支付的所有手续费都可返还 80%。市场有推荐奖励时,你和你推荐的用户挂单成交,你也能拿到奖励。', 'As a lifetime member, 80% of every fee you pay comes back to you. Where a market offers referral rewards, you also earn them when your orders, or those of users you referred, are filled.')}</div>
             <dl className="kv-list">
               <dt>{t('终身会费', 'Lifetime fee')}</dt>
               <dd data-testid="ltm-fee">{formatAmount(status.fee, status.feePrecision)} {status.feeSymbol}</dd>

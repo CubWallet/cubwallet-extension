@@ -1,3 +1,4 @@
+import { sortHistoryNewestFirst } from '../lib/pending';
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, useExplorer } from './prefs';
@@ -18,7 +19,7 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
   const { busy, error, run } = useAsync();
   const load = (before: number | null, reset: boolean) => run(async () => {
     const r = await send<HistoryResult>({ type: 'getHistory', accountId, before, limit: 15 });
-    setItems((cur) => (reset ? r.items : [...cur, ...r.items.filter((x) => !cur.some((c) => c.id === x.id))]));
+    setItems((cur) => sortHistoryNewestFirst(reset ? r.items : [...cur, ...r.items.filter((x) => !cur.some((c) => c.id === x.id))]));
     setNext(r.next);
     setMeta({ source: r.source, esError: r.esError });
   });
