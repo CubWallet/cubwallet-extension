@@ -27,7 +27,7 @@ async def main():
         newp = asyncio.ensure_future(ctx.wait_for_event('page', timeout=15000))
         await pop.click('[data-testid=trade-open]')
         tp = await newp; await tp.wait_for_load_state()
-        ok('wallet: header button opens BTS Trade home in a new tab', tp.url.startswith('https://xiao93.github.io/bts-wallet/trade/'), tp.url)
+        ok('wallet: header button opens CubWallet Trade home in a new tab', tp.url.startswith('https://cubwallet.github.io/trade/'), tp.url)
         await tp.close()
         await pop.locator('[data-testid=asset-row][data-asset="1.3.0"]').first.click()
         await pop.wait_for_selector('[data-testid=asset-trade]', timeout=20000); await pop.wait_for_timeout(1500)
@@ -35,7 +35,7 @@ async def main():
         newp = asyncio.ensure_future(ctx.wait_for_event('page', timeout=15000))
         await pop.click('[data-testid=asset-trade]')
         tp = await newp; await tp.wait_for_load_state()
-        ok('wallet: token Trade button deep-links #/token/<SYMBOL>', tp.url.endswith('/bts-wallet/trade/#/token/BTS'), tp.url)
+        ok('wallet: token Trade button deep-links #/token/<SYMBOL>', tp.url.endswith('cubwallet.github.io/trade/#/token/BTS'), tp.url)
         await tp.close()
         await pop.close()
 

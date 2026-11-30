@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXT_NAME = sys.argv[1] if len(sys.argv) > 1 else 'dist-smoke'
 EXT = os.path.join(ROOT, EXT_NAME)
 RELEASE = EXT_NAME == 'dist'
-SHOTS = os.path.join(tempfile.gettempdir(), 'bts-wallet-smoke-shots')
+SHOTS = os.path.join(tempfile.gettempdir(), 'cubwallet-smoke-shots')
 os.makedirs(SHOTS, exist_ok=True)
 PW = 'smoke-test-password-123'
 TEST_WIF = '5KQwrPbwdL6PhXujxW37FSSQZ1JiwsST4cqQzDeyXtP79zkvFD3'  # well-known example WIF, not a real account key
@@ -450,10 +450,10 @@ async def main():
         mm_asset = os.path.join(ROOT, '..', 'research', 'metamask-ux', 'shots', '40-send.png')
         mm_form = os.path.join(ROOT, '..', 'research', 'metamask-ux', 'shots', '41-send-step2.png')
         if os.path.isfile(mm_asset) and os.path.isfile(f'{SHOTS}/81-send-asset-picker.png'):
-            compose_side_by_side(f'{SHOTS}/81-send-asset-picker.png', mm_asset, f'{SHOTS}/86-send-vs-metamask-asset.png', 'BTS Wallet 0.10 · 选择资产', 'MetaMask 13.58 · Select asset')
+            compose_side_by_side(f'{SHOTS}/81-send-asset-picker.png', mm_asset, f'{SHOTS}/86-send-vs-metamask-asset.png', 'CubWallet · 选择资产', 'MetaMask 13.58 · Select asset')
             ok('side-by-side asset picker vs MetaMask 13.58 reference', os.path.isfile(f'{SHOTS}/86-send-vs-metamask-asset.png'))
         if os.path.isfile(mm_form) and os.path.isfile(f'{SHOTS}/82-send-form-filled-light.png'):
-            compose_side_by_side(f'{SHOTS}/82-send-form-filled-light.png', mm_form, f'{SHOTS}/87-send-vs-metamask-form.png', 'BTS Wallet 0.10 · 发送页', 'MetaMask 13.58 · To + Amount')
+            compose_side_by_side(f'{SHOTS}/82-send-form-filled-light.png', mm_form, f'{SHOTS}/87-send-vs-metamask-form.png', 'CubWallet · 发送页', 'MetaMask 13.58 · To + Amount')
             ok('side-by-side send form vs MetaMask 13.58 classic', os.path.isfile(f'{SHOTS}/87-send-vs-metamask-form.png'))
 
 
