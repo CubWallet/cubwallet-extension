@@ -29,7 +29,7 @@ export function Onboarding({ network, onFinished }: { network: NetworkId; onFini
   return (
     <div className="ob-shell" data-testid="onboarding">
       <header className="ob-top">
-        <div className="ob-logo"><BrandLogo size={28} /> BTS Wallet</div>
+        <div className="ob-logo"><BrandLogo size={32} /> BTS Wallet</div>
         <LanguageSelect testid="ob-lang" />
       </header>
       <main className="ob-card">
@@ -52,7 +52,7 @@ function Welcome({ onChoose }: { onChoose: (p: Path) => void }) {
   const t = useT();
   return (
     <div className="ob-step center-text" data-testid="ob-welcome">
-      <div className="ob-hero"><BrandLogo size={88} /></div>
+      <div className="ob-hero"><BrandLogo size={144} /></div>
       <h1 className="ob-title">{t('欢迎使用 BTS Wallet', 'Welcome to BTS Wallet')}</h1>
       <p className="muted">{t('开源、自托管的 BitShares 浏览器钱包。私钥只加密保存在这台设备上。', 'An open-source, self-custody BitShares wallet. Your keys stay encrypted on this device.')}</p>
       <div className="ob-actions col">

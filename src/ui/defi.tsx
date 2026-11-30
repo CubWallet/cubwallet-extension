@@ -43,24 +43,6 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
       <div className="screen-body">
         <h2 className="defi-title">{t('去中心化金融', 'DeFi')}</h2>
         <p className="muted small">{t('在钱包内直接构造并确认原生操作。闪电贷必须在同一笔交易内借入并还清。', 'Build and confirm native operations in the wallet. A flash loan must be borrowed and repaid in the same transaction.')}</p>
-        <button type="button" className="defi-card" data-testid="defi-lock" onClick={() => setSection('lock')}>
-          <span className="action-icon"><Icon name="lock" /></span>
-          <span className="grow left"><b>{t('锁仓 (投票票)', 'Lock (voting ticket)')}</b>
-            <span className="menu-sub">{t('ticket_create / ticket_update：将资产锁定为投票票,可选 180/360/720 天或永久。', 'ticket_create / ticket_update: lock assets as a voting ticket for 180/360/720 days or forever.')}</span></span>
-          <Icon name="right" size={16} />
-        </button>
-        <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => setSection('flash')}>
-          <span className="action-icon"><Icon name="defi" /></span>
-          <span className="grow left"><b>{t('闪电贷', 'Flash loan')}</b>
-            <span className="menu-sub">{t('创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。', 'Create or manage a fund; a borrow always includes the matching repay in the same transaction.')}</span></span>
-          <Icon name="right" size={16} />
-        </button>
-        <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => setSection('ltm')}>
-          <span className="action-icon"><Icon name="shield" /></span>
-          <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b>
-            <span className="menu-sub">{t('account_upgrade：支付一次性会费,成为终身会员。', 'account_upgrade: pay the one-time fee to become a lifetime member.')}</span></span>
-          <Icon name="right" size={16} />
-        </button>
         <button type="button" className="defi-card" data-testid="defi-smartcoin" onClick={() => setSection('smartcoin')}>
           <span className="action-icon"><Icon name="shield" /></span>
           <span className="grow left"><b>{t('智能币', 'Smartcoins')}</b>
@@ -79,10 +61,28 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
             <span className="menu-sub">{t('创建或取消限价单,并查看“我的挂单”。', 'Create or cancel a limit order, and review your open orders.')}</span></span>
           <Icon name="right" size={16} />
         </button>
+        <button type="button" className="defi-card" data-testid="defi-lock" onClick={() => setSection('lock')}>
+          <span className="action-icon"><Icon name="lock" /></span>
+          <span className="grow left"><b>{t('锁仓 (投票票)', 'Lock (voting ticket)')}</b>
+            <span className="menu-sub">{t('ticket_create / ticket_update：将资产锁定为投票票,可选 180/360/720 天或永久。', 'ticket_create / ticket_update: lock assets as a voting ticket for 180/360/720 days or forever.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
         <button type="button" className="defi-card" data-testid="defi-voting" onClick={() => setSection('voting')}>
           <span className="action-icon"><Icon name="check" /></span>
           <span className="grow left"><b>{t('投票', 'Voting')}</b>
             <span className="menu-sub">{t('设置投票代理,或为见证人与理事会投票。只需 active 密钥,保留其它账户选项。', 'Set a voting proxy, or vote for witnesses and committee. Only the active key is needed; other account options are preserved.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => setSection('flash')}>
+          <span className="action-icon"><Icon name="defi" /></span>
+          <span className="grow left"><b>{t('闪电贷', 'Flash loan')}</b>
+            <span className="menu-sub">{t('创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。', 'Create or manage a fund; a borrow always includes the matching repay in the same transaction.')}</span></span>
+          <Icon name="right" size={16} />
+        </button>
+        <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => setSection('ltm')}>
+          <span className="action-icon"><Icon name="shield" /></span>
+          <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b>
+            <span className="menu-sub">{t('account_upgrade：支付一次性会费,成为终身会员。', 'account_upgrade: pay the one-time fee to become a lifetime member.')}</span></span>
           <Icon name="right" size={16} />
         </button>
         {account.watchOnly ? <div className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}

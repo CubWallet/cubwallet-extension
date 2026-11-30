@@ -155,7 +155,7 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
               <div className="warn" data-testid="smartcoin-settled">{t('该资产已全局清算,不能再开新仓,只能竞价抵押(bid_collateral)领取剩余结算。', 'This asset is globally settled. New loans are closed; you can only bid collateral.')}</div>
             ) : null}
 
-            <div className="seg-tabs wrap" data-testid="smartcoin-mode">
+            <div className="seg-tabs nowrap" data-testid="smartcoin-mode">
               {market.globallySettled
                 ? <button type="button" className="seg active" data-testid="smartcoin-tab-bid">{t('竞价抵押', 'Bid collateral')}</button>
                 : ([['borrow', t('借款', 'Borrow')], ['repay', t('还款', 'Repay')], ['add', t('增加抵押', 'Add collateral')], ['remove', t('减少抵押', 'Remove collateral')]] as const).map(([k, lab]) => (

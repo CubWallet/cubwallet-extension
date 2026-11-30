@@ -95,7 +95,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
   }
   return (
     <div className="app" data-route={route.name}>
-      {FULL ? <div className="full-brand"><BrandLogo size={28} /> BTS Wallet</div> : null}
+      {FULL ? <div className="full-brand"><BrandLogo size={32} /> BTS Wallet</div> : null}
       <div className={`app-col${isTab ? ' has-tabs' : ''}`}>
         {isTab ? <Header state={state} nav={nav} full={FULL} /> : null}
         <div className={isTab ? 'tab-body' : undefined}>{body}</div>
@@ -150,7 +150,7 @@ function Unlock({ onDone }: { onDone: (s: WalletState) => void }) {
     <div className="unlock-wrap">
       <div className="unlock-lang"><LanguageSelect testid="unlock-lang" /></div>
       <form className="unlock" data-testid="unlock" onSubmit={(e) => { e.preventDefault(); void run(async () => onDone(await send({ type: 'unlock', password: pw }))); }}>
-        <BrandLogo size={72} className="brand-logo-unlock" />
+        <BrandLogo size={128} className="brand-logo-unlock" />
         <h1>{t('欢迎回来', 'Welcome back')}</h1>
         <p className="muted">{t('去中心化交易,从这里开始', 'The decentralized exchange awaits')}</p>
         <input type="password" data-testid="unlock-pw" placeholder={t('输入密码', 'Enter your password')} value={pw} onChange={(e) => setPw(e.target.value)} autoFocus />

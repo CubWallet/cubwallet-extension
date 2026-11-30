@@ -188,7 +188,7 @@ body.full .unlock-wrap { max-width: 460px; margin: 40px auto; background: var(--
 .ob-title { font-size: 24px; margin: 0; line-height: 1.25; }
 .ob-back { position: absolute; left: 16px; top: 22px; border: none; background: none; font-size: 26px; padding: 0 8px; line-height: 1; }
 .ob-step .ob-back + .ob-title { margin-top: 18px; }
-.ob-hero { display: flex; justify-content: center; padding: 18px 0 4px; }
+.ob-hero { display: flex; justify-content: center; padding: 8px 0 12px; }
 .ob-actions { display: flex; gap: 10px; }
 .ob-actions.col { flex-direction: column; margin-top: 6px; }
 .terms { margin-top: 6px; }
@@ -410,7 +410,7 @@ select option { background: var(--bg); color: var(--fg); }
 [data-theme="dark"] .send-amt-box, [data-theme="dark"] .send-amt-input { color: var(--fg); background: var(--bg); }
 [data-theme="dark"] .send-asset-btn { background: var(--bg2); color: var(--fg); }
 
-.brand-logo { display: inline-block; vertical-align: middle; flex: none; border-radius: 22%; }
+.brand-logo { display: inline-block; vertical-align: middle; flex: none; }
 .full-brand { display: flex; align-items: center; gap: 8px; }
 .app-col.has-tabs { min-height: 600px; }
 .tab-body { flex: 1; min-height: 0; overflow: auto; }
@@ -445,3 +445,8 @@ select option { background: var(--bg); color: var(--fg); }
 .swap-hub-tabs { padding: 0 12px; flex: none; }
 .swap-hub { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .check-row { display: flex; gap: 8px; align-items: flex-start; width: 100%; }
+
+.seg-tabs.nowrap { flex-wrap: nowrap; }
+[data-testid="smartcoin-mode"] { flex-wrap: nowrap; gap: 0; }
+[data-testid="smartcoin-mode"] .seg { white-space: nowrap; padding: 10px 4px; font-size: 13px; }
+.brand-logo-unlock { margin: 8px auto 4px; }

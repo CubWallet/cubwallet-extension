@@ -169,7 +169,7 @@ function About({ nav }: { nav: Nav }) {
     <div className="screen" data-testid="settings-about-page">
       <PageHeader title={t('关于', 'About')} onBack={nav.back} />
       <div className="screen-body center-text">
-        <BrandLogo size={72} />
+        <BrandLogo size={96} />
         <h2>BTS Wallet</h2>
         <div data-testid="about-version">{t('版本', 'Version')} {m.version}</div>
         <div className="small muted">{t('扩展 ID', 'Extension ID')}:{chrome.runtime.id}</div>
