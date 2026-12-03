@@ -25,7 +25,7 @@ export const NETWORKS: Record<NetworkId, Network> = {
       'wss://node.xbts.io/ws',
       'wss://api.dex.trading/',
     ],
-    faucet: 'http://43.167.238.79/api/v1/accounts',
+    faucet: 'http://34.182.28.26/api/v1/accounts',
   },
   testnet: {
     id: 'testnet',

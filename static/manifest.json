@@ -26,7 +26,7 @@
     "notifications"
   ],
   "host_permissions": [
-    "http://43.167.238.79/*"
+    "http://34.182.28.26/*"
   ],
   "content_scripts": [
     {
@@ -56,6 +56,6 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss: https: http://43.167.238.79; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src wss: https: http://34.182.28.26; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   }
 }
