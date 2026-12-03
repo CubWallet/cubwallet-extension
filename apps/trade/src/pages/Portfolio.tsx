@@ -59,7 +59,7 @@ export function PortfolioPage() {
         </div>
       </div>
       <Panel title={t('持仓', 'Holdings')} testid="holdings">
-        <table className="tbl" data-testid="holdings-table">
+        <div className="tbl-wrap"><table className="tbl" data-testid="holdings-table">
           <thead><tr><th>{t('资产', 'Asset')}</th><th className="r">{t('数量', 'Amount')}</th><th className="r">{t('价格', 'Price')}</th><th className="r">24h</th><th className="r">{t('价值', 'Value')}</th><th className="r">{t('占比', 'Share')}</th><th /></tr></thead>
           <tbody>{shown.map((h) => (
             <tr key={h.id} data-testid="holding-row">
@@ -72,13 +72,13 @@ export function PortfolioPage() {
               <td className="r"><a className="small-btn" href={href({ page: 'token', symbol: h.symbol })}>{t('交易', 'Trade')}</a></td>
             </tr>
           ))}</tbody>
-        </table>
+        </table></div>
         {small.length ? <button className="link small show-small" onClick={() => setShowSmall((x) => !x)} data-testid="toggle-small">{showSmall ? t('隐藏小额和无报价资产', 'Hide small and unpriced balances') : t(`显示 ${small.length} 个小额或无报价资产(< $0.01)`, `Show ${small.length} small or unpriced balances (< $0.01)`)}</button> : null}
         {!pf.holdings.length ? <div className="empty-state muted">{t('该账户没有余额', 'No balances')}</div> : null}
       </Panel>
       <Panel title={t('挂单', 'Open orders')} testid="orders">
         {!w.orders.length ? <div className="empty-state muted small">{t('没有挂单', 'No open orders')}</div> : (
-          <table className="tbl" data-testid="orders-table">
+          <div className="tbl-wrap"><table className="tbl" data-testid="orders-table">
             <thead><tr><th>{t('订单', 'Order')}</th><th>{t('卖出', 'Selling')}</th><th>{t('价格', 'Price')}</th><th>{t('过期', 'Expires')}</th><th /></tr></thead>
             <tbody>{w.orders.map((o) => {
               const b = o.sell_price.base, q = o.sell_price.quote;
@@ -93,7 +93,7 @@ export function PortfolioPage() {
                 </tr>
               );
             })}</tbody>
-          </table>
+          </table></div>
         )}
       </Panel>
       <ActivityPanel />

@@ -54,6 +54,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const [tf, setTf] = useState<Timeframe['key']>('1W');
   const [chartMode, setChartMode] = useState<'candle' | 'line'>('candle');
   const [side, setSide] = useState<'book' | 'trades'>('book');
+  const [mView, setMView] = useState<'book' | 'trades' | 'trade' | 'pools' | 'about'>('book');
   const [bottom, setBottom] = useState<'orders' | 'pools' | 'about'>('orders');
   const [mode, setMode] = useState<'swap' | 'limit'>('swap');
   const [picked, setPicked] = useState<{ v: number; n: number } | null>(null);
@@ -126,7 +127,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   };
 
   return (
-    <div className="page token-page" data-testid="token-page" data-symbol={token.symbol}>
+    <div className={`page token-page m-view-${mView}`} data-testid="token-page" data-symbol={token.symbol}>
       <div className="token-head">
         <TokenIcon id={token.id} symbol={token.symbol} size={40} />
         <div className="th-name">
@@ -151,7 +152,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
         </label>
       </div>
 
-      <div className="trade-grid">
+      <div className={`trade-grid m-view-${mView}`}>
         <div className="col-main">
           <Panel className="chart-panel" testid="chart-panel" title={<span>{token.symbol}/{quote.symbol} {candles.data ? <span className="src-tag" data-testid="chart-source">{candles.data.source === 'pool' ? t('流动池成交', 'Pool swaps') : t('订单簿成交', 'Order book')}</span> : null}</span>} right={
             <div className="chart-tools">
@@ -161,6 +162,15 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
           }>
             {candles.data ? <PriceChart candles={candles.data.candles} mode={chartMode} span={tfObj.span} bucket={tfObj.bucket * tfObj.group} lang={lang} quote={quote.symbol} /> : <div className="chart"><div className="chart-empty muted">{candles.error ?? t('加载图表…', 'Loading chart…')}</div></div>}
           </Panel>
+          <div className="m-token-tabs m-only" data-testid="m-token-tabs">
+            <Tabs value={mView} onChange={(v) => { setMView(v); if (v === 'book' || v === 'trades') setSide(v); if (v === 'pools' || v === 'about') setBottom(v === 'pools' ? 'pools' : 'about'); }} testid="m-token-tab" className="m-seg" items={[
+              { id: 'book', label: t('订单簿', 'Order book') },
+              { id: 'trades', label: t('成交', 'Trades') },
+              { id: 'trade', label: t('交易', 'Trade') },
+              { id: 'pools', label: t('流动池', 'Pools') },
+              { id: 'about', label: t('关于', 'About') },
+            ]} />
+          </div>
           <Panel className="bottom-panel" testid="bottom-panel">
             <Tabs value={bottom} onChange={setBottom} testid="bottom" items={[
               { id: 'orders', label: `${t('我的挂单', 'Open orders')}${w.account ? ` (${myOrders.length})` : ''}` },
