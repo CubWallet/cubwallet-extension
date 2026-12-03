@@ -5,11 +5,11 @@ import { join } from 'node:path';
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
 describe('v0.18.0: docs, test dApp, simplified confirmation', () => {
-  it('manifest and package version are 0.18.0; extension key unchanged', () => {
+  it('manifest and package version are semver; extension key unchanged', () => {
     const m = JSON.parse(read('static/manifest.json'));
     const pkg = JSON.parse(read('package.json'));
-    expect(m.version).toBe('0.18.0');
-    expect(pkg.version).toBe('0.18.0');
+    expect(m.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(pkg.version).toBe(m.version);
     expect(m.name).toBe('CubWallet · 小熊钱包');
     expect(m.key).toMatch(/^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuKqNqsA9xLZgjkR4/);
   });

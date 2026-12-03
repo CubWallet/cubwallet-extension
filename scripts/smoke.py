@@ -530,6 +530,10 @@ async def main():
 
         # in-wallet swap via a native liquidity pool: quote -> approval window (pool + min receive) -> reject (never broadcast)
         await popup.bring_to_front(); await popup.goto(f'chrome-extension://{ext_id}/popup.html')
+        # Bundle-only whitelist: origin/main may still list assets this branch has already dropped.
+        # Reload the popup so the in-page whitelist cache is rebuilt from the bundled file.
+        await popup.evaluate("() => chrome.runtime.sendMessage({ type: 'updatePreferences', prefs: { remoteWhitelist: false } })")
+        await popup.reload()
         await popup.wait_for_selector('[data-testid=act-swap]:not([disabled])', timeout=30000)
         await popup.click('[data-testid=act-swap]')
         await popup.wait_for_selector('[data-testid=swap-screen]')
@@ -551,10 +555,19 @@ async def main():
         await popup.click('[data-testid=swap-to]')
         await popup.wait_for_selector('[data-testid=picker-sec-verified] [data-testid=verified-badge]', timeout=20000)
         nb = await popup.locator('[data-testid=picker-sec-verified] [data-testid=verified-badge]').count()
-        ok('swap picker: default list is the verified whitelist (badges)', nb >= 10, f'{nb} verified')
+        ok('swap picker: default list is the verified whitelist (badges)', nb >= 8, f'{nb} verified')
+        verified_txt = await popup.inner_text('[data-testid=picker-sec-verified]')
+        ok('swap picker: XBTSX and GDEX are not in the verified list', 'XBTSX' not in verified_txt and 'GDEX' not in verified_txt, verified_txt[:200])
+        await popup.fill('[data-testid=asset-search]', 'IOB.XRP')
+        await popup.wait_for_selector('[data-testid=picker-sec-verified] [data-testid=pick-asset][data-symbol="IOB.XRP"] [data-testid=verified-badge]', timeout=20000)
+        ok('swap picker: IOB.XRP remains verified', True)
         await popup.fill('[data-testid=asset-search]', 'XBBCX.BTC')
-        await popup.wait_for_selector('[data-testid=lookalike-warn]', timeout=20000)
-        ok('swap picker: unverified lookalike is warned', 'XBTSX.BTC' in await popup.inner_text('[data-testid=lookalike-warn]'))
+        await popup.wait_for_selector('[data-testid=pick-asset][data-symbol="XBBCX.BTC"]', timeout=20000)
+        row = popup.locator('[data-testid=pick-asset][data-symbol="XBBCX.BTC"]').first
+        warn = await row.locator('[data-testid=lookalike-warn]').count()
+        uv = await row.locator('[data-testid=unverified-tag]').count()
+        warn_txt = await row.locator('[data-testid=lookalike-warn]').inner_text() if warn else ''
+        ok('swap picker: XBBCX.BTC is unverified and is not flagged as an XBTSX lookalike', uv >= 1 and 'XBTSX' not in warn_txt, warn_txt)
         await popup.fill('[data-testid=asset-search]', 'CNY')
         await popup.locator('[data-testid=pick-asset][data-symbol=CNY]').first.click(timeout=30000)
         await popup.fill('[data-testid=swap-amount]', '10')

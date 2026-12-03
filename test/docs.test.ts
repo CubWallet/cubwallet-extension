@@ -85,7 +85,7 @@ describe('developer docs and dApp test page', () => {
     walk('docs-dist');
     walk('examples/dapp-test');
     files.push('README.md', 'CONTRIBUTING.md', 'scripts/build-docs.mjs');
-    const forbidden = /43\.167\.238\.79|faucet/i;
+    const forbidden = /43\.167\.238\.79|34\.182\.28\.26|faucet/i;
     for (const f of files) {
       if (f.endsWith('docs.test.ts')) continue;
       expect(read(f), f).not.toMatch(forbidden);

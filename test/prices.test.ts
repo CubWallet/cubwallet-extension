@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fiatValue, formatFiatApprox, formatFiatFixed, invertPrice, pickBtsFiat, tickerMid } from '../src/lib/prices';
+import { FIAT_SYMBOLS, fiatValue, formatFiatApprox, formatFiatFixed, invertPrice, pickBtsFiat, tickerMid } from '../src/lib/prices';
 
 describe('tickerMid', () => {
   it('prefers latest, then mid of bid/ask', () => {
@@ -32,5 +32,14 @@ describe('fiatValue', () => {
   });
   it('picks the first usable BTS fiat price', () => {
     expect(pickBtsFiat([null, 0, 0.063, 0.07])).toBe(0.063);
+  });
+});
+
+describe('FIAT_SYMBOLS', () => {
+  it('uses on-chain smartcoins only (no XBTSX/GDEX gateway assets)', () => {
+    expect(FIAT_SYMBOLS.CNY).toEqual(['CNY', 'HONEST.CNY']);
+    expect(FIAT_SYMBOLS.USD).toEqual(['HONEST.USD', 'USD']);
+    const all = [...FIAT_SYMBOLS.CNY, ...FIAT_SYMBOLS.USD].join(' ');
+    expect(all).not.toMatch(/XBTSX|GDEX/);
   });
 });

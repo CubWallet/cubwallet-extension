@@ -13,7 +13,7 @@ import { formatAmount } from '../../../../src/lib/amount';
 import { deepestPool, poolSwaps, swapsToCandles } from '../lib/poolhist';
 import type { PoolObject } from '../../../../src/lib/swap';
 
-const QUOTES = ['BTS', 'XBTSX.USDT', 'GDEX.USDT', 'CNY', 'USD'];
+const QUOTES = ['BTS', 'HONEST.USD', 'CNY', 'USD'];
 
 async function loadCandles(token: ChainAsset, quote: ChainAsset, tf: Timeframe, pools: PoolObject[]): Promise<{ candles: Candle[]; source: 'book' | 'pool' }> {
   // Load order-book candles and (if a pool exists) candles from the deepest pool's liquidity_pool_exchange
@@ -61,7 +61,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   useEffect(() => {
     let alive = true;
     setPair(null); setErr('');
-    const qs = quoteSym ?? (symbol === 'BTS' ? 'XBTSX.USDT' : 'BTS');
+    const qs = quoteSym ?? (symbol === 'BTS' ? 'HONEST.USD' : 'BTS');
     m.loadAssets([symbol, qs]).then((as) => {
       if (!alive) return;
       const token = as.find((a) => a.symbol === symbol), quote = as.find((a) => a.symbol === qs);

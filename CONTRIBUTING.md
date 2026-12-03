@@ -19,14 +19,14 @@ The swap picker shows whitelisted assets by default, ordered by on-chain liquidi
      ```json
      {
        "network": "mainnet",
-       "id": "1.3.4157",
-       "symbol": "XBTSX.BTC",
-       "name": "Bitcoin (XBTS gateway)",
-       "issuer": "xbtsx-wallet",
-       "logo": "logos/xbtsx.btc.png",
-       "website": "https://xbts.io",
-       "tags": ["gateway", "btc"],
-       "rank": 2
+       "id": "1.3.5537",
+       "symbol": "IOB.XRP",
+       "name": "XRP (IOB gateway)",
+       "issuer": "ioxbank-gateway",
+       "logo": "logos/iob.xrp.png",
+       "website": "https://ioxbank.com",
+       "tags": ["gateway"],
+       "rank": 3
      }
      ```
    - 图标放到 `assets/logos/<代号小写>.png`:**正方形 PNG,不超过 256×256、64 KB**。不接受 SVG(SVG 可以带脚本)。没有官方图标时可以先用 `python3 scripts/letter-logo.py SYMBOL assets/logos/symbol.png` 生成字母头像,并写上 `"logo_placeholder": true`。
