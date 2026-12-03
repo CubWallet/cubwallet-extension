@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CubWallet · 小熊钱包",
   "short_name": "CubWallet",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuKqNqsA9xLZgjkR4KH6uxXhQCl4RHrK/6C/faywN8LIGiW+csbyUXRrHl1a52ybReIg58c3qpfMJFDCC978oFkgbef94eB+McCoeTU7BUq6RecN3LCCPv1ri8B4lpO7WkU5BpdfiYV5NpN247eQNkkgpjAKVkelSbz96gMGO4xx9Tr/Df55gmV5ZHI+Dgbf0Emo2mi795CtlICdRvzYJkxyVeFcVYyqMoF7Gq9JmeikNyIEklTemn2u8Eb+XcDxE9Sw0VnIid3OZeBIHOGroFlHrPr6je0Idq4m0WI70G+ATL36qkal9iBtrUjcJew/Fq6Bzp/25ZavDd486olIByQIDAQAB",
   "description": "小熊钱包 CubWallet:BitShares 浏览器扩展钱包。私钥本地加密、交易逐字节解码确认、dApp 连接。",
   "minimum_chrome_version": "116",

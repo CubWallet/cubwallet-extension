@@ -2,7 +2,7 @@
 
 以下内容从原 README 迁出，按版本保留。最新说明见各次 [GitHub Release](https://github.com/CubWallet/cubwallet-extension/releases)。
 
-## 未发布
+## 0.19.0 新内容(兑换白名单取消 XBTSX、GDEX)
 
 截图:`screenshots-docs/drop-xbtsx-gdex/`。
 
