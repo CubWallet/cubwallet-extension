@@ -21,7 +21,7 @@ The page **never handles private keys**:
   - Order book, which you can click to set the limit price.
   - Recent trades.
   - 24h change and volume, pool TVL, spread.
-  - Quote selector: BTS, XBTSX.USDT, GDEX.USDT, CNY, USD.
+  - Quote selector: BTS, HONEST.USD, CNY, USD.
   - Your open orders in that market, with cancel.
   - The pools that contain the token.
 - **Swap:**
@@ -52,6 +52,6 @@ The org site repo [CubWallet/cubwallet.github.io](https://github.com/CubWallet/c
 
 ## Data and limits
 - Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, node.xbts.io, api.dex.trading.
-- USD values use BTS/XBTSX.USDT, falling back to GDEX.USDT and then USD. Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
+- USD values use BTS/HONEST.USD, falling back to bitUSD (USD). Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
 - 24h change comes from the order-book ticker. For tokens with no order-book trades it comes from the deepest BTS pool's swaps.
 - Pool TVL is the token's own balance across pools, valued in BTS, which is the same method as the whitelist ranking.

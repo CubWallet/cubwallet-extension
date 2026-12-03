@@ -19,7 +19,7 @@ export const WHITELIST: WlEntry[] = (whitelist as { assets: WlEntry[] }).assets.
 export const logoUrl = (e: { logo?: string } | undefined) => (e?.logo ? `${import.meta.env.BASE_URL}${e.logo}` : '');
 export const wlById = new Map(WHITELIST.map((e) => [e.id, e]));
 export const wlBySymbol = new Map(WHITELIST.map((e) => [e.symbol, e]));
-const USD_MARKETS = ['XBTSX.USDT', 'GDEX.USDT', 'USD'];
+const USD_MARKETS = ['HONEST.USD', 'USD'];
 
 interface MarketState {
   ready: boolean; error: string | null; updatedAt: number;

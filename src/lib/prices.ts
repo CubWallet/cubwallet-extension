@@ -17,7 +17,7 @@ export interface TickerQuote {
 
 export const FIAT_SYMBOLS: Record<'CNY' | 'USD', string[]> = {
   CNY: ['CNY', 'HONEST.CNY'],
-  USD: ['HONEST.USD', 'USD', 'XBTSX.USDT'],
+  USD: ['HONEST.USD', 'USD'],
 };
 
 export const PRICE_CACHE_MS = 60_000;

@@ -2,6 +2,12 @@
 
 以下内容从原 README 迁出，按版本保留。最新说明见各次 [GitHub Release](https://github.com/CubWallet/cubwallet-extension/releases)。
 
+## 未发布
+
+截图:`screenshots-docs/drop-xbtsx-gdex/`。
+
+- **兑换白名单取消 XBTSX、GDEX:** 从 `assets/whitelist.json` 移除全部 XBTSX.*（14 个）和 GDEX.*（3 个）资产及其发行账户，不再作为已验证 / 推荐资产。交易网页的默认计价和市场也改为 HONEST.USD / bitUSD / CNY / BTS。美元估值不再使用 XBTSX.USDT。已经持有这些资产的用户仍可在余额、转账和兑换里看到并使用它们，只是会标成「未验证」。已有的 `#/token/XBTSX.*`、`#/token/GDEX.*` 链接仍然可以打开，同样显示为未验证。
+
 ## 0.18.0 新内容(开发者文档与简化确认页)
 
 截图:`screenshots-docs/v0.18-docs/`、`screenshots-docs/v0.18-confirm/`。

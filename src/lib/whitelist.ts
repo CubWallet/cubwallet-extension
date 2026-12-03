@@ -137,11 +137,11 @@ function lev(a: string, b: string): number {
 
 /**
  * If `symbol` (an unverified asset) imitates a verified one, return that verified symbol.
- * - confusable characters or a dropped dot (X8TSX.BTC, XBTSXBTC, 0/O, 1/I/L…)
- * - a gateway-like prefix close to a verified gateway's, with the same base (XBTS.BTC, XBTSXX.BTC)
- * - swapped parts (BTC.XBTSX)
+ * - confusable characters or a dropped dot (I0B.XRP, IOBXRP, 0/O, 1/I/L…)
+ * - a gateway-like prefix close to a verified gateway's, with the same base (IO.XRP, IOBB.XRP)
+ * - swapped parts (XRP.IOB)
  * - one-letter edits of short plain tickers (TWENTIXX)
- * Assets under a verified gateway's own prefix (e.g. any XBTSX.*) are not flagged: on BitShares only
+ * Assets under a verified gateway's own prefix (e.g. any IOB.*) are not flagged: on BitShares only
  * the owner of the prefix asset can create those names.
  */
 export function lookalikeOf(symbol: string, verified: { id: string; symbol: string }[], id?: string): string | null {

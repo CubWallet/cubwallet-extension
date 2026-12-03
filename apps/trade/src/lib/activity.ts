@@ -39,7 +39,7 @@ export interface ActivityRow {
 }
 
 /** Quote preference when orienting a pair (left = more "quote-like"); unknowns: lower asset instance is the quote. */
-const QUOTE_PREF = ['CNY', 'USD', 'XBTSX.USDT', 'GDEX.USDT', 'IOB.XRP', 'BTC', 'XBTSX.BTC', 'GDEX.BTC', 'BTS'];
+const QUOTE_PREF = ['CNY', 'USD', 'HONEST.USD', 'IOB.XRP', 'BTC', 'HONEST.BTC', 'BTS'];
 export function orient(a: string, b: string, look: Lookup): { token: string; quote: string } {
   const r = (id: string) => { const i = QUOTE_PREF.indexOf(look(id)?.symbol ?? ''); return i < 0 ? Infinity : i; };
   const ra = r(a), rb = r(b);

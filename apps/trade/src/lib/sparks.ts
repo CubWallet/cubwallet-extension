@@ -5,7 +5,7 @@ import { deepestPool, poolSwaps } from './poolhist';
 import type { PoolObject } from '../../../../src/lib/swap';
 
 const cache = new Map<string, { at: number; v: number[] }>();
-/** 24h hourly closes for token vs BTS (BTS vs XBTSX.USDT), cached for 5 minutes. */
+/** 24h hourly closes for token vs BTS (BTS vs HONEST.USD), cached for 5 minutes. */
 export function useSparks(tokens: { id: string; precision: number }[], quoteFor: (id: string) => { id: string; precision: number } | null, pools: PoolObject[] = []) {
   const [, setN] = useState(0);
   const key = tokens.map((t) => t.id).join(',') + (pools.length ? '+p' : '');
