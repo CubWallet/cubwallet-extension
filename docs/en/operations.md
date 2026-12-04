@@ -15,7 +15,7 @@ Each operation is a pair: `[type, data]`.
 
 - The type should be a **name string** (`"transfer"`). A numeric protocol id (`0`) also works.
 - `data` is the operation's field object. Account fields must be account ids (`1.2.x`). Asset fields must be asset ids (`1.3.x`) plus integer strings in the asset's smallest unit.
-- A transaction may contain at most **10** operations; each level of `proposal_create.proposed_ops` has the same limit of 10.
+- A transaction may contain at most **2100** operations; each level of `proposal_create.proposed_ops` has the same limit of 2100.
 - Proposals may nest at most **3** levels.
 - The array must not be empty.
 - **Virtual operations** (produced by the chain on fills, refunds and similar) cannot be signed; the wallet rejects them.

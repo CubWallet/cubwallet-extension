@@ -169,7 +169,7 @@
 <section class="card" id="sec-anyop">
   <h2>10. 高级:原始 JSON(任意操作)</h2>
   <p class="sub">选择操作后会填入一份<b>示例</b> JSON(仅为格式示例,多数数值需按实际修改,否则链上会拒绝)。<code>$ACCOUNT</code> 会替换为当前签名账户,不用填 fee。
-  可以填单个操作的数据对象,也可以填完整的 <code>[["op名", {...}], ...]</code> 数组(最多 10 个)。
+  可以填单个操作的数据对象,也可以填完整的 <code>[["op名", {...}], ...]</code> 数组(最多 2100 个)。
   转账类操作的 <code>memo</code> 可以直接写字符串明文。标「虚拟」的是链上自动生成的操作,钱包会拒绝签名(用于测试拒绝逻辑)。</p>
   <label class="field">操作
     <select id="anyop-select" data-testid="anyop-select"></select>

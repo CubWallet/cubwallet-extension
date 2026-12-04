@@ -39,7 +39,7 @@ If you see `请求不存在或已过期`, the extension background was probably 
 
 ## Do not build the transaction envelope yourself
 
-Send only `operations`. Let the wallet fill in the fee, the reference block and the transaction expiration. Stay within 10 operations and 3 proposal levels. Do not submit virtual operations.
+Send only `operations`. Let the wallet fill in the fee, the reference block and the transaction expiration. Stay within 2100 operations and 3 proposal levels. Do not submit virtual operations.
 
 ## Develop and ship on https
 

@@ -29,10 +29,10 @@ export type CubOperation = [string | number, Record<string, unknown>];
 
 export interface CubSignParams {
   /**
-   * 1–10 operations. The wallet fills missing/zero fees, the reference block
+   * 1–2100 operations. The wallet fills missing/zero fees, the reference block
    * and the transaction expiration (about 10 minutes after the current head).
    * Nested `proposal_create.proposed_ops` counts toward the same limits
-   * (max 10 ops per level, max 3 levels of nesting).
+   * (max 2100 ops per level, max 3 levels of nesting).
    */
   operations: CubOperation[];
 }

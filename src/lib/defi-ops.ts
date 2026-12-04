@@ -3,7 +3,7 @@
  * and lifetime-member upgrade. Pure validation so the service worker and tests
  * share the same rules. Flash-loan borrow must be paired with repay in the same tx.
  */
-import { OPS_BY_ID, OPS_BY_NAME } from './ops';
+import { OPS_BY_ID, OPS_BY_NAME, MAX_OPS_PER_LEVEL } from './ops';
 import type { Operation } from './ops';
 
 export const WALLET_DEFI_OPS = [
@@ -164,7 +164,7 @@ function assertLimitCreateShape(d: Record<string, unknown>): void {
 function assertProposalCreateShape(d: Record<string, unknown>): void {
   const inner = d.proposed_ops as { op: Operation }[] | undefined;
   if (!Array.isArray(inner) || !inner.length) throw new Error('提案至少包含一个操作');
-  if (inner.length > 10) throw new Error('提案最多 10 个操作');
+  if (inner.length > MAX_OPS_PER_LEVEL) throw new Error(`提案最多 ${MAX_OPS_PER_LEVEL} 个操作`);
   if (!d.expiration_time) throw new Error('提案须指定过期时间');
   const r = d.review_period_seconds;
   if (r != null && (!Number.isInteger(Number(r)) || Number(r) < 0)) throw new Error('审核期必须是非负整数(秒)');
