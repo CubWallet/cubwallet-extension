@@ -8,7 +8,7 @@ import { href } from '../lib/router';
 import { ConnectButton } from '../components/Header';
 import { Sparkline } from '../components/Chart';
 import { Icon, Panel, Pct, Skeleton, Tabs, TokenIcon, Verified } from '../components/ui';
-import { TokenTable, useSparkFor } from './Tokens';
+import { TokenList, TokenTable, useSparkFor } from './Tokens';
 import { formatAmount } from '../../../../src/lib/amount';
 
 export function AccountCard() {
@@ -59,13 +59,24 @@ export function AccountCard() {
 export function DiscoverPage() {
   const t = useT();
   const m = useMarket();
+  const [mTab, setMTab] = useState<'hot' | 'tokens' | 'gainers'>('tokens');
   const trending = m.tokens.filter((x) => x.id !== '1.3.0').slice().sort((a, b) => b.volume24hBts - a.volume24hBts).slice(0, 8);
   const gainers = m.tokens.filter((x) => x.change24h != null && x.change24h > 0 && x.volume24hBts > 0).slice().sort((a, b) => (b.change24h ?? 0) - (a.change24h ?? 0)).slice(0, 5);
   const spark = useSparkFor(trending);
   const usd = (bts: number) => (m.btsUsd ? fmtCompact(bts * m.btsUsd, '$') : '—');
   return (
     <div className="page discover" data-testid="discover-page">
-      <div className="discover-grid">
+      <div className="m-discover m-only" data-testid="m-discover">
+        <Tabs value={mTab} onChange={setMTab} testid="m-discover-tabs" className="m-seg" items={[
+          { id: 'hot', label: t('热门', 'Trending') },
+          { id: 'tokens', label: t('代币', 'Tokens') },
+          { id: 'gainers', label: t('涨幅', 'Gainers') },
+        ]} />
+        {mTab === 'hot' ? <TokenList tokens={trending} metric="vol" testid="m-hot-list" />
+          : mTab === 'gainers' ? <TokenList tokens={gainers} metric="price" testid="m-gainers-list" />
+          : <TokenList tokens={m.tokens} metric="price" testid="m-discover-tokens" />}
+      </div>
+      <div className="discover-grid desk-only">
         <AccountCard />
         <Panel className="col-trending" testid="trending" title={<><Icon name="bolt" size={15} /> {t('热门', 'Trending')}</>} right={<span className="muted small">{t('按 24h 成交量', 'by 24h volume')}</span>}>
           <div className="trend-list">
