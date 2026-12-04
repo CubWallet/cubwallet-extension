@@ -383,7 +383,6 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         {account.watchOnly ? <div className="warn">{t('观察账户不能兑换', 'Watch-only accounts cannot swap')}</div> : null}
 
         <div className="row">
-          <button type="button" onClick={nav.back}>{t('取消', 'Cancel')}</button>
           <button type="button" className="primary" data-testid="swap-next" disabled={!canSubmit} onClick={() => setStep('confirm')}>{t('兑换', 'Swap')}</button>
         </div>
       </div>

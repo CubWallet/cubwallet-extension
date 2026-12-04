@@ -103,13 +103,13 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
           </select>
         </Row>
         <ErrorBox error={error} />
-        <Row title={t('解锁状态保存', 'Unlock persistence')} desc={t('默认仅保存在内存中:扩展后台被回收后需要重新解锁(更安全)。若选择在浏览器会话中保持解锁,service worker 重启后仍保持解锁,安全性较低。', 'Default is memory-only: re-unlock after the service worker is recycled (safer). Keeping unlock in the browser session survives worker restarts and is less secure.')}>
+        <Row title={t('解锁状态保存', 'Unlock persistence')} desc={t('选择「仅内存」更安全;在浏览器会话中保持解锁则更方便,但安全性较低。', 'Memory only is safer; keeping the wallet unlocked for the browser session is more convenient but less secure.')}>
           <select data-testid="pref-persist-unlock" value={settings?.preferences.persistUnlock ? '1' : '0'} onChange={(e) => void run(() => setPrefs({ persistUnlock: e.target.value === '1' }))}>
             <option value="0">{t('仅内存(推荐)', 'Memory only (recommended)')}</option>
             <option value="1">{t('在浏览器会话中保持解锁', 'Keep unlocked in this browser session')}</option>
           </select>
         </Row>
-        {settings?.preferences.persistUnlock ? <div className="warn" data-testid="persist-unlock-warn">{t('警告:派生后的保险库密钥会写入 chrome.storage.session。关闭浏览器后会清除,但扩展后台被回收时钱包仍保持解锁。', 'Warning: the derived vault key is written to chrome.storage.session. It is cleared when the browser quits, but the wallet stays unlocked if the service worker is recycled.')}</div> : null}
+        {settings?.preferences.persistUnlock ? <div className="warn" data-testid="persist-unlock-warn">{t('警告:此模式下钱包会保持解锁,直到自动锁定或关闭浏览器。共用电脑请选「仅内存」。', 'Warning: in this mode the wallet stays unlocked until auto-lock or until the browser quits. On a shared computer choose Memory only.')}</div> : null}
         <h2>{t('修改钱包密码', 'Change wallet password')}</h2>
         <form className="col-form" data-testid="change-pw" onSubmit={(e) => { e.preventDefault(); setCpOk(false); void cpRun.run(async () => { await send({ type: 'changePassword', oldPassword: cp.old, newPassword: cp.pw }); setCp({ old: '', pw: '', pw2: '' }); setCpOk(true); }); }}>
           <input type="password" data-testid="cp-old" placeholder={t('当前密码', 'Current password')} value={cp.old} onChange={(e) => setCp({ ...cp, old: e.target.value })} autoComplete="current-password" />
@@ -122,7 +122,7 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
           <button className="primary" type="submit" data-testid="cp-submit" disabled={cpRun.busy || !cp.old || cp.pw.length < 8 || cp.pw !== cp.pw2}>{cpRun.busy ? t('正在重新加密…', 'Re-encrypting…') : t('修改密码', 'Change password')}</button>
         </form>
         <h2>{t('导出私钥 / 查看备份短语', 'Export private keys / view backup phrase')}</h2>
-        <p className="small muted">{t('每次查看都需要重新输入钱包密码。备份短语只对本次更新后创建或用 12 词导入的账户保存;更早的账户仍可导出私钥。', 'Each view asks for the wallet password again. Backup phrases are saved only for accounts created or imported with the 12 words after this update; older accounts can still export private keys.')}</p>
+        <p className="small muted">{t('每次查看都需要输入钱包密码。', 'The wallet password is asked every time.')}</p>
         {keyAccounts.length === 0 ? <div className="small muted">{t('当前网络没有带私钥的账户', 'No accounts with keys on this network')}</div> : null}
         {keyAccounts.map((a) => (
           <div key={a.id} className="export-row" data-testid="export-account">
@@ -186,7 +186,7 @@ function About({ nav }: { nav: Nav }) {
         <h2>CubWallet · 小熊钱包</h2>
         <div data-testid="about-version">{t('版本', 'Version')} {m.version}</div>
         <div className="small muted">{t('扩展 ID', 'Extension ID')}:{chrome.runtime.id}</div>
-        <p className="small muted">{t('开源 BitShares 浏览器钱包(MIT)。私钥只在后台 service worker 中解密使用。', 'Open-source BitShares wallet (MIT). Keys are decrypted only inside the background service worker.')}</p>
+        <p className="small muted">{t('开源 BitShares 浏览器钱包(MIT)。私钥加密保存在本机。', 'Open-source BitShares wallet (MIT). Keys are stored encrypted on this device.')}</p>
         <a className="btn" href="https://github.com/CubWallet/cubwallet-extension" target="_blank" rel="noreferrer noopener">GitHub</a>
       </div>
     </div>

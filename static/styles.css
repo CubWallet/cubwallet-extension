@@ -108,9 +108,12 @@ body.full .drawer-overlay { position: absolute; border-radius: 16px; }
 .balance-block { padding: 18px 16px 2px; text-align: center; }
 .balance-big { font-size: 30px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; word-break: break-all; }
 .balance-big span { font-size: 18px; color: var(--fg2); font-weight: 600; }
-.action-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 16px; }
-.action-btn { flex-direction: column; border-radius: 12px; padding: 10px 6px; gap: 4px; font-size: 12px; background: var(--bg2); border: none; }
+.action-row { display: flex; justify-content: center; gap: 28px; padding: 6px 16px 4px; }
+.action-btn { flex-direction: column; border-radius: 12px; padding: 0; gap: 6px; font-size: 12px; font-weight: 500; background: none; border: none; min-width: 56px; color: var(--fg); }
+.action-btn:hover:not(:disabled) { filter: none; }
+.action-btn:hover:not(:disabled) .action-icon { filter: brightness(1.25); }
 .action-icon { width: 30px; height: 30px; border-radius: 50%; background: var(--btn); color: var(--btn-fg); display: flex; align-items: center; justify-content: center; }
+.action-row .action-icon { width: 44px; height: 44px; }
 .home .seg-tabs { padding: 0 8px; }
 .assets, .activity { padding: 0 8px; display: flex; flex-direction: column; gap: 6px; }
 .asset-list, .tx-list, .acct-list, .list { list-style: none; margin: 0; padding: 0; }
@@ -616,3 +619,9 @@ button.danger-btn { background: var(--bad); border-color: var(--bad); color: #ff
 
 .confirm-cover { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; min-height: 100%; overflow: auto; }
 .has-tabs .confirm-cover { /* cover header + tab bar while confirming */ }
+
+/* popup: no classic scrollbar (it takes 15px and made the fixed-width body overflow sideways); a thin indicator shows only while scrolling */
+html.overlay-scroll { scrollbar-width: none; overflow-x: hidden; }
+html.overlay-scroll::-webkit-scrollbar { display: none; }
+.os-thumb { position: fixed; right: 2px; top: 0; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 38%, transparent); opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 60; }
+html.is-scrolling .os-thumb { opacity: 1; transition-duration: .1s; }

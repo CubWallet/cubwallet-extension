@@ -227,8 +227,8 @@ function BackupPhraseSection({ account: a, focus }: { account: AccountMeta; focu
   const startHold = (e: React.SyntheticEvent) => { e.preventDefault(); setHolding(true); };
   const endHold = () => setHolding(false);
   const note = t(
-    '这 12 个单词是账户密码:账户名 + 12 个单词即可在小熊钱包或参考钱包的「账户名 + 密码」登录中恢复账户。这不是 BIP44 助记词。',
-    'These 12 words are the account password: the account name + the 12 words restore the account with "account name + password" login in CubWallet or the reference wallet. It is not a BIP44 seed.');
+    '账户名 + 这 12 个单词即可恢复账户。请离线保管。',
+    'The account name + these 12 words restore the account. Keep them offline.');
   return (
     <div ref={ref} data-testid="phrase-section">
       <h2>{t('查看备份短语', 'View backup phrase')}</h2>
@@ -258,7 +258,7 @@ function BackupPhraseSection({ account: a, focus }: { account: AccountMeta; focu
             <CopyClearButton text={(words ?? []).join(' ')} testid="phrase-copy" label={t('复制短语', 'Copy phrase')} />
             <button type="button" className="small-btn" data-testid="phrase-hide" onClick={hide}>{t('隐藏', 'Hide')}</button>
           </div>
-          <p className="small muted">{t('默认隐藏;隐藏时单词不会出现在页面中。复制后约 30 秒会尝试清空剪贴板(浏览器可能不允许)。', 'Hidden by default; hidden words are not rendered in the page. The wallet tries to clear the clipboard about 30 seconds after copying (the browser may not allow it).')}</p>
+          <p className="small muted">{t('默认隐藏,按住按钮才显示。复制后约 30 秒会尝试清空剪贴板。', 'Hidden by default; hold the button to show. The clipboard is cleared about 30 seconds after copying, if the browser allows.')}</p>
         </div>
       )}
       {a.hasBackupPhrase ? <div className="note small" data-testid="phrase-note">{note}</div> : null}

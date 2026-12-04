@@ -259,7 +259,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               <li key={b.asset_id}>
                 <button type="button" className="asset-row" data-testid="send-asset-row" data-asset={b.asset_id} data-symbol={b.symbol} onClick={() => pickAsset(b.asset_id)}>
                   <AssetIcon symbol={b.symbol} id={b.asset_id} size={36} />
-                  <span className="asset-main"><b>{b.symbol}</b><span className="small muted">{b.asset_id}</span></span>
+                  <span className="asset-main"><b>{b.symbol}</b></span>
                   <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOfBalance(b, prices, currency) ? <span className="fiat-value" data-testid="fiat-value">{fiatOfBalance(b, prices, currency)}</span> : null}</span>
                 </button>
               </li>
