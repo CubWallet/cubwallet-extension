@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-smoke/
+dist-firefox/
 release/
 __pycache__/
 *.pem

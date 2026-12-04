@@ -19,7 +19,7 @@
   <a href="README.en.md">English</a>
 </p>
 
-CubWallet（小熊钱包）在 Chrome 里管理 BitShares 账户：创建或导入钱包、查看余额与历史、转账和兑换，并给网页 dApp 做连接与签名。私钥只在扩展内使用，网页看不到。交易网页 [CubWallet Trade](https://cubwallet.github.io/trade/) 同样不接触私钥，每笔交易都要在钱包里确认。
+CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：创建或导入钱包、查看余额与历史、转账和兑换，并给网页 dApp 做连接与签名。私钥只在扩展内使用，网页看不到。交易网页 [CubWallet Trade](https://cubwallet.github.io/trade/) 同样不接触私钥，每笔交易都要在钱包里确认。
 
 目前尚未经过第三方安全审计。建议先用小额资产或测试网。
 
@@ -28,7 +28,7 @@ CubWallet（小熊钱包）在 Chrome 里管理 BitShares 账户：创建或导�
 以下说明均对照当前源码核对。
 
 - **保险库加密：** 钱包密码经 PBKDF2-HMAC-SHA256（**600,000** 次迭代、32 字节随机盐）派生 256 位密钥，再用 **AES-256-GCM**（每次加密使用随机 12 字节 IV）加密。密码本身不会存储。默认只把派生密钥放在内存里；若在设置中选择“在浏览器会话中保持解锁”，派生密钥会写入 `chrome.storage.session`（内容脚本读不到），关闭浏览器后清除。
-- **私钥不离开扩展：** 签名在 service worker 中完成，网页和 dApp 拿不到私钥。用户主动导出私钥时，必须再次输入钱包密码，密钥仅显示在扩展页面中。
+- **私钥不离开扩展：** 签名在扩展后台完成（Chrome 为 service worker，Firefox 为后台脚本），网页和 dApp 拿不到私钥。用户主动导出私钥时，必须再次输入钱包密码，密钥仅显示在扩展页面中。
 - **owner 密钥隔离：** owner 私钥单独加密保存（独立的盐和 IV，同样是 PBKDF2 600,000 次 + AES-GCM）。普通解锁只解密日常使用的 active / memo 密钥。dApp 不能在未明确同意的情况下使用 owner；需要 owner 时会额外警告，并要求再次输入钱包密码，签名后立即从内存清除。
 - **签名前检查：** 交易的 `chain_id` 必须与当前网络一致。过期时间必须在未来，且相对区块头时间不得超过 **1 小时**（比对链上常见的 1 天上限更严）。钱包自己构造的交易过期时间约为区块头时间加 10 分钟。
 - **每笔 dApp 请求都要确认：** 连接授权、签名、签名并广播都会弹出确认窗，并显示请求来源。没有静默签名。`bts_chainId` 和已授权账户查询不会弹窗。确认页先展示白话摘要，原始操作、过期时间和 `chain_id` 放在可展开的详情里。待签名字节会在扩展内反序列化后再展示，不以 dApp 传来的 JSON 为准。
@@ -44,15 +44,17 @@ CubWallet（小熊钱包）在 Chrome 里管理 BitShares 账户：创建或导�
 
 | 项目 | 说明 |
 | --- | --- |
-| 浏览器 | 桌面版 **Chrome 116+**（自动化测试在 Chromium 中进行）。尚未在 Edge、Brave 或 Firefox 上做专门验证，也**不支持** Firefox、手机或平板。 |
+| 浏览器 | 桌面版 **Chrome 116+**（自动化测试在 Chromium 中进行），以及桌面版 **Firefox 128+**（使用单独的 Firefox 安装包，自动化测试在 Firefox 中进行）。尚未在 Edge 或 Brave 上做专门验证；不支持手机或平板。 |
 | 网络 | BitShares **主网**和**测试网**，可切换；连接节点前会校验 `chain_id`。 |
 | 钱包功能 | 创建 / 导入钱包（账户名 + 密码、WIF）、观察账户、转账（含加密备注）、流动池兑换、限价挂单、终身会员、提案与多签、账户权限、兑换资产白名单、交易历史（Elasticsearch，失败时回退节点）、收款二维码。钱包内还可进行流动池注资 / 撤资、智能币、投票等。 |
 | 交易网页 | [CubWallet Trade](https://cubwallet.github.io/trade/)：行情、兑换、挂单；签名仍在扩展中完成。 |
 | dApp | 注入 `window.bitshares`，方法为 `bts_chainId`、`bts_accounts`、`bts_requestAccounts`、`bts_signTransaction`、`bts_signAndBroadcast`。文档：[cubwallet.github.io/docs](https://cubwallet.github.io/docs/)；测试页：[cubwallet.github.io/test-dapp](https://cubwallet.github.io/test-dapp/)。 |
 
-**尚未支持：** 硬件钱包（Ledger、Trezor 等）、Firefox、移动端、Beet 兼容层，以及钓鱼网站拦截名单。
+**尚未支持：** 硬件钱包（Ledger、Trezor 等）、移动端（含 Firefox 安卓版）、Beet 兼容层，以及钓鱼网站拦截名单。
 
 ## 安装
+
+### Chrome
 
 1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-extension.zip` 并解压（根目录应为 `manifest.json`）。
 2. 打开 Chrome 的 `chrome://extensions`，打开右上角「开发者模式」。
@@ -61,17 +63,37 @@ CubWallet（小熊钱包）在 Chrome 里管理 BitShares 账户：创建或导�
 
 扩展 ID 由 manifest 中的公钥固定为 `fcbagonpcgehhmhfflokjjfkdehclfpi`，换目录加载也不会变。已安装用户升级后，账户和设置会保留。
 
+### Firefox
+
+Firefox 使用单独的安装包 `cubwallet-extension-firefox.zip`（需要桌面版 Firefox 128 或更高版本），钱包功能与 Chrome 版相同。这个安装包还没有经过 Mozilla 签名，也没有上架 Firefox 扩展商店（AMO），所以普通版 Firefox 只能「临时加载」：
+
+1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-extension-firefox.zip`，不用解压。
+2. 在 Firefox 地址栏打开 `about:debugging#/runtime/this-firefox`。
+3. 点击「临时载入附加组件…」（Load Temporary Add-on…），选中下载的 `cubwallet-extension-firefox.zip`。
+4. 首次安装会自动打开创建 / 导入钱包页面。可在工具栏的扩展菜单里把小熊钱包固定到工具栏。
+
+**注意：** 临时加载的扩展在 Firefox 重启后会被移除，**默认连同钱包数据一起删除**。每次重启后需要按上面的步骤重新载入。想在重新载入后保留钱包，请先在 `about:config` 里把下面两项设为 `true`，再载入扩展：
+
+- `extensions.webextensions.keepStorageOnUninstall`
+- `extensions.webextensions.keepUuidOnUninstall`
+
+无论如何，请先备份好备份短语或私钥。
+
+**长期安装：** Firefox 开发者版（Developer Edition）、Nightly 或 ESR 可以永久安装未签名扩展：在 `about:config` 中把 `xpinstall.signatures.required` 设为 `false`，然后在 `about:addons` 右上角齿轮菜单选「从文件安装附加组件…」，选中 `cubwallet-extension-firefox.zip`。普通版 Firefox 不允许这样安装。
+
+Firefox 版的附加组件 ID 为 `cubwallet@cubwallet.github.io`。Firefox 和 Chrome 的钱包数据互不相通，在 Firefox 中需要重新创建或导入账户。
+
 ## 从源码构建
 
-需要 [Node.js 22](https://nodejs.org/) 与 Chrome 116+。
+需要 [Node.js 22](https://nodejs.org/)，以及 Chrome 116+ 或 Firefox 128+。
 
 ```bash
 npm ci
 npm run build      # 类型检查 + 生产构建（LavaMoat + SES）→ dist/
-npm run package    # 打包为 release/cubwallet-extension.zip
+npm run package    # 打包为 release/cubwallet-extension.zip（Chrome）和 release/cubwallet-extension-firefox.zip（Firefox）
 ```
 
-然后在 `chrome://extensions` 中加载 `dist/` 目录。常用检查：`npm test`、`npm run typecheck`。
+然后在 `chrome://extensions` 中加载 `dist/` 目录。Firefox 版由同一份构建生成：`npm run build:firefox` 输出到 `dist-firefox/`，在 `about:debugging` 中选中其中的 `manifest.json` 即可临时加载。Firefox 版只在 manifest 上与 Chrome 版不同（后台脚本、附加组件 ID、最低 Firefox 版本），见 `scripts/firefox-manifest.mjs`。常用检查：`npm test`、`npm run typecheck`。
 
 ## 参与贡献
 

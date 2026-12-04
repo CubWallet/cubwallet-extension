@@ -205,6 +205,7 @@ chrome.idle.onStateChanged.addListener((s) => {
   if (s === 'locked') void lock();
 });
 // session storage defaults to TRUSTED_CONTEXTS; set explicitly so content scripts can never read it
+// (Firefox has no setAccessLevel: its storage.session is never exposed to content scripts)
 void chrome.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 async function unlockWithMigration(password: string) {
