@@ -3,6 +3,7 @@ import type { NetworkId } from '../lib/networks';
 import type { PendingTx } from '../lib/pending';
 import type { VaultBlob } from '../lib/vault';
 import type { OwnerVaultRecord } from '../lib/owner-vault';
+import type { PhraseVaultRecord } from '../lib/phrase-vault';
 import { base64ToBytes, bytesToBase64, wipe } from '../lib/bytes';
 import { normalizeSettings, Settings } from '../lib/settings';
 
@@ -35,6 +36,18 @@ export async function getOwnerVault(): Promise<OwnerVaultRecord | null> {
 export async function setOwnerVault(rec: OwnerVaultRecord | null) {
   if (rec) await chrome.storage.local.set({ ownerVault: rec });
   else await chrome.storage.local.remove('ownerVault');
+}
+
+/** Saved 12-word backup phrases: separate encrypted blob, never decrypted on unlock. */
+export async function getPhraseVault(): Promise<PhraseVaultRecord | null> {
+  const r = await chrome.storage.local.get('phraseVault');
+  const rec = r.phraseVault as PhraseVaultRecord | undefined;
+  if (!rec || !rec.blob || !Array.isArray(rec.index)) return null;
+  return rec;
+}
+export async function setPhraseVault(rec: PhraseVaultRecord | null) {
+  if (rec) await chrome.storage.local.set({ phraseVault: rec });
+  else await chrome.storage.local.remove('phraseVault');
 }
 
 export async function getMeta(): Promise<Meta> {

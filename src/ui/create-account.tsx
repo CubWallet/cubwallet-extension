@@ -115,6 +115,9 @@ function PhraseStep({ words, name, onNext, onBack }: { words: string[]; name: st
           <p className="small muted">{t('复制后约 30 秒会尝试清空剪贴板(浏览器可能不允许)。', 'The wallet will try to clear the clipboard after about 30 seconds (the browser may not allow it).')}</p>
         </div>
       )}
+      <p className="small muted" data-testid="ob-phrase-saved-note">{t(
+        '账户加入钱包后,这 12 个单词会用钱包密码单独加密保存在本机,以后可在 设置 → 安全与密码 输入密码再次查看。仍请抄写在纸上:换电脑或删除扩展后只有纸上的备份能恢复账户。',
+        'Once the account is in the wallet, the 12 words are stored on this device, encrypted separately with the wallet password, and can be viewed again in Settings → Security and password. Still write them down: after a new computer or removing the extension, only your paper backup restores the account.')}</p>
       <div className="note small">{t(
         '兼容性:按 BitShares 参考钱包的「账户名 + 密码」规则派生(sha256(账户名 + 角色 + 短语))。在小熊钱包或参考钱包里用「账户名 + 密码」登录时,把这 12 个单词用空格分隔作为密码。这不是 BIP44 助记词。',
         'Compatibility: keys follow the BitShares reference-wallet "account + password" rule (sha256(name + role + phrase)). To restore, use "account name + password" login with these 12 words separated by single spaces. It is not a BIP44 seed.')}</div>
@@ -188,7 +191,7 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
       <h1 className="ob-title">{t('在链上注册账户', 'Register the account on chain')}</h1>
       {!walletPassword ? (
         <label className="field">
-          <span className="field-label">{t('钱包密码(用于单独加密 owner 私钥)', 'Wallet password (to encrypt the owner key separately)')}</span>
+          <span className="field-label">{t('钱包密码(用于单独加密 owner 私钥和备份短语,以后可在设置里再次查看短语)', 'Wallet password (encrypts the owner key and the backup phrase separately, so you can view the phrase again in Settings)')}</span>
           <input type="password" data-testid="reg-wallet-pw" value={wp} onChange={(e) => setWp(e.target.value)} autoComplete="current-password" />
         </label>
       ) : null}

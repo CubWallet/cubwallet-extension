@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
@@ -58,7 +58,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                   <MenuRow icon="wrench" label={t('重命名(本地备注名)', 'Rename (local label)')} testid="acct-rename" right={<span />} onClick={() => { setMenu(null); setRenaming({ id: a.id, value: a.label ?? '' }); }} />
                   <MenuRow icon="copy" label={t('复制账户名', 'Copy account name')} right={<span />} onClick={() => { void navigator.clipboard.writeText(a.name); setMenu(null); }} />
                   {explorer('account', a.name) ? <MenuRow icon="external" label={t('在区块浏览器查看', 'View on explorer')} testid="acct-explorer" right={<span />} onClick={() => { window.open(explorer('account', a.name)!, '_blank', 'noopener'); setMenu(null); }} /> : null}
-                  {!a.watchOnly ? <MenuRow icon="key" label={t('账户详情 / 导出私钥', 'Details / export private key')} testid="acct-details" right={<span />} onClick={() => { setMenu(null); nav.go('reveal', a.id); }} /> : null}
+                  {!a.watchOnly ? <MenuRow icon="key" label={t('账户详情 / 导出私钥 / 备份短语', 'Details / private key / backup phrase')} testid="acct-details" right={<span />} onClick={() => { setMenu(null); nav.go('reveal', a.id); }} /> : null}
                   <MenuRow icon="close" danger label={t('从钱包移除', 'Remove from wallet')} testid="acct-remove" right={<span />} onClick={() => { setMenu(null); setRemoving(a.id); }} />
                 </div>
               )}
@@ -106,8 +106,10 @@ export function AddAccountScreen({ state, nav }: { state: WalletState; nav: Nav 
 }
 
 /** Account details: public keys, and private-key export behind the wallet password. */
-export function RevealScreen({ state, nav, accountId }: { state: WalletState; nav: Nav; accountId: string }) {
+export function RevealScreen({ state, nav, accountId: arg }: { state: WalletState; nav: Nav; accountId: string }) {
   const t = useT();
+  // route arg is "<account id>" or "<account id>|phrase" (open with the backup-phrase section in view)
+  const [accountId, focus] = arg.split('|');
   const a = state.accounts.find((x) => x.id === accountId) as AccountMeta | undefined;
   const [pw, setPw] = useState('');
   const [keys, setKeys] = useState<{ role: string; pub: string; wif: string }[] | null>(null);
@@ -158,6 +160,7 @@ export function RevealScreen({ state, nav, accountId }: { state: WalletState; na
             )}
           </div>
         ) : null}
+        <BackupPhraseSection account={a} focus={focus === 'phrase'} />
         <h2>{t('公钥', 'Public keys')}</h2>
         <ul className="list">{a.pubs.map((p) => <li key={p.role + p.pub}><span className="tag">{p.role}</span><CopyChip text={p.pub} display={`${p.pub.slice(0, 12)}…${p.pub.slice(-6)}`} /></li>)}</ul>
         <h2>{t('导出私钥', 'Export private key')}</h2>
@@ -183,6 +186,82 @@ export function RevealScreen({ state, nav, accountId }: { state: WalletState; na
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Saved 12-word backup phrase. Stored in its own encrypted blob (never decrypted on unlock); every view
+ * re-checks the wallet password, waits for the countdown, and keeps words hidden unless held.
+ * Accounts added before phrases were saved (or imported by private key / brain key) have none.
+ */
+function BackupPhraseSection({ account: a, focus }: { account: AccountMeta; focus: boolean }) {
+  const t = useT();
+  const ref = useRef<HTMLDivElement>(null);
+  const [pw, setPw] = useState('');
+  const [ack, setAck] = useState(false);
+  const [phase, setPhase] = useState<'auth' | 'countdown' | 'shown'>('auth');
+  const [words, setWords] = useState<string[] | null>(null);
+  const [holding, setHolding] = useState(false);
+  const { busy, error, run, setError } = useAsync();
+  useEffect(() => { if (focus) ref.current?.scrollIntoView({ block: 'start' }); }, [focus]);
+  useEffect(() => () => setWords(null), []);
+  const start = () => run(async () => {
+    await send({ type: 'verifyPassword', password: pw });
+    setPhase('countdown');
+    setError(null);
+  });
+  const load = () => run(async () => {
+    try {
+      const r = await send<{ phrase: string | null }>({ type: 'revealBackupPhrase', accountId: a.id, password: pw });
+      setPw('');
+      if (!r.phrase) { setPhase('auth'); throw new Error(t('本钱包没有保存该账户的备份短语。', 'No backup phrase is saved for this account in this wallet.')); }
+      setWords(r.phrase.split(' '));
+      setPhase('shown');
+    } catch (e) {
+      setPhase('auth');
+      throw e;
+    }
+  });
+  const hide = () => { setWords(null); setHolding(false); setPhase('auth'); setAck(false); };
+  const startHold = (e: React.SyntheticEvent) => { e.preventDefault(); setHolding(true); };
+  const endHold = () => setHolding(false);
+  const note = t(
+    '这 12 个单词是账户密码:账户名 + 12 个单词即可在小熊钱包或参考钱包的「账户名 + 密码」登录中恢复账户。这不是 BIP44 助记词。',
+    'These 12 words are the account password: the account name + the 12 words restore the account with "account name + password" login in CubWallet or the reference wallet. It is not a BIP44 seed.');
+  return (
+    <div ref={ref} data-testid="phrase-section">
+      <h2>{t('查看备份短语', 'View backup phrase')}</h2>
+      {!a.hasBackupPhrase ? (
+        <div className="note small" data-testid="phrase-not-saved">{t(
+          '本钱包没有保存这个账户的 12 词备份短语(在此功能之前添加的账户,或用私钥 / 脑密钥导入的账户)。私钥导出仍然可用,见下方「导出私钥」。',
+          'This wallet did not save a 12-word backup phrase for this account (it was added before phrases were saved, or imported with a private key / brain key). Private-key export below still works.')}</div>
+      ) : phase !== 'shown' ? (
+        <form className="col-form" data-testid="phrase-form" onSubmit={(e) => { e.preventDefault(); if (phase === 'auth') void start(); }}>
+          <div className="warn">{t('警告:拿到备份短语和账户名的人可以完全控制该账户,包括 owner 权限。不要分享、不要粘贴到网页。', 'Warning: anyone with the phrase and the account name fully controls the account, including owner authority. Never share it or paste it into a website.')}</div>
+          <label className="check"><input type="checkbox" data-testid="phrase-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>{t('我明白风险', 'I understand the risk')}</span></label>
+          <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span><input type="password" data-testid="phrase-pw" value={pw} onChange={(e) => setPw(e.target.value)} disabled={phase !== 'auth'} /></label>
+          <ErrorBox error={error} />
+          {phase === 'auth' ? (
+            <button className="primary" type="submit" data-testid="phrase-submit" disabled={!ack || !pw || busy}>{t('查看备份短语', 'View backup phrase')}</button>
+          ) : (
+            <CountdownGate testid="phrase-countdown" warning={t('请确认周围没有人能看到屏幕。倒计时结束后才能按住查看或复制备份短语。', 'Make sure no one can see your screen. After the countdown you can hold to view or copy the phrase.')} onDone={() => { if (phase === 'countdown') void load(); }} />
+          )}
+        </form>
+      ) : (
+        <div data-testid="phrase-revealed">
+          <ol className="word-grid">
+            {(words ?? []).map((w, i) => <li key={i}><span className="n">{i + 1}.</span><span data-testid="phrase-word">{holding ? w : '•••••'}</span></li>)}
+          </ol>
+          <div className="row wrap">
+            <button type="button" className="small-btn" data-testid="phrase-hold" onMouseDown={startHold} onMouseUp={endHold} onMouseLeave={endHold} onTouchStart={startHold} onTouchEnd={endHold}>{t('按住显示', 'Hold to reveal')}</button>
+            <CopyClearButton text={(words ?? []).join(' ')} testid="phrase-copy" label={t('复制短语', 'Copy phrase')} />
+            <button type="button" className="small-btn" data-testid="phrase-hide" onClick={hide}>{t('隐藏', 'Hide')}</button>
+          </div>
+          <p className="small muted">{t('默认隐藏;隐藏时单词不会出现在页面中。复制后约 30 秒会尝试清空剪贴板(浏览器可能不允许)。', 'Hidden by default; hidden words are not rendered in the page. The wallet tries to clear the clipboard about 30 seconds after copying (the browser may not allow it).')}</p>
+        </div>
+      )}
+      {a.hasBackupPhrase ? <div className="note small" data-testid="phrase-note">{note}</div> : null}
     </div>
   );
 }

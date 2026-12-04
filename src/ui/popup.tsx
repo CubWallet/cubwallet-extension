@@ -13,6 +13,7 @@ import { SendScreen, ReceiveScreen, ContactsScreen, PermissionsScreen } from './
 import { AssetDetailScreen } from './asset-detail';
 import { NetworksScreen } from './networks';
 import { SettingsScreen, SettingsPage } from './settings';
+import { HelpScreen } from './help';
 import { DefiScreen } from './defi';
 import { HistoryScreen } from './history';
 import type { Nav } from './nav';
@@ -89,6 +90,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'permissions': body = <PermissionsScreen nav={nav} />; break;
     case 'networks': body = <NetworksScreen state={state} onState={setState} onBack={nav.back} initialManage={route.arg === 'manage'} />; break;
     case 'settings': body = <SettingsScreen state={state} nav={nav} page={route.arg as SettingsPage | undefined} />; break;
+    case 'help': body = <HelpScreen nav={nav} />; break;
     case 'defi': body = <DefiScreen state={state} nav={nav} />; break;
     case 'history': body = <HistoryScreen state={state} nav={nav} />; break;
     default: body = <Home state={state} nav={nav} />;

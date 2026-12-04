@@ -442,6 +442,13 @@ select option { background: var(--bg); color: var(--fg); }
 .defi-title { margin: 0 0 4px; color: var(--fg); font-size: 16px; }
 .defi-card { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--bg2); border-radius: 12px; padding: 12px; }
 .defi-card:hover:not(:disabled) { background: var(--bg3); }
+.defi-group { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.defi-group-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--fg3); letter-spacing: .02em; }
+.export-row { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; padding: 8px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.export-row .small-btn { white-space: nowrap; }
+.help-page h2 { margin-top: 16px; }
+.help-page ol, .help-page ul { padding-left: 20px; margin: 4px 0; line-height: 1.55; }
+.help-page li { margin: 2px 0; }
 .defi-card .action-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .seg-tabs.wrap { flex-wrap: wrap; }
 

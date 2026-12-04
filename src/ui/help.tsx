@@ -1,0 +1,82 @@
+/** In-extension getting-started guide for end users (developer docs for window.bitshares live in docs/). */
+import React from 'react';
+import { useT } from './prefs';
+import { MenuRow, PageHeader, Icon } from './kit';
+import type { Nav } from './nav';
+
+const ISSUES_URL = 'https://github.com/CubWallet/cubwallet-extension/issues';
+
+export function HelpScreen({ nav }: { nav: Nav }) {
+  const t = useT();
+  return (
+    <div className="screen help-page" data-testid="help-page">
+      <PageHeader title={t('帮助 / 入门说明', 'Help / getting started')} onBack={nav.back} />
+      <div className="screen-body">
+        <p className="muted small">{t(
+          '小熊钱包是 BitShares 浏览器钱包。私钥加密保存在本机,只在扩展后台解密使用。',
+          'CubWallet is a BitShares browser wallet. Keys are encrypted on this device and only decrypted inside the extension background.')}</p>
+
+        <section data-testid="help-account">
+          <h2>{t('1. 创建或导入账户', '1. Create or import an account')}</h2>
+          <ul>
+            <li>{t('BitShares 的账户名就是收款地址,新账户需要先在链上注册。', 'On BitShares the account name is your address; a new account has to be registered on chain first.')}</li>
+            <li>{t('新建:点左上角的账户名 → 添加账户 → 创建新账户。选好名称后,钱包会生成 12 词备份短语。', 'Create: account switcher → Add account → Create new. After you pick a name the wallet generates a 12-word backup phrase.')}</li>
+            <li>{t('导入:添加账户 → 导入现有账户,可用「账户名 + 密码或 12 词」、助记词 / 脑密钥、私钥,或只看不签的观察账户。', 'Import: Add account → Import existing, with "account name + password or 12 words", a mnemonic / brain key, a private key, or watch-only.')}</li>
+          </ul>
+        </section>
+
+        <section data-testid="help-backup">
+          <h2>{t('2. 保存 12 词备份短语', '2. Save the 12-word backup phrase')}</h2>
+          <ul>
+            <li>{t('把 12 个单词按顺序抄在纸上,离线保管。不要截图、不要发给任何人,小熊钱包不会向你索要。', 'Write the 12 words down in order and keep them offline. No screenshots, never send them to anyone; CubWallet will never ask for them.')}</li>
+            <li>{t('账户名 + 12 个单词即可在任何支持「账户名 + 密码」登录的 BitShares 钱包恢复账户。这不是 BIP44 助记词。', 'The account name + the 12 words restore the account in any BitShares wallet with "account name + password" login. It is not a BIP44 seed.')}</li>
+            <li>{t('钱包密码只保护本机这份副本,忘记后无法找回;备份短语或私钥才能恢复账户。', 'The wallet password only protects the copy on this device and cannot be recovered; the backup phrase or private keys restore the account.')}</li>
+          </ul>
+        </section>
+
+        <section data-testid="help-receive">
+          <h2>{t('3. 接收(收款)', '3. Receive')}</h2>
+          <ul>
+            <li>{t('首页点「接收」,把账户名或二维码发给对方。对方转账到你的账户名即可。', 'Tap Receive on the home screen and share your account name or QR code. The sender pays to your account name.')}</li>
+          </ul>
+        </section>
+
+        <section data-testid="help-send">
+          <h2>{t('4. 发送', '4. Send')}</h2>
+          <ul>
+            <li>{t('首页点「发送」,输入收款账户名、选择资产和数量,可加备注(会加密)。', 'Tap Send, enter the recipient account name, pick the asset and amount, and add an optional memo (encrypted).')}</li>
+            <li>{t('确认页会显示收款账户和手续费。转账不可撤回,请核对账户名每一个字符。', 'The confirmation shows the recipient and the fee. Transfers cannot be reversed, so check every character of the name.')}</li>
+          </ul>
+        </section>
+
+        <section data-testid="help-swap">
+          <h2>{t('5. 兑换', '5. Swap')}</h2>
+          <ul>
+            <li>{t('首页或底栏点「兑换」:选择卖出和买入的资产,钱包通过链上流动池兑换,并显示预估数量。', 'Tap Swap on the home screen or tab bar: pick what to sell and what to buy; the wallet swaps through on-chain liquidity pools and shows an estimate.')}</li>
+            <li>{t('注意「最低接收」和滑点;与已验证资产名字相近的资产会有提示。', 'Check "Minimum received" and the slippage; assets that look like a verified one are flagged.')}</li>
+          </ul>
+        </section>
+
+        <section data-testid="help-lock">
+          <h2>{t('6. 锁定钱包', '6. Lock the wallet')}</h2>
+          <ul>
+            <li>{t('菜单 → 锁定。钱包也会在无操作一段时间后,或电脑锁屏时自动锁定;时长在 设置 → 安全与密码 里修改。', 'Menu → Lock. The wallet also locks after inactivity or when the screen locks; change the timeout in Settings → Security and password.')}</li>
+          </ul>
+        </section>
+
+        <section data-testid="help-later">
+          <h2>{t('7. 以后查看备份短语或导出私钥', '7. View the backup phrase or export keys later')}</h2>
+          <ul>
+            <li>{t('设置 → 安全与密码 → 导出私钥 / 查看备份短语,或在账户列表的「⋯ → 账户详情」里。每次都要重新输入钱包密码。', 'Settings → Security and password → Export private keys / view backup phrase, or "⋯ → Details" in the account list. The wallet password is asked every time.')}</li>
+            <li>{t('备份短语只对本次更新后创建、或用账户名 + 12 词导入(并填写了钱包密码)的账户保存。更早的账户和用私钥 / 脑密钥导入的账户没有保存短语,但仍然可以导出私钥。', 'Backup phrases are saved only for accounts created, or imported with account name + 12 words (with the wallet password filled in), after this update. Older accounts and accounts imported with a private key / brain key have no saved phrase, but their private keys can still be exported.')}</li>
+          </ul>
+        </section>
+
+        <div className="note small">{t('更多链上功能(智能币、流动池、挂单、锁仓、投票、提案等)在底栏「去中心化金融」。', 'More on-chain features (smartcoins, pools, orders, lock, voting, proposals and more) are in the DeFi tab.')}</div>
+      </div>
+      <div className="screen-body flush">
+        <MenuRow icon="info" label={t('问题反馈 / GitHub', 'Report an issue / GitHub')} testid="help-issues" right={<Icon name="external" size={14} />} onClick={() => window.open(ISSUES_URL, '_blank', 'noopener')} />
+      </div>
+    </div>
+  );
+}

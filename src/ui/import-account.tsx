@@ -57,9 +57,9 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
       {!compact ? <p className="muted small">{t(`网络:${NETWORKS[network].label}。导入时与链上权限比对,只保存匹配的私钥;私钥加密保存在本机。`, `Network: ${network}. Keys are checked against the on-chain authorities; only matching keys are stored, encrypted on this device.`)}</p> : null}
       {mode !== 'watch' ? (
         <label className="field">
-          <span className="field-label">{t('钱包密码(保存 owner 私钥时需要)', 'Wallet password (required to store the owner key)')}</span>
+          <span className="field-label">{t('钱包密码(保存 owner 私钥和备份短语时需要)', 'Wallet password (required to store the owner key and backup phrase)')}</span>
           <input type="password" data-testid="imp-wallet-pw" value={walletPw} onChange={(e) => setWalletPw(e.target.value)} autoComplete="current-password" />
-          <span className="hint">{t('owner 私钥会单独加密保存。若不填写,只保存 active / memo 私钥。', 'The owner key is stored in a separate encrypted blob. Leave empty to store only active / memo keys.')}</span>
+          <span className="hint">{t('owner 私钥(以及用账户名 + 12 词导入时的备份短语)会单独加密保存。若不填写,只保存 active / memo 私钥。', 'The owner key (and the backup phrase, when you import with account name + 12 words) is stored in a separate encrypted blob. Leave empty to store only active / memo keys.')}</span>
         </label>
       ) : null}
       {mode !== 'wif' && mode !== 'brain' && (
