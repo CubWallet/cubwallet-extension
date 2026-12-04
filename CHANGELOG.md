@@ -2,7 +2,7 @@
 
 以下内容从原 README 迁出，按版本保留。最新说明见各次 [GitHub Release](https://github.com/CubWallet/cubwallet-extension/releases)。
 
-## 未发布(界面打磨)
+## 0.22.0 新内容(界面打磨)
 
 截图:`screenshots-docs/ui-polish/`。
 
