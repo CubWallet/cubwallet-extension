@@ -16,6 +16,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && webpack --config webpack.config.cjs --mode production",
+    "build:firefox": "npm run build && node scripts/build-firefox.mjs",
     "build:smoke": "SMOKE=1 webpack --config webpack.config.cjs --mode production",
     "test": "vitest run",
     "smoke": "npm run build:smoke && python3 scripts/smoke.py dist-smoke",

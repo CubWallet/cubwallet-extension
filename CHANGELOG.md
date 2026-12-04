@@ -2,6 +2,14 @@
 
 以下内容从原 README 迁出，按版本保留。最新说明见各次 [GitHub Release](https://github.com/CubWallet/cubwallet-extension/releases)。
 
+## 未发布:Firefox 支持
+
+截图:`screenshots-docs/firefox/`。
+
+- **Firefox 安装包:** `npm run package` 现在同时生成 `release/cubwallet-extension-firefox.zip`(桌面版 Firefox 128+),钱包功能与 Chrome 版相同。代码与 Chrome 版是同一份构建,只有 manifest 不同:后台改用 `background.scripts`(Firefox 不支持 MV3 service worker 后台),加入固定的附加组件 ID `cubwallet@cubwallet.github.io` 和最低版本,去掉 Chrome 专用的 `key` 与 `minimum_chrome_version`。Chrome 安装包和扩展 ID 不变。
+- **安装方式:** 安装包尚未经 Mozilla 签名,普通版 Firefox 通过 `about:debugging` 临时载入;开发者版、Nightly、ESR 可关闭签名要求后永久安装。详见 README。
+- **测试:** 新增 manifest 差异单元测试,以及 `scripts/smoke_firefox.py`(在 Firefox 中跑引导、解锁、主网余额与 dApp 连接)。
+
 ## 0.20.0 新内容(去中心化金融分组、备份短语可再查看、插件内帮助)
 
 截图:`screenshots-docs/usability/`。
