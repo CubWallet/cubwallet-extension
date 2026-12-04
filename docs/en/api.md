@@ -101,7 +101,7 @@ Builds and signs a transaction **without broadcasting it**. The approval window 
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `operations` | array of length 1–10 | Each item is `[type, data]`. The type may be an operation name string (preferred, e.g. `"transfer"`) or a numeric id (e.g. `0`) |
+| `operations` | array of length 1–2100 | Each item is `[type, data]`. The type may be an operation name string (preferred, e.g. `"transfer"`) or a numeric id (e.g. `0`) |
 
 Do not send `ref_block_num`, `ref_block_prefix`, a transaction-level `expiration` or `signatures`: the wallet uses only `operations`. It fills in the fee, the reference block and the transaction expiration. See [Operation types](operations.html) for field layouts.
 

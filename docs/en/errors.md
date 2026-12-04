@@ -45,7 +45,7 @@ Only that string is copied across the content-script boundary, so match on the *
 | Message | When |
 | --- | --- |
 | `operations 不能为空` | `operations` is missing or is not a non-empty array |
-| `单笔交易/提案最多 10 个操作` | A level contains more than 10 operations |
+| `单笔交易/提案最多 2100 个操作` | A level contains more than 2100 operations |
 | `提案嵌套过深` | `proposal_create` is nested more than 3 levels deep |
 | `operation must be [type, data]` | An item is not a 2-element array, or the second element is not an object |
 | `不支持的操作类型: <type>(未知操作一律拒绝)` | Unknown operation name or id |

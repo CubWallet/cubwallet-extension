@@ -493,6 +493,8 @@ export function deserializeTransaction(bytes: Uint8Array, prefix = 'BTS'): Trans
 }
 
 export const MAX_PROPOSAL_DEPTH = 3;
+/** 钱包自身限制:单笔交易、以及 proposal_create.proposed_ops 每一层最多可包含的操作数(含)。 */
+export const MAX_OPS_PER_LEVEL = 2100;
 
 /**
  * Normalize op names to ids (dApps may pass ["transfer", {...}]), recursively for
@@ -500,7 +502,7 @@ export const MAX_PROPOSAL_DEPTH = 3;
  */
 export function normalizeOperations(ops: unknown, depth = 0): Operation[] {
   if (!Array.isArray(ops) || ops.length === 0) throw new Error('operations 不能为空');
-  if (ops.length > 10) throw new Error('单笔交易/提案最多 10 个操作');
+  if (ops.length > MAX_OPS_PER_LEVEL) throw new Error(`单笔交易/提案最多 ${MAX_OPS_PER_LEVEL} 个操作`);
   if (depth > MAX_PROPOSAL_DEPTH) throw new Error('提案嵌套过深');
   return ops.map((o) => {
     if (!Array.isArray(o) || o.length !== 2 || typeof o[1] !== 'object' || o[1] === null) throw new Error('operation must be [type, data]');
