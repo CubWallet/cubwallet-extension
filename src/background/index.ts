@@ -23,6 +23,8 @@ import {
 import { collectIds, collectMemos, compactOpLine, describeOperation } from '../lib/describe';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
+import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn } from '../lib/phrase-vault';
+import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
@@ -219,6 +221,7 @@ async function unlockWithMigration(password: string) {
       await store.setVaultBlob(await encryptVault(main, key, blob.kdf));
     }
     await syncHasOwnerKey();
+    await syncHasBackupPhrase();
     await store.setSessionKey(key);
   } finally {
     wipe(key);
@@ -281,6 +284,37 @@ async function syncHasOwnerKey() {
   if (changed) await store.setMeta(meta);
 }
 
+async function syncHasBackupPhrase() {
+  const rec = await store.getPhraseVault();
+  const meta = await store.getMeta();
+  let changed = false;
+  for (const a of meta.accounts) {
+    const v = hasPhraseIn(rec?.index, a.id, NETWORKS[a.network].chainId);
+    if (!!a.hasBackupPhrase !== v) { a.hasBackupPhrase = v; changed = true; }
+  }
+  if (changed) await store.setMeta(meta);
+}
+
+/** Decrypt the phrase blob, keeping only entries still listed in the public index (removed accounts drop out). */
+async function readPhraseData(password: string): Promise<{ rec: Awaited<ReturnType<typeof store.getPhraseVault>>; data: PhraseData }> {
+  const rec = await store.getPhraseVault();
+  if (!rec) return { rec, data: { phrases: [] } };
+  return { rec, data: await readPhraseRecord(password, rec) };
+}
+
+/**
+ * Save the 12-word backup phrase for an account (new accounts, and "name + password" imports whose
+ * password is a valid 12-word phrase). Needs the wallet password; it is verified against the main vault.
+ * Never logged, never returned to dApps.
+ */
+async function persistBackupPhrase(walletPassword: string, account: { id: string; name: string }, chainId: string, phrase: string, verified = false) {
+  if (!verified) await verifyWalletPassword(walletPassword);
+  const { rec, data } = await readPhraseData(walletPassword);
+  const next = upsertPhrase(data, { id: account.id, name: account.name, chainId, phrase });
+  await store.setPhraseVault(await writePhraseRecord(walletPassword, rec, next));
+  await syncHasBackupPhrase();
+}
+
 async function persistOwnerKeys(password: string, add: VaultData) {
   const rec = await store.getOwnerVault();
   const existing = rec ? (await unlockOwnerRecord(password, rec)).data : { accounts: [] };
@@ -321,6 +355,7 @@ async function addAccountToWallet(network: NetworkId, chainAccount: any, keys: {
   for (const p of pubs) if (!entry.pubs.some((x) => x.pub === p.pub && x.role === p.role)) entry.pubs.push(p);
   const rec = await store.getOwnerVault();
   entry.hasOwnerKey = !!rec?.index.some((x) => x.id === entry.id && x.chainId === net.chainId);
+  entry.hasBackupPhrase = hasPhraseIn((await store.getPhraseVault())?.index, entry.id, net.chainId);
   if (!existing) meta.accounts.push(entry);
   meta.selected[network] = entry.id;
   await store.setMeta(meta);
@@ -350,7 +385,16 @@ async function importAccountPassword(name: string, password: string, walletPassw
       for (const r of rolesMatching(acc, pub)) keys.push({ role: r, priv });
     }
     if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('账户名或密码不正确(派生公钥与链上权限不匹配)');
-    return await addAccountToWallet(meta.network, acc, keys, false, walletPassword);
+    // the password is a 12-word backup phrase (created in this wallet or typed on import): keep it, encrypted.
+    // Check the wallet password before adding anything, so a typo does not leave a half-imported account.
+    const phrase = walletPassword ? normalizeBackupPhrase(password) : null;
+    if (phrase && walletPassword) await verifyWalletPassword(walletPassword);
+    const entry = await addAccountToWallet(meta.network, acc, keys, false, walletPassword);
+    if (phrase && walletPassword) {
+      await persistBackupPhrase(walletPassword, acc, net.chainId, phrase, true);
+      entry.hasBackupPhrase = true;
+    }
+    return entry;
   } finally {
     wipe(derived.owner); wipe(derived.active); wipe(derived.memo);
   }
@@ -454,6 +498,12 @@ async function removeAccount(id: string) {
   meta.accounts = meta.accounts.filter((a) => !(a.id === id && a.network === meta.network));
   if (meta.selected[meta.network] === id) delete meta.selected[meta.network];
   await store.setMeta(meta);
+  // Backup phrase: drop it from the public index now (it can no longer be revealed or re-attached);
+  // the ciphertext entry is pruned the next time the phrase blob is re-encrypted with the password.
+  const prec = await store.getPhraseVault();
+  if (prec && hasPhraseIn(prec.index, id, net.chainId)) {
+    await store.setPhraseVault({ ...prec, index: prec.index.filter((x) => !(x.id === id && x.chainId === net.chainId)) });
+  }
 }
 
 // ---------------- account extras: rename, contacts, password, keys, registration ----------------
@@ -490,9 +540,12 @@ async function changePassword(oldPassword: string, newPassword: string) {
   const rec = await store.getOwnerVault();
   let ownerData: VaultData | null = null;
   if (rec) ownerData = (await unlockOwnerRecord(oldPassword, rec)).data;
+  const phraseRec = await store.getPhraseVault();
+  const nextPhraseRec = phraseRec ? await rekeyPhraseRecord(oldPassword, newPassword, phraseRec) : null;
   const { blob: nb, key } = await createVault(newPassword, data);
   await store.setVaultBlob(nb);
   if (ownerData) await store.setOwnerVault(await createOwnerRecord(newPassword, ownerData));
+  if (phraseRec) await store.setPhraseVault(nextPhraseRec);
   await store.setSessionKey(key);
   wipe(key);
   await armAutoLock();
@@ -529,6 +582,17 @@ async function revealKeys(accountId: string, password: string): Promise<Revealed
       wipe(priv);
     }
   });
+}
+
+/** The saved 12-word backup phrase, after re-checking the wallet password. null = not saved in this wallet. */
+async function revealBackupPhrase(accountId: string, password: string): Promise<{ phrase: string | null }> {
+  await verifyWalletPassword(password); // password re-check every time
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  const rec = await store.getPhraseVault();
+  if (!rec || !hasPhraseIn(rec.index, accountId, net.chainId)) return { phrase: null };
+  const data = await unlockPhraseRecord(password, rec);
+  return { phrase: phraseFor(data, accountId, net.chainId) };
 }
 
 async function removeOwnerKey(accountId: string, password: string) {
@@ -2353,6 +2417,18 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       wipe(priv);
     }
   }
+  if (__SMOKE__ && (req as any).type === 'debugStoreBackupPhrase') {
+    // SMOKE-TEST BUILD ONLY: save a backup phrase for an account already in the wallet
+    // (no authority check), so the reveal screen can be exercised without registering an account.
+    const r = req as any;
+    const meta = await store.getMeta();
+    const a = meta.accounts.find((x) => x.name === r.name && x.network === meta.network);
+    if (!a) throw new Error('account not in wallet');
+    const phrase = normalizeBackupPhrase(r.phrase);
+    if (!phrase) throw new Error('not a 12-word phrase');
+    await persistBackupPhrase(r.walletPassword, a, NETWORKS[meta.network].chainId, phrase);
+    return getState();
+  }
   if (__SMOKE__ && (req as any).type === 'debugInjectPending') {
     const rows = Array.isArray((req as any).items) ? (req as any).items as PendingTx[] : [];
     for (const row of rows) await upsertPending(row);
@@ -2492,6 +2568,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return true;
     case 'revealKeys':
       return revealKeys(req.accountId, req.password);
+    case 'revealBackupPhrase':
+      return revealBackupPhrase(req.accountId, req.password);
     case 'verifyPassword':
       return verifyWalletPassword(req.password);
     case 'removeOwnerKey':

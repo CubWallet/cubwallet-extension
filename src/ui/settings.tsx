@@ -27,11 +27,12 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
         <div className="drawer-group">{t('通用', 'General')}</div>
         <MenuRow icon="sliders" label={t('偏好与显示', 'Preferences and display')} sub={t('语言、主题、计价货币、零余额、默认网络', 'Language, theme, currency, zero balances, default network')} testid="settings-general" onClick={() => nav.go('settings', 'general')} />
         <div className="drawer-group">{t('安全与隐私', 'Security and privacy')}</div>
-        <MenuRow icon="lock" label={t('安全与密码', 'Security and password')} sub={t('自动锁定、修改密码、导出私钥', 'Auto-lock, change password, export keys')} testid="settings-security" onClick={() => nav.go('settings', 'security')} />
+        <MenuRow icon="lock" label={t('安全与密码', 'Security and password')} sub={t('自动锁定、修改密码、导出私钥、备份短语', 'Auto-lock, change password, export keys, backup phrase')} testid="settings-security" onClick={() => nav.go('settings', 'security')} />
         {state.selectedAccountId ? <MenuRow icon="key" label={t('账户权限 (多签)', 'Account permissions (multi-sig)')} sub={t('active / owner 权限、阈值、密钥轮换、备注密钥', 'Active / owner authorities, thresholds, key rotation, memo key')} testid="settings-permissions" onClick={() => nav.go('settings', 'permissions')} /> : null}
         <MenuRow icon="shield" label={t('隐私与历史数据', 'Privacy and history data')} sub={t('Elasticsearch 地址、已连接站点', 'Elasticsearch endpoint, connected sites')} testid="settings-privacy" onClick={() => nav.go('settings', 'privacy')} />
         <div className="drawer-group">{t('更多', 'More')}</div>
         <MenuRow icon="wrench" label={t('高级', 'Advanced')} sub={t('节点、网络参数', 'Nodes, network parameters')} testid="settings-advanced" onClick={() => nav.go('settings', 'advanced')} />
+        <MenuRow icon="info" label={t('帮助 / 入门说明', 'Help / getting started')} sub={t('创建账户、备份短语、收发、兑换、锁定', 'Accounts, backup phrase, send and receive, swap, lock')} testid="settings-help" onClick={() => nav.go('help')} />
         <MenuRow icon="info" label={t('关于小熊钱包', 'About CubWallet')} testid="settings-about" onClick={() => nav.go('settings', 'about')} />
       </div>
     </div>
@@ -120,10 +121,18 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
           {cpOk ? <div className="ok" data-testid="cp-ok">{t('密码已修改,钱包已用新密码重新加密。', 'Password changed; the vault was re-encrypted.')}</div> : null}
           <button className="primary" type="submit" data-testid="cp-submit" disabled={cpRun.busy || !cp.old || cp.pw.length < 8 || cp.pw !== cp.pw2}>{cpRun.busy ? t('正在重新加密…', 'Re-encrypting…') : t('修改密码', 'Change password')}</button>
         </form>
-        <h2>{t('导出私钥', 'Export private keys')}</h2>
-        <p className="small muted">{t('每次导出都需要重新输入钱包密码。', 'Each export asks for the wallet password again.')}</p>
+        <h2>{t('导出私钥 / 查看备份短语', 'Export private keys / view backup phrase')}</h2>
+        <p className="small muted">{t('每次查看都需要重新输入钱包密码。备份短语只对本次更新后创建或用 12 词导入的账户保存;更早的账户仍可导出私钥。', 'Each view asks for the wallet password again. Backup phrases are saved only for accounts created or imported with the 12 words after this update; older accounts can still export private keys.')}</p>
         {keyAccounts.length === 0 ? <div className="small muted">{t('当前网络没有带私钥的账户', 'No accounts with keys on this network')}</div> : null}
-        {keyAccounts.map((a) => <MenuRow key={a.id} icon="key" label={a.label || a.name} sub={a.id} testid="export-key" onClick={() => nav.go('reveal', a.id)} />)}
+        {keyAccounts.map((a) => (
+          <div key={a.id} className="export-row" data-testid="export-account">
+            <div><b>{a.label || a.name}</b><div className="small muted">{a.id} · {a.hasBackupPhrase ? t('已保存备份短语', 'backup phrase saved') : t('未保存备份短语', 'no backup phrase saved')}</div></div>
+            <div className="row">
+              <button type="button" className="small-btn" data-testid="export-key" onClick={() => nav.go('reveal', a.id)}>{t('导出私钥', 'Export private key')}</button>
+              <button type="button" className="small-btn" data-testid="view-phrase" onClick={() => nav.go('reveal', `${a.id}|phrase`)}>{t('查看备份短语', 'View backup phrase')}</button>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

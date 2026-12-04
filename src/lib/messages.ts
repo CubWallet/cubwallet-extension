@@ -11,6 +11,8 @@ export interface AccountMeta {
   pubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
   /** owner private key is stored in the separate owner vault (not decrypted on unlock) */
   hasOwnerKey?: boolean;
+  /** the 12-word backup phrase is saved in the separate phrase vault (not decrypted on unlock) */
+  hasBackupPhrase?: boolean;
 }
 
 /** Public info returned by lookupBrainKey (no private keys). */
@@ -129,6 +131,7 @@ export type UiRequest =
   | { type: 'deleteContact'; name: string }
   | { type: 'changePassword'; oldPassword: string; newPassword: string }
   | { type: 'revealKeys'; accountId: string; password: string }
+  | { type: 'revealBackupPhrase'; accountId: string; password: string }
   | { type: 'checkAccountName'; name: string }
   | { type: 'registerAccount'; name: string; phrase: string; walletPassword?: string }
   | { type: 'previewKeys'; name: string; phrase: string }
