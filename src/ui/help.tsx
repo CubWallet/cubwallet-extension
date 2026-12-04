@@ -61,6 +61,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
           <h2>{t('6. 锁定钱包', '6. Lock the wallet')}</h2>
           <ul>
             <li>{t('菜单 → 锁定。钱包也会在无操作一段时间后,或电脑锁屏时自动锁定;时长在 设置 → 安全与密码 里修改。', 'Menu → Lock. The wallet also locks after inactivity or when the screen locks; change the timeout in Settings → Security and password.')}</li>
+            <li>{t('设置 → 安全与密码 → 解锁状态保存:默认「仅内存」,扩展在后台被浏览器回收后需要重新输入密码,更安全。选「在浏览器会话中保持解锁」则关闭浏览器前不用反复解锁,但安全性较低,共用电脑不要开。', 'Settings → Security and password → Unlock persistence: the default, "Memory only", asks for the password again after the browser recycles the extension in the background, which is safer. "Keep unlocked in this browser session" saves you from unlocking repeatedly until the browser quits, but is less secure; do not use it on a shared computer.')}</li>
           </ul>
         </section>
 
@@ -72,7 +73,21 @@ export function HelpScreen({ nav }: { nav: Nav }) {
           </ul>
         </section>
 
-        <div className="note small">{t('更多链上功能(智能币、流动池、挂单、锁仓、投票、提案等)在底栏「去中心化金融」。', 'More on-chain features (smartcoins, pools, orders, lock, voting, proposals and more) are in the DeFi tab.')}</div>
+        <section data-testid="help-defi">
+          <h2>{t('8. 去中心化金融(底栏)', '8. DeFi (tab bar)')}</h2>
+          <ul>
+            <li>{t('日常的发送、兑换和收款在首页;更多链上功能在底栏「去中心化金融」,每一步都会先显示确认页。', 'Everyday send, swap and receive are on the home screen; more on-chain features are in the DeFi tab, and every action shows a confirmation first.')}</li>
+            <li>{t('智能币:用 BTS 抵押借入 CNY/USD 等智能币,还款、调整抵押,或在全局清算后竞价。', 'Smartcoins: borrow MPAs such as CNY/USD against BTS, repay, adjust collateral, or bid after a global settlement.')}</li>
+            <li>{t('流动池注资 / 撤资:向流动池注入或赎回份额,显示池内储备和预估数量。', 'Pool deposit / withdraw: deposit into or withdraw from a liquidity pool; reserves and estimated amounts are shown.')}</li>
+            <li>{t('限价挂单:创建或取消限价单,并查看“我的挂单”。', 'Limit orders: create or cancel a limit order, and review your open orders.')}</li>
+            <li>{t('锁仓 (投票票):将资产锁定为投票票,可选 180/360/720 天或永久,锁得越久投票权重越高。', 'Lock (voting ticket): lock assets as a voting ticket for 180/360/720 days or forever; longer locks carry more voting weight.')}</li>
+            <li>{t('投票:设置投票代理,或为见证人与理事会投票。只需 active 密钥,保留其它账户选项。', 'Voting: set a voting proxy, or vote for witnesses and committee. Only the active key is needed; other account options are preserved.')}</li>
+            <li>{t('提案 / 多签:发起转账或权限修改提案,查看并批准、撤销或删除与你相关的提案。', 'Proposals / multi-sig: propose a transfer or permission change; review, approve, revoke or delete proposals that involve you.')}</li>
+            <li>{t('账户权限:查看和修改 active / owner 权限、多签阈值与备注密钥,支持在钱包内轮换密钥。', 'Account permissions: view and edit active / owner authorities, multi-sig thresholds and the memo key; rotate keys inside the wallet.')}</li>
+            <li>{t('升级终身会员:支付一次性会费,成为终身会员。', 'Upgrade to lifetime member: pay the one-time fee to become a lifetime member.')}</li>
+            <li>{t('闪电贷:创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。', 'Flash loan: create or manage a fund; a borrow always includes the matching repay in the same transaction.')}</li>
+          </ul>
+        </section>
       </div>
       <div className="screen-body flush">
         <MenuRow icon="info" label={t('问题反馈 / GitHub', 'Report an issue / GitHub')} testid="help-issues" right={<Icon name="external" size={14} />} onClick={() => window.open(ISSUES_URL, '_blank', 'noopener')} />

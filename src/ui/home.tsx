@@ -29,7 +29,7 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
         </button>
         {account ? (
           <div className="addr-line">
-            <CopyChip text={account.name} display={`${account.name} · ${account.id}`} testid="account-chip" />
+            <CopyChip text={account.name} display={account.name} testid="account-chip" />
             {account.watchOnly ? <span className="tag" data-testid="watch-tag">{t('观察', 'watch')}</span> : null}
           </div>
         ) : null}
@@ -159,7 +159,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
             <li key={b.asset_id}>
               <button type="button" className="asset-row" data-testid="asset-row" data-asset={b.asset_id} onClick={() => nav.go('asset', b.asset_id)}>
                 <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
-                <span className="asset-main"><b>{b.symbol}</b><span className="small muted">{b.asset_id}</span></span>
+                <span className="asset-main"><b>{b.symbol}</b></span>
                 <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
               </button>
             </li>
@@ -174,7 +174,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
 function ActionButton({ icon, label, onClick, disabled, testid }: { icon: string; label: string; onClick: () => void; disabled?: boolean; testid?: string }) {
   return (
     <button type="button" className="action-btn" data-testid={testid} disabled={disabled} onClick={onClick}>
-      <span className="action-icon"><Icon name={icon} /></span>
+      <span className="action-icon"><Icon name={icon} size={20} /></span>
       <span>{label}</span>
     </button>
   );

@@ -17,6 +17,7 @@ import { HelpScreen } from './help';
 import { DefiScreen } from './defi';
 import { HistoryScreen } from './history';
 import type { Nav } from './nav';
+import { installOverlayScroll } from './overlay-scroll';
 
 /** home.html = full-page view (onboarding + expanded wallet); popup.html = toolbar popup */
 const FULL = document.body.classList.contains('full');
@@ -164,5 +165,6 @@ function Unlock({ onDone }: { onDone: (s: WalletState) => void }) {
   );
 }
 
+if (!FULL) installOverlayScroll();
 document.title = 'CubWallet';
 createRoot(document.getElementById('root')!).render(<PrefsProvider><App /></PrefsProvider>);
