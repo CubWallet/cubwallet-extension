@@ -19,10 +19,10 @@ describe('v0.19.0: drop XBTSX and GDEX from the swap whitelist', () => {
   it('bundled whitelist has no XBTSX or GDEX assets', () => {
     const { file } = validateWhitelist(JSON.parse(read('assets/whitelist.json')), { strict: true });
     const main = file.assets.filter((e) => e.network === 'mainnet');
-    expect(main).toHaveLength(12);
+    expect(main).toHaveLength(13);
     expect(main.map((e) => e.symbol)).toEqual([
       'BTS', 'DEFI', 'IOB.XRP', 'TWENTIX', 'EUR', 'CNY',
-      'HONEST.MONEY', 'IOB.XLM', 'HONEST.USD', 'HONEST.BTC', 'USD', 'GBP',
+      'HONEST.MONEY', 'IOB.XLM', 'HONEST.USD', 'HONEST.BTC', 'USD', 'GBP', 'EVRAZ',
     ]);
     for (const e of file.assets) {
       expect(e.symbol.startsWith('XBTSX.') || e.symbol.startsWith('GDEX.')).toBe(false);

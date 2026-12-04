@@ -10,6 +10,7 @@ import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { formatAmount } from '../../../../src/lib/amount';
 import { ActivityPanel } from '../components/Activity';
+import { TransferDialog } from '../components/TransferDialog';
 
 export function PortfolioPage() {
   const t = useT();
@@ -18,6 +19,7 @@ export function PortfolioPage() {
   const pf = usePortfolio();
   const toast = useToast();
   const [showSmall, setShowSmall] = useState(false);
+  const [transfer, setTransfer] = useState<{ assetId?: string } | null>(null);
   const orderAssets = w.orders.flatMap((o) => [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]).join(',');
   useEffect(() => { if (orderAssets) void m.loadAssets(orderAssets.split(',')); /* eslint-disable-next-line */ }, [orderAssets]);
 
@@ -54,6 +56,7 @@ export function PortfolioPage() {
         <div className="panel pf-stat"><span className="muted small">{t('挂单', 'Open orders')}</span><b>{w.orders.length}</b><span className="muted small">{fmtUsd(pf.inOrders)}</span></div>
         <div className="panel pf-stat"><span className="muted small">BTS / USD</span><b>{fmtUsd(m.btsUsd)}</b></div>
         <div className="pf-actions">
+          <button onClick={() => setTransfer({})} disabled={!pf.holdings.length} data-testid="pf-transfer"><Icon name="send" />{t('转账', 'Transfer')}</button>
           <button onClick={() => void w.refresh()}><Icon name="refresh" />{t('刷新', 'Refresh')}</button>
           <button onClick={() => document.querySelector('[data-testid=activity]')?.scrollIntoView({ behavior: 'smooth' })} data-testid="history-link"><Icon name="clock" />{t('交易记录', 'Activity')}</button>
         </div>
@@ -69,7 +72,7 @@ export function PortfolioPage() {
               <td className="r"><Pct v={h.change24h} /></td>
               <td className="r"><b>{fmtUsd(h.usd)}</b></td>
               <td className="r"><div className="share"><span style={{ width: `${pf.total ? Math.max(1, ((h.usd ?? 0) / pf.total) * 100) : 0}%` }} /></div><span className="muted small">{pf.total && h.usd ? `${((h.usd / pf.total) * 100).toFixed(1)}%` : ''}</span></td>
-              <td className="r"><a className="small-btn" href={href({ page: 'token', symbol: h.symbol })}>{t('交易', 'Trade')}</a></td>
+              <td className="r"><span className="row-actions"><a className="small-btn" href={href({ page: 'token', symbol: h.symbol })}>{t('交易', 'Trade')}</a><button className="small-btn" onClick={() => setTransfer({ assetId: h.id })} data-testid="holding-transfer">{t('转账', 'Transfer')}</button></span></td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -97,6 +100,7 @@ export function PortfolioPage() {
         )}
       </Panel>
       <ActivityPanel />
+      {transfer ? <TransferDialog holdings={pf.holdings} assetId={transfer.assetId} onClose={() => setTransfer(null)} /> : null}
       <p className="muted small">{t('价格:白名单资产来自订单簿/流动池;其他资产按最深流动池估算,可能不准确。', 'Prices: whitelisted assets from order books/pools; other assets estimated from their deepest pool and may be inaccurate.')}</p>
     </div>
   );
