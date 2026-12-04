@@ -1,7 +1,7 @@
 {
   "$schema": "./whitelist.schema.json",
   "version": 1,
-  "updated": "2026-12-03",
+  "updated": "2026-12-04",
   "assets": [
     {
       "network": "mainnet",
@@ -186,6 +186,19 @@
       "rank": 12,
       "tvl_bts": 31995,
       "volume_7d_bts": 63091
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.2512",
+      "symbol": "EVRAZ",
+      "name": "EVRAZ",
+      "issuer": "evraz-coin",
+      "logo": "logos/evraz.png",
+      "website": "https://www.evrazcoin.org/",
+      "tags": [
+        "token"
+      ],
+      "rank": 13
     },
     {
       "network": "testnet",
