@@ -2,6 +2,11 @@
 
 以下内容从原 README 迁出，按版本保留。最新说明见各次 [GitHub Release](https://github.com/CubWallet/cubwallet-extension/releases)。
 
+## 0.23.0 新内容(提高操作上限)
+
+- **单笔交易和提案每层最多 2100 个操作:** 钱包自己的上限从 10 提高到 2100(含)。一笔交易、以及 `proposal_create.proposed_ops` 的每一层都是这个上限;第 2101 个会被拒绝。提案嵌套深度仍是 3 层。
+- **链上交易大小限制仍然有效:** BitShares 主网当前 `maximum_transaction_size` 为 409600 字节。2100 个较小的操作(例如转账)可以放进一笔交易,但带长备注或体积较大的操作加在一起可能超过该限制,会被节点拒绝。
+
 ## 0.22.0 新内容(界面打磨)
 
 截图:`screenshots-docs/ui-polish/`。
