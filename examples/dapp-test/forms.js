@@ -256,7 +256,7 @@ function opsWidget(name, label, value) {
   addBtn.addEventListener('click', () => { const op = FORM_BY_NAME.get(sel.value); add(op, op.sample); });
   return {
     el: h('fieldset', { class: 'sub' }, h('legend', {}, `${label} `, h('span', { class: 'fn', text: name })),
-      h('p', { class: 'hint', text: '提案批准后才会执行的操作。每个内部操作使用与其单独表单相同的字段;最多 10 个。' }), list, h('div', { class: 'row' }, sel, addBtn)),
+      h('p', { class: 'hint', text: '提案批准后才会执行的操作。每个内部操作使用与其单独表单相同的字段;最多 2100 个。' }), list, h('div', { class: 'row' }, sel, addBtn)),
     read: async () => {
       if (!items.length) throw new Error('提案至少需要 1 个内部操作');
       const out = [];

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { bjs } from './bjs';
 import {
   ALL_OPS, SUPPORTED_OPS, OPS_BY_NAME, serializeTransaction, deserializeTransaction, normalizeOperations, assertSignable,
-  requiredAuthorities, mergeAuthorities, Operation, Transaction,
+  requiredAuthorities, mergeAuthorities, Operation, Transaction, MAX_OPS_PER_LEVEL, MAX_PROPOSAL_DEPTH,
 } from '../src/lib/ops';
 import { describeTransaction, collectMemos } from '../src/lib/describe';
 import { bytesToHex } from '../src/lib/bytes';
@@ -114,9 +114,32 @@ describe('signability', () => {
     (prop[1] as any).proposed_ops = [{ op: rawOp('fill_order') }];
     expect(() => assertSignable([prop])).toThrow();
   });
-  it('rejects > 10 ops and unknown names', () => {
-    expect(() => normalizeOperations(Array(11).fill(sampleOp('transfer')))).toThrow(/10/);
+  it('rejects unknown names', () => {
     expect(() => normalizeOperations([['nope', {}]])).toThrow();
+  });
+  it('allows exactly 2100 ops per transaction and rejects 2101', () => {
+    expect(MAX_OPS_PER_LEVEL).toBe(2100);
+    expect(normalizeOperations(Array(11).fill(sampleOp('transfer')))).toHaveLength(11);
+    expect(normalizeOperations(Array(2100).fill(sampleOp('transfer')))).toHaveLength(2100);
+    expect(() => normalizeOperations(Array(2101).fill(sampleOp('transfer')))).toThrow('单笔交易/提案最多 2100 个操作');
+  });
+  it('applies the same 2100 limit to each proposal level, depth stays 3', () => {
+    const [n, d] = sampleOp('proposal_create');
+    const wrap = (inner: unknown[]) => [[n, { ...d, proposed_ops: inner }]];
+    const t = sampleOp('transfer');
+    expect((normalizeOperations(wrap(Array(2100).fill(t)))[0]![1] as any).proposed_ops).toHaveLength(2100);
+    expect(() => normalizeOperations(wrap(Array(2101).fill(t)))).toThrow('2100');
+    // 2100 proposals each holding 2100 ops at the second level is also fine per level
+    const lvl2 = [n, { ...d, proposed_ops: Array(2100).fill(t) }];
+    expect(normalizeOperations(wrap([lvl2]))).toHaveLength(1);
+    expect(() => normalizeOperations(wrap([[n, { ...d, proposed_ops: Array(2101).fill(t) }]]))).toThrow('2100');
+    expect(MAX_PROPOSAL_DEPTH).toBe(3);
+    let deep: unknown[] = [t];
+    for (let i = 0; i < 4; i++) deep = [[n, { ...d, proposed_ops: deep }]];
+    expect(() => normalizeOperations(deep)).toThrow('提案嵌套过深');
+    let ok: unknown[] = [t];
+    for (let i = 0; i < 3; i++) ok = [[n, { ...d, proposed_ops: ok }]];
+    expect(normalizeOperations(ok)).toHaveLength(1);
   });
   it('normalizes nested proposal ops given by name', () => {
     const [n, d] = sampleOp('proposal_create');

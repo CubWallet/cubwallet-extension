@@ -101,7 +101,7 @@ const result = await window.bitshares.request({ method, params });
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `operations` | 数组，长度 1–10 | 每个元素是 `[类型, 数据]`。类型可以是操作名字符串（推荐，例如 `"transfer"`）或数字 id（例如 `0`） |
+| `operations` | 数组，长度 1–2100 | 每个元素是 `[类型, 数据]`。类型可以是操作名字符串（推荐，例如 `"transfer"`）或数字 id（例如 `0`） |
 
 不要传 `ref_block_num`、`ref_block_prefix`、交易级 `expiration` 或 `signatures`：钱包会忽略交易外壳，只使用 `operations`。手续费、引用区块和交易过期时间由钱包补全。操作字段的格式见 [操作类型](operations.html)。
 

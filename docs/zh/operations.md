@@ -15,7 +15,7 @@ description: 传给 bts_signAndBroadcast / bts_signTransaction 的 operations �
 
 - 类型推荐用**名称字符串**（`"transfer"`），也可以用协议编号（`0`）。
 - 数据是该操作的字段对象。账户字段要填账户 id（`1.2.x`），资产字段要填资产 id（`1.3.x`）和按精度换算后的整数字符串。
-- 一笔交易最多 **10** 个操作；`proposal_create` 里每一层 `proposed_ops` 同样最多 10 个。
+- 一笔交易最多 **2100** 个操作；`proposal_create` 里每一层 `proposed_ops` 同样最多 2100 个。
 - 提案最多嵌套 **3** 层。
 - 数组不能为空。
 - **虚拟操作**（由链在成交、退款等时候自动生成）不能签名，钱包会直接拒绝。

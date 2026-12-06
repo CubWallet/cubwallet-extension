@@ -70,6 +70,12 @@ describe('wallet proposal ops', () => {
     expect(() => assertWalletDefiOps([create(issue)], acct)).toThrow(/不支持/);
     expect(() => assertWalletDefiOps([op('proposal_create', { fee: FEE, fee_paying_account: '1.2.999', expiration_time: '2030-01-01T00:00:00', proposed_ops: [{ op: transfer }], extensions: [] })], acct)).toThrow(/当前钱包账户/);
   });
+  it('wallet-built proposals allow 2100 inner ops per level, reject 2101', () => {
+    const many = (n: number) => op('proposal_create', { fee: FEE, fee_paying_account: acct, expiration_time: '2030-01-01T00:00:00', proposed_ops: Array.from({ length: n }, () => ({ op: transfer })), extensions: [] });
+    expect(() => assertWalletDefiOps([many(11)], acct)).not.toThrow();
+    expect(() => assertWalletDefiOps([many(2100)], acct)).not.toThrow();
+    expect(() => assertWalletDefiOps([many(2101)], acct)).toThrow('提案最多 2100 个操作');
+  });
   it('proposal_update may only approve as the current account', () => {
     const base = { fee: FEE, fee_paying_account: acct, proposal: '1.10.5', active_approvals_to_add: [], active_approvals_to_remove: [], owner_approvals_to_add: [], owner_approvals_to_remove: [], key_approvals_to_add: [], key_approvals_to_remove: [], extensions: [] };
     expect(() => assertWalletDefiOps([op('proposal_update', { ...base, active_approvals_to_add: [acct] })], acct)).not.toThrow();
