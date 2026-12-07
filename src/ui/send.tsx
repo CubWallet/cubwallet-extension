@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Avatar, Icon, PageHeader, TxSuccess } from './kit';
+import { useWhitelist } from './whitelist-store';
+import { AssetIcon, Avatar, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { DetailsFold } from './confirm-card';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
@@ -72,6 +73,8 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const [ownerPw, setOwnerPw] = useState('');
   const load = useAsync();
   const submit = useAsync();
+  const whitelist = useWhitelist(state.network);
+  const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
 
   const spendable = balances.filter((b) => {
     try { return BigInt(b.amount) > 0n; } catch { return b.amount !== '0'; }
@@ -259,7 +262,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               <li key={b.asset_id}>
                 <button type="button" className="asset-row" data-testid="send-asset-row" data-asset={b.asset_id} data-symbol={b.symbol} onClick={() => pickAsset(b.asset_id)}>
                   <AssetIcon symbol={b.symbol} id={b.asset_id} size={36} />
-                  <span className="asset-main"><b>{b.symbol}</b></span>
+                  <span className="asset-main"><span className="asset-sym-line"><b>{b.symbol}</b>{wlIds.has(b.asset_id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span></span>
                   <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOfBalance(b, prices, currency) ? <span className="fiat-value" data-testid="fiat-value">{fiatOfBalance(b, prices, currency)}</span> : null}</span>
                 </button>
               </li>
@@ -338,7 +341,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
             <input className="send-amt-input" data-testid="send-amount" inputMode="decimal" placeholder="0" value={amount} onChange={(e) => onAssetAmount(e.target.value)} />
             <button type="button" className="send-asset-btn" data-testid="send-asset" onClick={() => setPicking(true)} disabled={!spendable.length}>
               {bal ? <AssetIcon symbol={bal.symbol} id={bal.asset_id} size={22} /> : null}
-              <span>{bal?.symbol ?? t('选择', 'Select')}</span>
+              <span className="asset-sym-line">{bal?.symbol ?? t('选择', 'Select')}{bal && wlIds.has(bal.asset_id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span>
               <Icon name="down" size={14} />
             </button>
           </div>

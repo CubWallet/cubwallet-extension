@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Icon, PageHeader } from './kit';
+import { AssetIcon, Icon, PageHeader, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import type { AssetDetails, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
+import { useWhitelist } from './whitelist-store';
 
 export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState; nav: Nav; assetId: string }) {
   const t = useT();
@@ -17,6 +18,8 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
   const [info, setInfo] = useState<AssetDetails | null>(null);
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
   const { busy, error, run } = useAsync();
+  const whitelist = useWhitelist(state.network);
+  const verified = !!(info && (whitelist?.assets ?? []).some((a) => a.id === info.id));
   useEffect(() => {
     void run(async () => setInfo(await send({ type: 'getAssetDetails', assetId, accountId: account?.id })));
   }, [assetId, account?.id, state.network]);
@@ -59,7 +62,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
         <div className="asset-hero">
           <AssetIcon symbol={info.symbol} id={info.id} size={48} />
           <div>
-            <h1 className="asset-symbol">{info.symbol}</h1>
+            <h1 className="asset-symbol-row"><span className="asset-symbol">{info.symbol}</span>{verified ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</h1>
             <div className="muted">{info.shortName || info.description || info.symbol}</div>
           </div>
         </div>

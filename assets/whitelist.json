@@ -1,7 +1,7 @@
 {
   "$schema": "./whitelist.schema.json",
   "version": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-07",
   "assets": [
     {
       "network": "mainnet",
@@ -189,6 +189,34 @@
     },
     {
       "network": "mainnet",
+      "id": "1.3.103",
+      "symbol": "BTC",
+      "name": "bitBTC (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/btc.png",
+      "tags": [
+        "smartcoin",
+        "btc"
+      ],
+      "rank": 13,
+      "tvl_bts": 52159
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.119",
+      "symbol": "JPY",
+      "name": "bitJPY (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/jpy.png",
+      "tags": [
+        "smartcoin",
+        "stablecoin"
+      ],
+      "rank": 14,
+      "tvl_bts": 38735
+    },
+    {
+      "network": "mainnet",
       "id": "1.3.2512",
       "symbol": "EVRAZ",
       "name": "EVRAZ",
@@ -198,7 +226,7 @@
       "tags": [
         "token"
       ],
-      "rank": 13
+      "rank": 15
     },
     {
       "network": "testnet",

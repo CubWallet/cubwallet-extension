@@ -569,6 +569,11 @@ button.danger-btn { background: var(--bad); border-color: var(--bad); color: #ff
 .picker-list li.dim .picker-asset { opacity: .55; }
 .pick-title { display: inline-flex; align-items: center; gap: 5px; }
 .vbadge { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 9px; font-weight: 700; line-height: 1; }
+/* Trade-site certified seal (whitelist). Color matches Trade's --accent2 role: the wallet accent. */
+.verified-badge { color: var(--accent); display: inline-flex; vertical-align: -2px; flex: none; line-height: 0; }
+.asset-sym-line { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.asset-sym-line b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-symbol-row { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 22px; }
 .uv-tag { font-size: 10px; padding: 1px 6px; border-radius: 999px; background: var(--bg3); color: var(--fg2); font-weight: 500; }
 .lookalike { display: block; font-size: 11px; color: var(--bad); margin-top: 2px; }
 .star-btn { font-size: 16px; color: var(--fg3); padding: 6px; }
