@@ -31,7 +31,7 @@ No. Operation fields must be object ids such as `1.2.x`. The test dApp talks to 
 
 ## How does the page know the user switched accounts?
 
-Call `bts_accounts` again whenever you need to display accounts. A network switch or an unlock can also change the list; refresh in those event handlers.
+Subscribe to [`accountsChanged`](events.html#accountsChanged). When the user switches in the wallet to another account that is authorized for your site, the page receives the new list and the first item is the new current account; no page refresh is needed. If the user switches to an account that is not authorized for your site, the page receives nothing (same as MetaMask). You can also call `bts_accounts` again whenever you need to display accounts; a network switch or an unlock changes the list too.
 
 ## How do I disconnect?
 

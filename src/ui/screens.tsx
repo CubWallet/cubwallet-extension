@@ -3,6 +3,7 @@ import { renderSVG } from 'uqr';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, PageHeader } from './kit';
+import { ConnDot } from './site-status';
 import { NETWORKS } from '../lib/networks';
 import type { Contact, NameCheck, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
@@ -74,7 +75,7 @@ export function ContactsScreen({ nav }: { nav: Nav }) {
   );
 }
 
-export function PermissionsScreen({ nav }: { nav: Nav }) {
+export function PermissionsScreen({ nav, state }: { nav: Nav; state?: WalletState }) {
   const t = useT();
   const [perms, setPerms] = useState<Record<string, Record<string, string[]>> | null>(null);
   const { error, run } = useAsync();
@@ -88,7 +89,8 @@ export function PermissionsScreen({ nav }: { nav: Nav }) {
         <ul className="list">
           {Object.entries(perms ?? {}).map(([origin, nets]) => (
             <li key={origin} data-testid="perm-row">
-              <span className="grow"><b className="break">{origin}</b><span className="menu-sub">{Object.entries(nets).map(([n, ids]) => `${n}: ${ids.join(', ')}`).join(' · ')}</span></span>
+              <span className="grow"><b className="break">{origin}</b><span className="menu-sub">{Object.entries(nets).map(([n, ids]) => `${n}: ${ids.map((id) => (n === state?.network ? state.accounts.find((a) => a.id === id)?.name : undefined) ?? id).join(', ')}`).join(' · ')}</span>
+                {state ? <span className="small" data-testid="perm-active">{(nets[state.network] ?? []).includes(state.selectedAccountId ?? '') ? <><ConnDot on /> {t('当前账户已连接', 'Current account connected')}</> : (nets[state.network] ?? []).length ? <><ConnDot on={false} /> {t('当前账户未连接', 'Current account not connected')}</> : null}</span> : null}</span>
               <button className="small-btn danger" data-testid="perm-revoke" onClick={() => void run(async () => setPerms(await send({ type: 'revokePermission', origin })))}>{t('断开', 'Disconnect')}</button>
             </li>
           ))}

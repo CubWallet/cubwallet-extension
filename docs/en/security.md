@@ -44,7 +44,7 @@ After signing, the owner key is wiped from memory. Without those two steps, sign
 
 The origin the wallet sees is `port.sender.origin`, filled in by the browser. The page cannot forge it. Only https origins, plus `http://localhost` and `http://127.0.0.1` on the local machine, can connect, and only as a top-level page. Iframes and `file://` cannot.
 
-Permissions are stored per origin and network. The user can revoke a site from the wallet settings. The extension's internal message API accepts calls only from extension pages; a web page that sends `chrome.runtime` messages is rejected.
+Permissions are stored per origin and network. The user can revoke a site from the wallet settings, or connect / disconnect just the current account from the wallet popup. A page only sees the accounts authorized for it: when the wallet switches to an unauthorized account the page is not notified and does not learn about that account. The extension's internal message API accepts calls only from extension pages; a web page that sends `chrome.runtime` messages is rejected.
 
 ## Watch-only accounts and permission scope
 

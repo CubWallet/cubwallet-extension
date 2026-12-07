@@ -40,6 +40,7 @@ describe('developer docs and dApp test page', () => {
     expect(bg).toMatch(/event: 'lock'/);
     expect(bg).toMatch(/event: 'unlock'/);
     expect(bg).toMatch(/event: 'chainChanged'/);
+    expect(read('src/content/contentscript.ts')).toMatch(/event: 'accountsChanged'/);
 
     for (const lang of ['', 'en/']) {
       const api = read(`docs-dist/${lang}api.html`);
@@ -48,11 +49,11 @@ describe('developer docs and dApp test page', () => {
         expect(api).toContain(m);
         expect(api).toContain(`id="${m}"`);
       }
-      for (const ev of ['lock', 'unlock', 'chainChanged', 'bitshares#initialized']) {
+      for (const ev of ['lock', 'unlock', 'chainChanged', 'accountsChanged', 'bitshares#initialized']) {
         expect(events).toContain(ev);
       }
       // Do not invent APIs in the published docs.
-      expect(api + events).not.toMatch(/wallet_getPermissions|wallet_revokePermissions|eth_requestAccounts|accountsChanged/);
+      expect(api + events).not.toMatch(/wallet_getPermissions|wallet_revokePermissions|eth_requestAccounts/);
     }
   });
 

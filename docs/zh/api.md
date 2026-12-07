@@ -56,6 +56,8 @@ const result = await window.bitshares.request({ method, params });
 ]
 ```
 
+**顺序：** 钱包当前账户如果已授权给本站，就排在第一位，其余账户按用户最近使用的先后排列；当前账户没有授权给本站时，只返回已授权账户，顺序保持不变（第一项仍是用户最近用过的那个已授权账户）。所以 `accounts[0]` 就是用户正在用的账户。页面刷新后也是如此。用户在钱包里切换账户时，页面会收到 [`accountsChanged`](events.html#accountsChanged)。
+
 以下情况都会返回空数组 `[]`，而不是报错：
 
 - 用户还没有对这个站点授权；
@@ -70,7 +72,7 @@ const result = await window.bitshares.request({ method, params });
 
 **参数：** 无。dApp 不能在请求里指定要哪个账户，账户由用户在确认窗口里勾选。
 
-**返回值：** 与 `bts_accounts` 相同，`{ id, name }[]`。
+**返回值：** 与 `bts_accounts` 相同，`{ id, name }[]`，钱包当前账户（若已授权）排第一。确认窗口里默认勾选的也是钱包当前账户。
 
 **行为：**
 

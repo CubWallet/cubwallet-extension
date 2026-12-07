@@ -202,14 +202,14 @@ async function refreshChain() {
   try { await node().connect(); } catch (e) { log('err', '查询节点连接失败: ' + errMsg(e)); }
 }
 
-function renderAccounts(list) {
+function renderAccounts(list, followFirst) {
   state.accounts = Array.isArray(list) ? list : [];
   $('#accounts').textContent = state.accounts.length ? state.accounts.map((a) => `${a.name} (${a.id})`).join(', ') : '无(未连接或钱包已锁定)';
   const sel = $('#signer'); const prev = sel.value;
   sel.replaceChildren(...(state.accounts.length ? state.accounts : [{ id: '', name: '(请先连接)' }]).map((a) => {
     const o = document.createElement('option'); o.value = a.id; o.textContent = a.id ? `${a.name} (${a.id})` : a.name; return o;
   }));
-  if (state.accounts.some((a) => a.id === prev)) sel.value = prev;
+  if (!followFirst && state.accounts.some((a) => a.id === prev)) sel.value = prev;
   const ta = $('#anyop-json');
   if (ta && sel.value && ta.value.includes('"$ACCOUNT"')) ta.value = ta.value.split('"$ACCOUNT"').join(JSON.stringify(sel.value));
 }
@@ -374,6 +374,12 @@ function attach(provider) {
   log('ok', `检测到钱包提供者 (isCubWallet=${!!provider.isCubWallet}, isBtsWallet=${!!provider.isBtsWallet})`);
   provider.on('lock', () => { log('event', '事件: lock(钱包已锁定)'); renderAccounts([]); });
   provider.on('unlock', () => { log('event', '事件: unlock(钱包已解锁)'); request('bts_accounts').then(renderAccounts).catch(() => {}); });
+  // 钱包里切换当前账户(或在钱包里连接/断开本站账户)时触发。列表第一项就是钱包的当前账户,签名账户跟着切换。
+  provider.on('accountsChanged', (list) => {
+    log('event', '事件: accountsChanged', list);
+    if (!state.accounts.length && !(list || []).length) return;
+    renderAccounts(list, true);
+  });
   provider.on('chainChanged', (d) => {
     log('event', '事件: chainChanged', d);
     renderAccounts([]); $('#orders').replaceChildren();

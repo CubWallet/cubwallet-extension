@@ -77,9 +77,13 @@ async function signTransfer(bts, from, toAccountId) {
 
 只有在用户明确要点击“上链”时，才改用 [`bts_signAndBroadcast`](api.html#bts_signAndBroadcast)。不要在页面加载时自动发起签名或广播。
 
-## 4. 监听网络和锁定
+## 4. 监听账户、网络和锁定
 
 ```js
+bts.on('accountsChanged', (accounts) => {
+  // 用户在钱包里切换了账户：第一项就是钱包当前账户
+  console.log('current account', accounts[0]);
+});
 bts.on('chainChanged', ({ chainId, network }) => {
   // 网络是用户在钱包里切换的，dApp 不能改。
   // 授权是按“站点 + 网络”分开存的，切换后请重新调用 bts_accounts。

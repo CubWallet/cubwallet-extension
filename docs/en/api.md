@@ -56,6 +56,8 @@ Returns the accounts the user has already authorized for **this origin on the cu
 ]
 ```
 
+**Order:** if the wallet's current account is authorized for this site it comes first, and the other accounts follow in the order the user last used them. If the current account is not authorized for this site, only the authorized accounts are returned, in the same order (the first item is still the authorized account the user used most recently). So `accounts[0]` is the account the user is working with, also after a page refresh. When the user switches accounts in the wallet, the page receives [`accountsChanged`](events.html#accountsChanged).
+
 The method returns an empty array `[]`, not an error, when:
 
 - the user has not authorized this origin;
@@ -70,7 +72,7 @@ Asks the user to authorize wallet accounts on the current network for this origi
 
 **Parameters:** none. The dApp cannot name the accounts in the request; the user selects them in the approval window.
 
-**Return value:** the same shape as `bts_accounts`, `{ id, name }[]`.
+**Return value:** the same shape as `bts_accounts`, `{ id, name }[]`, with the wallet's current account first (if authorized). The approval window also pre-selects the current account.
 
 **Behavior:**
 

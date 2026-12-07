@@ -74,6 +74,13 @@ export interface CubWalletProvider {
   /** `lock` and `unlock` are fired with no payload. */
   on(event: 'lock' | 'unlock', fn: (data: undefined) => void): void;
   on(event: 'chainChanged', fn: (data: CubChainChangedData) => void): void;
+  /**
+   * The accounts this site can see changed (active account switched, connected / disconnected in the
+   * wallet, account removed, network switched). Same shape and order as `bts_accounts`: the wallet's
+   * current account is first when it is authorized for this site. Not fired when the wallet switches to
+   * an account that is not authorized for the site.
+   */
+  on(event: 'accountsChanged', fn: (data: CubAccount[]) => void): void;
   on(event: string, fn: (data: unknown) => void): void;
   removeListener(event: string, fn: (data: unknown) => void): void;
 }
