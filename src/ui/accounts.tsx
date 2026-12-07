@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
-import { useT, useExplorer } from './prefs';
+import { useT, useExplorer, usePrefs } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
 import { NETWORKS } from '../lib/networks';
-import { formatFiatFixed } from '../lib/prices';
+import { formatDisplayTotal } from '../lib/prices';
+import type { Currency } from '../lib/settings';
+import { connectedSiteLine } from './product-copy';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { ConnDot, WithConnDot, useSite } from './site-status';
@@ -14,27 +16,31 @@ import { ConnDot, WithConnDot, useSite } from './site-status';
 export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   const site = useSite(state);
   const t = useT();
+  const { lang, settings } = usePrefs();
+  const currency: Currency = settings?.preferences.currency ?? 'CNY';
   const explorer = useExplorer(state.network);
   const [q, setQ] = useState('');
   const [menu, setMenu] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const { error, run } = useAsync();
-  const [fiat, setFiat] = useState<Record<string, { usd: number | null }>>({});
+  const [fiat, setFiat] = useState<Record<string, { amount: number | null; currency: Currency }>>({});
   const list = state.accounts.filter((a) => !q || a.name.includes(q.toLowerCase()) || (a.label ?? '').toLowerCase().includes(q.toLowerCase()) || a.id.includes(q));
   useEffect(() => {
     const ids = state.accounts.map((a) => a.id);
     if (!ids.length) { setFiat({}); return; }
-    void send<{ totals: Record<string, { usd: number | null }> }>({ type: 'getAccountFiatTotals', accountIds: ids })
-      .then((r) => setFiat(r.totals), () => setFiat({}));
-  }, [state.accounts.map((a) => a.id).join(','), state.network]);
+    let cancel = false;
+    void send<{ totals: Record<string, { amount: number | null; currency: Currency }> }>({ type: 'getAccountFiatTotals', accountIds: ids })
+      .then((r) => { if (!cancel) setFiat(r.totals); }, () => { if (!cancel) setFiat({}); });
+    return () => { cancel = true; };
+  }, [state.accounts.map((a) => a.id).join(','), state.network, currency]);
   return (
     <div className="screen" data-testid="accounts">
       <PageHeader title={t('账户', 'Accounts')} onBack={nav.back} />
       <div className="screen-body">
         <label className="search"><Icon name="search" size={16} /><input data-testid="accounts-search" placeholder={t('搜索账户', 'Search your accounts')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <div className="small muted">{NETWORKS[state.network].label}</div>
-        {site.origin ? <div className="small muted site-legend" data-testid="site-legend"><ConnDot on /> {t(`绿点:已连接到 ${site.origin.replace(/^https?:\/\//, '')}`, `Green dot: connected to ${site.origin.replace(/^https?:\/\//, '')}`)}</div> : null}
+        {site.origin ? <div className="small muted site-legend" data-testid="site-legend"><ConnDot on /> {connectedSiteLine(site.origin, lang)}</div> : null}
         <ul className="acct-list">
           {list.map((a) => (
             <li key={a.id} className={a.id === state.selectedAccountId ? 'sel' : ''} data-testid="account-row" data-name={a.name}>
@@ -50,7 +56,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                     <WithConnDot site={site} accountId={a.id}><Avatar name={a.name} /></WithConnDot>
                     <span className="grow left"><b>{a.label || a.name}</b>
                       <span className="menu-sub">{a.label ? `${a.name} · ` : ''}{a.id}{a.watchOnly ? ` · ${t('观察', 'watch-only')}` : ''}</span></span>
-                    <span className="acct-fiat" data-testid="account-fiat">{(() => { const v = fiat[a.id]; if (!v) return '…'; return v.usd != null ? formatFiatFixed(v.usd, 'USD') : t('—', '—'); })()}</span>
+                    <span className="acct-fiat" data-testid="account-fiat">{formatDisplayTotal(fiat[a.id]?.amount ?? null, fiat[a.id]?.currency ?? currency)}</span>
                     {a.id === state.selectedAccountId ? <Icon name="check" /> : null}
                   </button>
                   <IconButton icon="more" label={t('账户选项', 'Account options')} testid="account-menu" onClick={() => setMenu(menu === a.id ? null : a.id)} />
@@ -67,7 +73,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
               )}
               {removing === a.id && (
                 <div className="confirm-box" data-testid="remove-confirm">
-                  <span>{t(`从钱包中移除 ${a.name}?本机保存的私钥会被删除(链上账户不受影响)。`, `Remove ${a.name}? Its stored keys are deleted from this device (the on-chain account is unaffected).`)}</span>
+                  <span>{t(`从钱包中移除 ${a.name}？本机保存的私钥会被删除（链上账户不受影响）。`, `Remove ${a.name}? Its stored keys are deleted from this device (the on-chain account is unaffected).`)}</span>
                   <div className="row">
                     <button type="button" onClick={() => setRemoving(null)}>{t('取消', 'Cancel')}</button>
                     <button type="button" className="danger" data-testid="remove-yes" onClick={() => void run(async () => { nav.setState(await send({ type: 'removeAccount', id: a.id })); setRemoving(null); })}>{t('移除', 'Remove')}</button>
@@ -99,7 +105,7 @@ export function AddAccountScreen({ state, nav }: { state: WalletState; nav: Nav 
           <ImportAccountForm network={state.network} onImported={() => void finish()} />
         ) : (
           <div className="ob-embedded">
-            <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册;注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />
+            <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />
           </div>
         )}
         {msg ? <div className="note" data-testid="add-pending">{msg}</div> : null}
@@ -169,7 +175,7 @@ export function RevealScreen({ state, nav, accountId: arg }: { state: WalletStat
         <h2>{t('导出私钥', 'Export private key')}</h2>
         {phase === 'auth' || phase === 'countdown' ? (
           <form className="col-form" onSubmit={(e) => { e.preventDefault(); if (phase === 'auth') void startExport(); }}>
-            <div className="warn">{t('警告:任何拿到私钥的人都可以完全控制该账户的资产。不要分享、不要粘贴到网页。', 'Warning: anyone with this key fully controls the account. Never share it or paste it into a website.')}</div>
+            <div className="warn">{t('警告：任何拿到私钥的人都可以完全控制该账户的资产。不要分享、不要粘贴到网页。', 'Warning: anyone with this key fully controls the account. Never share it or paste it into a website.')}</div>
             <label className="check"><input type="checkbox" data-testid="reveal-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>{t('我明白风险', 'I understand the risk')}</span></label>
             <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span><input type="password" data-testid="reveal-pw" value={pw} onChange={(e) => setPw(e.target.value)} disabled={phase !== 'auth'} /></label>
             <ErrorBox error={error} />
@@ -181,7 +187,7 @@ export function RevealScreen({ state, nav, accountId: arg }: { state: WalletStat
           </form>
         ) : (
           <div data-testid="revealed-keys">
-            <p className="small muted">{t('默认隐藏。按住按钮显示;只能通过复制按钮拷贝,约 30 秒后会尝试清空剪贴板(浏览器可能不允许)。隐藏时私钥不会出现在页面中。', 'Hidden by default. Hold to reveal. Copy only via the button, which tries to clear the clipboard after ~30s (the browser may not allow it). Hidden values are not rendered in the page.')}</p>
+            <p className="small muted">{t('默认隐藏。按住按钮显示；只能通过复制按钮拷贝，约 30 秒后会尝试清空剪贴板（浏览器可能不允许）。隐藏时私钥不会出现在页面中。', 'Hidden by default. Hold to reveal. Copy only via the button, which tries to clear the clipboard after ~30s (the browser may not allow it). Hidden values are not rendered in the page.')}</p>
             {(keys ?? []).map((k) => (
               <div key={k.role + k.pub} className="key-card"><span className="tag">{k.role}</span><HoldToReveal value={k.wif} testid="revealed-wif" /><CopyClearButton text={k.wif} testid="copy-wif" /></div>
             ))}
@@ -237,11 +243,11 @@ function BackupPhraseSection({ account: a, focus }: { account: AccountMeta; focu
       <h2>{t('查看备份短语', 'View backup phrase')}</h2>
       {!a.hasBackupPhrase ? (
         <div className="note small" data-testid="phrase-not-saved">{t(
-          '本钱包没有保存这个账户的 12 词备份短语(在此功能之前添加的账户,或用私钥 / 脑密钥导入的账户)。私钥导出仍然可用,见下方「导出私钥」。',
+          '本钱包没有保存这个账户的 12 词备份短语（在此功能之前添加的账户，或用私钥 / 脑密钥导入的账户）。私钥导出仍然可用，见下方「导出私钥」。',
           'This wallet did not save a 12-word backup phrase for this account (it was added before phrases were saved, or imported with a private key / brain key). Private-key export below still works.')}</div>
       ) : phase !== 'shown' ? (
         <form className="col-form" data-testid="phrase-form" onSubmit={(e) => { e.preventDefault(); if (phase === 'auth') void start(); }}>
-          <div className="warn">{t('警告:拿到备份短语和账户名的人可以完全控制该账户,包括 owner 权限。不要分享、不要粘贴到网页。', 'Warning: anyone with the phrase and the account name fully controls the account, including owner authority. Never share it or paste it into a website.')}</div>
+          <div className="warn">{t('警告：拿到备份短语和账户名的人可以完全控制该账户，包括 owner 权限。不要分享、不要粘贴到网页。', 'Warning: anyone with the phrase and the account name fully controls the account, including owner authority. Never share it or paste it into a website.')}</div>
           <label className="check"><input type="checkbox" data-testid="phrase-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>{t('我明白风险', 'I understand the risk')}</span></label>
           <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span><input type="password" data-testid="phrase-pw" value={pw} onChange={(e) => setPw(e.target.value)} disabled={phase !== 'auth'} /></label>
           <ErrorBox error={error} />
@@ -261,7 +267,7 @@ function BackupPhraseSection({ account: a, focus }: { account: AccountMeta; focu
             <CopyClearButton text={(words ?? []).join(' ')} testid="phrase-copy" label={t('复制短语', 'Copy phrase')} />
             <button type="button" className="small-btn" data-testid="phrase-hide" onClick={hide}>{t('隐藏', 'Hide')}</button>
           </div>
-          <p className="small muted">{t('默认隐藏,按住按钮才显示。复制后约 30 秒会尝试清空剪贴板。', 'Hidden by default; hold the button to show. The clipboard is cleared about 30 seconds after copying, if the browser allows.')}</p>
+          <p className="small muted">{t('默认隐藏，按住按钮才显示。复制后约 30 秒会尝试清空剪贴板。', 'Hidden by default; hold the button to show. The clipboard is cleared about 30 seconds after copying, if the browser allows.')}</p>
         </div>
       )}
       {a.hasBackupPhrase ? <div className="note small" data-testid="phrase-note">{note}</div> : null}

@@ -60,8 +60,8 @@ export function HelpScreen({ nav }: { nav: Nav }) {
         <section data-testid="help-lock">
           <h2>{t('6. 锁定钱包', '6. Lock the wallet')}</h2>
           <ul>
-            <li>{t('菜单 → 锁定。钱包也会在无操作一段时间后,或电脑锁屏时自动锁定;时长在 设置 → 安全与密码 里修改。', 'Menu → Lock. The wallet also locks after inactivity or when the screen locks; change the timeout in Settings → Security and password.')}</li>
-            <li>{t('设置 → 安全与密码 → 解锁状态保存:默认「仅内存」,扩展在后台被浏览器回收后需要重新输入密码,更安全。选「在浏览器会话中保持解锁」则关闭浏览器前不用反复解锁,但安全性较低,共用电脑不要开。', 'Settings → Security and password → Unlock persistence: the default, "Memory only", asks for the password again after the browser recycles the extension in the background, which is safer. "Keep unlocked in this browser session" saves you from unlocking repeatedly until the browser quits, but is less secure; do not use it on a shared computer.')}</li>
+            <li>{t('菜单 → 锁定，可以立即锁定。无操作一段时间后也会自动锁定，时长在「设置 → 安全与密码」里修改。', 'Menu → Lock locks the wallet immediately. It also locks after a period of inactivity; change the timeout in Settings → Security and password.')}</li>
+            <li>{t('电脑锁屏或退出浏览器时会立即锁定。', 'It locks immediately when the screen locks or you quit the browser.')}</li>
           </ul>
         </section>
 

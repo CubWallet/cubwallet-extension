@@ -69,12 +69,13 @@ export async function copyText(text: string) {
   }
 }
 
-export function CopyChip({ text, display, testid }: { text: string; display?: string; testid?: string }) {
+export function CopyChip({ text, display, testid, iconOnly }: { text: string; display?: string; testid?: string; iconOnly?: boolean }) {
   const t = useT();
   const [done, setDone] = useState(false);
+  const label = t('复制', 'Copy');
   return (
-    <button type="button" className="chip" data-testid={testid} title={t('复制', 'Copy')} onClick={async () => { if (await copyText(text)) { setDone(true); setTimeout(() => setDone(false), 1200); } }}>
-      <span>{display ?? text}</span>
+    <button type="button" className={iconOnly ? 'chip icon-only' : 'chip'} data-testid={testid} title={label} aria-label={label} onClick={async () => { if (await copyText(text)) { setDone(true); setTimeout(() => setDone(false), 1200); } }}>
+      {iconOnly ? null : <span>{display ?? text}</span>}
       <Icon name={done ? 'check' : 'copy'} size={13} />
     </button>
   );

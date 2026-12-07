@@ -1,3 +1,6 @@
+import type { Currency } from './settings';
+import { formatAmount } from './amount';
+
 /**
  * On-chain fiat valuation helpers. Prices come from database.get_ticker
  * (DEX / smartcoin / gateway markets). Pure parsing lives here so tests
@@ -92,4 +95,37 @@ export function totalFiatValue(
     }
   }
   return any ? sum : null;
+}
+
+/**
+ * Account-list total in the wallet's display currency.
+ * `none` and a book with no quote both return null (the UI shows an em dash).
+ * BTS uses per-asset BTS prices; the core asset is 1 BTS.
+ */
+export function totalDisplayValue(
+  balances: Array<{ asset_id: string; amount: string; precision: number }>,
+  prices: Record<string, { USD?: number | null; CNY?: number | null; bts?: number | null }>,
+  currency: Currency,
+): number | null {
+  if (currency === 'none') return null;
+  if (currency === 'USD' || currency === 'CNY') return totalFiatValue(balances, prices, currency);
+  let sum = 0;
+  let any = false;
+  for (const b of balances) {
+    const amt = Number(b.amount) / 10 ** b.precision;
+    if (!Number.isFinite(amt)) continue;
+    const per = b.asset_id === '1.3.0' ? 1 : prices[b.asset_id]?.bts;
+    if (per != null && Number.isFinite(per)) {
+      sum += amt * per;
+      any = true;
+    }
+  }
+  return any ? sum : null;
+}
+
+/** Em dash when there is nothing to show; otherwise the same fiat / BTS formatting as the home screen. */
+export function formatDisplayTotal(amount: number | null, currency: Currency): string {
+  if (currency === 'none' || amount == null || !Number.isFinite(amount)) return '—';
+  if (currency === 'BTS') return `≈ ${formatAmount(String(Math.round(amount * 1e5)), 5)} BTS`;
+  return formatFiatFixed(amount, currency);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIAT_SYMBOLS, fiatValue, formatFiatApprox, formatFiatFixed, invertPrice, pickBtsFiat, tickerMid } from '../src/lib/prices';
+import { FIAT_SYMBOLS, fiatValue, formatDisplayTotal, formatFiatApprox, formatFiatFixed, invertPrice, pickBtsFiat, tickerMid, totalDisplayValue } from '../src/lib/prices';
 
 describe('tickerMid', () => {
   it('prefers latest, then mid of bid/ask', () => {
@@ -32,6 +32,41 @@ describe('fiatValue', () => {
   });
   it('picks the first usable BTS fiat price', () => {
     expect(pickBtsFiat([null, 0, 0.063, 0.07])).toBe(0.063);
+  });
+});
+
+describe('account display totals', () => {
+  const balances = [
+    { asset_id: '1.3.0', amount: '100000', precision: 5 },
+    { asset_id: '1.3.113', amount: '20000', precision: 4 },
+  ];
+  const prices = {
+    '1.3.0': { bts: 1, CNY: 0.5, USD: 0.07 },
+    '1.3.113': { bts: 3, CNY: 1.5, USD: 0.21 },
+  };
+  it('follows CNY, USD, or BTS, and is empty when nothing is quoted', () => {
+    expect(totalDisplayValue(balances, prices, 'CNY')).toBeCloseTo(3.5);
+    expect(totalDisplayValue(balances, prices, 'USD')).toBeCloseTo(0.49);
+    expect(totalDisplayValue(balances, prices, 'BTS')).toBeCloseTo(7);
+    expect(totalDisplayValue(balances, prices, 'none')).toBeNull();
+    expect(totalDisplayValue(balances, {
+      '1.3.0': { bts: 1, CNY: null, USD: null },
+      '1.3.113': { bts: null, CNY: null, USD: null },
+    }, 'USD')).toBeNull();
+    expect(totalDisplayValue(balances, {
+      '1.3.0': { bts: 1, CNY: null, USD: null },
+      '1.3.113': { bts: null, CNY: null, USD: null },
+    }, 'BTS')).toBeCloseTo(1);
+  });
+  it('renders an em dash when there is no valuation', () => {
+    expect(formatDisplayTotal(null, 'CNY')).toBe('—');
+    expect(formatDisplayTotal(null, 'USD')).toBe('—');
+    expect(formatDisplayTotal(12.3, 'none')).toBe('—');
+    expect(formatDisplayTotal(Number.NaN, 'USD')).toBe('—');
+    expect(formatDisplayTotal(3.5, 'CNY')).toBe('≈ ¥3.50');
+    expect(formatDisplayTotal(0.49, 'USD')).toBe('≈ $0.49');
+    expect(formatDisplayTotal(7, 'BTS')).toBe('≈ 7 BTS');
+    expect(formatDisplayTotal(null, 'CNY')).not.toMatch(/…|\.\.\./);
   });
 });
 

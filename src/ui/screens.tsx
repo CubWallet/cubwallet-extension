@@ -1,27 +1,40 @@
 import React, { useEffect, useState } from 'react';
 import { renderSVG } from 'uqr';
 import { send, useAsync, ErrorBox } from './common';
-import { useT, useExplorer } from './prefs';
+import { useT, useExplorer, usePrefs } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, PageHeader } from './kit';
 import { ConnDot } from './site-status';
 import { NETWORKS } from '../lib/networks';
-import type { Contact, NameCheck, WalletState } from '../lib/messages';
+import type { AssetDetails, Contact, NameCheck, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { parseReceiveRouteArg, receiveAssetNote } from './product-copy';
 
 export { SendScreen } from './send';
 
-export function ReceiveScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+export function ReceiveScreen({ state, nav, assetId }: { state: WalletState; nav: Nav; assetId?: string }) {
   const t = useT();
+  const { lang } = usePrefs();
   const a = state.accounts.find((x) => x.id === state.selectedAccountId)!;
   const svg = renderSVG(a.name, { border: 2 });
   const url = useExplorer(state.network)('account', a.name);
+  const parsed = parseReceiveRouteArg(assetId);
+  const [fetchedSymbol, setFetchedSymbol] = useState<string | null>(null);
+  useEffect(() => {
+    if (parsed.symbol || !parsed.assetId) { setFetchedSymbol(null); return; }
+    let cancel = false;
+    void send<AssetDetails>({ type: 'getAssetDetails', assetId: parsed.assetId, accountId: a.id })
+      .then((info) => { if (!cancel) setFetchedSymbol(info.symbol); }, () => { if (!cancel) setFetchedSymbol(null); });
+    return () => { cancel = true; };
+  }, [assetId, a.id]);
+  const symbol = parsed.symbol || fetchedSymbol || '';
   return (
     <div className="screen" data-testid="receive-screen">
       <PageHeader title={t('接收', 'Receive')} onBack={nav.back} />
       <div className="screen-body center-text">
         <div><b>{a.label || a.name}</b> · {NETWORKS[state.network].label}</div>
         <div className="qr" data-testid="qr" dangerouslySetInnerHTML={{ __html: svg }} />
-        <p className="small muted">{t('BitShares 用账户名收款:对方向下面的账户名转账即可。', 'BitShares receives by account name: ask the sender to transfer to this name.')}</p>
+        <p className="small muted">{t('BitShares 用账户名收款：对方向下面的账户名转账即可。', 'BitShares receives by account name: ask the sender to transfer to this name.')}</p>
+        {symbol ? <p className="small" data-testid="receive-asset">{receiveAssetNote(symbol, lang)}</p> : null}
         <div className="big-name" data-testid="receive-name">{a.name}</div>
         <div className="small muted">{a.id}</div>
         <div className="row">
@@ -84,7 +97,7 @@ export function PermissionsScreen({ nav, state }: { nav: Nav; state?: WalletStat
     <div className="screen" data-testid="permissions">
       <PageHeader title={t('已连接站点', 'Connected sites')} onBack={nav.back} />
       <div className="screen-body">
-        <p className="small muted">{t('这些网站可以读取你授权的账户名并请求签名(每笔交易仍需你确认)。', 'These sites can see the accounts you approved and request signatures (every transaction still needs your approval).')}</p>
+        <p className="small muted">{t('这些网站可以读取你授权的账户名并请求签名（每笔交易仍需你确认）。', 'These sites can see the accounts you approved and request signatures (every transaction still needs your approval).')}</p>
         {perms && Object.keys(perms).length === 0 ? <div className="empty"><Icon name="shield" size={28} /><p>{t('没有已连接的站点', 'No connected sites')}</p></div> : null}
         <ul className="list">
           {Object.entries(perms ?? {}).map(([origin, nets]) => (

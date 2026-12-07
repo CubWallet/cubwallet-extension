@@ -56,6 +56,7 @@ button.wide { width: 100%; }
 .logo-mark { display: inline-flex; width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, #1a56db, #00a3ff); color: #fff; font-weight: 800; align-items: center; justify-content: center; }
 .logo-mark.big { width: 64px; height: 64px; border-radius: 18px; font-size: 32px; }
 .chip { border: none; background: var(--bg2); padding: 2px 8px; border-radius: 999px; font-size: 12px; color: var(--fg2); gap: 4px; max-width: 100%; }
+.chip.icon-only { padding: 4px 6px; flex: none; }
 .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toggle { width: 40px; height: 22px; border-radius: 999px; padding: 0; background: var(--bg3); border: none; position: relative; flex: none; }
 .toggle .knob { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
@@ -80,14 +81,20 @@ body.full .app-col { width: 100%; max-width: 460px; background: var(--bg); borde
 .screen-body { padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
 .screen-body.flush { padding: 4px 0 20px; gap: 0; }
 /* top bar */
-.app-header { border-bottom: 1px solid var(--line); }
+.app-header { border-bottom: 1px solid var(--line); position: relative; z-index: 6; }
 .topbar { display: flex; justify-content: space-between; align-items: flex-start; padding: 10px 12px 8px; gap: 8px; }
-.topbar-left { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.topbar-left { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
 .topbar-right { display: flex; align-items: center; gap: 4px; flex: none; }
-.account-btn { border: none; background: none; padding: 2px 4px; gap: 6px; font-weight: 600; font-size: 15px; justify-content: flex-start; border-radius: 8px; max-width: 196px; }
+.account-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.avatar-hit { border: none; background: none; padding: 0; border-radius: 50%; flex: none; line-height: 0; color: inherit; }
+.avatar-hit:hover { background: var(--bg2); }
+.account-btn { border: none; background: none; padding: 2px 4px; gap: 6px; font-weight: 600; font-size: 15px; justify-content: flex-start; border-radius: 8px; min-width: 0; max-width: none; overflow: hidden; }
+.account-line .account-btn { flex: 0 1 auto; max-width: 100%; }
 .account-btn:hover { background: var(--bg2); }
-.account-btn-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.addr-line { display: flex; align-items: center; gap: 4px; padding-left: 4px; }
+.account-btn-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.account-line .tag { margin-left: 0; flex: none; }
+.addr-line { display: flex; align-items: center; gap: 4px; padding-left: 4px; min-width: 0; }
+.addr-line .chip { min-width: 0; }
 .net-pill { padding: 4px 10px; font-size: 12px; gap: 6px; background: var(--bg2); border: none; }
 .net-dot { width: 8px; height: 8px; border-radius: 50%; background: #22a06b; display: inline-block; flex: none; }
 .net-dot.testnet { background: #e2a400; }
@@ -642,7 +649,7 @@ html.is-scrolling .os-thumb { opacity: 1; transition-duration: .1s; }
 .site-chip.on { color: var(--good); }
 .site-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-header { position: relative; }
-.popover.site-popover { left: 12px; right: 12px; top: 90px; min-width: 0; }
+.popover.site-popover { left: 12px; right: 12px; top: 100%; margin-top: 4px; min-width: 0; }
 .site-pop-body { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
 .site-pop-body p { margin: 0; }
 .site-legend { display: flex; align-items: center; gap: 6px; }

@@ -43,7 +43,7 @@ import { AssetLiquidity, poolLiquidity, PoolLite } from '../lib/asset-rank';
 import { marketMid, MarketMid } from '../lib/market-mid';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
 import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk } from '../lib/simulate';
-import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalFiatValue } from '../lib/prices';
+import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalDisplayValue } from '../lib/prices';
 import { mergePendingHistory, sortHistoryNewestFirst, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import * as store from './store';
@@ -1570,27 +1570,32 @@ async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer'
 
 
 
-const accountFiatCache = new Map<string, { usd: number | null; at: number }>();
+const accountFiatCache = new Map<string, { amount: number | null; currency: string; at: number }>();
 
-async function getAccountFiatTotals(accountIds: string[]): Promise<{ totals: Record<string, { usd: number | null }> }> {
+async function getAccountFiatTotals(accountIds: string[]): Promise<{ totals: Record<string, { amount: number | null; currency: string }> }> {
   const meta = await store.getMeta();
   const n = meta.network;
-  const totals: Record<string, { usd: number | null }> = {};
+  const currency = (await ensureSettings()).preferences.currency;
+  const totals: Record<string, { amount: number | null; currency: string }> = {};
   const jobs = accountIds.filter((id, i, a) => a.indexOf(id) === i).map(async (id) => {
-    const key = `${n}:${id}`;
+    const key = `${n}:${currency}:${id}`;
     const hit = accountFiatCache.get(key);
-    if (hit && Date.now() - hit.at < PRICE_CACHE_MS) {
-      totals[id] = { usd: hit.usd };
+    if (hit && Date.now() - hit.at < PRICE_CACHE_MS && hit.currency === currency) {
+      totals[id] = { amount: hit.amount, currency };
+      return;
+    }
+    if (currency === 'none') {
+      totals[id] = { amount: null, currency };
       return;
     }
     try {
       const bals = await getBalances(id);
       const priced = await getPrices(bals.map((b) => b.asset_id));
-      const usd = totalFiatValue(bals, priced.assets, 'USD');
-      accountFiatCache.set(key, { usd, at: Date.now() });
-      totals[id] = { usd };
+      const amount = totalDisplayValue(bals, priced.assets, currency);
+      accountFiatCache.set(key, { amount, currency, at: Date.now() });
+      totals[id] = { amount, currency };
     } catch {
-      totals[id] = { usd: null };
+      totals[id] = { amount: null, currency };
     }
   });
   await Promise.all(jobs);
