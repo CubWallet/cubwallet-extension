@@ -12,7 +12,7 @@ import { NETWORKS } from '../lib/networks';
 import { PrefsProvider, usePrefs, useT } from './prefs';
 import { useWhitelist } from './whitelist-store';
 import {
-  ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, OpLine, OriginBar, RiskBanner,
+  AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, OpLine, OriginBar, RiskBanner, txErrorAside,
   fiatOfAsset, type PriceMap,
 } from './confirm-card';
 
@@ -209,7 +209,8 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         <p className="risk-type-hint">{t(`请输入账户名「${confirmName}」以确认你了解后果。`, `Type the account name “${confirmName}” to confirm you understand the consequences.`)}</p>
         <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
         {view.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
-        {view.txError ? <div className="error" data-testid="tx-error">{view.txError}</div> : null}
+        <AuthNote note={view.authNote} txError={view.txError} />
+        {txErrorAside(view.txError, view.authNote) ? <div className="error" data-testid="tx-error">{txErrorAside(view.txError, view.authNote)}</div> : null}
         <div className="row">
           <button onClick={onReject} data-testid="reject">{rejectLabel}</button>
           <button className="primary" data-testid="approve" disabled={busy || !acked || !!view.txError} onClick={approve}>{approveLabel}</button>
@@ -274,7 +275,8 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
             {view.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
           </div>
         ) : null}
-        {view.txError ? <div className="error" data-testid="tx-error">{view.txError}</div> : null}
+        <AuthNote note={view.authNote} txError={view.txError} />
+        {txErrorAside(view.txError, view.authNote) ? <div className="error" data-testid="tx-error">{txErrorAside(view.txError, view.authNote)}</div> : null}
         <DetailsFold defaultOpen={high || desc.risk === 'high'}>{details}</DetailsFold>
       </div>
       <ConfirmFooter

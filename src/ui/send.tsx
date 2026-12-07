@@ -3,7 +3,7 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { useWhitelist } from './whitelist-store';
 import { AssetIcon, Avatar, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
-import { DetailsFold } from './confirm-card';
+import { AuthNote, DetailsFold, txErrorAside } from './confirm-card';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
@@ -185,6 +185,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
     const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
     const acked = !high || (nameOk && (!preview.requiresOwner || !!ownerPw));
     const fiatLine = fiatOfAmount(formatAmount(preview.amount, preview.precision).replace(/,/g, ''), preview.precision, preview.assetId, prices, currency);
+    const aside = txErrorAside(preview.txError, preview.authNote);
     return (
       <div className="screen send-flow" data-testid="send-confirm-page">
         <PageHeader title={t('确认', 'Confirm')} onBack={backToForm} />
@@ -197,7 +198,8 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               <p className="risk-type-hint">{t(`请输入账户名「${confirmName}」以确认你了解后果。`, `Type the account name “${confirmName}” to confirm you understand the consequences.`)}</p>
               <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
               {preview.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
-              {preview.txError ? <div className="error" data-testid="tx-error">{preview.txError}</div> : null}
+              <AuthNote note={preview.authNote} txError={preview.txError} />
+              {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
               <div className="row">
                 <button type="button" onClick={backToForm}>{t('取消', 'Cancel')}</button>
                 <button type="button" className="primary" data-testid="send-confirm-go" disabled={submit.busy || !acked || !!preview.txError} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
@@ -227,7 +229,8 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
                 {preview.memo ? <dd data-testid="send-confirm-memo">{preview.memo}</dd> : null}
               </dl>
               {sim.entireBalance ? <div className="note" data-testid="send-entire-note">{t('这将发送该资产的全部可用余额(已扣除同资产手续费,如适用)。', 'This sends the entire available balance of this asset (minus the fee when it is paid in the same asset).')}</div> : null}
-              {preview.txError ? <div className="error" data-testid="tx-error">{preview.txError}</div> : null}
+              <AuthNote note={preview.authNote} txError={preview.txError} />
+              {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
               <ErrorBox error={submit.error} />
               {sim ? (
                 <DetailsFold>

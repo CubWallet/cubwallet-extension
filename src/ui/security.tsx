@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
-import { ConfirmFooter } from './confirm-card';
+import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
 import { formatAmount } from '../lib/amount';
 import { cloneAuthority, sameAuthority, type Authority, type AuthorityDiffLine } from '../lib/authority';
 import type { AccountSecurityView, SecurityPreview, WalletState } from '../lib/messages';
@@ -203,7 +203,8 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
             <input type="password" className="risk-name" data-testid="owner-pw" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
           </label>
         ) : null}
-        {preview.txError ? <div className="error" data-testid="tx-error">{preview.txError}</div> : null}
+        <AuthNote note={preview.authNote} txError={preview.txError} />
+        {txErrorAside(preview.txError, preview.authNote) ? <div className="error" data-testid="tx-error">{txErrorAside(preview.txError, preview.authNote)}</div> : null}
         <ErrorBox error={error} />
       </div>
       <ConfirmFooter
