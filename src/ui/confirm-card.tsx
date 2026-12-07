@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { ConfirmAssetAmt, ConfirmVisual } from '../lib/confirm-visual';
 import { formatFiatFixed } from '../lib/prices';
 import { AssetIcon, Avatar } from './kit';
-import { useT } from './prefs';
+import { usePrefs, useT } from './prefs';
 
 export type PriceMap = Record<string, { bts?: number | null; CNY?: number | null; USD?: number | null }>;
 
@@ -152,6 +152,23 @@ export function ConfirmFooter({
 }
 
 /** Compact one-line row for multi-op transactions; expands to the summary card. */
+/** Authority line for a confirm screen. The refusal is shown in the user's language and counts as the tx error. */
+export function AuthNote({ note, txError }: { note?: { zh: string; en: string }; txError?: string }) {
+  const { lang } = usePrefs();
+  if (!note?.zh && !note?.en) return null;
+  const text = lang === 'en' ? (note.en || note.zh) : note.zh;
+  if (!text) return null;
+  const isError = !!txError && (txError === note.zh || txError === note.en);
+  return <div className={isError ? 'error' : 'note'} data-testid="auth-note">{text}</div>;
+}
+
+/** txError that is not already shown by AuthNote. */
+export function txErrorAside(txError: string | undefined, note?: { zh: string; en: string }): string | undefined {
+  if (!txError) return undefined;
+  if (note && (txError === note.zh || txError === note.en)) return undefined;
+  return txError;
+}
+
 export function OpLine({
   visual, lang, defaultOpen, children, risk, index,
 }: {

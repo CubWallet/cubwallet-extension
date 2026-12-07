@@ -7,7 +7,7 @@ export interface AccountMeta {
   watchOnly: boolean;
   /** local nickname (BitShares names are on-chain and cannot change) */
   label?: string;
-  /** public keys held in the vault for this account, by role (public info only) */
+  /** public keys derived from private keys held for this account (stored pub text is not trusted) */
   pubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
   /** owner private key is stored in the separate owner vault (not decrypted on unlock) */
   hasOwnerKey?: boolean;
@@ -86,8 +86,10 @@ export interface ApprovalView {
   /** signing needs the separately-protected owner key */
   requiresOwner?: boolean;
   ownerAccounts?: string[];
-  /** pre-sign chain_id / expiration rejection, if any */
+  /** pre-sign chain_id / expiration / authority rejection, if any */
   txError?: string;
+  /** on-chain authority vs keys this wallet can actually sign with */
+  authNote?: { zh: string; en: string };
   // connect
   candidates?: { id: string; name: string; watchOnly: boolean }[];
 }
@@ -267,6 +269,8 @@ export interface WalletOpsPreview {
   ownerAccounts?: string[];
   confirmName: string;
   txError?: string;
+  /** on-chain authority vs keys this wallet can actually sign with */
+  authNote?: { zh: string; en: string };
   fee: string;
   feeAsset: string;
   feeSymbol: string;
@@ -299,6 +303,8 @@ export interface TransferPreview {
   ownerAccounts?: string[];
   confirmName: string;
   txError?: string;
+  /** on-chain authority vs keys this wallet can actually sign with */
+  authNote?: { zh: string; en: string };
 }
 
 export interface RecentRecipient {

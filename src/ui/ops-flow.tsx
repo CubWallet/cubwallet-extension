@@ -5,7 +5,7 @@ import { PageHeader } from './kit';
 import { formatAmount } from '../lib/amount';
 import type { WalletOpsPreview } from '../lib/messages';
 import type { ConfirmVisual } from '../lib/confirm-visual';
-import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine } from './confirm-card';
+import { AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, txErrorAside } from './confirm-card';
 
 export function ConfirmOps({
   title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details, headline, visual,
@@ -35,6 +35,7 @@ export function ConfirmOps({
   const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
   const acked = !high || (nameOk && (!requiresOwner || !!ownerPw));
   const feeDisplay = `${formatAmount(preview.fee, preview.feePrecision)} ${preview.feeSymbol}`;
+  const aside = txErrorAside(txError, preview.authNote);
   const cardVisual: ConfirmVisual | null = visual ?? (headline ? { headlineZh: headline, headlineEn: headline } : null);
 
   if (high && !acked) {
@@ -50,7 +51,8 @@ export function ConfirmOps({
             <ul className="risk-reasons">{(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
             <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
             {requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
-            {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
+            <AuthNote note={preview.authNote} txError={txError} />
+            {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
             <div className="row">
               <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
               <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !acked || !!txError} onClick={() => onSubmit(ownerPw, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
@@ -68,7 +70,8 @@ export function ConfirmOps({
         {cardVisual ? <ConfirmSummaryCard visual={cardVisual} lang={lang} /> : null}
         {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
         <FeeLine display={feeDisplay} />
-        {txError ? <div className="error" data-testid="tx-error">{txError}</div> : null}
+        <AuthNote note={preview.authNote} txError={txError} />
+        {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
         <ErrorBox error={error} />
         <DetailsFold>
           {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
