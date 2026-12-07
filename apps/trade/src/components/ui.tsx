@@ -25,6 +25,7 @@ const PATHS: Record<string, string> = {
   clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
   lock: 'M6 11h12v10H6zM8 11V7a4 4 0 018 0v4',
   send: 'M22 2L11 13M22 2l-7 20-4-9-9-4z',
+  receive: 'M17 7L7 17M15 17H7V9',
 };
 export function Icon({ name, size = 16, className }: { name: string; size?: number; className?: string }) {
   return (

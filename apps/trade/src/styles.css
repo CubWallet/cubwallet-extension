@@ -264,6 +264,17 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 .tbl-wrap { overflow-x: auto; }
 .op-icon.tint-gold { --tint: #eab308; }
 
+
+/* portfolio receive dialog */
+.receive-body { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.receive-qr { width: 200px; height: 200px; margin: 4px auto 0; background: #fff; padding: 6px; border-radius: 12px; }
+.receive-qr svg { width: 100%; height: 100%; display: block; }
+.receive-hint { margin: 0; max-width: 28em; }
+.receive-row { width: 100%; display: flex; flex-direction: column; gap: 4px; text-align: left; background: var(--bg2); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; }
+.receive-value { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.receive-value b { word-break: break-all; font-weight: 600; }
+.receive-copy { flex: none; }
+
 /* portfolio transfer dialog (desktop) */
 .modal-veil { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; background: rgba(8, 9, 12, .62); backdrop-filter: blur(3px); overflow-y: auto; }
 .modal { width: 440px; max-width: 100%; padding: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); }
@@ -402,9 +413,11 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   [data-testid="holdings-table"] th:nth-child(6),
   [data-testid="holdings-table"] td:nth-child(6) { display: none; }
 
-  /* phone portfolio stays read-only: no transfer entry */
+  /* phone portfolio stays read-only for transfers; Receive is display-only and stays visible */
   [data-testid="pf-transfer"],
   [data-testid="holding-transfer"] { display: none; }
+  .receive-qr { width: 168px; height: 168px; }
+  .modal-veil { padding: 6vh 12px 16px; }
 }
 
 @media (max-width: 400px) {
