@@ -83,8 +83,8 @@ body.full .app-col { width: 100%; max-width: 460px; background: var(--bg); borde
 .app-header { border-bottom: 1px solid var(--line); }
 .topbar { display: flex; justify-content: space-between; align-items: flex-start; padding: 10px 12px 8px; gap: 8px; }
 .topbar-left { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.topbar-right { display: flex; align-items: center; gap: 4px; }
-.account-btn { border: none; background: none; padding: 2px 4px; gap: 6px; font-weight: 600; font-size: 15px; justify-content: flex-start; border-radius: 8px; max-width: 220px; }
+.topbar-right { display: flex; align-items: center; gap: 4px; flex: none; }
+.account-btn { border: none; background: none; padding: 2px 4px; gap: 6px; font-weight: 600; font-size: 15px; justify-content: flex-start; border-radius: 8px; max-width: 196px; }
 .account-btn:hover { background: var(--bg2); }
 .account-btn-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .addr-line { display: flex; align-items: center; gap: 4px; padding-left: 4px; }
