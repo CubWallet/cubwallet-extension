@@ -77,9 +77,13 @@ This opens the approval window. What the user sees is decoded from the transacti
 
 Use [`bts_signAndBroadcast`](api.html#bts_signAndBroadcast) only when the user clearly intends to send the transaction to the chain. Do not sign or broadcast automatically on page load.
 
-## 4. Listen for network changes and lock
+## 4. Listen for account, network and lock changes
 
 ```js
+bts.on('accountsChanged', (accounts) => {
+  // The user switched account in the wallet: the first item is the wallet's current account
+  console.log('current account', accounts[0]);
+});
 bts.on('chainChanged', ({ chainId, network }) => {
   // The user switches the network in the wallet; the dApp cannot change it.
   // Permissions are stored per origin and network; call bts_accounts again afterwards.

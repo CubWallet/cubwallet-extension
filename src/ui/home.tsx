@@ -8,6 +8,7 @@ import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
 import type { AccountMeta, BalanceView, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { SiteChip, WithConnDot, useSite } from './site-status';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
 
 export function accountTitle(a: AccountMeta) {
@@ -18,12 +19,13 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
   const t = useT();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const [drawer, setDrawer] = useState(false);
+  const site = useSite(state);
   return (
     <header className="app-header" data-testid="topbar">
       <div className="topbar">
       <div className="topbar-left">
         <button type="button" className="account-btn" data-testid="account-switcher" onClick={() => nav.go('accounts')}>
-          {account ? <Avatar name={account.name} size={22} /> : null}
+          {account ? <WithConnDot site={site} accountId={account.id}><Avatar name={account.name} size={22} /></WithConnDot> : null}
           <span className="account-btn-name">{account ? accountTitle(account) : t('添加账户', 'Add account')}</span>
           <Icon name="down" size={14} />
         </button>
@@ -33,6 +35,7 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
             {account.watchOnly ? <span className="tag" data-testid="watch-tag">{t('观察', 'watch')}</span> : null}
           </div>
         ) : null}
+        <SiteChip state={state} site={site} />
       </div>
       <div className="topbar-right">
         <button type="button" className={`net-pill ${state.network}`} data-testid="network-pill" data-node={state.node ?? ''} title={t('选择网络', 'Select network')} onClick={() => nav.go('networks')}>

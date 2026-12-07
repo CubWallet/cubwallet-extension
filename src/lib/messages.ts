@@ -123,6 +123,7 @@ export type UiRequest =
   | { type: 'resolveApproval'; id: string; approved: boolean; accountIds?: string[]; ownerPassword?: string; confirmName?: string }
   | { type: 'listPermissions' }
   | { type: 'revokePermission'; origin: string }
+  | { type: 'setSiteAccount'; origin: string; accountId: string; connected: boolean }
   | { type: 'ping' }
   | { type: 'renameAccount'; id: string; label: string }
   | { type: 'listContacts' }

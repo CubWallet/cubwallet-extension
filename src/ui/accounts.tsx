@@ -8,9 +8,11 @@ import { NETWORKS } from '../lib/networks';
 import { formatFiatFixed } from '../lib/prices';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { ConnDot, WithConnDot, useSite } from './site-status';
 
 /** Account switcher (MetaMask "Accounts"): search, select, rename, remove, add. */
 export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+  const site = useSite(state);
   const t = useT();
   const explorer = useExplorer(state.network);
   const [q, setQ] = useState('');
@@ -32,6 +34,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
       <div className="screen-body">
         <label className="search"><Icon name="search" size={16} /><input data-testid="accounts-search" placeholder={t('搜索账户', 'Search your accounts')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
         <div className="small muted">{NETWORKS[state.network].label}</div>
+        {site.origin ? <div className="small muted site-legend" data-testid="site-legend"><ConnDot on /> {t(`绿点:已连接到 ${site.origin.replace(/^https?:\/\//, '')}`, `Green dot: connected to ${site.origin.replace(/^https?:\/\//, '')}`)}</div> : null}
         <ul className="acct-list">
           {list.map((a) => (
             <li key={a.id} className={a.id === state.selectedAccountId ? 'sel' : ''} data-testid="account-row" data-name={a.name}>
@@ -44,7 +47,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
               ) : (
                 <>
                   <button type="button" className="row-btn grow" data-testid="account-select" onClick={() => void run(async () => { nav.setState(await send({ type: 'selectAccount', id: a.id })); nav.back(); })}>
-                    <Avatar name={a.name} />
+                    <WithConnDot site={site} accountId={a.id}><Avatar name={a.name} /></WithConnDot>
                     <span className="grow left"><b>{a.label || a.name}</b>
                       <span className="menu-sub">{a.label ? `${a.name} · ` : ''}{a.id}{a.watchOnly ? ` · ${t('观察', 'watch-only')}` : ''}</span></span>
                     <span className="acct-fiat" data-testid="account-fiat">{(() => { const v = fiat[a.id]; if (!v) return '…'; return v.usd != null ? formatFiatFixed(v.usd, 'USD') : t('—', '—'); })()}</span>

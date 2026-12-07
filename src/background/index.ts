@@ -47,6 +47,8 @@ import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, tota
 import { mergePendingHistory, sortHistoryNewestFirst, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import * as store from './store';
+import type { Permissions } from './store';
+import { orderedPermitted, connectCandidates, grantAccount, revokeAccount, promoteAccount } from '../lib/dapp-accounts';
 
 // ---------------- chain clients ----------------
 const clients: Partial<Record<NetworkId, ChainClient>> = {};
@@ -360,6 +362,7 @@ async function addAccountToWallet(network: NetworkId, chainAccount: any, keys: {
   if (!existing) meta.accounts.push(entry);
   meta.selected[network] = entry.id;
   await store.setMeta(meta);
+  void pokeDapps();
   return entry;
 }
 
@@ -499,6 +502,7 @@ async function removeAccount(id: string) {
   meta.accounts = meta.accounts.filter((a) => !(a.id === id && a.network === meta.network));
   if (meta.selected[meta.network] === id) delete meta.selected[meta.network];
   await store.setMeta(meta);
+  void pokeDapps();
   // Backup phrase: drop it from the public index now (it can no longer be revealed or re-attached);
   // the ciphertext entry is pruned the next time the phrase blob is re-encrypted with the password.
   const prec = await store.getPhraseVault();
@@ -1466,11 +1470,13 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
     const valid = (accountIds ?? []).filter((a) => meta.accounts.some((m) => m.id === a && m.network === p.view.network));
     if (!valid.length) throw new Error('请选择至少一个账户');
     const perms = await store.getPermissions();
-    perms[p.view.origin] = { ...(perms[p.view.origin] ?? {}), [p.view.network]: valid };
+    const act = activeAccountId(meta, p.view.network);
+    perms[p.view.origin] = { ...(perms[p.view.origin] ?? {}), [p.view.network]: act && valid.includes(act) ? [act, ...valid.filter((x) => x !== act)] : valid };
     await store.setPermissions(perms);
-    const accounts = meta.accounts.filter((m) => valid.includes(m.id) && m.network === p.view.network).map((m) => ({ id: m.id, name: m.name }));
-    finish(id, { value: accounts });
-    return { accounts };
+    const ordered = orderedPermitted(meta.accounts, valid, p.view.network, activeAccountId(meta, p.view.network));
+    finish(id, { value: ordered });
+    void pokeDapps();
+    return { accounts: ordered };
   }
   const { signed, txid } = await signStored(p, ownerPassword);
   let broadcasted = false;
@@ -2517,6 +2523,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       meta.network = req.network;
       await store.setMeta(meta);
       broadcastToDapps({ event: 'chainChanged', data: { chainId: NETWORKS[req.network].chainId, network: req.network } });
+      void pokeDapps(); // permissions are per network, so the visible accounts change too
       return getState();
     }
     case 'setAutoLock': {
@@ -2533,6 +2540,12 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       if (!meta.accounts.some((a) => a.id === req.id && a.network === meta.network)) throw new Error('账户不存在');
       meta.selected[meta.network] = req.id;
       await store.setMeta(meta);
+      // remember the new account as "last used" for every site it is granted to; sites that were not
+      // granted it keep what they had
+      const perms0 = await store.getPermissions();
+      const perms1 = promoteAccount(perms0, meta.network, req.id);
+      if (perms1 !== perms0) await store.setPermissions(perms1);
+      void pokeDapps(); // sites granted this account now see it first
       return getState();
     }
     case 'importAccountPassword':
@@ -2667,7 +2680,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       }
       if (p.view.kind === 'connect') {
         const meta = await store.getMeta();
-        p.view.candidates = meta.accounts.filter((a) => a.network === p.view.network).map((a) => ({ id: a.id, name: a.name, watchOnly: a.watchOnly }));
+        p.view.candidates = connectCandidates(meta.accounts.filter((a) => a.network === p.view.network).map((a) => ({ id: a.id, name: a.name, watchOnly: a.watchOnly })), activeAccountId(meta, p.view.network));
       }
       return p.view;
     }
@@ -2679,7 +2692,26 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       const perms = await store.getPermissions();
       delete perms[req.origin];
       await store.setPermissions(perms);
+      void pokeDapps();
       return perms;
+    }
+    case 'setSiteAccount': {
+      // grant / revoke ONE account for an origin from the wallet UI (MetaMask: "Connect account" / "Disconnect")
+      const meta = await store.getMeta();
+      if (!meta.accounts.some((a) => a.id === req.accountId && a.network === meta.network)) throw new Error('账户不存在');
+      if (!allowedOrigin(req.origin)) throw new Error('站点来源无效');
+      const perms = await store.getPermissions();
+      let next: Permissions;
+      if (req.connected) {
+        // only add to a site that is already connected on this network: first-time connections go through the site's own request
+        if (!(perms[req.origin]?.[meta.network]?.length)) throw new Error('该站点尚未连接,请在网页里点击连接');
+        next = promoteAccount(grantAccount(perms, req.origin, meta.network, req.accountId), meta.network, activeAccountId(meta, meta.network) ?? '');
+      } else {
+        next = revokeAccount(perms, req.origin, meta.network, req.accountId);
+      }
+      await store.setPermissions(next);
+      void pokeDapps();
+      return next;
     }
     default:
       throw new Error(`unknown request: ${(req as { type?: string }).type}`);
@@ -2719,9 +2751,30 @@ function allowedOrigin(origin: string | undefined): origin is string {
 
 async function permittedAccounts(origin: string, n: NetworkId): Promise<{ id: string; name: string }[]> {
   const perms = await store.getPermissions();
-  const ids = perms[origin]?.[n] ?? [];
   const meta = await store.getMeta();
-  return meta.accounts.filter((a) => a.network === n && ids.includes(a.id)).map((a) => ({ id: a.id, name: a.name }));
+  return orderedPermitted(meta.accounts, perms[origin]?.[n], n, activeAccountId(meta, n));
+}
+
+/** The wallet's current account on a network (same rule as the UI's selectedAccountId). */
+function activeAccountId(meta: Awaited<ReturnType<typeof store.getMeta>>, n: NetworkId): string | null {
+  return meta.selected[n] ?? meta.accounts.find((a) => a.network === n)?.id ?? null;
+}
+
+/**
+ * Tell every open page that the accounts it sees may have changed (active account switched, account
+ * removed, site connected / disconnected from the wallet). Pages are reached through their content
+ * script (tabs.sendMessage), not only through live ports, so this still works after the service
+ * worker was recycled. The content script re-reads `bts_accounts` and the provider only fires
+ * `accountsChanged` when that list differs from what the page last saw.
+ */
+async function pokeDapps() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const t of tabs) {
+      if (t.id == null) continue;
+      chrome.tabs.sendMessage(t.id, { type: 'bts-wallet:poke' }, { frameId: 0 }).catch(() => { /* no content script in that tab */ });
+    }
+  } catch { /* ignore */ }
 }
 
 async function handleDapp(origin: string, method: string, params: any): Promise<unknown> {

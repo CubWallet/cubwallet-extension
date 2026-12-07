@@ -2,14 +2,14 @@
 title: 事件
 nav: 事件
 order: 5
-description: provider.on 可订阅的事件：lock、unlock、chainChanged，以及 DOM 公告事件 bitshares#initialized。
+description: provider.on 可订阅的事件：lock、unlock、chainChanged、accountsChanged，以及 DOM 公告事件 bitshares#initialized。
 ---
 
 # 事件
 
 用 `provider.on(event, fn)` 订阅，用 `provider.removeListener(event, fn)` 取消。回调里抛出的异常会被吞掉，不会中断其它监听器。
 
-当前会向页面推送的 `provider` 事件只有下面三个。另有一个挂在 `window` 上的 DOM 公告事件，见 [检测钱包](detect.html)。
+当前会向页面推送的 `provider` 事件只有下面四个。另有一个挂在 `window` 上的 DOM 公告事件，见 [检测钱包](detect.html)。
 
 ## `lock` {#lock}
 
@@ -55,6 +55,32 @@ bts.on('chainChanged', async (data) => {
   const accounts = await bts.request({ method: 'bts_accounts' });
 });
 ```
+
+## `accountsChanged` {#accountsChanged}
+
+本站能看到的账户列表发生变化时触发。典型情况：
+
+- 用户在钱包里**切换了当前账户**，而新账户也已授权给本站：新账户排到列表第一位；
+- 用户在钱包里把当前账户连接到本站，或从本站断开（列表为空时 payload 是 `[]`）；
+- 用户从钱包里移除了账户，或切换了网络（授权按网络分开存储）。
+
+payload 与 [`bts_accounts`](api.html#bts_accounts) 的返回值相同：`{ id, name }[]`，**第一项就是钱包当前账户**（前提是它已授权给本站）。
+
+```js
+bts.on('accountsChanged', (accounts) => {
+  const current = accounts[0]; // 未授权时为 undefined
+  render(current);
+});
+```
+
+规则和 MetaMask 一致：
+
+- 如果用户切换到一个**没有授权给本站**的账户，本站什么都不会收到，列表和顺序保持不变，页面也不会知道这个账户的存在。钱包里会显示“未连接”，用户可以在钱包里把它连接到本站。
+- 只有本站已被授权的账户才会出现在 payload 里。
+- 只有页面看到的列表确实变了才会触发，重复的通知会被丢弃。
+- 页面加载或刷新后，`bts_accounts` 和 `bts_requestAccounts` 返回的顺序也是“当前账户在前”。
+
+这是新增事件，不订阅它的旧页面不受影响，原有的 `lock`、`unlock`、`chainChanged` 行为不变。
 
 ## `bitshares#initialized`
 
