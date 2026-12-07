@@ -10,6 +10,7 @@ import type { AccountMeta, BalanceView, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { SiteChip, WithConnDot, useSite } from './site-status';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
+import { openToolSite } from '../lib/tool-link';
 
 export function accountTitle(a: AccountMeta) {
   return a.label || a.name;
@@ -42,6 +43,7 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
           <span className={`net-dot ${state.network}`} />{state.network === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}
         </button>
         {tradeAvailable(state.network) ? <IconButton icon="candles" label={t('CubWallet Trade 交易站', 'CubWallet Trade')} testid="trade-open" onClick={() => openTrade()} /> : null}
+        <IconButton icon="wrench" label={t('BitShares 工具', 'BitShares Tools')} testid="tool-open" onClick={() => openToolSite()} />
         <IconButton icon="menu" label={t('菜单', 'Menu')} testid="menu" onClick={() => setDrawer(true)} />
       </div>
       {drawer && <Drawer state={state} nav={nav} full={full} onClose={() => setDrawer(false)} />}
