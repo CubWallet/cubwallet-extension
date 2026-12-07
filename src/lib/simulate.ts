@@ -391,6 +391,7 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
     case 'custom_authority_update':
     case 'custom_authority_delete':
     case 'account_whitelist':
+    case 'witness_create':
     case 'witness_update':
     case 'committee_member_update':
     case 'worker_create':
@@ -400,7 +401,7 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
     case 'withdraw_permission_update':
     case 'withdraw_permission_claim':
     case 'withdraw_permission_delete':
-      takeFee(acc, payload, ctx, payload.fee_paying_account ?? payload.issuer ?? payload.account ?? payload.payer ?? payload.witness ?? payload.committee_member);
+      takeFee(acc, payload, ctx, payload.witness_account ?? payload.committee_member_account ?? payload.fee_paying_account ?? payload.issuer ?? payload.account ?? payload.payer ?? payload.owner);
       return;
     default: {
       const payer = payload.fee_paying_account ?? payload.account ?? payload.payer ?? payload.issuer ?? payload.from;

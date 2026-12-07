@@ -31,7 +31,7 @@ import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { applyDeltas, asBig, collateralRatioX1000, ratioWarning } from '../lib/smartcoin';
-import { loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
+import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
 import type { AccountSecurityView, ProposalParams, ProposalView, SecurityPreview, SecurityUpdateRequest } from '../lib/messages';
@@ -1622,7 +1622,8 @@ async function buildInternalWalletOps(accountId: string, operations: unknown[]) 
   const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
   if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
   const ops = normalizeOperations(operations as any);
-  assertWalletDefiOps(ops, acct.id);
+  assertWalletDefiOps(ops, acct.id, NETWORKS[n].prefix);
+  await assertWitnessOnChain(client(n), acct.id, ops);
   const { tx, bytes } = await buildTransaction(n, ops);
   return { meta, n, acct, ops: tx.operations, tx, bytes };
 }
@@ -2666,6 +2667,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return loadOpenOrders(client((await store.getMeta()).network), req.accountId);
     case 'getVotingInfo':
       return loadVotingInfo(client((await store.getMeta()).network), req.accountId);
+    case 'getWitnessAccount':
+      return loadWitnessAccount(client((await store.getMeta()).network), req.accountId);
     case 'lookupVoteCandidates':
       return lookupWitnessOrCommittee(client((await store.getMeta()).network), req.kind, req.prefix);
     case 'getPendingTxs':

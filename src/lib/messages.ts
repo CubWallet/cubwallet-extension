@@ -159,6 +159,7 @@ export type UiRequest =
   | { type: 'getPoolLiquidity'; poolId: string; accountId: string }
   | { type: 'getOpenOrders'; accountId: string }
   | { type: 'getVotingInfo'; accountId: string }
+  | { type: 'getWitnessAccount'; accountId: string }
   | { type: 'lookupVoteCandidates'; kind: 'witness' | 'committee'; prefix: string }
   | { type: 'getPendingTxs' }
   | { type: 'verifyPassword'; password: string }
@@ -434,6 +435,19 @@ export interface OpenOrderView {
   minReceive: string;
   priceText: string;
   expiration: string;
+}
+
+export interface WitnessRecordView {
+  id: string;
+  accountId: string;
+  url: string;
+  signingKey: string;
+}
+
+export interface WitnessAccountView {
+  accountId: string;
+  isLifetime: boolean;
+  witness: WitnessRecordView | null;
 }
 
 export interface VoteCandidate {

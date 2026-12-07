@@ -11,11 +11,12 @@ import { SmartcoinScreen } from './smartcoin';
 import { PoolLpScreen } from './pool-lp';
 import { OrdersScreen } from './orders';
 import { VotingScreen } from './voting';
+import { WitnessScreen } from './witness';
 import { ProposalsScreen } from './proposals';
 import { SecurityScreen } from './security';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 
-type Section = 'menu' | 'lock' | 'flash' | 'ltm' | 'smartcoin' | 'pool' | 'orders' | 'voting' | 'proposals' | 'security';
+type Section = 'menu' | 'lock' | 'flash' | 'ltm' | 'smartcoin' | 'pool' | 'orders' | 'voting' | 'witness' | 'proposals' | 'security';
 type FlashKind = 'borrow' | 'create' | 'update' | 'delete';
 
 export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
@@ -42,6 +43,7 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
   if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => setSection('menu')} />;
   if (section === 'voting') return <VotingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'witness') return <WitnessScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
   return (
     <div className="defi" data-testid="defi">
       <div className="screen-body">
@@ -74,6 +76,11 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
           <button type="button" className="defi-card" data-testid="defi-voting" onClick={() => setSection('voting')}>
             <span className="action-icon"><Icon name="check" /></span>
             <span className="grow left"><b>{t('投票', 'Voting')}</b></span>
+            <Icon name="right" size={16} />
+          </button>
+          <button type="button" className="defi-card" data-testid="defi-witness" onClick={() => setSection('witness')}>
+            <span className="action-icon"><Icon name="badge" /></span>
+            <span className="grow left"><b>{t('见证人', 'Witness')}</b></span>
             <Icon name="right" size={16} />
           </button>
           <button type="button" className="defi-card" data-testid="defi-proposals" onClick={() => setSection('proposals')}>

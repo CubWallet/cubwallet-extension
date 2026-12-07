@@ -100,11 +100,11 @@ describe('backup phrase vault', () => {
 
 describe('DeFi menu and help page', () => {
   const defi = readFileSync(join(__dirname, '../src/ui/defi.tsx'), 'utf8');
-  it('groups the nine features and drops operation-name prefixes', () => {
+  it('groups DeFi features and drops operation-name prefixes', () => {
     const menu = defi.slice(defi.indexOf('data-testid="defi"'), defi.indexOf("export { ConfirmOps"));
     for (const g of ['defi-group-trade', 'defi-group-gov', 'defi-group-advanced']) expect(menu).toContain(g);
-    for (const id of ['smartcoin', 'pool', 'orders', 'lock', 'voting', 'proposals', 'security', 'ltm', 'flash']) expect(menu).toContain(`data-testid="defi-${id}"`);
-    expect(menu).not.toMatch(/ticket_create|ticket_update|account_upgrade/);
+    for (const id of ['smartcoin', 'pool', 'orders', 'lock', 'voting', 'witness', 'proposals', 'security', 'ltm', 'flash']) expect(menu).toContain(`data-testid="defi-${id}"`);
+    expect(menu).not.toMatch(/ticket_create|ticket_update|account_upgrade|witness_create|witness_update/);
   });
   it('help page exists and is routed from settings and the drawer', () => {
     expect(readFileSync(join(__dirname, '../src/ui/help.tsx'), 'utf8')).toContain('help-backup');

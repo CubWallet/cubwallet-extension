@@ -1,10 +1,12 @@
 /**
  * Wallet-native DeFi operations: voting tickets (lock), samet-fund flash loans,
- * and lifetime-member upgrade. Pure validation so the service worker and tests
- * share the same rules. Flash-loan borrow must be paired with repay in the same tx.
+ * lifetime-member upgrade, and witness create / update. Pure validation so the
+ * service worker and tests share the same rules. Flash-loan borrow must be paired
+ * with repay in the same tx.
  */
 import { OPS_BY_ID, OPS_BY_NAME, MAX_OPS_PER_LEVEL } from './ops';
 import type { Operation } from './ops';
+import { assertWitnessPayload, isWitnessOpName } from './witness-ops';
 
 export const WALLET_DEFI_OPS = [
   'ticket_create', 'ticket_update',
@@ -16,6 +18,7 @@ export const WALLET_DEFI_OPS = [
   'limit_order_create', 'limit_order_cancel',
   'account_update',
   'proposal_create', 'proposal_update', 'proposal_delete',
+  'witness_create', 'witness_update',
 ] as const;
 
 /** Operations a wallet-built proposal may wrap. */
@@ -72,15 +75,19 @@ function accountField(name: string, data: Record<string, unknown>): string | und
     proposal_create: 'fee_paying_account',
     proposal_update: 'fee_paying_account',
     proposal_delete: 'fee_paying_account',
+    witness_create: 'witness_account',
+    witness_update: 'witness_account',
   };
   const k = keys[name];
   return k ? String(data[k] ?? '') : undefined;
 }
 
 /** Reject any op outside the DeFi allowlist, and require all account fields to be `accountId`. */
-export function assertWalletDefiOps(ops: Operation[], accountId: string): void {
+export function assertWalletDefiOps(ops: Operation[], accountId: string, prefix?: string): void {
   if (!ops.length) throw new Error('交易没有操作');
   if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('账户 ID 格式不正确');
+  const witnessOps = ops.filter((op) => isWitnessOpName(opName(op)));
+  if (witnessOps.length && (ops.length !== 1 || witnessOps.length !== 1)) throw new Error('见证人操作必须单独提交');
   for (const op of ops) {
     const name = opName(op);
     if (!WALLET_DEFI_OPS.includes(name as WalletDefiOp)) {
@@ -112,6 +119,10 @@ export function assertWalletDefiOps(ops: Operation[], accountId: string): void {
       const d = op[1] as { proposal?: string; using_owner_authority?: unknown };
       if (!/^1\.10\.\d+$/.test(String(d.proposal ?? ''))) throw new Error('提案 ID 格式不正确');
       if (typeof d.using_owner_authority !== 'boolean') throw new Error('proposal_delete 须指定 using_owner_authority');
+    }
+    if (isWitnessOpName(opName(op))) {
+      if (!prefix) throw new Error('见证人操作需要网络前缀');
+      assertWitnessPayload(opName(op) as 'witness_create' | 'witness_update', op[1] as Record<string, unknown>, prefix);
     }
     if (opName(op) === 'liquidity_pool_deposit' || opName(op) === 'liquidity_pool_withdraw') {
       const pool = String((op[1] as { pool?: string }).pool ?? '');

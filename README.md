@@ -46,7 +46,7 @@ CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：�
 | --- | --- |
 | 浏览器 | 桌面版 **Chrome 116+**（自动化测试在 Chromium 中进行），以及桌面版 **Firefox 128+**（使用单独的 Firefox 安装包，自动化测试在 Firefox 中进行）。尚未在 Edge 或 Brave 上做专门验证；不支持手机或平板。 |
 | 网络 | BitShares **主网**和**测试网**，可切换；连接节点前会校验 `chain_id`。 |
-| 钱包功能 | 创建 / 导入钱包（账户名 + 密码、WIF）、观察账户、转账（含加密备注）、流动池兑换、限价挂单、终身会员、提案与多签、账户权限、兑换资产白名单、交易历史（Elasticsearch，失败时回退节点）、收款二维码。钱包内还可进行流动池注资 / 撤资、智能币、投票等。 |
+| 钱包功能 | 创建 / 导入钱包（账户名 + 密码、WIF）、观察账户、转账（含加密备注）、流动池兑换、限价挂单、终身会员、提案与多签、账户权限、兑换资产白名单、交易历史（Elasticsearch，失败时回退节点）、收款二维码。钱包内还可进行流动池注资 / 撤资、智能币、投票、见证人创建与更新等。 |
 | 交易网页 | [CubWallet Trade](https://cubwallet.github.io/trade/)：行情、兑换、挂单；签名仍在扩展中完成。 |
 | dApp | 注入 `window.bitshares`，方法为 `bts_chainId`、`bts_accounts`、`bts_requestAccounts`、`bts_signTransaction`、`bts_signAndBroadcast`。文档：[cubwallet.github.io/docs](https://cubwallet.github.io/docs/)；测试页：[cubwallet.github.io/test-dapp](https://cubwallet.github.io/test-dapp/)。 |
 

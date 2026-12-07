@@ -82,6 +82,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
             <li>{t('限价挂单:创建或取消限价单,并查看“我的挂单”。', 'Limit orders: create or cancel a limit order, and review your open orders.')}</li>
             <li>{t('锁仓 (投票票):将资产锁定为投票票,可选 180/360/720 天或永久,锁得越久投票权重越高。', 'Lock (voting ticket): lock assets as a voting ticket for 180/360/720 days or forever; longer locks carry more voting weight.')}</li>
             <li>{t('投票:设置投票代理,或为见证人与理事会投票。只需 active 密钥,保留其它账户选项。', 'Voting: set a voting proxy, or vote for witnesses and committee. Only the active key is needed; other account options are preserved.')}</li>
+            <li>{t('见证人:把当前账户创建为见证人,或修改已有见证人的网址和出块签名公钥。公钥从见证人节点复制。只需 active 密钥。', 'Witness: create this account as a witness, or change an existing witness URL and block-signing public key. Copy the key from the witness node. Only the active key is needed.')}</li>
             <li>{t('提案 / 多签:发起转账或权限修改提案,查看并批准、撤销或删除与你相关的提案。', 'Proposals / multi-sig: propose a transfer or permission change; review, approve, revoke or delete proposals that involve you.')}</li>
             <li>{t('账户权限:查看和修改 active / owner 权限、多签阈值与备注密钥,支持在钱包内轮换密钥。', 'Account permissions: view and edit active / owner authorities, multi-sig thresholds and the memo key; rotate keys inside the wallet.')}</li>
             <li>{t('升级终身会员:支付一次性会费,成为终身会员。', 'Upgrade to lifetime member: pay the one-time fee to become a lifetime member.')}</li>
