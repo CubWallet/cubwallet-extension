@@ -4,10 +4,13 @@ import {
   isGloballySettled, ratioWarning, type PriceLike,
 } from '../lib/smartcoin';
 import { isSelfVoting, votingPowerFromStats, PROXY_TO_SELF } from '../lib/voting';
+import { isLifetimeMember } from '../lib/defi-ops';
+import { OPS_BY_ID, type Operation } from '../lib/ops';
+import { isWitnessOpName, witnessFromChain } from '../lib/witness-ops';
 import type { PoolObject } from '../lib/swap';
 import type {
   AssetRef, BitassetMarketView, CallPositionView, CollateralBidView, OpenOrderView,
-  PoolLiquidityView, SmartcoinState, VoteCandidate, VotingInfo,
+  PoolLiquidityView, SmartcoinState, VoteCandidate, VotingInfo, WitnessAccountView,
 } from '../lib/messages';
 
 const poolView = (p: any): PoolObject => ({
@@ -319,6 +322,44 @@ export async function loadVotingInfo(c: ChainClient, accountId: string): Promise
     witnesses,
     committee,
   };
+}
+
+/** Current account's witness object, or null when `get_witness_by_account` has none. */
+export async function loadWitnessAccount(c: ChainClient, accountId: string): Promise<WitnessAccountView> {
+  if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('账户 ID 格式不正确');
+  const acc = (await c.call<any[]>('database', 'get_accounts', [[accountId]]))?.[0];
+  if (!acc) throw new Error('账户不存在');
+  const raw = await c.call<unknown>('database', 'get_witness_by_account', [accountId]);
+  return {
+    accountId,
+    isLifetime: isLifetimeMember({
+      id: String(acc.id),
+      lifetime_referrer: acc.lifetime_referrer,
+      membership_expiration_date: acc.membership_expiration_date,
+    }),
+    witness: witnessFromChain(raw, accountId),
+  };
+}
+
+/** Chain-side gates for a wallet-built witness op: lifetime member, and the witness id belongs to this account. */
+export async function assertWitnessOnChain(c: ChainClient, accountId: string, ops: Operation[]): Promise<void> {
+  const op = ops.length === 1 ? ops[0] : undefined;
+  const name = op ? OPS_BY_ID.get(op[0])?.name : undefined;
+  if (!op || !name || !isWitnessOpName(name)) return;
+  if (name === 'witness_create') {
+    const acc = (await c.call<any[]>('database', 'get_accounts', [[accountId]]))?.[0];
+    if (!acc) throw new Error('账户不存在');
+    if (!isLifetimeMember({ id: String(acc.id), lifetime_referrer: acc.lifetime_referrer, membership_expiration_date: acc.membership_expiration_date })) {
+      throw new Error('只有终身会员可以注册见证人');
+    }
+    const existing = witnessFromChain(await c.call<unknown>('database', 'get_witness_by_account', [accountId]), accountId);
+    if (existing) throw new Error('该账户已经是见证人');
+    return;
+  }
+  const id = String((op[1] as { witness?: string }).witness ?? '');
+  const [obj] = await c.call<any[]>('database', 'get_objects', [[id]]);
+  const witness = witnessFromChain(obj, accountId);
+  if (!witness) throw new Error('链上没有这个见证人');
 }
 
 export async function lookupWitnessOrCommittee(c: ChainClient, kind: 'witness' | 'committee', prefix: string): Promise<VoteCandidate[]> {

@@ -46,7 +46,7 @@ Please do not open a public issue for vulnerabilities. Report them privately thr
 | --- | --- |
 | Browsers | Desktop **Chrome 116+** (automated tests run in Chromium) and desktop **Firefox 128+** (separate Firefox package; automated tests run in Firefox). Edge and Brave have not been specifically verified. **Not supported:** phones or tablets. |
 | Networks | BitShares **mainnet** and **testnet**, with a `chain_id` check before a node is used. |
-| Wallet features | Create / import a wallet (account name + password, or WIF), watch-only accounts, transfers (including encrypted memos), pool swaps, limit orders, lifetime membership, proposals and multisig, account permissions, the swap asset whitelist, history (Elasticsearch, with a node fallback), and a receive QR code. The wallet also includes pool deposit / withdraw, smartcoins, and voting. |
+| Wallet features | Create / import a wallet (account name + password, or WIF), watch-only accounts, transfers (including encrypted memos), pool swaps, limit orders, lifetime membership, proposals and multisig, account permissions, the swap asset whitelist, history (Elasticsearch, with a node fallback), and a receive QR code. The wallet also includes pool deposit / withdraw, smartcoins, voting, and creating or updating a witness. |
 | Trade site | [CubWallet Trade](https://cubwallet.github.io/trade/) for markets, swaps, and orders; signing still happens in the extension. |
 | dApp API | Injected `window.bitshares` with `bts_chainId`, `bts_accounts`, `bts_requestAccounts`, `bts_signTransaction`, and `bts_signAndBroadcast`. Docs: [cubwallet.github.io/docs/en](https://cubwallet.github.io/docs/en/). Test page: [cubwallet.github.io/test-dapp](https://cubwallet.github.io/test-dapp/). |
 
