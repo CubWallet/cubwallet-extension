@@ -67,58 +67,67 @@ export async function setPermissions(p: Permissions) {
 }
 
 /**
- * Session key: the PBKDF2-derived *main* vault key.
+ * Session key: the PBKDF2-derived *main* vault key, plus the auto-lock deadline.
  *
- * Default (persistUnlock = false): kept only in this service-worker's
- * memory. When the worker is recycled the wallet requires re-unlock.
- * Optional convenience mode writes the key to chrome.storage.session
- * (cleared on browser restart, never exposed to content scripts).
- * The password is never stored.
+ * Both live in chrome.storage.session: memory-only (never written to disk), cleared when the browser
+ * quits, and kept at TRUSTED_CONTEXTS so content scripts can't read it. Unlike a variable in the
+ * service worker, it survives the worker being recycled (MV3 stops an idle worker after ~30 s), so the
+ * wallet stays unlocked for the configured idle period instead of re-locking within seconds.
+ * The deadline is an absolute timestamp: whoever reads the key first checks it, so a missed alarm
+ * (sleeping laptop, restarted worker) can never leave the wallet unlocked past it.
+ * The password itself is never stored.
  */
-let memoryKey: Uint8Array | null = null;
+export const SESSION_KEY = 'vaultKey';
+export const SESSION_DEADLINE = 'lockDeadline';
+const MAX_LOCK_MINUTES = 240;
 
-async function persistUnlockEnabled(): Promise<boolean> {
-  try {
-    const s = await getSettings();
-    return !!s.preferences.persistUnlock;
-  } catch {
-    return false;
-  }
+/** Absolute lock time for an idle period starting now (minutes clamped to the allowed 1~240). */
+export function lockDeadlineFor(minutes: number, now = Date.now()): number {
+  const m = Number.isFinite(minutes) ? Math.min(Math.max(minutes, 1), MAX_LOCK_MINUTES) : 15;
+  return now + m * 60_000;
 }
 
-export async function setSessionKey(key: Uint8Array) {
-  if (memoryKey) wipe(memoryKey);
-  memoryKey = new Uint8Array(key);
-  if (await persistUnlockEnabled()) {
-    await chrome.storage.session.set({ vaultKey: bytesToBase64(key), unlockedAt: Date.now() });
-  } else {
-    await chrome.storage.session.remove(['vaultKey', 'unlockedAt']);
-  }
+interface SessionRec { key: Uint8Array; deadline: number }
+
+async function readSession(): Promise<SessionRec | null> {
+  const r = await chrome.storage.session.get([SESSION_KEY, SESSION_DEADLINE]);
+  const k = r[SESSION_KEY], d = r[SESSION_DEADLINE];
+  if (typeof k !== 'string' || typeof d !== 'number') return null; // no key, or a record without a deadline = locked
+  const now = Date.now();
+  // expired, or the system clock was moved back far enough that the deadline is implausible
+  if (!(d > now) || d > now + (MAX_LOCK_MINUTES + 1) * 60_000) return null;
+  return { key: base64ToBytes(k), deadline: d };
 }
+
+export async function setSessionKey(key: Uint8Array, deadline: number) {
+  await chrome.storage.session.set({ [SESSION_KEY]: bytesToBase64(key), [SESSION_DEADLINE]: deadline });
+}
+/** The unlocked key, or null when locked or the deadline has passed (an expired record is wiped on the spot). */
 export async function getSessionKey(): Promise<Uint8Array | null> {
-  if (memoryKey) return new Uint8Array(memoryKey);
-  const persist = await persistUnlockEnabled();
-  if (!persist) {
-    await chrome.storage.session.remove(['vaultKey', 'unlockedAt']).catch(() => {});
+  const rec = await readSession();
+  if (!rec) {
+    await chrome.storage.session.remove([SESSION_KEY, SESSION_DEADLINE]).catch(() => {});
     return null;
   }
-  const r = await chrome.storage.session.get('vaultKey');
-  return typeof r.vaultKey === 'string' ? base64ToBytes(r.vaultKey) : null;
+  return rec.key;
+}
+/** Pending lock time, or null when locked / expired. */
+export async function getSessionDeadline(): Promise<number | null> {
+  const rec = await readSession();
+  if (!rec) return null;
+  wipe(rec.key);
+  return rec.deadline;
+}
+/** Move the deadline of a still-unlocked session; false (and no change) when it is locked or expired. */
+export async function extendSessionDeadline(deadline: number): Promise<boolean> {
+  const rec = await readSession();
+  if (!rec) return false;
+  wipe(rec.key);
+  await chrome.storage.session.set({ [SESSION_DEADLINE]: deadline });
+  return true;
 }
 export async function clearSessionKey() {
-  if (memoryKey) { wipe(memoryKey); memoryKey = null; }
-  await chrome.storage.session.remove(['vaultKey', 'unlockedAt']);
-}
-
-/** Re-apply the current persistUnlock setting to an already-unlocked session. */
-export async function applySessionPersistence() {
-  if (!memoryKey) {
-    // If unlocking is only in session storage, pull it into memory first when enabling.
-    const r = await chrome.storage.session.get('vaultKey');
-    if (typeof r.vaultKey === 'string') memoryKey = base64ToBytes(r.vaultKey);
-  }
-  if (!memoryKey) return;
-  await setSessionKey(memoryKey);
+  await chrome.storage.session.remove([SESSION_KEY, SESSION_DEADLINE]);
 }
 
 export async function getContacts(): Promise<import('../lib/messages').Contact[]> {

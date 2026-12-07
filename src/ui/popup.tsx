@@ -37,10 +37,10 @@ function parseHash(): Route[] {
 
 function App() {
   const [state, setState] = useState<WalletState | null>(null);
-  const refresh = useCallback(async () => setState(await send<WalletState>({ type: 'getState' })), []);
+  const refresh = useCallback(async (passive = false) => setState(await send<WalletState>({ type: 'getState', passive })), []);
   useEffect(() => {
     void refresh();
-    const t = setInterval(() => void refresh(), 15_000); // reflect auto-lock
+    const t = setInterval(() => void refresh(true), 15_000); // reflect auto-lock (passive: does not count as activity)
     return () => clearInterval(t);
   }, [refresh]);
 

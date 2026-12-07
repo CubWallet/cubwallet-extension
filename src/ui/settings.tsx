@@ -97,19 +97,12 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
     <div className="screen" data-testid="settings-security-page">
       <PageHeader title={t('安全与密码', 'Security and password')} onBack={nav.back} />
       <div className="screen-body">
-        <Row title={t('自动锁定', 'Auto-lock')} desc={t('无操作多久后锁定钱包;电脑锁屏时立即锁定', 'Lock after inactivity; locks immediately when the screen locks')}>
+        <Row title={t('自动锁定', 'Auto-lock')} desc={t('最后一次操作后多久锁定钱包(含网页发来的请求);电脑锁屏或关闭浏览器时立即锁定', 'How long after your last activity (dApp requests included) the wallet locks; it locks immediately when the screen locks or the browser quits')}>
           <select data-testid="pref-autolock" value={minutes} onChange={(e) => void run(() => setPrefs({ autoLockMinutes: Number(e.target.value) }))}>
             {[...new Set([...LOCK_OPTIONS, minutes])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m < 60 ? t(`${m} 分钟`, `${m} min`) : t(`${m / 60} 小时`, `${m / 60} h`)}</option>)}
           </select>
         </Row>
         <ErrorBox error={error} />
-        <Row title={t('解锁状态保存', 'Unlock persistence')} desc={t('选择「仅内存」更安全;在浏览器会话中保持解锁则更方便,但安全性较低。', 'Memory only is safer; keeping the wallet unlocked for the browser session is more convenient but less secure.')}>
-          <select data-testid="pref-persist-unlock" value={settings?.preferences.persistUnlock ? '1' : '0'} onChange={(e) => void run(() => setPrefs({ persistUnlock: e.target.value === '1' }))}>
-            <option value="0">{t('仅内存(推荐)', 'Memory only (recommended)')}</option>
-            <option value="1">{t('在浏览器会话中保持解锁', 'Keep unlocked in this browser session')}</option>
-          </select>
-        </Row>
-        {settings?.preferences.persistUnlock ? <div className="warn" data-testid="persist-unlock-warn">{t('警告:此模式下钱包会保持解锁,直到自动锁定或关闭浏览器。共用电脑请选「仅内存」。', 'Warning: in this mode the wallet stays unlocked until auto-lock or until the browser quits. On a shared computer choose Memory only.')}</div> : null}
         <h2>{t('修改钱包密码', 'Change wallet password')}</h2>
         <form className="col-form" data-testid="change-pw" onSubmit={(e) => { e.preventDefault(); setCpOk(false); void cpRun.run(async () => { await send({ type: 'changePassword', oldPassword: cp.old, newPassword: cp.pw }); setCp({ old: '', pw: '', pw2: '' }); setCpOk(true); }); }}>
           <input type="password" data-testid="cp-old" placeholder={t('当前密码', 'Current password')} value={cp.old} onChange={(e) => setCp({ ...cp, old: e.target.value })} autoComplete="current-password" />

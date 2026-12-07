@@ -47,6 +47,7 @@ import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, tota
 import { mergePendingHistory, sortHistoryNewestFirst, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import * as store from './store';
+import { createAutoLock } from './autolock';
 import type { Permissions } from './store';
 import { orderedPermitted, connectCandidates, grantAccount, revokeAccount, promoteAccount } from '../lib/dapp-accounts';
 
@@ -85,24 +86,17 @@ async function isUnlocked() {
   return (await store.getSessionKey()) !== null;
 }
 
-async function armAutoLock() {
-  const meta = await store.getMeta();
-  if (meta.autoLockMinutes > 0) await chrome.alarms.create(ALARM, { delayInMinutes: meta.autoLockMinutes });
-}
-
-let lastTouch = 0;
-async function touch() {
-  // throttle alarm resets to once per 20s
-  if (Date.now() - lastTouch < 20_000) return;
-  lastTouch = Date.now();
-  if (await isUnlocked()) await armAutoLock();
-}
-
-async function lock() {
-  await store.clearSessionKey();
-  await chrome.alarms.clear(ALARM);
-  broadcastToDapps({ event: 'lock' });
-}
+const autoLock = createAutoLock({
+  store,
+  alarms: chrome.alarms,
+  minutes: async () => (await store.getMeta()).autoLockMinutes,
+  onLocked: () => broadcastToDapps({ event: 'lock' }),
+  alarmName: ALARM,
+});
+const armAutoLock = autoLock.arm;
+const enforceAutoLock = autoLock.enforce;
+const touch = autoLock.touch;
+const lock = autoLock.lock;
 
 // ---------------- onboarding / full-page view ----------------
 const HOME_PATH = 'home.html';
@@ -194,7 +188,7 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
 
 const PENDING_ALARM = 'bts-pending';
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === ALARM) void lock();
+  if (a.name === ALARM) void enforceAutoLock(true);
   if (a.name === PENDING_ALARM) void pollPending();
 });
 try {
@@ -202,6 +196,9 @@ try {
 } catch {
   /* notifications permission may be missing in older installs until reload */
 }
+// every worker start (browser launch, or revived by an event after being recycled): honour a deadline that
+// passed while we were asleep, and re-create the alarm if it went missing
+void enforceAutoLock();
 chrome.idle.setDetectionInterval(60);
 chrome.idle.onStateChanged.addListener((s) => {
   if (s === 'locked') void lock();
@@ -225,7 +222,7 @@ async function unlockWithMigration(password: string) {
     }
     await syncHasOwnerKey();
     await syncHasBackupPhrase();
-    await store.setSessionKey(key);
+    await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
   } finally {
     wipe(key);
   }
@@ -551,7 +548,7 @@ async function changePassword(oldPassword: string, newPassword: string) {
   await store.setVaultBlob(nb);
   if (ownerData) await store.setOwnerVault(await createOwnerRecord(newPassword, ownerData));
   if (phraseRec) await store.setPhraseVault(nextPhraseRec);
-  await store.setSessionKey(key);
+  await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
   wipe(key);
   await armAutoLock();
 }
@@ -2460,14 +2457,12 @@ async function handleUi(req: UiRequest): Promise<unknown> {
         const meta = await store.getMeta();
         meta.autoLockMinutes = m;
         await store.setMeta(meta);
-        if (await isUnlocked()) await armAutoLock();
+        await armAutoLock();
       }
       const s = await ensureSettings();
       if (Object.keys(rest).length) {
         const next = applyPreferenceUpdate(s.preferences, rest);
-        const persistChanged = Object.prototype.hasOwnProperty.call(rest, 'persistUnlock') && next.persistUnlock !== s.preferences.persistUnlock;
         await saveSettings({ ...s, preferences: next });
-        if (persistChanged) await store.applySessionPersistence();
       }
       return settingsView();
     }
@@ -2503,7 +2498,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       validatePassword(req.password);
       const { blob, key } = await createVault(req.password, { accounts: [] });
       await store.setVaultBlob(blob);
-      await store.setSessionKey(key);
+      await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
       wipe(key);
       await armAutoLock();
       return getState();
@@ -2532,7 +2527,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       const meta = await store.getMeta();
       meta.autoLockMinutes = m;
       await store.setMeta(meta);
-      if (await isUnlocked()) await armAutoLock();
+      await armAutoLock();
       return getState();
     }
     case 'selectAccount': {
@@ -2723,7 +2718,9 @@ chrome.runtime.onMessage.addListener((req: UiRequest, sender, sendResponse: (r: 
     sendResponse({ ok: false, error: 'forbidden' });
     return false;
   }
-  void touch();
+  // passive background polls (the popup's 15 s state refresh, the approval window's keep-alive ping)
+  // must not count as activity, or an open popup would keep the wallet unlocked forever
+  if (!(req.type === 'ping' || (req.type === 'getState' && req.passive))) void touch();
   handleUi(req).then(
     (result) => sendResponse({ ok: true, result }),
     (e) => sendResponse({ ok: false, error: (e as Error).message || String(e) }),

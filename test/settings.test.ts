@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, validateEsUrl, applyPreferenceUpdate, DEFAULT_PREFERENCES,
+  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, DEFAULT_PREFERENCES,
 } from '../src/lib/settings';
 
 describe('node settings', () => {
@@ -94,11 +94,12 @@ describe('node settings', () => {
 describe('preferences', () => {
   it('strict partial update', () => {
     const p = applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet' });
-    expect(p).toEqual({ theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet', persistUnlock: false, remoteWhitelist: true });
+    expect(p).toEqual({ theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet', remoteWhitelist: true });
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'neon' })).toThrow(/无效/);
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { evil: 1 })).toThrow(/未知/);
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { hideZeroBalances: 'yes' })).toThrow(/无效/);
-    expect(applyPreferenceUpdate(DEFAULT_PREFERENCES, { persistUnlock: true }).persistUnlock).toBe(true);
-    expect(DEFAULT_PREFERENCES.persistUnlock).toBe(false);
+    // the old "keep unlocked in session" switch is gone (the session key is always kept in storage.session)
+    expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { persistUnlock: true })).toThrow(/未知/);
+    expect(normalizePreferences({ ...DEFAULT_PREFERENCES, persistUnlock: false } as never)).not.toHaveProperty('persistUnlock');
   });
 });

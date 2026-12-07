@@ -94,7 +94,7 @@ export interface ApprovalView {
 
 /** UI -> background request (extension pages only). */
 export type UiRequest =
-  | { type: 'getState' }
+  | { type: 'getState'; passive?: boolean }
   | { type: 'openOnboarding' }
   | { type: 'getSettings' }
   | { type: 'updatePreferences'; prefs: Record<string, unknown> }
