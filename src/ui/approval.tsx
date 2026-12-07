@@ -15,6 +15,8 @@ import {
   AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, OpLine, OriginBar, RiskBanner, txErrorAside,
   fiatOfAsset, type PriceMap,
 } from './confirm-card';
+import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
+import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 
 const id = new URLSearchParams(location.search).get('id') ?? '';
 const RISK_LABEL_EN: Record<string, string> = { normal: 'Normal', caution: 'Caution', high: 'High' };
@@ -120,7 +122,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   const { lang, settings } = usePrefs();
   const currency = settings?.preferences.currency ?? 'CNY';
   const [typed, setTyped] = useState('');
-  const [ownerPw, setOwnerPw] = useState('');
+  const pw = useOwnerPassword();
   const [showRaw, setShowRaw] = useState(false);
   const [prices, setPrices] = useState<PriceMap | null>(null);
   useWhitelist(view.network);
@@ -156,9 +158,19 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   const { tx, desc } = decoded;
   const sim = view.simulation;
   const high = !!(sim?.highRisk || desc.risk === 'high' || view.requiresOwner);
-  const confirmName = sim?.confirmName || (view.ownerAccounts?.[0] && (view.accounts?.[view.ownerAccounts[0]] || view.ownerAccounts[0])) || (view.signers?.[0] && (view.accounts?.[view.signers[0].accountId] || view.signers[0].accountId)) || '';
-  const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
-  const acked = !high || (nameOk && (!view.requiresOwner || !!ownerPw));
+  const expectedName = sim?.confirmName || (view.ownerAccounts?.[0] && (view.accounts?.[view.ownerAccounts[0]] || view.ownerAccounts[0])) || (view.signers?.[0] && (view.accounts?.[view.signers[0].accountId] || view.signers[0].accountId)) || '';
+  const gate = assessRiskAck({
+    high,
+    requiresOwner: !!view.requiresOwner,
+    typedName: typed,
+    expectedName,
+    password: pw.password,
+    verifiedPassword: pw.verifiedPassword,
+    rejectedPassword: pw.rejectedPassword,
+    failure: pw.failure,
+    txError: view.txError,
+    busy: busy || pw.checking,
+  });
   const riskWord = lang === 'en' ? (RISK_LABEL_EN[desc.risk] ?? desc.risk) : RISK_LABEL[desc.risk];
   const weightProblems = (view.signers ?? []).filter((s) => !s.enoughWeight);
   const missingKeys = (view.keys ?? []).filter((k) => !k.have);
@@ -180,11 +192,15 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   const uniqueNotes = [...new Set(dangerNotes)];
   const showBanner = high || desc.risk !== 'normal' || uniqueNotes.length > 0;
 
-  const approve = () => onApprove({ ownerPassword: ownerPw || undefined, confirmName: typed });
+  const approve = () => {
+    const payload = confirmedOwnerSubmit(gate, !!view.requiresOwner);
+    if (!payload) return;
+    onApprove({ ownerPassword: payload.ownerPassword, confirmName: payload.confirmName });
+  };
   const approveLabel = view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign');
   const rejectLabel = t('拒绝', 'Reject');
 
-  if (high && !acked) {
+  if (gate.showWall) {
     return (
       <div className="risk-wall" data-testid="risk-wall">
         <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
@@ -206,14 +222,24 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
           </div>
         ))}
         {view.requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。owner 密钥单独加密存储,不会在普通解锁时解密。请输入账户名并重新输入钱包密码;签名后密钥会立即从内存清除。', 'This transaction needs the owner private key. Owner keys are stored in a separate encrypted blob and are not decrypted on a normal unlock. Type the account name and re-enter the wallet password; the key is wiped after signing.')}</p> : null}
-        <p className="risk-type-hint">{t(`请输入账户名「${confirmName}」以确认你了解后果。`, `Type the account name “${confirmName}” to confirm you understand the consequences.`)}</p>
-        <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
-        {view.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+        <p className="risk-type-hint">{t(`请输入账户名「${expectedName}」以确认你了解后果。`, `Type the account name “${expectedName}” to confirm you understand the consequences.`)}</p>
+        <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={expectedName} />
+        {view.requiresOwner ? (
+          <OwnerPasswordFields
+            password={pw.password}
+            onChange={pw.setPassword}
+            onVerify={() => void pw.verify()}
+            error={gate.passwordError}
+            busy={pw.checking}
+            canVerify={gate.nameOk && pw.password.length > 0 && !gate.passwordVerified}
+            verified={gate.passwordVerified}
+          />
+        ) : null}
         <AuthNote note={view.authNote} txError={view.txError} />
         {txErrorAside(view.txError, view.authNote) ? <div className="error" data-testid="tx-error">{txErrorAside(view.txError, view.authNote)}</div> : null}
         <div className="row">
           <button onClick={onReject} data-testid="reject">{rejectLabel}</button>
-          <button className="primary" data-testid="approve" disabled={busy || !acked || !!view.txError} onClick={approve}>{approveLabel}</button>
+          <button className="primary" data-testid="approve" disabled={!gate.approveEnabled} onClick={approve}>{approveLabel}</button>
         </div>
       </div>
     );
@@ -272,7 +298,22 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         {high ? (
           <div className="risk-banner-inputs">
             <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
-            {view.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+            {view.requiresOwner ? (
+              <input
+                className="risk-name"
+                type="password"
+                data-testid="owner-pw"
+                autoComplete="current-password"
+                value={pw.password}
+                onChange={(e) => pw.setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter') return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                placeholder={t('钱包密码', 'Wallet password')}
+              />
+            ) : null}
           </div>
         ) : null}
         <AuthNote note={view.authNote} txError={view.txError} />
@@ -284,7 +325,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         onApprove={approve}
         rejectLabel={rejectLabel}
         approveLabel={approveLabel}
-        disabled={!acked || !!view.txError}
+        disabled={!gate.approveEnabled}
         busy={busy}
       />
     </>

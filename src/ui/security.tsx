@@ -3,6 +3,8 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
+import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
+import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatAmount } from '../lib/amount';
 import { cloneAuthority, sameAuthority, type Authority, type AuthorityDiffLine } from '../lib/authority';
 import type { AccountSecurityView, SecurityPreview, WalletState } from '../lib/messages';
@@ -168,10 +170,28 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
   const { lang } = usePrefs();
   const [typed, setTyped] = useState('');
   const [phrase, setPhrase] = useState('');
-  const [pw, setPw] = useState('');
+  const pw = useOwnerPassword();
   const lose = preview.loseOwner || preview.loseActive;
   const wp = new Set(preview.walletPubs);
-  const ok = typed.trim().toLowerCase() === accountName.toLowerCase() && (!lose || phrase.trim() === preview.losePhrase) && (!preview.requiresOwner || !!pw) && !preview.txError;
+  const gate = assessRiskAck({
+    high: true,
+    requiresOwner: !!preview.requiresOwner,
+    typedName: typed,
+    expectedName: accountName,
+    password: pw.password,
+    verifiedPassword: pw.verifiedPassword,
+    rejectedPassword: pw.rejectedPassword,
+    failure: pw.failure,
+    txError: preview.txError,
+    busy: busy || pw.checking,
+  });
+  const phraseOk = !lose || phrase.trim() === preview.losePhrase;
+  const canApprove = gate.approveEnabled && phraseOk;
+  const submitAck = () => {
+    const payload = confirmedOwnerSubmit(gate, !!preview.requiresOwner);
+    if (!payload || !phraseOk) return;
+    onSubmit(payload.confirmName, payload.ownerPassword, lose ? phrase : undefined);
+  };
   return (
     <div className="screen confirm-cover" data-testid="security-confirm">
       <PageHeader title={t('确认修改账户权限', 'Confirm permission change')} onBack={onBack} />
@@ -199,9 +219,18 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
           </label>
         ) : null}
         {preview.requiresOwner ? (
-          <label className="field"><span className="field-label">{t('钱包密码(解锁 owner 私钥)', 'Wallet password (unlocks the owner key)')}</span>
-            <input type="password" className="risk-name" data-testid="owner-pw" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} />
-          </label>
+          <div className="field">
+            <span className="field-label">{t('钱包密码(解锁 owner 私钥)', 'Wallet password (unlocks the owner key)')}</span>
+            <OwnerPasswordFields
+              password={pw.password}
+              onChange={pw.setPassword}
+              onVerify={() => void pw.verify()}
+              error={gate.passwordError}
+              busy={pw.checking}
+              canVerify={gate.nameOk && pw.password.length > 0 && !gate.passwordVerified}
+              verified={gate.passwordVerified}
+            />
+          </div>
         ) : null}
         <AuthNote note={preview.authNote} txError={preview.txError} />
         {txErrorAside(preview.txError, preview.authNote) ? <div className="error" data-testid="tx-error">{txErrorAside(preview.txError, preview.authNote)}</div> : null}
@@ -209,10 +238,10 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
       </div>
       <ConfirmFooter
         onReject={onBack}
-        onApprove={() => onSubmit(typed, preview.requiresOwner ? pw : undefined, lose ? phrase : undefined)}
+        onApprove={submitAck}
         rejectLabel={t('返回', 'Back')}
         approveLabel={busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}
-        disabled={busy || !ok}
+        disabled={!canApprove}
         busy={busy}
         rejectTestId="security-back"
         approveTestId="security-go"

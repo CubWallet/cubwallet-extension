@@ -6,6 +6,8 @@ import { formatAmount } from '../lib/amount';
 import type { WalletOpsPreview } from '../lib/messages';
 import type { ConfirmVisual } from '../lib/confirm-visual';
 import { AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, txErrorAside } from './confirm-card';
+import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
+import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 
 export function ConfirmOps({
   title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details, headline, visual,
@@ -27,18 +29,33 @@ export function ConfirmOps({
 }) {
   const t = useT();
   const { lang } = usePrefs();
+  const pw = useOwnerPassword();
   const sim = preview.simulation;
   const high = !!(sim?.highRisk || requiresOwner);
-  const confirmName = preview.confirmName || accountName;
+  const expectedName = preview.confirmName || accountName;
   const [typed, setTyped] = useState('');
-  const [ownerPw, setOwnerPw] = useState('');
-  const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
-  const acked = !high || (nameOk && (!requiresOwner || !!ownerPw));
+  const gate = assessRiskAck({
+    high,
+    requiresOwner,
+    typedName: typed,
+    expectedName,
+    password: pw.password,
+    verifiedPassword: pw.verifiedPassword,
+    rejectedPassword: pw.rejectedPassword,
+    failure: pw.failure,
+    txError,
+    busy: busy || pw.checking,
+  });
+  const submitAck = () => {
+    const payload = confirmedOwnerSubmit(gate, requiresOwner);
+    if (!payload) return;
+    onSubmit(payload.ownerPassword, payload.confirmName);
+  };
   const feeDisplay = `${formatAmount(preview.fee, preview.feePrecision)} ${preview.feeSymbol}`;
   const aside = txErrorAside(txError, preview.authNote);
   const cardVisual: ConfirmVisual | null = visual ?? (headline ? { headlineZh: headline, headlineEn: headline } : null);
 
-  if (high && !acked) {
+  if (gate.showWall) {
     return (
       <div className="screen confirm-cover" data-testid="defi-confirm">
         <PageHeader title={title} onBack={onBack} />
@@ -49,13 +66,23 @@ export function ConfirmOps({
             {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
             {requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。请输入账户名并重新输入钱包密码。', 'This transaction needs the owner key. Type the account name and re-enter the wallet password.')}</p> : null}
             <ul className="risk-reasons">{(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
-            <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
-            {requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+            <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={expectedName} />
+            {requiresOwner ? (
+              <OwnerPasswordFields
+                password={pw.password}
+                onChange={pw.setPassword}
+                onVerify={() => void pw.verify()}
+                error={gate.passwordError}
+                busy={pw.checking}
+                canVerify={gate.nameOk && pw.password.length > 0 && !gate.passwordVerified}
+                verified={gate.passwordVerified}
+              />
+            ) : null}
             <AuthNote note={preview.authNote} txError={txError} />
             {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
             <div className="row">
               <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
-              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={busy || !acked || !!txError} onClick={() => onSubmit(ownerPw, confirmName)}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
+              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={!gate.approveEnabled} onClick={submitAck}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
             </div>
           </div>
         </div>
@@ -79,10 +106,10 @@ export function ConfirmOps({
       </div>
       <ConfirmFooter
         onReject={onBack}
-        onApprove={() => onSubmit(ownerPw || undefined, confirmName)}
+        onApprove={submitAck}
         rejectLabel={t('返回', 'Back')}
         approveLabel={busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}
-        disabled={busy || !!txError}
+        disabled={!gate.approveEnabled}
         busy={busy}
         rejectTestId="defi-confirm-back"
         approveTestId="defi-confirm-go"
