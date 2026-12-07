@@ -8,6 +8,7 @@ import type { AssetDetails, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
 import { useWhitelist } from './whitelist-store';
+import { receiveRouteArg } from './product-copy';
 
 export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState; nav: Nav; assetId: string }) {
   const t = useT();
@@ -73,6 +74,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
         </div>
         <div className="row wrap">
           <button type="button" className="primary" data-testid="asset-send" disabled={!account || account.watchOnly || !haveBal} onClick={() => nav.go('send', info.id)}>{t('发送', 'Send')}</button>
+          <button type="button" data-testid="asset-receive" disabled={!account} onClick={() => nav.go('receive', receiveRouteArg(info.id, info.symbol))}>{t('接收', 'Receive')}</button>
           <button type="button" data-testid="asset-swap" disabled={!account || account.watchOnly} onClick={() => nav.go('swap', info.id)}>{t('兑换', 'Swap')}</button>
           {tradeAvailable(state.network) ? <button type="button" data-testid="asset-trade" title={t('在 CubWallet Trade 打开该币的行情和交易页(新标签页)', 'Open this token on CubWallet Trade (new tab)')} onClick={() => openTrade(info.symbol)}><Icon name="candles" size={14} /> {t('交易', 'Trade')}</button> : null}
         </div>

@@ -90,7 +90,7 @@ function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy
       <div className="approval-body">
         <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
         <h1>{t('连接请求', 'Connection request')}</h1>
-        <p>{t('该站点请求查看以下账户的账户名和 ID,并可向你', 'This site wants to see the account names and IDs below, and may ')}<b>{t('请求', 'request')}</b>{t('签名(每次签名仍需你确认)。', ' signatures (each one still needs your confirmation).')}</p>
+        <p>{t('该站点请求查看以下账户的账户名和 ID，并可向你', 'This site wants to see the account names and IDs below, and may ')}<b>{t('请求', 'request')}</b>{t('签名（每次签名仍需你确认）。', ' signatures (each one still needs your confirmation).')}</p>
         {cands.length === 0 ? <div className="error">{t('当前网络没有账户', 'No accounts on this network')}</div> : null}
         <ul className="list">
           {cands.map((c) => (

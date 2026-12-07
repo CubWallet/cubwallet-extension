@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, LanguageSelect } from './prefs';
+import { registrationServiceStatus } from './product-copy';
 import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
@@ -147,6 +148,7 @@ function Privacy({ nav }: { nav: Nav }) {
 
 function Advanced({ state, nav }: { state: WalletState; nav: Nav }) {
   const t = useT();
+  const { lang } = usePrefs();
   const net = NETWORKS[state.network];
   return (
     <div className="screen" data-testid="settings-advanced-page">
@@ -160,7 +162,7 @@ function Advanced({ state, nav }: { state: WalletState; nav: Nav }) {
         <dl className="kv-list small">
           <dt>chain_id</dt><dd className="mono break">{net.chainId}</dd>
           <dt>{t('地址前缀', 'Prefix')}</dt><dd>{net.prefix}</dd>
-          <dt>{t('注册水龙头', 'Faucet')}</dt><dd>{net.faucet || t('无', 'none')}</dd>
+          <dt>{t('注册水龙头', 'Faucet')}</dt><dd data-testid="registration-status">{registrationServiceStatus(net.faucet.length > 0, lang)}</dd>
         </dl>
         <a className="btn" href="https://cubwallet.github.io/test-dapp/" target="_blank" rel="noreferrer noopener">{t('dApp 测试页面', 'dApp test page')}</a>
       </div>

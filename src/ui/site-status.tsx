@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
-import { useT } from './prefs';
+import { usePrefs, useT } from './prefs';
+import { siteFollowNote } from './product-copy';
 import { siteAccess, type Permissions, type SiteAccess } from '../lib/dapp-accounts';
 import type { WalletState } from '../lib/messages';
 
@@ -56,12 +57,10 @@ export function WithConnDot({ site, accountId, children }: { site: SiteView; acc
   return <span className="avatar-wrap">{children}<ConnDot on={site.has(accountId)} className="corner" testid="avatar-conn-dot" /></span>;
 }
 
-const hostOf = (origin: string) => origin.replace(/^https?:\/\//, '');
-
-/** Header line "● Connected · site" with a popover to connect / disconnect the current account. */
-export function SiteChip({ state, site }: { state: WalletState; site: SiteView }) {
+/** Connect or disconnect the current account. Opened from the header avatar dot, not a second header line. */
+export function SiteConnectPanel({ state, site, onClose }: { state: WalletState; site: SiteView; onClose: () => void }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const { lang } = usePrefs();
   const { busy, error, run } = useAsync();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId);
   if (!site.origin || !account) return null;
@@ -69,31 +68,23 @@ export function SiteChip({ state, site }: { state: WalletState; site: SiteView }
   const set = (connected: boolean) => run(async () => {
     await send({ type: 'setSiteAccount', origin: site.origin!, accountId: account.id, connected });
     await site.reload();
-    setOpen(false);
+    onClose();
   });
   return (
-    <>
-      <button type="button" className={`site-chip ${on ? 'on' : 'off'}`} data-testid="site-chip" data-connected={on ? 'true' : 'false'} onClick={() => setOpen((v) => !v)}>
-        <ConnDot on={on} testid="header-conn-dot" />
-        <span className="site-chip-text">{on ? t('已连接', 'Connected') : t('未连接', 'Not connected')} · {hostOf(site.origin)}</span>
-      </button>
-      {open ? (
-        <div className="popover site-popover" data-testid="site-popover">
-          <div className="site-pop-body">
-            <b className="break">{site.origin}</b>
-            <p className="small muted" data-testid="site-state">
-              {on
-                ? t(`账户 ${account.name} 已连接此站点。切换到此站点已连接的其它账户时,网页会跟着切换。`, `${account.name} is connected to this site. Switching to another account connected to it makes the page follow.`)
-                : site.access === 'other'
-                  ? t(`账户 ${account.name} 没有连接此站点。网页仍然只能看到你之前授权的账户。`, `${account.name} is not connected to this site. The page still only sees the accounts you connected before.`)
-                  : t('此站点尚未连接。请在网页里点击「连接钱包」。', 'This site is not connected. Use the site’s connect button.')}
-            </p>
-            {site.access === 'other' ? <button type="button" className="primary small-btn" data-testid="site-connect" disabled={busy} onClick={() => void set(true)}>{t(`连接 ${account.name}`, `Connect ${account.name}`)}</button> : null}
-            {on ? <button type="button" className="small-btn danger" data-testid="site-disconnect" disabled={busy} onClick={() => void set(false)}>{t(`断开 ${account.name}`, `Disconnect ${account.name}`)}</button> : null}
-            <ErrorBox error={error} />
-          </div>
-        </div>
-      ) : null}
-    </>
+    <div className="popover site-popover" data-testid="site-popover">
+      <div className="site-pop-body">
+        <b className="break">{site.origin}</b>
+        <p className="small muted" data-testid="site-state">
+          {on
+            ? siteFollowNote(account.name, lang)
+            : site.access === 'other'
+              ? t(`账户 ${account.name} 没有连接此站点。网页仍然只能看到你之前授权的账户。`, `${account.name} is not connected to this site. The page still only sees the accounts you connected before.`)
+              : t('此站点尚未连接。请在网页里点击「连接钱包」。', 'This site is not connected. Use the site’s connect button.')}
+        </p>
+        {site.access === 'other' ? <button type="button" className="primary small-btn" data-testid="site-connect" disabled={busy} onClick={() => void set(true)}>{t(`连接 ${account.name}`, `Connect ${account.name}`)}</button> : null}
+        {on ? <button type="button" className="small-btn danger" data-testid="site-disconnect" disabled={busy} onClick={() => void set(false)}>{t(`断开 ${account.name}`, `Disconnect ${account.name}`)}</button> : null}
+        <ErrorBox error={error} />
+      </div>
+    </div>
   );
 }

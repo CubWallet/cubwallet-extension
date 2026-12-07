@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useWhitelist } from './whitelist-store';
 import { useT, usePrefs } from './prefs';
@@ -6,37 +6,60 @@ import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge }
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
-import type { AccountMeta, BalanceView, WalletState } from '../lib/messages';
+import type { BalanceView, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
-import { SiteChip, WithConnDot, useSite } from './site-status';
+import { SiteConnectPanel, WithConnDot, useSite } from './site-status';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
 import { openToolSite } from '../lib/tool-link';
-
-export function accountTitle(a: AccountMeta) {
-  return a.label || a.name;
-}
+import { connectedSiteLine, disconnectedSiteLine, headerAccountLayout, headerPrimaryName, watchOnlyNote } from './product-copy';
 
 export function Header({ state, nav, full }: { state: WalletState; nav: Nav; full: boolean }) {
   const t = useT();
+  const { lang } = usePrefs();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const [drawer, setDrawer] = useState(false);
+  const [siteOpen, setSiteOpen] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
   const site = useSite(state);
+  const layout = headerAccountLayout(account);
+  const connected = !!(account && site.origin && site.has(account.id));
+  const connLabel = site.origin ? (connected ? connectedSiteLine(site.origin, lang) : disconnectedSiteLine(site.origin, lang)) : '';
+  useEffect(() => { setSiteOpen(false); }, [account?.id, site.origin, state.network]);
+  useEffect(() => {
+    if (!siteOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) setSiteOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [siteOpen]);
   return (
-    <header className="app-header" data-testid="topbar">
+    <header className="app-header" data-testid="topbar" ref={headerRef}>
       <div className="topbar">
       <div className="topbar-left">
-        <button type="button" className="account-btn" data-testid="account-switcher" onClick={() => nav.go('accounts')}>
-          {account ? <WithConnDot site={site} accountId={account.id}><Avatar name={account.name} size={22} /></WithConnDot> : null}
-          <span className="account-btn-name">{account ? accountTitle(account) : t('添加账户', 'Add account')}</span>
-          <Icon name="down" size={14} />
-        </button>
-        {account ? (
-          <div className="addr-line">
+        <div className="account-line" data-testid="account-header" data-layout={layout}>
+          {account && site.origin ? (
+            <button type="button" className="avatar-hit" data-testid="header-conn" data-connected={connected ? 'true' : 'false'} aria-expanded={siteOpen} aria-label={connLabel} title={connLabel} onClick={() => setSiteOpen((v) => !v)}>
+              <WithConnDot site={site} accountId={account.id}><Avatar name={account.name} size={22} /></WithConnDot>
+            </button>
+          ) : account ? <Avatar name={account.name} size={22} /> : null}
+          <button type="button" className="account-btn" data-testid="account-switcher" title={account ? headerPrimaryName(account) : undefined} onClick={() => nav.go('accounts')}>
+            <span className="account-btn-name">{account ? headerPrimaryName(account) : t('添加账户', 'Add account')}</span>
+            <Icon name="down" size={14} />
+          </button>
+          {account && layout === 'name' ? (
+            <>
+              <CopyChip text={account.name} iconOnly testid="account-chip" />
+              {account.watchOnly ? <span className="tag" data-testid="watch-tag">{t('观察', 'watch')}</span> : null}
+            </>
+          ) : null}
+        </div>
+        {account && layout === 'nickname' ? (
+          <div className="addr-line" data-testid="account-subline">
             <CopyChip text={account.name} display={account.name} testid="account-chip" />
             {account.watchOnly ? <span className="tag" data-testid="watch-tag">{t('观察', 'watch')}</span> : null}
           </div>
         ) : null}
-        <SiteChip state={state} site={site} />
       </div>
       <div className="topbar-right">
         <button type="button" className={`net-pill ${state.network}`} data-testid="network-pill" data-node={state.node ?? ''} title={t('选择网络', 'Select network')} onClick={() => nav.go('networks')}>
@@ -48,6 +71,7 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
       </div>
       {drawer && <Drawer state={state} nav={nav} full={full} onClose={() => setDrawer(false)} />}
       </div>
+      {siteOpen && account && site.origin ? <SiteConnectPanel state={state} site={site} onClose={() => setSiteOpen(false)} /> : null}
     </header>
   );
 }
@@ -78,7 +102,7 @@ function Drawer({ state, nav, full, onClose }: { state: WalletState; nav: Nav; f
 
 export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const t = useT();
-  const { settings } = usePrefs();
+  const { settings, lang } = usePrefs();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
@@ -149,7 +173,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
       <div className="balance-block">
         <div className="balance-big" data-testid="core-balance">{balances ? formatAmount(core?.amount ?? '0', core?.precision ?? 5) : '…'} <span>{net.coreSymbol}</span></div>
         {totalFiat ? <div className="fiat-total" data-testid="fiat-total">{totalFiat}</div> : null}
-        {account.watchOnly ? <div className="small muted">{t('观察账户:只能查看,不能签名', 'Watch-only: view only, cannot sign')}</div> : null}
+        {account.watchOnly ? <div className="small muted" data-testid="watch-only-note">{watchOnlyNote(lang)}</div> : null}
       </div>
       <div className="action-row">
         <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" disabled={account.watchOnly} onClick={() => nav.tab('swap')} />

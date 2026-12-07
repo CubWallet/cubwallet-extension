@@ -84,7 +84,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'add-account': body = <AddAccountScreen state={state} nav={nav} />; break;
     case 'reveal': body = <RevealScreen state={state} nav={nav} accountId={route.arg ?? ''} />; break;
     case 'send': body = <SendScreen state={state} nav={nav} assetId={route.arg} />; break;
-    case 'receive': body = <ReceiveScreen state={state} nav={nav} />; break;
+    case 'receive': body = <ReceiveScreen state={state} nav={nav} assetId={route.arg} />; break;
     case 'swap': body = account ? <SwapScreen state={state} nav={nav} assetId={route.arg} embedded={swapEmbedded} /> : <Home state={state} nav={nav} />; break;
     case 'asset': body = <AssetDetailScreen state={state} nav={nav} assetId={route.arg ?? ''} />; break;
     case 'contacts': body = <ContactsScreen nav={nav} />; break;

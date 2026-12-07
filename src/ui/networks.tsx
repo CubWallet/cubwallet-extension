@@ -44,7 +44,7 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
   const nodes = compact ? ns.nodes.slice(0, 5) : ns.nodes;
   return (
     <div className="node-list" data-testid="nodes">
-      <div className="small muted" data-testid="node-connected">{t('当前连接', 'Connected')}:{ns.connected ?? t('未连接', 'not connected')} · {t('每次连接都校验 chain_id', 'chain_id checked on every connect')}</div>
+      <div className="small muted" data-testid="node-connected">{t('当前连接：', 'Connected: ')}{ns.connected ?? t('未连接', 'not connected')} · {t('每次连接都校验 chain_id', 'chain_id checked on every connect')}</div>
       <ul className="list">
         <li className={ns.active === null ? 'sel' : ''}>
           <label className="radio"><input type="radio" name={`active-${network}`} checked={ns.active === null} onChange={() => void edit({ op: 'setActive', url: null })} /> <span>{t('自动(按列表顺序故障切换)', 'Automatic (fail over in list order)')}</span></label>
