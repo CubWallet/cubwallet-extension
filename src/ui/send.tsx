@@ -4,6 +4,8 @@ import { useT, useExplorer, usePrefs } from './prefs';
 import { useWhitelist } from './whitelist-store';
 import { AssetIcon, Avatar, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { AuthNote, DetailsFold, txErrorAside } from './confirm-card';
+import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
+import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
@@ -70,7 +72,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const [preview, setPreview] = useState<TransferPreview | null>(null);
   const [txid, setTxid] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
-  const [ownerPw, setOwnerPw] = useState('');
+  const pw = useOwnerPassword();
   const load = useAsync();
   const submit = useAsync();
   const whitelist = useWhitelist(state.network);
@@ -138,19 +140,36 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const recipientOk = resolved !== null && resolved !== 'missing';
   const canContinue = amountOk && !feeUnpaid && !submit.busy && !!feeInfo && recipientOk;
 
+  const expectedName = preview ? (preview.confirmName || account.name) : account.name;
+  const gate = assessRiskAck({
+    high: !!(preview && (preview.simulation.highRisk || preview.requiresOwner)),
+    requiresOwner: !!preview?.requiresOwner,
+    typedName: typed,
+    expectedName,
+    password: pw.password,
+    verifiedPassword: pw.verifiedPassword,
+    rejectedPassword: pw.rejectedPassword,
+    failure: pw.failure,
+    txError: preview?.txError,
+    busy: submit.busy || pw.checking,
+  });
   const goConfirm = () => submit.run(async () => {
     const p = await send<TransferPreview>({ type: 'previewTransfer', from: account.id, to, assetId, amount, memo: memo || undefined });
     setPreview(p);
     setTyped('');
-    setOwnerPw('');
+    pw.reset();
     setStep('confirm');
   });
-  const doSend = () => submit.run(async () => {
-    const r = await send<{ txid: string }>({ type: 'executeTransfer', from: account.id, to, assetId, amount, memo: memo || undefined, ownerPassword: ownerPw || undefined, confirmName: typed || undefined });
-    setTxid(r.txid);
-    setStep('success');
-  });
-  const backToForm = () => { setStep('form'); setPreview(null); submit.setError(null); };
+  const doSend = () => {
+    const payload = confirmedOwnerSubmit(gate, !!preview?.requiresOwner);
+    if (!preview || !payload) return;
+    void submit.run(async () => {
+      const r = await send<{ txid: string }>({ type: 'executeTransfer', from: account.id, to, assetId, amount, memo: memo || undefined, ownerPassword: payload.ownerPassword, confirmName: payload.confirmName });
+      setTxid(r.txid);
+      setStep('success');
+    });
+  };
+  const backToForm = () => { setStep('form'); setPreview(null); setTyped(''); pw.reset(); submit.setError(null); };
   const txUrl = txid ? explorer('tx', txid) : null;
   const q = assetQuery.trim().toUpperCase();
   const listed = spendable.filter((b) => !q || b.symbol.toUpperCase().includes(q) || b.asset_id.toUpperCase().includes(q));
@@ -180,29 +199,35 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
 
   if (step === 'confirm' && preview) {
     const sim = preview.simulation;
-    const high = !!(sim.highRisk || preview.requiresOwner);
-    const confirmName = preview.confirmName || account.name;
-    const nameOk = typed.trim().toLowerCase() === confirmName.trim().toLowerCase();
-    const acked = !high || (nameOk && (!preview.requiresOwner || !!ownerPw));
     const fiatLine = fiatOfAmount(formatAmount(preview.amount, preview.precision).replace(/,/g, ''), preview.precision, preview.assetId, prices, currency);
     const aside = txErrorAside(preview.txError, preview.authNote);
     return (
       <div className="screen send-flow" data-testid="send-confirm-page">
         <PageHeader title={t('确认', 'Confirm')} onBack={backToForm} />
         <div className="screen-body send-body">
-          {high && !acked ? (
+          {gate.showWall ? (
             <div className="risk-wall" data-testid="risk-wall">
               <h1>{t('高风险操作', 'High-risk operation')}</h1>
               {preview.requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。owner 密钥单独加密存储,不会在普通解锁时解密。请输入账户名并重新输入钱包密码;签名后密钥会立即从内存清除。', 'This transaction needs the owner private key. Owner keys are stored in a separate encrypted blob and are not decrypted on a normal unlock. Type the account name and re-enter the wallet password; the key is wiped after signing.')}</p> : null}
               <ul className="risk-reasons">{(sim.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
-              <p className="risk-type-hint">{t(`请输入账户名「${confirmName}」以确认你了解后果。`, `Type the account name “${confirmName}” to confirm you understand the consequences.`)}</p>
-              <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={confirmName} />
-              {preview.requiresOwner ? <input className="risk-name" type="password" data-testid="owner-pw" autoComplete="current-password" value={ownerPw} onChange={(e) => setOwnerPw(e.target.value)} placeholder={t('钱包密码', 'Wallet password')} /> : null}
+              <p className="risk-type-hint">{t(`请输入账户名「${expectedName}」以确认你了解后果。`, `Type the account name “${expectedName}” to confirm you understand the consequences.`)}</p>
+              <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={expectedName} />
+              {preview.requiresOwner ? (
+                <OwnerPasswordFields
+                  password={pw.password}
+                  onChange={pw.setPassword}
+                  onVerify={() => void pw.verify()}
+                  error={gate.passwordError}
+                  busy={pw.checking}
+                  canVerify={gate.nameOk && pw.password.length > 0 && !gate.passwordVerified}
+                  verified={gate.passwordVerified}
+                />
+              ) : null}
               <AuthNote note={preview.authNote} txError={preview.txError} />
               {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
               <div className="row">
                 <button type="button" onClick={backToForm}>{t('取消', 'Cancel')}</button>
-                <button type="button" className="primary" data-testid="send-confirm-go" disabled={submit.busy || !acked || !!preview.txError} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
+                <button type="button" className="primary" data-testid="send-confirm-go" disabled={!gate.approveEnabled} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
               </div>
             </div>
           ) : (
@@ -240,10 +265,10 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
             </div>
           )}
         </div>
-        {!(high && !acked) ? (
+        {!gate.showWall ? (
           <div className="send-footer">
             <button type="button" data-testid="send-confirm-back" onClick={backToForm}>{t('取消', 'Cancel')}</button>
-            <button type="button" className="primary" data-testid="send-confirm-go" disabled={submit.busy || !!preview.txError} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}</button>
+            <button type="button" className="primary" data-testid="send-confirm-go" disabled={!gate.approveEnabled} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}</button>
           </div>
         ) : null}
       </div>
