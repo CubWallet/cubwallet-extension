@@ -51,6 +51,15 @@ export function AssetIcon({ symbol, id, size = 28 }: { symbol: string; id?: stri
   return <Avatar name={symbol} size={size} />;
 }
 
+/** Same certified seal as CubWallet Trade (`Verified` in apps/trade). Used next to a whitelisted asset symbol. */
+export function VerifiedBadge({ title, testid = 'verified-badge' }: { title: string; testid?: string }) {
+  return (
+    <span className="verified-badge" title={title} data-testid={testid} aria-label={title}>
+      <Icon name="verified" size={14} />
+    </span>
+  );
+}
+
 export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);

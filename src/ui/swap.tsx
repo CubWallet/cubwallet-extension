@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Icon, Modal, PageHeader, TxSuccess } from './kit';
+import { AssetIcon, Icon, Modal, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
 import { formatAmount, parseAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
@@ -301,7 +301,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
               <input className="swap-amount" data-testid="swap-amount" inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value.trim())} />
               <button type="button" className="asset-pick" data-testid="swap-from" onClick={() => setPicker('from')}>
                 {from ? <AssetIcon symbol={from.symbol} id={from.id} size={22} /> : null}
-                {from?.symbol ?? t('选择资产', 'Select')} <Icon name="down" size={14} />
+                <span className="asset-sym-line">{from?.symbol ?? t('选择资产', 'Select')}{from && (whitelist?.assets ?? []).some((w) => w.id === from.id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span> <Icon name="down" size={14} />
               </button>
             </div>
             <div className="swap-side-foot">
@@ -316,7 +316,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
               <div className="swap-amount out" data-testid="swap-out">{q && to ? formatAmount(q.receive.toString(), to.precision) : '0'}</div>
               <button type="button" className="asset-pick" data-testid="swap-to" onClick={() => setPicker('to')}>
                 {to ? <AssetIcon symbol={to.symbol} id={to.id} size={22} /> : null}
-                {to?.symbol ?? t('选择资产', 'Select')} <Icon name="down" size={14} />
+                <span className="asset-sym-line">{to?.symbol ?? t('选择资产', 'Select')}{to && (whitelist?.assets ?? []).some((w) => w.id === to.id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span> <Icon name="down" size={14} />
               </button>
             </div>
             <div className="swap-side-foot">
@@ -509,7 +509,7 @@ function AssetPicker({ mode, balances, counterparts, prices, currency, exclude, 
           <button type="button" className="picker-asset" data-testid="pick-asset" data-symbol={a.symbol} data-verified={a.verified ? '1' : '0'} onClick={() => onPick(a)}>
             <AssetIcon symbol={a.symbol} id={a.id} size={30} />
             <span className="grow left">
-              <span className="pick-title"><b>{a.symbol}</b>{a.verified ? <span className="vbadge" title={t('已验证(白名单)', 'Verified (whitelist)')} data-testid="verified-badge">✓</span> : null}{a.unverified ? <span className="uv-tag" data-testid="unverified-tag">{a.custom ? t('自定义', 'custom') : t('未验证', 'unverified')}</span> : null}</span>
+              <span className="pick-title"><b>{a.symbol}</b>{a.verified ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}{a.unverified ? <span className="uv-tag" data-testid="unverified-tag">{a.custom ? t('自定义', 'custom') : t('未验证', 'unverified')}</span> : null}</span>
               <span className="muted small">{a.name ? `${a.name} · ` : ''}{a.id}{a.note ? ` · ${a.note}` : ''}{a.tvl != null ? ` · ${a.tvl > 0 ? t(`流动性 ≈ ${fmtBts(a.tvl)} BTS`, `liquidity ≈ ${fmtBts(a.tvl)} BTS`) : t('无流动性', 'no liquidity')}` : ''}</span>
               {a.warn ? <span className="lookalike" data-testid="lookalike-warn">⚠ {a.warn}</span> : null}
             </span>

@@ -12,6 +12,7 @@ const FILES = {
   eur: 'asset-icons/eur.png',
   eth: 'asset-icons/eth.png',
   btc: 'asset-icons/btc.png',
+  jpy: 'asset-icons/jpy.png',
   gold: 'asset-icons/gold.png',
   silver: 'asset-icons/silver.png',
   eos: 'asset-icons/eos.png',
@@ -25,6 +26,8 @@ const BY_ID: Record<string, string> = {
   '1.3.113': FILES.cny, // bitCNY
   '1.3.120': FILES.eur,
   '1.3.121': FILES.usd, // bitUSD
+  '1.3.103': FILES.btc, // bitBTC
+  '1.3.119': FILES.jpy, // bitJPY
 };
 
 const BY_SYMBOL: Record<string, string> = {
@@ -40,6 +43,8 @@ const BY_SYMBOL: Record<string, string> = {
   ETH: FILES.eth,
   BTC: FILES.btc,
   BITBTC: FILES.btc,
+  JPY: FILES.jpy,
+  BITJPY: FILES.jpy,
   GOLD: FILES.gold,
   SILVER: FILES.silver,
   EOS: FILES.eos,

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useWhitelist } from './whitelist-store';
 import { useT, usePrefs } from './prefs';
-import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow } from './kit';
+import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
@@ -82,7 +82,8 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
-  useWhitelist(state.network); // registers whitelist logos for the asset list
+  const whitelist = useWhitelist(state.network); // logos + verified badge for the asset list
+  const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
   const { error, run } = useAsync();
   useEffect(() => {
@@ -164,7 +165,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
             <li key={b.asset_id}>
               <button type="button" className="asset-row" data-testid="asset-row" data-asset={b.asset_id} onClick={() => nav.go('asset', b.asset_id)}>
                 <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
-                <span className="asset-main"><b>{b.symbol}</b></span>
+                <span className="asset-main"><span className="asset-sym-line"><b>{b.symbol}</b>{wlIds.has(b.asset_id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span></span>
                 <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
               </button>
             </li>

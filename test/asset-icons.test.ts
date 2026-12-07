@@ -7,6 +7,9 @@ describe('assetIconPath', () => {
     expect(assetIconPath('CNY', '1.3.113')).toBe('asset-icons/cny.png');
     expect(assetIconPath('USD')).toBe('asset-icons/usd.png');
     expect(assetIconPath('bitCNY')).toBe('asset-icons/cny.png');
+    expect(assetIconPath('BTC', '1.3.103')).toBe('asset-icons/btc.png');
+    expect(assetIconPath('JPY', '1.3.119')).toBe('asset-icons/jpy.png');
+    expect(assetIconPath('bitJPY')).toBe('asset-icons/jpy.png');
   });
 
   it('falls back HONEST.*, XBTSX.*, GDEX.*, IOB.* to a base or prefixed logo', () => {

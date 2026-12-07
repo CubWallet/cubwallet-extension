@@ -20,7 +20,7 @@ describe('whitelist file', () => {
     const main = file.assets.filter((e) => e.network === 'mainnet');
     expect(main[0]!.id).toBe('1.3.0');
     expect(new Set(main.map((e) => e.id)).size).toBe(main.length);
-    expect(main).toHaveLength(13);
+    expect(main).toHaveLength(15);
     expect(main.map((e) => e.symbol).at(-1)).toBe('EVRAZ');
     for (const e of file.assets) {
       expect(e.symbol.startsWith('XBTSX.') || e.symbol.startsWith('GDEX.')).toBe(false);
