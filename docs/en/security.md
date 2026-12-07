@@ -17,7 +17,7 @@ For a signing request, the window is filled from a **decode of the transaction b
 
 The user can reject or close the window. Without that confirmation, nothing is signed and nothing is broadcast.
 
-An origin may have only one pending request at a time; a request times out after 5 minutes. Pending records live in the service worker's memory: if the browser discards the worker, the request is gone and the dApp must start again.
+An origin may have only one pending request at a time; a request times out after 5 minutes. Pending records live in the service worker's memory: the approval window pings the worker while it is open, so it is normally not recycled; if the browser does discard the worker anyway, the request is gone and the dApp must start again. The unlocked state is not affected by the worker being recycled; it lasts until the auto-lock time.
 
 ## chain_id and expiration
 
