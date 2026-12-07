@@ -11,6 +11,7 @@ import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../co
 import { formatAmount } from '../../../../src/lib/amount';
 import { ActivityPanel } from '../components/Activity';
 import { TransferDialog } from '../components/TransferDialog';
+import { ReceiveDialog } from '../components/ReceiveDialog';
 
 export function PortfolioPage() {
   const t = useT();
@@ -20,6 +21,7 @@ export function PortfolioPage() {
   const toast = useToast();
   const [showSmall, setShowSmall] = useState(false);
   const [transfer, setTransfer] = useState<{ assetId?: string } | null>(null);
+  const [receive, setReceive] = useState(false);
   const orderAssets = w.orders.flatMap((o) => [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]).join(',');
   useEffect(() => { if (orderAssets) void m.loadAssets(orderAssets.split(',')); /* eslint-disable-next-line */ }, [orderAssets]);
 
@@ -56,6 +58,7 @@ export function PortfolioPage() {
         <div className="panel pf-stat"><span className="muted small">{t('挂单', 'Open orders')}</span><b>{w.orders.length}</b><span className="muted small">{fmtUsd(pf.inOrders)}</span></div>
         <div className="panel pf-stat"><span className="muted small">BTS / USD</span><b>{fmtUsd(m.btsUsd)}</b></div>
         <div className="pf-actions">
+          <button onClick={() => setReceive(true)} data-testid="pf-receive"><Icon name="receive" />{t('收款', 'Receive')}</button>
           <button onClick={() => setTransfer({})} disabled={!pf.holdings.length} data-testid="pf-transfer"><Icon name="send" />{t('转账', 'Transfer')}</button>
           <button onClick={() => void w.refresh()}><Icon name="refresh" />{t('刷新', 'Refresh')}</button>
           <button onClick={() => document.querySelector('[data-testid=activity]')?.scrollIntoView({ behavior: 'smooth' })} data-testid="history-link"><Icon name="clock" />{t('交易记录', 'Activity')}</button>
@@ -100,6 +103,7 @@ export function PortfolioPage() {
         )}
       </Panel>
       <ActivityPanel />
+      {receive ? <ReceiveDialog account={w.account} onClose={() => setReceive(false)} /> : null}
       {transfer ? <TransferDialog holdings={pf.holdings} assetId={transfer.assetId} onClose={() => setTransfer(null)} /> : null}
       <p className="muted small">{t('价格:白名单资产来自订单簿/流动池;其他资产按最深流动池估算,可能不准确。', 'Prices: whitelisted assets from order books/pools; other assets estimated from their deepest pool and may be inaccurate.')}</p>
     </div>

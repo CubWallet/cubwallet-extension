@@ -33,6 +33,8 @@ The page **never handles private keys**:
   - Signs `limit_order_create`; cancelling signs `limit_order_cancel`.
 - **Portfolio** (`#/portfolio`):
   - Balances with USD values and 24h change.
+  - Receive (收款): account name and ID with copy buttons, and a locally generated QR of the account name. Shown above Transfer, including on phones (Receive is display-only).
+  - Transfer (转账) on desktop: send from holdings through the wallet confirmation.
   - Small and unpriced balances are folded away.
   - Open orders with cancel, and a link to the account history in the block explorer.
 - **Perps** (`#/perps`): a "Coming soon" page.
