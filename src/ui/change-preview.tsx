@@ -47,7 +47,7 @@ export function ChangePreview({ preview, lang }: { preview?: TxPreview | null; l
       {preview.parties.length ? (
         <div data-testid="preview-parties">
           <div className="change-kicker">{zh ? '对方账户' : 'Other accounts'}</div>
-          {preview.parties.map((p) => <div className="change-party" data-testid="preview-party" key={p.roleZh + p.name}>{zh ? p.roleZh : p.roleEn}：{p.name}</div>)}
+          {preview.parties.map((p) => <div className="change-party" data-testid="preview-party" key={p.roleZh + p.name}>{zh ? `${p.roleZh}：${p.name}` : `${p.roleEn}: ${p.name}`}</div>)}
         </div>
       ) : null}
       {preview.unknown.map((u) => <div className="change-unknown" data-testid="preview-unknown" key={u.name + u.zh}>{text(u)}</div>)}
@@ -60,7 +60,7 @@ function LineList({ lines, zh }: { lines: TxPreview['immediate']; zh: boolean })
   return (
     <ul className="change-lines">
       {lines.map((line) => (
-        <li key={`${line.assetId}-${line.direction}`} className={`change-line ${line.direction}`} data-testid="preview-line" data-dir={line.direction}>
+        <li key={`${line.assetId}-${line.direction}-${line.kind}`} className={`change-line ${line.direction}`} data-testid="preview-line" data-dir={line.direction} data-kind={line.kind}>
           {zh ? line.zh : line.en}
         </li>
       ))}

@@ -227,10 +227,6 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               ) : null}
               <AuthNote note={preview.authNote} txError={preview.txError} />
               {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
-              <div className="row">
-                <button type="button" onClick={backToForm}>{t('取消', 'Cancel')}</button>
-                <button type="button" className="primary" data-testid="send-confirm-go" disabled={!gate.approveEnabled} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
-              </div>
             </div>
           ) : (
             <div className="send-confirm" data-testid="send-confirm">
@@ -263,12 +259,10 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
             </div>
           )}
         </div>
-        {!gate.showWall ? (
-          <div className="send-footer">
-            <button type="button" data-testid="send-confirm-back" onClick={backToForm}>{t('取消', 'Cancel')}</button>
-            <button type="button" className="primary" data-testid="send-confirm-go" disabled={!gate.approveEnabled} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}</button>
-          </div>
-        ) : null}
+        <div className="send-footer">
+          <button type="button" data-testid="send-confirm-back" onClick={backToForm}>{t('取消', 'Cancel')}</button>
+          <button type="button" className="primary" data-testid="send-confirm-go" disabled={!gate.approveEnabled} onClick={() => void doSend()}>{submit.busy ? t('提交中…', 'Submitting…') : (gate.showWall ? t('签名并广播', 'Sign and broadcast') : t('确认', 'Confirm'))}</button>
+        </div>
       </div>
     );
   }

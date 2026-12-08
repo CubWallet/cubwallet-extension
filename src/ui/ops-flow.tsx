@@ -106,12 +106,19 @@ export function ConfirmOps({
             ) : null}
             <AuthNote note={preview.authNote} txError={txError} />
             {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
-            <div className="row">
-              <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
-              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={!gate.approveEnabled} onClick={submitAck}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
-            </div>
           </div>
         </div>
+        <ConfirmFooter
+          onReject={onBack}
+          onApprove={submitAck}
+          rejectLabel={t('取消', 'Cancel')}
+          approveLabel={busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}
+          disabled={!gate.approveEnabled}
+          busy={busy}
+          rejectTestId="defi-confirm-back"
+          approveTestId="defi-confirm-go"
+          danger
+        />
       </div>
       </ColumnLayer>
     );

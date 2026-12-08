@@ -7,7 +7,7 @@
  * applied to the immediate balance check.
  */
 import { formatAmount } from './amount';
-import { cloneAuthority, totalWeight, walletControls, type Authority } from './authority';
+import { cloneAuthority, diffAuthority, totalWeight, walletControls, type Authority } from './authority';
 import { OPS_BY_ID, type OpDef } from './ops';
 import { asBig, type Operation, type SimulateCtx } from './simulate';
 
@@ -16,6 +16,16 @@ export interface AccountAuthSnap {
   active?: Authority;
   memoKey?: string;
   votingAccount?: string;
+  /** Chain value of owner_special_authority / active_special_authority, when the account was loaded. */
+  ownerSpecial?: unknown;
+  activeSpecial?: unknown;
+}
+
+/** On-chain pool quote for a liquidity_pool_exchange, when a read-only quote succeeded. */
+export interface PoolQuote {
+  poolId: string;
+  receiveAsset: string;
+  expected: bigint;
 }
 
 export interface PreviewCtx extends SimulateCtx {
@@ -26,9 +36,12 @@ export interface PreviewCtx extends SimulateCtx {
   authorities?: Record<string, AccountAuthSnap>;
   /** public keys this wallet can actually sign with */
   walletPubs?: string[];
+  /** Expected pool output. The operation still only guarantees min_to_receive. */
+  poolQuotes?: PoolQuote[];
 }
 
-export type PreviewKind = 'exact' | 'lock' | 'max';
+/** exact spend/receive, lock (resting order), max (upper bound), floor (minimum receive), fill (limit-price full fill). */
+export type PreviewKind = 'exact' | 'lock' | 'max' | 'floor' | 'fill';
 
 export interface PreviewLine {
   assetId: string;
@@ -79,6 +92,8 @@ interface Piece {
   kind: PreviewKind;
   tagZh: string;
   tagEn: string;
+  /** Expected receive from a pool quote, in the same asset as this piece. */
+  quote?: bigint;
 }
 
 interface Step { assetId: string; delta: bigint }
@@ -145,17 +160,20 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
     unknown.push(item);
   };
 
-  const add = (book: Map<string, Piece[]>, assetId: string, signed: bigint, kind: PreviewKind, tagZh: string, tagEn: string, deferred: boolean) => {
+  const add = (book: Map<string, Piece[]>, assetId: string, signed: bigint, kind: PreviewKind, tagZh: string, tagEn: string, deferred: boolean, quote?: bigint) => {
     if (signed === 0n) return;
     const dir: 'out' | 'in' = signed < 0n ? 'out' : 'in';
     const amount = signed < 0n ? -signed : signed;
     const list = book.get(assetId) ?? [];
     const prev = list.find((p) => p.dir === dir && p.kind === kind && p.tagZh === tagZh);
-    if (prev) prev.amount += amount;
-    else list.push({ dir, amount, kind, tagZh, tagEn });
+    if (prev) {
+      prev.amount += amount;
+      if (quote != null) prev.quote = (prev.quote ?? 0n) + quote;
+    } else list.push({ dir, amount, kind, tagZh, tagEn, ...(quote != null ? { quote } : {}) });
     book.set(assetId, list);
     if (deferred) return;
-    if (signed > 0n && kind === 'max') return;
+    // A minimum or a limit-price full fill is not money you can spend in this transaction.
+    if (signed > 0n && (kind === 'max' || kind === 'floor' || kind === 'fill')) return;
     steps.push({ assetId, delta: signed });
   };
 
@@ -251,7 +269,7 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
     }
     note(op, deferred);
     const book = deferred ? later : now;
-    const put = (assetId: string, signed: bigint, kind: PreviewKind, tagZh: string, tagEn: string) => add(book, assetId, signed, kind, tagZh, tagEn, deferred);
+    const put = (assetId: string, signed: bigint, kind: PreviewKind, tagZh: string, tagEn: string, quote?: bigint) => add(book, assetId, signed, kind, tagZh, tagEn, deferred, quote);
 
     switch (name) {
       case 'transfer':
@@ -274,7 +292,7 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
         const sell = amt(payload.amount_to_sell);
         const recv = amt(payload.min_to_receive);
         if (sell) put(sell.assetId, -sell.amount, 'lock', '挂单卖出', 'limit sell');
-        if (recv) put(recv.assetId, recv.amount, 'max', '挂单', 'limit order');
+        if (recv) put(recv.assetId, recv.amount, 'fill', '挂单', 'limit order');
         return;
       }
       case 'limit_order_cancel':
@@ -411,8 +429,11 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
         if (!isMine(payload.account)) return;
         const sell = amt(payload.amount_to_sell);
         const recv = amt(payload.min_to_receive);
-        if (sell) put(sell.assetId, -sell.amount, 'lock', '兑换卖出', 'pool sell');
-        if (recv) put(recv.assetId, recv.amount, 'max', '兑换', 'pool exchange');
+        if (sell) put(sell.assetId, -sell.amount, 'exact', '兑换卖出', 'pool sell');
+        if (recv) {
+          const quoted = (ctx.poolQuotes ?? []).find((q) => q.poolId === String(payload.pool ?? '') && q.receiveAsset === recv.assetId);
+          put(recv.assetId, recv.amount, 'floor', '兑换', 'pool exchange', quoted?.expected);
+        }
         return;
       }
       case 'liquidity_pool_deposit': {
@@ -458,7 +479,7 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
         const borrow = amt(payload.borrow_amount);
         const col = amt(payload.collateral);
         if (col) put(col.assetId, -col.amount, 'lock', '借贷抵押', 'credit collateral');
-        if (borrow) put(borrow.assetId, borrow.amount, 'max', '借贷', 'credit borrow');
+        if (borrow) put(borrow.assetId, borrow.amount, 'exact', '借入', 'borrowed');
         return;
       }
       case 'credit_deal_repay': {
@@ -575,12 +596,22 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
   const loaded = ctx.balancesLoaded !== false && ctx.balances != null && !ctx.queryFailed;
   const insufficient = loaded ? shortfalls(steps, ctx) : [];
   const failed = !!ctx.queryFailed;
+  const unresolved = new Set<string>();
+  const immediate = linesOf(now, ctx, unresolved);
+  const laterLines = linesOf(later, ctx, unresolved);
+  if (unresolved.size) {
+    unknown.unshift({
+      name: 'asset',
+      zh: '资产信息未能载入，数量为链上原始值',
+      en: 'Asset details did not load. Amounts shown are raw chain integers.',
+    });
+  }
   return {
     unavailable: failed,
     unavailableZh: failed ? '链上查询失败，签名前预览不可用' : undefined,
     unavailableEn: failed ? 'The chain read failed, so the pre-sign preview is unavailable' : undefined,
-    immediate: linesOf(now, ctx),
-    later: linesOf(later, ctx),
+    immediate,
+    later: laterLines,
     laterRisks,
     parties,
     risks,
@@ -602,50 +633,83 @@ function noteAccountUpdate(
   const owns = currentAccount(accountId, ctx) || (ctx.myAccountIds ?? []).includes(accountId);
   const stakeZh = owns ? '对方将能控制你的资金/账户' : '对方将能控制该账户的资金';
   const stakeEn = owns ? 'They will be able to control your funds and account.' : 'They will be able to control that account\'s funds.';
-  const describe = (roleZh: string, roleEn: string, raw: unknown, before?: Authority) => {
+  const whoOf = (what: string) => {
+    if (/^1\.2\.\d+$/.test(what)) return { kind: 'account' as const, label: `账户 ${accountName(what, ctx)}`, name: accountName(what, ctx) };
+    return { kind: 'key' as const, label: `公钥 ${shortPub(what)}`, name: shortPub(what) };
+  };
+  const ours = (what: string) => pubs.has(what) || controlled.has(what) || what === accountId;
+  const describe = (role: string, raw: unknown, before?: Authority) => {
     if (raw == null) return;
     const after = cloneAuthority(raw as Authority);
-    for (const [id, w] of after.account_auths) {
-      if (id === accountId || controlled.has(id)) continue;
-      const who = accountName(id, ctx);
-      addParty(`${roleZh}权限`, `${roleEn} authority`, id);
-      say('danger', `把${roleZh}权限交给账户 ${who}（权重 ${w}），${stakeZh}`, `Gives ${roleEn} authority to account ${who} (weight ${w}). ${stakeEn}`);
-    }
-    for (const [pub, w] of after.key_auths) {
-      if (pubs.has(pub)) continue;
-      const shown = shortPub(pub);
-      say('danger', `把${roleZh}权限交给公钥 ${shown}（权重 ${w}），${stakeZh}`, `Gives ${roleEn} authority to key ${shown} (weight ${w}). ${stakeEn}`);
-    }
-    if (totalWeight(after) < Number(after.weight_threshold)) {
-      say('lock', `${roleZh}权限的权重合计小于阈值，阈值无法达到，账户会被锁死`, `The ${roleEn} weight total is below the threshold, so the threshold cannot be met and the account will be locked.`);
+    const locked = totalWeight(after) < Number(after.weight_threshold);
+    if (locked) {
+      say('lock', `${role} 权限的权重合计小于阈值，阈值无法达到，账户会被锁死`, `The ${role} weight total is below the threshold, so the threshold cannot be met and the account will be locked.`);
     }
     if (pubs.size) {
       const afterOk = walletControls(after, pubs, controlled);
       const beforeOk = before ? walletControls(before, pubs, controlled) : undefined;
-      const removed = !!before && before.key_auths.some(([k]) => pubs.has(k) && !after.key_auths.some(([k2]) => k2 === k));
-      if (removed && afterOk) {
-        say('danger', `移除了自己的一把${roleZh}密钥，请确认其余密钥仍由你保管`, `One of your own ${roleEn} keys was removed. Confirm that you still hold the remaining keys.`);
+      const removedOwn = !!before && before.key_auths.some(([k]) => pubs.has(k) && !after.key_auths.some(([k2]) => k2 === k));
+      if (removedOwn && afterOk) {
+        say('info', `移除了自己的一把 ${role} 密钥，其余密钥仍能达到阈值`, `One of your own ${role} keys was removed. The remaining keys still meet the threshold.`);
       }
       if (!afterOk && (owns || beforeOk === true)) {
-        say('lock', removed
-          ? `移除了自己的${roleZh}密钥，修改后本钱包将无法再控制这个账户`
-          : `新的${roleZh}权限达到不了本钱包能提供的权重，你将无法再控制这个账户`,
-        removed
-          ? `Your own ${roleEn} key is removed. This wallet will no longer be able to control the account.`
-          : `The new ${roleEn} authority is above the weight this wallet can provide. You will no longer be able to control the account.`);
+        say('lock', removedOwn
+          ? `移除了自己的 ${role} 密钥，修改后本钱包将无法再控制这个账户`
+          : `新的 ${role} 权限达到不了本钱包能提供的权重，你将无法再控制这个账户`,
+        removedOwn
+          ? `Your own ${role} key is removed. This wallet will no longer be able to control the account.`
+          : `The new ${role} authority is above the weight this wallet can provide. You will no longer be able to control the account.`);
+      }
+    }
+    if (!before) {
+      say('info', `未能读取当前 ${role} 权限，无法对比新增或移除的成员`, `The current ${role} authority was not loaded, so added and removed members cannot be compared.`);
+      return;
+    }
+    for (const line of diffAuthority(before, after)) {
+      if (line.kind === 'threshold') {
+        if (locked) continue;
+        say('info', `${role} 权限阈值从 ${line.from} 改为 ${line.to}`, `The ${role} threshold changes from ${line.from} to ${line.to}.`);
+        continue;
+      }
+      const who = whoOf(line.what);
+      if (who.kind === 'account' && !ours(line.what)) addParty(`${role} 权限`, `${role} authority`, line.what);
+      if (line.kind === 'add') {
+        if (ours(line.what)) {
+          say('info', `${role} 权限新增本钱包的${who.label}（权重 ${line.to}）`, `Adds this wallet's ${who.label} to ${role} (weight ${line.to}).`);
+        } else {
+          say('danger', `把 ${role} 权限交给${who.label}（权重 ${line.to}），${stakeZh}`, `Gives ${role} authority to ${who.label} (weight ${line.to}). ${stakeEn}`);
+        }
+      } else if (line.kind === 'weight' && (line.to ?? 0) > (line.from ?? 0)) {
+        if (ours(line.what)) {
+          say('info', `${role} 权限里${who.label}的权重从 ${line.from} 提高到 ${line.to}`, `${who.label} weight on ${role} rises from ${line.from} to ${line.to}.`);
+        } else {
+          say('danger', `${role} 权限里${who.label}的权重从 ${line.from} 提高到 ${line.to}，${stakeZh}`, `${who.label} weight on ${role} rises from ${line.from} to ${line.to}. ${stakeEn}`);
+        }
+      } else if (line.kind === 'weight') {
+        say('info', `${role} 权限里${who.label}的权重从 ${line.from} 降到 ${line.to}`, `${who.label} weight on ${role} falls from ${line.from} to ${line.to}.`);
+      } else if (line.kind === 'remove') {
+        say('info', `将从 ${role} 权限移除${who.label}`, `Removes ${who.label} from ${role}.`);
       }
     }
   };
-  describe('owner', 'owner', payload.owner, snap?.owner);
-  describe('active', 'active', payload.active, snap?.active);
+  describe('owner', payload.owner, snap?.owner);
+  describe('active', payload.active, snap?.active);
   const ext = payload.extensions as { owner_special_authority?: unknown; active_special_authority?: unknown } | unknown[] | undefined;
+  const noteSpecial = (role: string, next: unknown, prev: unknown) => {
+    if (next == null) return;
+    const nextNone = isNoSpecial(next);
+    if (!snap) {
+      if (!nextNone) say('info', `将设置 ${role} 特殊权限。未能读取当前权限，无法确认是否为新授权`, `A ${role} special authority is included. The current authority was not loaded, so this may not be a new grant.`);
+      return;
+    }
+    const prevNone = prev == null || isNoSpecial(prev);
+    if (sameJson(prev ?? [0], next)) return;
+    if (nextNone && !prevNone) say('info', `将取消 ${role} 特殊权限`, `The ${role} special authority will be cleared.`);
+    else if (!nextNone) say('danger', `将设置 ${role} 特殊权限，持币大户可能获得账户控制权，${stakeZh}`, `A ${role} special authority will be set. ${stakeEn}`);
+  };
   if (ext && !Array.isArray(ext)) {
-    if (ext.owner_special_authority != null && !isNoSpecial(ext.owner_special_authority)) {
-      say('danger', `将设置 owner 特殊权限，持币大户可能获得账户控制权，${stakeZh}`, `An owner special authority will be set. ${stakeEn}`);
-    }
-    if (ext.active_special_authority != null && !isNoSpecial(ext.active_special_authority)) {
-      say('danger', `将设置 active 特殊权限，持币大户可能获得账户控制权，${stakeZh}`, `An active special authority will be set. ${stakeEn}`);
-    }
+    noteSpecial('owner', ext.owner_special_authority, snap?.ownerSpecial);
+    noteSpecial('active', ext.active_special_authority, snap?.activeSpecial);
   }
   const opts = payload.new_options as { memo_key?: unknown; voting_account?: unknown; votes?: unknown } | undefined;
   if (!opts) return;
@@ -683,7 +747,11 @@ function noteAccountUpdate(
 }
 
 function isNoSpecial(v: unknown): boolean {
-  return Array.isArray(v) ? v[0] === 0 || v.length === 0 : v === 0;
+  return Array.isArray(v) ? v[0] === 0 || v.length === 0 : v === 0 || v == null;
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
 }
 
 function shortfalls(steps: Step[], ctx: PreviewCtx): TxPreview['insufficient'] {
@@ -703,88 +771,143 @@ function shortfalls(steps: Step[], ctx: PreviewCtx): TxPreview['insufficient'] {
   }
   const out: TxPreview['insufficient'] = [];
   for (const assetId of hit) {
-    const info = assetOf(assetId, ctx);
-    const needText = formatAmount(debit.get(assetId) ?? 0n, info.precision);
-    const haveText = formatAmount(start.get(assetId) ?? 0n, info.precision);
+    const known = knownAsset(assetId, ctx);
+    if (!known) {
+      out.push({
+        symbol: assetId,
+        zh: '余额不足，交易会失败（资产信息未能载入，数量为链上原始值）',
+        en: 'Insufficient balance, the transaction will fail (asset details did not load; amounts are raw chain integers).',
+      });
+      continue;
+    }
+    const needText = formatAmount(debit.get(assetId) ?? 0n, known.precision);
+    const haveText = formatAmount(start.get(assetId) ?? 0n, known.precision);
     out.push({
-      symbol: info.symbol,
-      zh: `余额不足，交易会失败（${info.symbol} 需要 ${needText}，当前 ${haveText}）`,
-      en: `Insufficient balance, the transaction will fail (${info.symbol} needs ${needText}, you have ${haveText}).`,
+      symbol: known.symbol,
+      zh: `余额不足，交易会失败（${known.symbol} 需要 ${needText}，当前 ${haveText}）`,
+      en: `Insufficient balance, the transaction will fail (${known.symbol} needs ${needText}, you have ${haveText}).`,
     });
   }
   return out;
 }
 
-function linesOf(book: Map<string, Piece[]>, ctx: PreviewCtx): PreviewLine[] {
+function linesOf(book: Map<string, Piece[]>, ctx: PreviewCtx, unresolved: Set<string>): PreviewLine[] {
   const out: PreviewLine[] = [];
   for (const [assetId, pieces] of book) {
-    for (const dir of ['out', 'in'] as const) {
-      const side = pieces.filter((p) => p.dir === dir);
-      const line = renderSide(assetId, dir, side, ctx);
-      if (line) out.push(line);
-    }
+    const fee = pieces.filter((p) => p.dir === 'out' && p.tagZh === '手续费');
+    const exactOut = pieces.filter((p) => p.dir === 'out' && p.kind === 'exact' && p.tagZh !== '手续费');
+    const lock = pieces.filter((p) => p.dir === 'out' && p.kind === 'lock');
+    const maxOut = pieces.filter((p) => p.dir === 'out' && p.kind === 'max');
+    const exactIn = pieces.filter((p) => p.dir === 'in' && p.kind === 'exact');
+    const floor = pieces.filter((p) => p.dir === 'in' && p.kind === 'floor');
+    const fill = pieces.filter((p) => p.dir === 'in' && p.kind === 'fill');
+    const maxIn = pieces.filter((p) => p.dir === 'in' && p.kind === 'max');
+    const spend = renderSpend(assetId, [...exactOut, ...fee], ctx, unresolved);
+    const frozen = renderLock(assetId, lock, ctx, unresolved);
+    const capped = renderBound(assetId, 'out', maxOut, ctx, unresolved);
+    const received = renderSpend(assetId, exactIn, ctx, unresolved);
+    const least = renderFloor(assetId, floor, ctx, unresolved);
+    const limit = renderFill(assetId, fill, ctx, unresolved);
+    const more = renderBound(assetId, 'in', maxIn, ctx, unresolved);
+    for (const line of [spend, frozen, capped, received, least, limit, more]) if (line) out.push(line);
   }
   return out;
 }
 
-function renderSide(assetId: string, dir: 'out' | 'in', pieces: Piece[], ctx: PreviewCtx): PreviewLine | null {
+function renderSpend(assetId: string, pieces: Piece[], ctx: PreviewCtx, unresolved: Set<string>): PreviewLine | null {
   if (!pieces.length) return null;
   const total = pieces.reduce((s, p) => s + p.amount, 0n);
   if (total === 0n) return null;
-  const info = assetOf(assetId, ctx);
-  const shown = `${formatAmount(total, info.precision)} ${info.symbol}`;
-  const fee = pieces.filter((p) => p.tagZh === '手续费').reduce((s, p) => s + p.amount, 0n);
+  const shown = show(assetId, total, ctx, unresolved);
+  const dir = pieces[0]!.dir;
+  const fee = pieces.filter((p) => p.tagZh === '手续费');
   const rest = pieces.filter((p) => p.tagZh !== '手续费');
-  const max = rest.filter((p) => p.kind === 'max').reduce((s, p) => s + p.amount, 0n);
-  const lock = rest.filter((p) => p.kind === 'lock').reduce((s, p) => s + p.amount, 0n);
-  const exact = rest.filter((p) => p.kind === 'exact').reduce((s, p) => s + p.amount, 0n);
-  const feeText = fee > 0n ? `${formatAmount(fee, info.precision)} ${info.symbol}` : '';
-  const detail = (list: Piece[]) => list.map((p) => `${p.tagZh} ${formatAmount(p.amount, info.precision)} ${info.symbol}`).join('，');
-  const detailEn = (list: Piece[]) => list.map((p) => `${p.tagEn} ${formatAmount(p.amount, info.precision)} ${info.symbol}`).join(', ');
+  const feeText = fee.length ? show(assetId, fee.reduce((s, p) => s + p.amount, 0n), ctx, unresolved).text : '';
+  const detailZh = rest.map((p) => `${p.tagZh} ${show(assetId, p.amount, ctx, unresolved).text}`).join('，');
+  const detailEn = rest.map((p) => `${p.tagEn} ${show(assetId, p.amount, ctx, unresolved).text}`).join(', ');
   let zh: string;
   let en: string;
-  let kind: PreviewKind = 'exact';
-  if (dir === 'in') {
-    if (max > 0n && exact === 0n && lock === 0n) {
-      kind = 'max';
-      const via = rest.find((p) => p.kind === 'max')?.tagZh ?? '';
-      const viaEn = rest.find((p) => p.kind === 'max')?.tagEn ?? '';
-      zh = `最多增加 ${shown}（${via ? `${via}，` : ''}视成交而定）`;
-      en = `Increase by at most ${shown} (${viaEn ? `${viaEn}, ` : ''}depends on the fill).`;
-    } else if (max > 0n) {
-      kind = 'max';
-      zh = `最多增加 ${shown}（其中 ${formatAmount(exact + lock, info.precision)} ${info.symbol} 确定，其余视成交而定）`;
-      en = `Increase by at most ${shown} (${formatAmount(exact + lock, info.precision)} ${info.symbol} is certain, the rest depends on the fill).`;
-    } else {
-      zh = `增加 ${shown}（${detail(rest)}）`;
-      en = `Increase ${shown} (${detailEn(rest)}).`;
-    }
-  } else if (max > 0n) {
-    kind = 'max';
-    const sure = exact + lock + fee;
-    zh = sure > 0n
-      ? `最多减少 ${shown}（其中 ${formatAmount(sure, info.precision)} ${info.symbol} 确定扣除${feeText ? `，含手续费 ${feeText}` : ''}，其余视成交而定）`
-      : `最多减少 ${shown}（视成交而定）`;
-    en = sure > 0n
-      ? `Decrease by at most ${shown} (${formatAmount(sure, info.precision)} ${info.symbol} is charged for certain${feeText ? `, including a fee of ${feeText}` : ''}; the rest depends on the fill).`
-      : `Decrease by at most ${shown} (depends on the fill).`;
-  } else if (lock > 0n) {
-    kind = 'lock';
-    const bits = detail(rest.filter((p) => p.kind === 'lock' || p.kind === 'exact'));
-    const bitsEn = detailEn(rest.filter((p) => p.kind === 'lock' || p.kind === 'exact'));
-    zh = `冻结 ${shown}（${bits}${feeText ? `${bits ? '，' : ''}含手续费 ${feeText}` : ''}）`;
-    en = `Lock ${shown} (${bitsEn}${feeText ? `${bitsEn ? ', ' : ''}including a fee of ${feeText}` : ''}).`;
-  } else if (fee > 0n && exact === 0n) {
-    zh = `减少 ${shown}（手续费）`;
-    en = `Decrease ${shown} (fee).`;
-  } else if (fee > 0n) {
-    zh = `减少 ${shown}（${detail(rest)}，含手续费 ${feeText}）`;
-    en = `Decrease ${shown} (${detailEn(rest)}, including a fee of ${feeText}).`;
+  if (shown.raw) {
+    zh = `${dir === 'out' ? '减少' : '增加'} ${shown.text}（资产信息未能载入，数量为链上原始值）`;
+    en = `${dir === 'out' ? 'Decrease' : 'Increase'} ${shown.text} (asset details did not load; this is the raw chain integer).`;
+  } else if (dir === 'out' && fee.length && !rest.length) {
+    zh = `减少 ${shown.text}（手续费）`;
+    en = `Decrease ${shown.text} (fee).`;
+  } else if (dir === 'out' && fee.length) {
+    zh = `减少 ${shown.text}（${detailZh}，含手续费 ${feeText}）`;
+    en = `Decrease ${shown.text} (${detailEn}, including a fee of ${feeText}).`;
+  } else if (dir === 'out') {
+    zh = `减少 ${shown.text}（${detailZh}）`;
+    en = `Decrease ${shown.text} (${detailEn}).`;
   } else {
-    zh = `减少 ${shown}（${detail(rest)}）`;
-    en = `Decrease ${shown} (${detailEn(rest)}).`;
+    zh = `增加 ${shown.text}（${detailZh}）`;
+    en = `Increase ${shown.text} (${detailEn}).`;
   }
-  return { assetId, symbol: info.symbol, display: shown, direction: dir, kind, zh, en };
+  return { assetId, symbol: shown.symbol, display: shown.text, direction: dir, kind: 'exact', zh, en };
+}
+
+function renderLock(assetId: string, pieces: Piece[], ctx: PreviewCtx, unresolved: Set<string>): PreviewLine | null {
+  if (!pieces.length) return null;
+  const total = pieces.reduce((s, p) => s + p.amount, 0n);
+  if (total === 0n) return null;
+  const shown = show(assetId, total, ctx, unresolved);
+  const detailZh = pieces.map((p) => `${p.tagZh} ${show(assetId, p.amount, ctx, unresolved).text}`).join('，');
+  const detailEn = pieces.map((p) => `${p.tagEn} ${show(assetId, p.amount, ctx, unresolved).text}`).join(', ');
+  const zh = shown.raw
+    ? `冻结 ${shown.text}（资产信息未能载入，数量为链上原始值）`
+    : `冻结 ${shown.text}（${detailZh}）`;
+  const en = shown.raw
+    ? `Lock ${shown.text} (asset details did not load; this is the raw chain integer).`
+    : `Lock ${shown.text} (${detailEn}).`;
+  return { assetId, symbol: shown.symbol, display: shown.text, direction: 'out', kind: 'lock', zh, en };
+}
+
+function renderFloor(assetId: string, pieces: Piece[], ctx: PreviewCtx, unresolved: Set<string>): PreviewLine | null {
+  if (!pieces.length) return null;
+  const total = pieces.reduce((s, p) => s + p.amount, 0n);
+  if (total === 0n) return null;
+  const shown = show(assetId, total, ctx, unresolved);
+  const quote = pieces.reduce((s, p) => s + (p.quote ?? 0n), 0n);
+  const about = quote > 0n ? show(assetId, quote, ctx, unresolved) : null;
+  const zh = shown.raw
+    ? `至少增加 ${shown.text}（资产信息未能载入，数量为链上原始值）`
+    : about && !about.raw
+      ? `至少增加 ${shown.text}（约 ${about.text}）`
+      : `至少增加 ${shown.text}`;
+  const en = shown.raw
+    ? `Increase by at least ${shown.text} (asset details did not load; this is the raw chain integer).`
+    : about && !about.raw
+      ? `Increase by at least ${shown.text} (about ${about.text}).`
+      : `Increase by at least ${shown.text}.`;
+  return { assetId, symbol: shown.symbol, display: shown.text, direction: 'in', kind: 'floor', zh, en };
+}
+
+function renderFill(assetId: string, pieces: Piece[], ctx: PreviewCtx, unresolved: Set<string>): PreviewLine | null {
+  if (!pieces.length) return null;
+  const total = pieces.reduce((s, p) => s + p.amount, 0n);
+  if (total === 0n) return null;
+  const shown = show(assetId, total, ctx, unresolved);
+  const zh = shown.raw
+    ? `按挂单价全部成交可得 ${shown.text}，视成交而定（资产信息未能载入，数量为链上原始值）`
+    : `按挂单价全部成交可得 ${shown.text}，视成交而定`;
+  const en = shown.raw
+    ? `A full fill at the limit price pays ${shown.text}; it depends on the fill (asset details did not load; this is the raw chain integer).`
+    : `A full fill at the limit price pays ${shown.text}; it depends on the fill.`;
+  return { assetId, symbol: shown.symbol, display: shown.text, direction: 'in', kind: 'fill', zh, en };
+}
+
+function renderBound(assetId: string, dir: 'out' | 'in', pieces: Piece[], ctx: PreviewCtx, unresolved: Set<string>): PreviewLine | null {
+  if (!pieces.length) return null;
+  const total = pieces.reduce((s, p) => s + p.amount, 0n);
+  if (total === 0n) return null;
+  const shown = show(assetId, total, ctx, unresolved);
+  const verbZh = dir === 'out' ? '最多减少' : '最多增加';
+  const verbEn = dir === 'out' ? 'Decrease by at most' : 'Increase by at most';
+  const zh = shown.raw
+    ? `${verbZh} ${shown.text}（视成交而定；资产信息未能载入，数量为链上原始值）`
+    : `${verbZh} ${shown.text}（视成交而定）`;
+  const en = `${verbEn} ${shown.text} (depends on the fill${shown.raw ? '; asset details did not load, so this is the raw chain integer' : ''}).`;
+  return { assetId, symbol: shown.symbol, display: shown.text, direction: dir, kind: 'max', zh, en };
 }
 
 function innerOps(proposed: unknown): Operation[] {
@@ -805,12 +928,30 @@ function amt(obj: unknown): { amount: bigint; assetId: string } | null {
 
 function showAmt(a: { amount: bigint; assetId: string } | null, ctx: PreviewCtx): string {
   if (!a) return '';
-  const info = assetOf(a.assetId, ctx);
-  return `${formatAmount(a.amount < 0n ? -a.amount : a.amount, info.precision)} ${info.symbol}`;
+  const known = knownAsset(a.assetId, ctx);
+  const abs = a.amount < 0n ? -a.amount : a.amount;
+  if (!known) return `${abs.toString()}（资产信息未能载入，数量为链上原始值）`;
+  return `${formatAmount(abs, known.precision)} ${known.symbol}`;
+}
+
+function knownAsset(id: string, ctx: PreviewCtx): { symbol: string; precision: number } | null {
+  const a = ctx.assets[id];
+  if (!a || !a.symbol || /^1\.3\.\d+$/.test(a.symbol)) return null;
+  if (!Number.isInteger(a.precision) || a.precision < 0 || a.precision > 18) return null;
+  return a;
+}
+
+function show(id: string, amount: bigint, ctx: PreviewCtx, unresolved: Set<string>): { text: string; symbol: string; raw: boolean } {
+  const known = knownAsset(id, ctx);
+  if (!known) {
+    unresolved.add(id);
+    return { text: (amount < 0n ? -amount : amount).toString(), symbol: id, raw: true };
+  }
+  return { text: `${formatAmount(amount < 0n ? -amount : amount, known.precision)} ${known.symbol}`, symbol: known.symbol, raw: false };
 }
 
 function assetOf(id: string, ctx: PreviewCtx): { symbol: string; precision: number } {
-  return ctx.assets[id] ?? { symbol: id, precision: 5 };
+  return knownAsset(id, ctx) ?? { symbol: id, precision: 0 };
 }
 
 function sym(id: unknown, ctx: PreviewCtx): string {

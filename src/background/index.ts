@@ -1226,7 +1226,14 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
   const accounts = await resolveAccounts(n, ids.accounts);
   const assets = await resolveAssets(n, ids.assets);
   const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
-  const simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals);
+  const poolQuotes = swaps.flatMap((s) => {
+    if (!s.pool || s.expectedReceive == null) return [];
+    const op = decoded.operations[Number(s.path)];
+    const receiveAsset = String((op?.[1] as { min_to_receive?: { asset_id?: string } } | undefined)?.min_to_receive?.asset_id ?? '');
+    if (!receiveAsset) return [];
+    try { return [{ poolId: s.pool.id, receiveAsset, expected: BigInt(s.expectedReceive) }]; } catch { return []; }
+  });
+  const simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes);
   let txError: string | undefined;
   try {
     await assertTxGuards(n, decoded);
@@ -1977,6 +1984,7 @@ async function buildSimulation(
   myAccounts: string[],
   signers: { accountId: string }[],
   proposals: Record<string, { operations: Operation[] } | null>,
+  poolQuotes: { poolId: string; receiveAsset: string; expected: bigint }[] = [],
 ) {
   const meta = await store.getMeta();
   const perspective = signers[0]?.accountId ?? myAccounts[0] ?? '';
@@ -2022,6 +2030,8 @@ async function buildSimulation(
           active: o.active ? cloneAuthority(o.active) : undefined,
           memoKey: o.options?.memo_key != null ? String(o.options.memo_key) : undefined,
           votingAccount: o.options?.voting_account != null ? String(o.options.voting_account) : undefined,
+          ownerSpecial: o.owner_special_authority,
+          activeSpecial: o.active_special_authority,
         };
       });
     } catch { queryFailed = true; }
@@ -2042,6 +2052,7 @@ async function buildSimulation(
     proposalOps,
     authorities,
     walletPubs,
+    poolQuotes,
   };
   const sim = simulateOperations(ops, ctx satisfies SimulateCtx);
   const view = simulationToView(sim);
@@ -2319,7 +2330,12 @@ async function previewSwap(req: Extract<import('../lib/messages').UiRequest, { t
   for (const [id, a] of Object.entries(assets)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
   const resolved = await resolveAssets(n, ['1.3.0', req.sellAsset, receiveAsset]);
   for (const [id, a] of Object.entries(resolved)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
-  return buildSimulation(n, tx.operations, accounts, assetMap, [acct.id], [{ accountId: acct.id }], {});
+  let poolQuotes: { poolId: string; receiveAsset: string; expected: bigint }[] = [];
+  try {
+    const q = quoteExchange(pool, req.sellAsset, BigInt(req.amountToSell), assets);
+    if (q.receiveAsset === receiveAsset) poolQuotes = [{ poolId: pool.id, receiveAsset, expected: q.receive }];
+  } catch { /* the preview still states the minimum */ }
+  return buildSimulation(n, tx.operations, accounts, assetMap, [acct.id], [{ accountId: acct.id }], {}, poolQuotes);
 }
 
 // ---------------- UI message router ----------------

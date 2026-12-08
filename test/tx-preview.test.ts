@@ -66,12 +66,16 @@ describe('buildTxPreview balance changes', () => {
       }),
     ], ctx());
     expect(p.immediate.map((l) => l.zh)).toEqual([
-      '冻结 10.01 BTS（挂单卖出 10 BTS，含手续费 0.01 BTS）',
-      '最多增加 0.6 CNY（挂单，视成交而定）',
+      '减少 0.01 BTS（手续费）',
+      '冻结 10 BTS（挂单卖出 10 BTS）',
+      '按挂单价全部成交可得 0.6 CNY，视成交而定',
     ]);
-    expect(p.immediate[0]!.direction).toBe('out');
-    expect(p.immediate[1]!.direction).toBe('in');
-    expect(p.immediate[1]!.kind).toBe('max');
+    expect(p.immediate[1]!.direction).toBe('out');
+    expect(p.immediate[1]!.kind).toBe('lock');
+    expect(p.immediate[2]!.direction).toBe('in');
+    expect(p.immediate[2]!.kind).toBe('fill');
+    expect(p.immediate.map((l) => l.zh).join('\n')).not.toContain('最多增加');
+    expect(p.immediate[1]!.zh).not.toContain('手续费');
   });
 
   it('treats a pool exchange and a credit borrow the same way: lock the spend, cap the proceeds', () => {
@@ -82,9 +86,25 @@ describe('buildTxPreview balance changes', () => {
         min_to_receive: { amount: '63000', asset_id: CNY },
       }),
     ], ctx({ balances: { [BTS]: 50_000_000n } }));
-    expect(pool.immediate[0]!.zh).toContain('冻结 100.01227 BTS');
-    expect(pool.immediate[0]!.zh).toContain('兑换卖出 100 BTS');
-    expect(pool.immediate[1]!.zh).toBe('最多增加 6.3 CNY（兑换，视成交而定）');
+    expect(pool.immediate.map((l) => l.zh)).toEqual([
+      '减少 100.01227 BTS（兑换卖出 100 BTS，含手续费 0.01227 BTS）',
+      '至少增加 6.3 CNY',
+    ]);
+    expect(pool.immediate[0]!.kind).toBe('exact');
+    expect(pool.immediate.map((l) => l.zh).join('\n')).not.toContain('冻结');
+    expect(pool.immediate.map((l) => l.zh).join('\n')).not.toContain('最多');
+
+    const quoted = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('100'), account: '1.2.100', pool: '1.19.7',
+        amount_to_sell: { amount: '1000000', asset_id: BTS },
+        min_to_receive: { amount: '62584', asset_id: CNY },
+      }),
+    ], ctx({
+      balances: { [BTS]: 50_000_000n },
+      poolQuotes: [{ poolId: '1.19.7', receiveAsset: CNY, expected: 62899n }],
+    }));
+    expect(quoted.immediate.find((l) => l.kind === 'floor')!.zh).toBe('至少增加 6.2584 CNY（约 6.2899 CNY）');
 
     const credit = buildTxPreview([
       op('credit_offer_accept', {
@@ -94,9 +114,12 @@ describe('buildTxPreview balance changes', () => {
       }),
     ], ctx({ balances: { [BTS]: 5_000_000n } }));
     expect(credit.immediate.map((l) => l.zh)).toEqual([
-      '冻结 2.001 BTS（借贷抵押 2 BTS，含手续费 0.001 BTS）',
-      '最多增加 5 CNY（借贷，视成交而定）',
+      '减少 0.001 BTS（手续费）',
+      '冻结 2 BTS（借贷抵押 2 BTS）',
+      '增加 5 CNY（借入 5 CNY）',
     ]);
+    expect(credit.immediate.map((l) => l.zh).join('\n')).not.toContain('最多');
+    expect(credit.immediate.map((l) => l.zh).join('\n')).not.toContain('视成交而定');
   });
 
   it('keeps proposal operations out of the immediate balance', () => {
@@ -216,15 +239,58 @@ describe('buildTxPreview authority and risk', () => {
     expect(p.risks.some((r) => r.severity === 'lock' && r.zh.includes('阈值无法达到'))).toBe(true);
   });
 
-  it('names an account that is given active authority', () => {
+  it('warns only about members that are new or whose weight rose, and lists removals without red', () => {
+    const before = auth([[MINE, 2], [OTHER, 1]], 1, [['1.2.300', 1]]);
+    const after = auth([[MINE, 2], [OTHER, 2]], 2, [['1.2.200', 1]]);
     const p = buildTxPreview([
       op('account_update', {
         fee: fee('20'), account: '1.2.100',
-        active: auth([], 1, [['1.2.200', 1]]),
+        active: after,
+      }),
+    ], ctx({ authorities: { '1.2.100': { active: before } } }));
+    const danger = p.risks.filter((r) => r.severity === 'danger').map((r) => r.zh);
+    const info = p.risks.filter((r) => r.severity === 'info').map((r) => r.zh);
+    expect(danger.some((z) => z.includes('把 active 权限交给账户 bob') && z.includes('对方将能控制你的资金/账户'))).toBe(true);
+    expect(danger.some((z) => z.includes('公钥') && z.includes('从 1 提高到 2'))).toBe(true);
+    expect(danger.some((z) => z.includes('carol'))).toBe(false);
+    expect(danger.some((z) => z.includes(MINE.slice(0, 8)))).toBe(false);
+    expect(info.some((z) => z.includes('将从 active 权限移除账户 carol'))).toBe(true);
+    expect(info.some((z) => z.includes('阈值从 1 改为 2'))).toBe(true);
+    expect(p.risks.filter((r) => r.severity === 'lock')).toEqual([]);
+    expect(p.parties.some((x) => x.name === 'bob')).toBe(true);
+  });
+
+  it('does not paint every current member red when the chain authority was not loaded', () => {
+    const p = buildTxPreview([
+      op('account_update', {
+        fee: fee('20'), account: '1.2.100',
+        active: auth([[OTHER, 1]], 1, [['1.2.200', 1]]),
       }),
     ], ctx());
-    expect(p.risks.some((r) => r.zh.includes('账户 bob') && r.zh.includes('对方将能控制你的资金/账户'))).toBe(true);
-    expect(p.parties.some((x) => x.name === 'bob')).toBe(true);
+    expect(p.risks.some((r) => r.severity === 'danger')).toBe(false);
+    expect(p.risks.some((r) => r.zh.includes('未能读取当前 active 权限'))).toBe(true);
+  });
+
+  it('warns about a new special authority only when it differs from the chain', () => {
+    const same = buildTxPreview([
+      op('account_update', {
+        fee: fee('20'), account: '1.2.100',
+        extensions: { active_special_authority: [1, { asset: '1.3.0', num_top_holders: 10 }] },
+      }),
+    ], ctx({
+      authorities: { '1.2.100': { activeSpecial: [1, { asset: '1.3.0', num_top_holders: 10 }] } },
+    }));
+    expect(same.risks.some((r) => r.zh.includes('特殊权限'))).toBe(false);
+
+    const next = buildTxPreview([
+      op('account_update', {
+        fee: fee('20'), account: '1.2.100',
+        extensions: { owner_special_authority: [1, { asset: '1.3.0', num_top_holders: 5 }] },
+      }),
+    ], ctx({
+      authorities: { '1.2.100': { ownerSpecial: [0, {}] } },
+    }));
+    expect(next.risks.some((r) => r.severity === 'danger' && r.zh.includes('将设置 owner 特殊权限'))).toBe(true);
   });
 
   it('describes a memo key change and a voting proxy', () => {
@@ -297,6 +363,34 @@ describe('buildTxPreview authority and risk', () => {
     expect(committee.risks[0]!.zh).toContain('理事会');
   });
 
+  it('keeps a transfer spend separate from a limit-order lock on the same asset', () => {
+    const p = buildTxPreview([
+      op('transfer', { fee: fee('50000'), from: '1.2.100', to: '1.2.200', amount: { amount: '10000000', asset_id: BTS } }),
+      op('limit_order_create', {
+        fee: fee('1000'), seller: '1.2.100',
+        amount_to_sell: { amount: '1000000', asset_id: BTS },
+        min_to_receive: { amount: '6000', asset_id: CNY },
+      }),
+    ], ctx({ balances: { [BTS]: 20_000_000n } }));
+    expect(p.immediate.map((l) => l.zh)).toEqual([
+      '减少 100.51 BTS（转账 100 BTS，含手续费 0.51 BTS）',
+      '冻结 10 BTS（挂单卖出 10 BTS）',
+      '按挂单价全部成交可得 0.6 CNY，视成交而定',
+    ]);
+  });
+
+  it('shows the raw chain integer when the asset record did not load', () => {
+    const p = buildTxPreview([
+      op('transfer', {
+        fee: fee('1', '1.3.99999999'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '1', asset_id: '1.3.99999999' },
+      }),
+    ], ctx({ assets: { [BTS]: { symbol: 'BTS', precision: 5 } }, balances: {} }));
+    expect(p.immediate.map((l) => l.zh).join('\n')).toContain('减少 2（资产信息未能载入，数量为链上原始值）');
+    expect(p.immediate.map((l) => l.zh).join('\n')).not.toContain('1.3.99999999 1.3.99999999');
+    expect(p.unknown.some((u) => u.zh === '资产信息未能载入，数量为链上原始值')).toBe(true);
+  });
+
   it('says an unrecognized operation cannot be previewed', () => {
     const p = buildTxPreview([[200, { fee: fee('10'), payer: '1.2.100' }]], ctx());
     expect(p.unknown.some((u) => u.zh === '无法预览，请谨慎')).toBe(true);
@@ -312,7 +406,7 @@ describe('buildTxPreview authority and risk', () => {
         fee: fee('100'), fee_paying_account: '1.2.100',
         proposed_ops: [{ op: inner }],
       }),
-    ], ctx());
+    ], ctx({ authorities: { '1.2.100': { owner: auth([[MINE, 1]]) } } }));
     expect(p.risks.some((r) => r.zh.includes('对方将能控制'))).toBe(false);
     expect(p.laterRisks.some((r) => r.zh.includes('对方将能控制你的资金/账户'))).toBe(true);
   });
@@ -338,7 +432,10 @@ describe('ChangePreview', () => {
     expect(html).toContain('change-line out');
     expect(html).toContain('change-line in');
     expect(html).toContain('提案通过后才会发生');
-    expect(html).toContain('收款人');
+    expect(html).toContain('收款人：');
+    const en = renderToStaticMarkup(React.createElement(ChangePreview, { preview: p, lang: 'en' }));
+    expect(en).toContain('recipient: bob');
+    expect(en).not.toContain('recipient：');
     expect(html.indexOf('签名前预览')).toBeLessThan(html.indexOf('提案通过后才会发生'));
   });
 

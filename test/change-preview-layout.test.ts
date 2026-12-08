@@ -1,7 +1,7 @@
 /**
- * The pre-sign preview sits in the 360px popup and in the wide full-page column.
- * jsdom does not implement flex layout, so this drives headless Chromium
- * against the real stylesheet.
+ * Confirm screens keep the action buttons on screen. The document itself does not
+ * grow; the screen body is the scrollport. jsdom does not implement flex, so this
+ * drives headless Chromium against the real stylesheet.
  */
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -12,107 +12,94 @@ import { describe, expect, it } from 'vitest';
 const root = join(__dirname, '..');
 const css = join(root, 'static/styles.css');
 const chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
+const TALL = '<p>签名前预览</p>'.repeat(40) + '<p>减少 1.5 BTS（转账 1 BTS，含手续费 0.5 BTS）</p>'.repeat(8);
 
-const CARD = `
-<section class="change-preview" data-testid="change-preview">
-  <h2 class="change-preview-title">签名前预览</h2>
-  <div class="change-lock" data-testid="preview-lock">移除了自己的 owner 密钥，修改后本钱包将无法再控制这个账户。公钥 BTS6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5GDW5CV 不再有效。</div>
-  <div class="change-short" data-testid="preview-insufficient">余额不足，交易会失败（BTS 需要 2.5，当前 1）</div>
-  <div class="change-kicker">余额变化</div>
-  <ul class="change-lines">
-    <li class="change-line out" data-testid="preview-out">冻结 10.01 BTS（挂单卖出 10 BTS，含手续费 0.01 BTS）</li>
-    <li class="change-line in" data-testid="preview-in">最多增加 0.6 CNY（挂单，视成交而定）</li>
-  </ul>
-  <div data-testid="preview-later"><div class="change-kicker">提案通过后才会发生</div>
-    <ul class="change-lines"><li class="change-line out">减少 1.2 BTS（转账 1 BTS，含手续费 0.2 BTS）</li></ul>
-  </div>
-</section>
-<div class="op" data-testid="op-details"><div class="op-title">#1 转账 transfer</div><div class="summary">明细仍然留在预览下面</div></div>`;
-
-function page(mode: 'popup' | 'full'): string {
-  const shell = mode === 'popup'
-    ? `<body class="popup"><div class="screen confirm-cover"><div class="screen-body">${CARD}</div></div>`
-    : `<body class="full"><div class="app"><div class="full-stage"><div class="app-col"><div class="screen confirm-cover"><div class="screen-body">${CARD}</div></div></div></div></div>`;
-  const constrain = mode === 'popup'
-    ? '<style>html,body.popup{width:360px!important;max-width:360px!important}body.popup .confirm-cover{position:relative;width:360px;inset:auto}</style>'
-    : '';
-  return `<!doctype html><html data-measure="${mode}"><head><meta charset="utf-8"><link rel="stylesheet" href="file://${css}">${constrain}</head>
-${shell}
-<script>
-function box(el){const r=el.getBoundingClientRect();return {top:r.top,left:r.left,width:r.width,right:r.right};}
-addEventListener('load',()=>setTimeout(()=>{
-  const doc=document.documentElement;
-  const preview=document.querySelector('[data-testid=change-preview]');
-  const out=document.querySelector('[data-testid=preview-out]');
-  const inn=document.querySelector('[data-testid=preview-in]');
-  const lock=document.querySelector('[data-testid=preview-lock]');
-  const details=document.querySelector('[data-testid=op-details]');
-  const outStyle=getComputedStyle(out);
-  const inStyle=getComputedStyle(inn);
-  const payload={
-    mode:document.documentElement.getAttribute('data-measure'),
-    docClient:doc.clientWidth,
-    docScroll:doc.scrollWidth,
-    previewClient:preview.clientWidth,
-    previewScroll:preview.scrollWidth,
-    preview:box(preview),
-    lock:box(lock),
-    details:box(details),
-    outColor:outStyle.color,
-    inColor:inStyle.color,
-    lockBg:getComputedStyle(lock).backgroundColor,
-  };
-  const pre=document.createElement('pre');
-  pre.id='measure';
-  pre.textContent=JSON.stringify(payload);
-  document.body.appendChild(pre);
-},50));
-</script>
-</body></html>`;
-}
-
-function measure(mode: 'popup' | 'full') {
-  const dir = mkdtempSync(join(tmpdir(), 'cub-preview-'));
+function measure(html: string, window: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'cub-confirm-'));
   const file = join(dir, 'index.html');
-  writeFileSync(file, page(mode));
-  const window = mode === 'popup' ? '360,700' : '1280,900';
-  const html = execFileSync(chrome, [
+  writeFileSync(file, html);
+  const dumped = execFileSync(chrome, [
     '--headless=new', '--disable-gpu', '--no-sandbox',
     `--window-size=${window}`, '--virtual-time-budget=2000', '--dump-dom', `file://${file}`,
   ], { encoding: 'utf8', timeout: 30_000 });
-  const m = html.match(/<pre id="measure">([\s\S]*?)<\/pre>/);
-  if (!m) throw new Error('chrome did not emit measurements:\n' + html.slice(0, 800));
+  const m = dumped.match(/<pre id="measure">([\s\S]*?)<\/pre>/);
+  if (!m) throw new Error('chrome did not emit measurements:\n' + dumped.slice(0, 600));
   return JSON.parse(m[1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')) as {
-    docClient: number; docScroll: number;
-    previewClient: number; previewScroll: number;
-    preview: { top: number; left: number; width: number; right: number };
-    lock: { top: number; width: number };
-    details: { top: number };
-    outColor: string; inColor: string; lockBg: string;
+    docClientH: number; docScrollH: number;
+    bodyClientH: number; bodyScrollH: number;
+    footerTop: number; footerBottom: number; footerH: number;
+    viewBottom: number;
   };
 }
 
-describe('pre-sign preview layout', () => {
-  it('fits the popup width, keeps red and green amounts, and stays above the operation details', () => {
-    const g = measure('popup');
-    expect(g.docScroll).toBeLessThanOrEqual(g.docClient + 1);
-    expect(g.previewScroll).toBeLessThanOrEqual(g.previewClient + 1);
-    expect(g.preview.width).toBeGreaterThan(250);
-    expect(g.preview.width).toBeLessThanOrEqual(360);
-    expect(g.preview.left).toBeGreaterThanOrEqual(0);
-    expect(g.preview.right).toBeLessThanOrEqual(g.docClient + 1);
-    expect(g.details.top).toBeGreaterThan(g.preview.top + 40);
-    expect(g.lock.top).toBeGreaterThan(g.preview.top);
-    expect(g.outColor).not.toBe(g.inColor);
-    expect(g.lockBg).not.toBe('rgba(0, 0, 0, 0)');
+const SCRIPT = `<script>
+function box(el){const r=el.getBoundingClientRect();return r;}
+addEventListener('load',()=>setTimeout(()=>{
+  const doc=document.documentElement;
+  const body=document.querySelector('[data-scroll]');
+  const footer=document.querySelector('[data-footer]');
+  const view=document.querySelector('[data-view]')||doc;
+  const fb=box(footer), vb=box(view);
+  const pre=document.createElement('pre');
+  pre.id='measure';
+  pre.textContent=JSON.stringify({
+    docClientH:doc.clientHeight, docScrollH:doc.scrollHeight,
+    bodyClientH:body.clientHeight, bodyScrollH:body.scrollHeight,
+    footerTop:fb.top, footerBottom:fb.bottom, footerH:fb.height,
+    viewBottom:vb.bottom,
+  });
+  document.body.appendChild(pre);
+},50));
+</script>`;
+
+describe('confirm pages pin the buttons and scroll inside', () => {
+  it('does not grow the popup document when the transfer preview is tall', () => {
+    const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="file://${css}">
+<style>html,body.popup{height:100%!important;max-height:100%!important;min-height:0!important}</style></head>
+<body class="popup"><div id="root"><div class="app"><div class="app-col"><div>
+  <div class="screen send-flow" data-view>
+    <div class="page-header"><h1>确认</h1></div>
+    <div class="screen-body send-body" data-scroll>${TALL}</div>
+    <div class="send-footer" data-footer><button type="button">取消</button><button type="button" class="primary">确认</button></div>
+  </div>
+</div></div></div></div>${SCRIPT}</body></html>`;
+    const g = measure(html, '360,640');
+    expect(g.docScrollH).toBeLessThanOrEqual(g.docClientH + 2);
+    expect(g.bodyScrollH).toBeGreaterThan(g.bodyClientH + 40);
+    expect(g.footerH).toBeGreaterThan(30);
+    expect(g.footerBottom).toBeLessThanOrEqual(g.viewBottom + 1);
+    expect(g.footerTop).toBeGreaterThan(g.viewBottom - 120);
   });
 
-  it('fits the full-page column without a horizontal scrollbar', () => {
-    const g = measure('full');
-    expect(g.docScroll).toBeLessThanOrEqual(g.docClient + 1);
-    expect(g.previewScroll).toBeLessThanOrEqual(g.previewClient + 1);
-    expect(g.preview.width).toBeGreaterThan(400);
-    expect(g.details.top).toBeGreaterThan(g.preview.top + 40);
-    expect(g.outColor).not.toBe(g.inColor);
+  it('keeps 签名并广播 fully visible on a 900px full-page security confirm', () => {
+    const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="file://${css}">
+<style>html,body.full{height:100%!important;max-height:100%!important;min-height:0!important;overflow:hidden}</style></head>
+<body class="full"><div class="app"><div class="full-top" style="height:72px"></div><div class="full-stage"><div class="app-col" data-view>
+  <div class="screen confirm-cover">
+    <div class="page-header"><h1>确认修改账户权限</h1></div>
+    <div class="screen-body" data-scroll>${TALL}</div>
+    <div class="approval-footer" data-footer><button type="button">返回</button><button type="button" class="primary">签名并广播</button></div>
+  </div>
+</div></div></div>${SCRIPT}</body></html>`;
+    const g = measure(html, '1100,940');
+    expect(g.docScrollH).toBeLessThanOrEqual(g.docClientH + 2);
+    expect(g.bodyScrollH).toBeGreaterThan(g.bodyClientH + 40);
+    expect(g.footerH).toBeGreaterThan(30);
+    expect(g.footerBottom).toBeLessThanOrEqual(g.viewBottom + 1);
+    expect(g.footerTop).toBeGreaterThanOrEqual(g.viewBottom - g.footerH - 4);
+  });
+
+  it('scrolls the dApp approval body and keeps the footer in the window', () => {
+    const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="file://${css}">
+<style>html,body.approval{width:380px!important;height:620px!important;max-height:620px!important}</style></head>
+<body class="approval"><div id="root"><div class="approval-page" data-view>
+  <div class="approval-body" data-scroll>${TALL}</div>
+  <div class="approval-footer" data-footer><button type="button">拒绝</button><button type="button" class="primary">签名并广播</button></div>
+</div></div>${SCRIPT}</body></html>`;
+    const g = measure(html, '800,720');
+    expect(g.docScrollH).toBeLessThanOrEqual(g.docClientH + 2);
+    expect(g.bodyScrollH).toBeGreaterThan(g.bodyClientH + 40);
+    expect(g.footerBottom).toBeLessThanOrEqual(g.viewBottom + 1);
+    expect(g.footerH).toBeGreaterThan(30);
   });
 });
