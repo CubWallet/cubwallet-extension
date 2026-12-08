@@ -4,6 +4,7 @@ import { useT, useExplorer } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
 import { formatAmount } from '../lib/amount';
 import { buildVotingOptions, isSelfVoting, PROXY_TO_SELF } from '../lib/voting';
+import { existingWorkerVotes } from '../lib/workers';
 import type { VoteCandidate, VotingInfo, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import { usePropose } from './propose';
@@ -111,6 +112,36 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
                 <label className="search"><input data-testid="vote-search-committee" placeholder={t('搜索理事', 'Search committee')} value={qC} onChange={(e) => setQC(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search('committee', qC); }} /></label>
                 <button type="button" className="small-btn" onClick={() => search('committee', qC)}>{t('搜索', 'Search')}</button>
                 {list(info.committee, extraC, 'committee')}
+                <h3 className="defi-sub">{t('预算项目', 'Workers')}</h3>
+                <p className="small muted" data-testid="worker-budget">{t('本期剩余预算', 'Budget left this period')} {formatAmount(info.workerBudget || '0', prec)} BTS</p>
+                {info.workersNote ? <p className="small warn" data-testid="workers-note">{info.workersNote}</p> : null}
+                <ul className="list vote-list" data-testid="vote-list-worker">
+                  {info.workers.map((w) => (
+                    <li key={w.id}>
+                      <label className="check-row">
+                        <input type="checkbox" data-testid="vote-worker" checked={votes.includes(w.voteFor)} onChange={() => toggle(w.voteFor)} />
+                        <span className="grow left">
+                          <b className="break">{w.name || w.accountName || w.id}</b>
+                          {w.funded ? <span className="tag">{t('拨款中', 'funded')}</span> : null}
+                          {w.phase === 'upcoming' ? <span className="tag">{t('未开始', 'upcoming')}</span> : null}
+                          <span className="menu-sub break">{t('日薪', 'Daily')} {formatAmount(w.dailyPay, prec)} BTS · {t('净票', 'Net')} {formatAmount(w.netVotes, prec)}</span>
+                          <span className="menu-sub break">{w.voteFor} · {w.begin.slice(0, 10)} – {w.end.slice(0, 10)}{w.url ? ` · ${w.url}` : ''}</span>
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                  {existingWorkerVotes(votes).filter((id) => !info.workers.some((w) => w.voteFor === id)).map((id) => (
+                    <li key={id}>
+                      <label className="check-row">
+                        <input type="checkbox" data-testid="vote-worker-existing" checked={votes.includes(id)} onChange={() => toggle(id)} />
+                        <span className="grow left">
+                          <b>{t('已有预算项目票', 'Existing worker vote')}</b>
+                          <span className="menu-sub">{id}</span>
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
               </>
             )}
           </>

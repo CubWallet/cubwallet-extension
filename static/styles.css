@@ -674,3 +674,20 @@ html.is-scrolling .os-thumb { opacity: 1; transition-duration: .1s; }
 .site-pop-body { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
 .site-pop-body p { margin: 0; }
 .site-legend { display: flex; align-items: center; gap: 6px; }
+
+.picker { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pick-list { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.pick-list button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 8px 10px; gap: 2px; }
+.pick-list button.on { background: var(--accent-soft); }
+.history-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.history-filters .field { flex: 1 1 140px; min-width: 0; }
+.tx-memo { display: block; margin-top: 2px; color: var(--fg2); font-size: 12px; white-space: normal; word-break: break-word; }
+.secret-box { background: var(--warn-bg); border: 1px solid var(--warn); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.mono-secret { font-family: ui-monospace, monospace; word-break: break-all; margin: 0; font-size: 12px; }
+.row.wrap, .screen-body .row { flex-wrap: wrap; }
+@media (max-width: 340px) {
+  .field-row { flex-direction: column; }
+  .history-filters .field { flex-basis: 100%; }
+  .seg-tabs .seg { font-size: 12px; padding: 8px 6px; }
+  .defi-card { padding: 10px; gap: 8px; }
+}

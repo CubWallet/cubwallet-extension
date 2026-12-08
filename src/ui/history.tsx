@@ -8,6 +8,7 @@ import type { WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import type { HistoryEntry, HistoryResult } from '../lib/messages';
 import { historyIcon } from '../lib/history-icons';
+import { filterHistory, HISTORY_GROUPS, historyToCsv, historyToJson, type HistoryFilter } from '../lib/history-export';
 
 /** Round tinted badge with the operation's icon (shared by the list and the detail header). */
 export function TxIcon({ it, size = 16 }: { it: HistoryEntry; size?: number }) {
@@ -23,6 +24,7 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
   const [next, setNext] = useState<number | null>(null);
   const [meta, setMeta] = useState<{ source: string; esError?: string } | null>(null);
   const [detail, setDetail] = useState<HistoryEntry | null>(null);
+  const [filter, setFilter] = useState<HistoryFilter>({ group: '', asset: '', direction: '', from: '', to: '' });
   const { busy, error, run } = useAsync();
   const load = (before: number | null, reset: boolean) => run(async () => {
     const r = await send<HistoryResult>({ type: 'getHistory', accountId, before, limit: 15 });
@@ -31,16 +33,50 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
     setMeta({ source: r.source, esError: r.esError });
   });
   useEffect(() => { setItems([]); setNext(null); setMeta(null); void load(null, true); }, [accountId, network]);
+  const shown = filterHistory(items, filter);
+  const download = (filename: string, mime: string, text: string) => {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   return (
     <div className="activity" data-testid="history" data-source={meta?.source ?? ''} data-es-error={meta?.esError ?? ''}>
+      <div className="history-filters" data-testid="history-filters">
+        <label className="field"><span className="field-label">{t('类型', 'Type')}</span>
+          <select data-testid="history-filter-group" value={filter.group ?? ''} onChange={(e) => setFilter({ ...filter, group: e.target.value })}>
+            <option value="">{t('全部', 'All')}</option>
+            {HISTORY_GROUPS.map((g) => <option key={g.id} value={g.id}>{t(g.zh, g.en)}</option>)}
+          </select></label>
+        <label className="field"><span className="field-label">{t('资产', 'Asset')}</span>
+          <input data-testid="history-filter-asset" value={filter.asset ?? ''} onChange={(e) => setFilter({ ...filter, asset: e.target.value.trim() })} placeholder="BTS" spellCheck={false} /></label>
+        <label className="field"><span className="field-label">{t('方向', 'Direction')}</span>
+          <select data-testid="history-filter-dir" value={filter.direction ?? ''} onChange={(e) => setFilter({ ...filter, direction: e.target.value as HistoryFilter['direction'] })}>
+            <option value="">{t('全部', 'All')}</option>
+            <option value="in">{t('转入', 'In')}</option>
+            <option value="out">{t('转出', 'Out')}</option>
+          </select></label>
+        <label className="field"><span className="field-label">{t('从', 'From')}</span>
+          <input data-testid="history-filter-from" type="date" value={filter.from ?? ''} onChange={(e) => setFilter({ ...filter, from: e.target.value })} /></label>
+        <label className="field"><span className="field-label">{t('到', 'To')}</span>
+          <input data-testid="history-filter-to" type="date" value={filter.to ?? ''} onChange={(e) => setFilter({ ...filter, to: e.target.value })} /></label>
+      </div>
+      <div className="row wrap">
+        <button type="button" className="small-btn" data-testid="history-csv" disabled={!shown.length} onClick={() => download(`history-${accountId}.csv`, 'text/csv;charset=utf-8', historyToCsv(shown))}>{t('导出 CSV', 'Export CSV')}</button>
+        <button type="button" className="small-btn" data-testid="history-json" disabled={!shown.length} onClick={() => download(`history-${accountId}.json`, 'application/json', historyToJson(shown))}>{t('导出 JSON', 'Export JSON')}</button>
+      </div>
       <ErrorBox error={error} />
       {!busy && meta && items.length === 0 ? <div className="empty">{t('暂无活动', 'No activity yet')}</div> : null}
+      {!busy && items.length > 0 && shown.length === 0 ? <div className="empty">{t('没有符合筛选的记录', 'Nothing matches these filters')}</div> : null}
       <ul className="tx-list">
-        {items.map((it) => (
+        {shown.map((it) => (
           <li key={it.id}>
             <button type="button" className="tx-row compact" data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
               <TxIcon it={it} />
-              <span className="tx-brief">{it.brief || it.label}</span>
+              <span className="tx-brief">{it.brief || it.label}{it.memo ? <span className="tx-memo" data-testid="history-memo">{it.memo}</span> : null}</span>
               {it.status ? <span className={`tx-status status-${it.status}`} data-testid="tx-status" data-status={it.status}>{it.status === 'pending' ? t('处理中', 'Pending') : it.status === 'failed' ? t('失败', 'Failed') : t('已完成', 'Completed')}</span> : null}
               <span className="tx-time small muted">{it.time ? fmtRelative(it.time, lang) : it.block_num ? `#${it.block_num}` : ''}</span>
             </button>
@@ -71,6 +107,10 @@ function TxDetail({ it, network, onClose }: { it: HistoryEntry; network: Network
           <dt>{t('操作 ID', 'Operation id')}</dt><dd><CopyChip text={it.id} /></dd>
           <dt>{t('交易 ID', 'Transaction id')}</dt><dd>{it.trx_id ? <CopyChip text={it.trx_id} display={`${it.trx_id.slice(0, 10)}…${it.trx_id.slice(-6)}`} testid="tx-trxid" /> : t('(虚拟操作,无交易)', '(virtual op, no transaction)')}</dd>
           <dt>{t('类型', 'Type')}</dt><dd className="mono">{it.name} ({it.opId})</dd>
+          {it.amountsText ? <><dt>{t('数量', 'Amounts')}</dt><dd>{it.amountsText}</dd></> : null}
+          {it.counterparty ? <><dt>{t('对方', 'Counterparty')}</dt><dd>{it.counterparty}</dd></> : null}
+          {it.feeText ? <><dt>{t('手续费', 'Fee')}</dt><dd>{it.feeText}</dd></> : null}
+          {it.memo ? <><dt>{t('备注', 'Memo')}</dt><dd data-testid="history-detail-memo">{it.memo}</dd></> : null}
         </dl>
         <div className="row wrap">
           {txUrl ? <a className="btn" data-testid="tx-explorer" href={txUrl} target="_blank" rel="noreferrer noopener"><Icon name="external" size={14} /> {t('在区块浏览器查看交易', 'View transaction on explorer')}</a> : null}

@@ -81,12 +81,16 @@ export function HelpScreen({ nav }: { nav: Nav }) {
             <li>{t('流动池注资 / 撤资:向流动池注入或赎回份额,显示池内储备和预估数量。', 'Pool deposit / withdraw: deposit into or withdraw from a liquidity pool; reserves and estimated amounts are shown.')}</li>
             <li>{t('限价挂单:创建或取消限价单,并查看“我的挂单”。', 'Limit orders: create or cancel a limit order, and review your open orders.')}</li>
             <li>{t('锁仓 (投票票):将资产锁定为投票票,可选 180/360/720 天或永久,锁得越久投票权重越高。', 'Lock (voting ticket): lock assets as a voting ticket for 180/360/720 days or forever; longer locks carry more voting weight.')}</li>
-            <li>{t('投票:设置投票代理,或为见证人与理事会投票。只需 active 密钥,保留其它账户选项。', 'Voting: set a voting proxy, or vote for witnesses and committee. Only the active key is needed; other account options are preserved.')}</li>
+            <li>{t('投票:设置投票代理,或为见证人、理事会和预算项目投票。已有的预算项目票会列出来。只需 active 密钥,保留其它账户选项。', 'Voting: set a voting proxy, or vote for witnesses, committee and workers. Existing worker votes are listed. Only the active key is needed; other account options are preserved.')}</li>
+            <li>{t('借贷:浏览报价、创建或修改自己的报价、选择抵押借入,以及还款和自动还款。节点若没有对应接口,页面会提示而不是报错中断。', 'Credit: browse offers, create or edit your own, borrow against a collateral the offer accepts, and repay or set auto-repay. If the node lacks the API, the page says so instead of failing.')}</li>
+            <li>{t('锁仓余额:查看类型、总额和现在可提取的数量,并提取。首页在可提取大于 0 时给出入口。', 'Vesting balances: see the kind, total and what you can withdraw now, then withdraw. Home shows an entry when something is withdrawable.')}</li>
+            <li>{t('哈希时间锁:创建、查看、凭原像兑付或延长。本地生成的原像只在页面上显示一次,创建交易不会带上它。', 'Hash time locks: create, list, redeem with a preimage, or extend. A preimage generated locally is shown once and is not included in the create transaction.')}</li>
             <li>{t('见证人:把当前账户创建为见证人,或修改已有见证人的网址和出块签名公钥。公钥从见证人节点复制。只需 active 密钥。', 'Witness: create this account as a witness, or change an existing witness URL and block-signing public key. Copy the key from the witness node. Only the active key is needed.')}</li>
             <li>{t('提案 / 多签:发起转账或权限修改提案,查看并批准、撤销或删除与你相关的提案。', 'Proposals / multi-sig: propose a transfer or permission change; review, approve, revoke or delete proposals that involve you.')}</li>
             <li>{t('账户权限:查看和修改 active / owner 权限、多签阈值与备注密钥,支持在钱包内轮换密钥。', 'Account permissions: view and edit active / owner authorities, multi-sig thresholds and the memo key; rotate keys inside the wallet.')}</li>
             <li>{t('升级终身会员:支付一次性会费,成为终身会员。', 'Upgrade to lifetime member: pay the one-time fee to become a lifetime member.')}</li>
-            <li>{t('闪电贷:创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。', 'Flash loan: create or manage a fund; a borrow always includes the matching repay in the same transaction.')}</li>
+            <li>{t('闪电贷:创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。流动池、投票票和闪电贷资金池可以从列表里选,也可以手动填 ID。', 'Flash loan: create or manage a fund; a borrow always includes the matching repay in the same transaction. Pools, tickets and flash-loan funds can be picked from a list, or entered as an id.')}</li>
+            <li>{t('历史记录可以按类型、资产、方向和日期筛选,并导出当前筛选结果的 CSV 或 JSON。解锁后,有备注密钥时会在列表里显示解密后的备注,解密内容不会被保存。', 'History can be filtered by type, asset, direction and date, and the filtered rows exported as CSV or JSON. While unlocked, memos are decrypted in the list when the memo key is available; the plaintext is not stored.')}</li>
           </ul>
         </section>
       </div>

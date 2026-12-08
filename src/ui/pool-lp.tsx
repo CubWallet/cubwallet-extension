@@ -7,6 +7,8 @@ import { proportionalDeposit, quoteDeposit, quoteWithdraw } from '../lib/swap';
 import type { PoolLiquidityView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import { usePropose } from './propose';
+import { ObjectPicker } from './id-picker';
+import { filterPoolChoices, type PoolChoice } from '../lib/pickers';
 
 export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean }) {
   const t = useT();
@@ -15,6 +17,8 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: 
   const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const load = useAsync();
   const [poolId, setPoolId] = useState('1.19.60');
+  const [choices, setChoices] = useState<PoolChoice[]>([]);
+  const [poolQ, setPoolQ] = useState('');
   const [data, setData] = useState<PoolLiquidityView | null>(null);
   const [mode, setMode] = useState<'deposit' | 'withdraw'>('deposit');
   const [aStr, setAStr] = useState('');
@@ -27,6 +31,23 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: 
     return s;
   });
   useEffect(() => { void reload(); }, [accountId]);
+  useEffect(() => {
+    void send<{ choices: PoolChoice[] }>({ type: 'getPoolChoices', accountId, assetId: '1.3.0' }).then((r) => setChoices(r.choices), () => setChoices([]));
+  }, [accountId]);
+  const searchPools = () => {
+    const q = poolQ.trim();
+    if (!q) return;
+    void send<{ id: string; symbol: string }[]>({ type: 'searchAssets', query: q }).then((rows) => {
+      const hit = rows.find((a) => a.symbol.toLowerCase() === q.toLowerCase()) ?? rows[0];
+      if (!hit) return;
+      void send<{ choices: PoolChoice[] }>({ type: 'getPoolChoices', accountId, assetId: hit.id }).then((r) => {
+        setChoices((cur) => {
+          const ids = new Set(r.choices.map((c) => c.id));
+          return [...r.choices, ...cur.filter((c) => !ids.has(c.id))];
+        });
+      }, () => {});
+    }, () => {});
+  };
   useTxSettled(() => { if (data) void send<PoolLiquidityView>({ type: 'getPoolLiquidity', poolId: data.pool.id, accountId }).then(setData, () => {}); });
 
   const quote = useMemo(() => {
@@ -102,9 +123,18 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: 
     <div className="screen" data-testid="defi-pool-form">
       {embedded ? null : <PageHeader title={t('流动池注资 / 撤资', 'Pool deposit / withdraw')} onBack={onBack} />}
       <div className="screen-body">
+        <ObjectPicker
+          testId="pool-picker"
+          manualTestId="pool-id"
+          value={poolId}
+          onPick={(id) => { setPoolId(id); if (/^1\.19\.\d+$/.test(id)) void reload(id); }}
+          placeholder={t('按资产、份额或池 ID 搜索', 'Search by asset, share or pool id')}
+          manualPlaceholder={t('流动池 ID,如 1.19.60', 'Pool id, e.g. 1.19.60')}
+          choices={filterPoolChoices(choices, poolQ).map((c) => ({ id: c.id, title: `${c.label}${c.held ? ` · ${t('持有', 'held')}` : ''}`, sub: c.shareSymbol }))}
+        />
         <div className="pool-load-row">
-          <label className="search grow"><input data-testid="pool-id" value={poolId} onChange={(e) => setPoolId(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void reload(); }} placeholder={t('流动池 ID,如 1.19.60', 'Pool id, e.g. 1.19.60')} spellCheck={false} /></label>
-          <button type="button" data-testid="pool-load" onClick={() => void reload()}>{load.busy ? t('读取中…', 'Loading…') : t('读取', 'Load')}</button>
+          <label className="search grow"><input data-testid="pool-asset-q" value={poolQ} onChange={(e) => setPoolQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') searchPools(); }} placeholder={t('资产符号,用来加载该资产的池', 'Asset symbol, to load pools for it')} spellCheck={false} /></label>
+          <button type="button" data-testid="pool-load" onClick={() => { searchPools(); void reload(); }}>{load.busy ? t('读取中…', 'Loading…') : t('读取', 'Load')}</button>
         </div>
         <ErrorBox error={load.error} />
         {data ? (

@@ -161,6 +161,14 @@ export type UiRequest =
   | { type: 'getPoolLiquidity'; poolId: string; accountId: string }
   | { type: 'getOpenOrders'; accountId: string }
   | { type: 'getVotingInfo'; accountId: string }
+  | { type: 'getCreditOffers'; assetId?: string; ownerId?: string }
+  | { type: 'getCreditDeals'; accountId: string; role: 'borrower' | 'lender' }
+  | { type: 'getVestingBalances'; accountId: string }
+  | { type: 'getHtlcs'; accountId: string }
+  | { type: 'getPoolChoices'; accountId: string; assetId?: string }
+  | { type: 'getAccountTickets'; accountId: string }
+  | { type: 'listSametFunds'; assetId?: string }
+  | { type: 'getWorkers' }
   | { type: 'getWitnessAccount'; accountId: string }
   | { type: 'lookupVoteCandidates'; kind: 'witness' | 'committee'; prefix: string }
   | { type: 'getPendingTxs' }
@@ -357,6 +365,17 @@ export interface HistoryEntry {
   /** raw operation [type, data] and result, for the detail view */
   op?: [number, Record<string, unknown>];
   result?: unknown;
+  /** Amounts with symbols, excluding the fee. */
+  amountsText?: string;
+  counterparty?: string;
+  feeText?: string;
+  assetIds?: string[];
+  group?: string;
+  /**
+   * Memo plaintext. Filled only while the wallet is unlocked, and only on this response.
+   * Never written to storage.
+   */
+  memo?: string;
   /** local broadcast lifecycle (pending txs merged into activity) */
   status?: 'pending' | 'completed' | 'failed';
 }
@@ -541,6 +560,27 @@ export interface VotingInfo {
   power: { balance: string; inOrders: string; tickets: string; total: string; vpActive: string | null };
   witnesses: VoteCandidate[];
   committee: VoteCandidate[];
+  workers: WorkerVoteRow[];
+  workerBudget: string;
+  workersNote?: string;
+}
+
+export interface WorkerVoteRow {
+  id: string;
+  name: string;
+  url: string;
+  accountId: string;
+  accountName?: string;
+  dailyPay: string;
+  begin: string;
+  end: string;
+  votesFor: string;
+  votesAgainst: string;
+  voteFor: string;
+  voteAgainst: string;
+  netVotes: string;
+  phase: 'active' | 'upcoming' | 'ended';
+  funded: boolean;
 }
 
 import type { WhitelistEntry } from './whitelist';

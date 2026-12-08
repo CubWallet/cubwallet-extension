@@ -1,0 +1,116 @@
+/**
+ * Vesting withdrawable amount, matching vesting_balance_object.cpp.
+ * The chain does not store a kind; cashback / worker / witness pay are inferred
+ * from the policy the chain uses when it creates the balance.
+ */
+
+export type VestingKind = 'cashback' | 'worker' | 'witness' | 'other';
+
+/** Witness pay is a coin-days balance with a one-day vest. */
+export const WITNESS_PAY_VESTING_SECONDS = 86400;
+
+export interface VestingViewRow {
+  id: string;
+  kind: VestingKind;
+  assetId: string;
+  total: string;
+  withdrawable: string;
+}
+
+type Policy =
+  | { kind: 'linear'; begin: number; cliff: number; duration: number; beginBalance: bigint }
+  | { kind: 'cdd'; vestingSeconds: number; startClaim: number; earned: bigint; lastUpdate: number }
+  | { kind: 'instant' }
+  | { kind: 'unknown' };
+
+function chainSec(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.floor(v);
+  const raw = String(v ?? '').trim();
+  if (/^\d+$/.test(raw)) return Number(raw);
+  const ms = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z');
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : NaN;
+}
+
+function big(v: unknown): bigint {
+  try { return BigInt(String(v ?? 0)); } catch { return 0n; }
+}
+
+export function parseVestingPolicy(policy: unknown): Policy {
+  if (!Array.isArray(policy) || policy.length < 1) return { kind: 'unknown' };
+  const idx = Number(policy[0]);
+  const body = (policy[1] ?? {}) as Record<string, unknown>;
+  if (idx === 0) {
+    return {
+      kind: 'linear',
+      begin: chainSec(body.begin_timestamp),
+      cliff: Number(body.vesting_cliff_seconds ?? 0),
+      duration: Number(body.vesting_duration_seconds ?? 0),
+      beginBalance: big(body.begin_balance),
+    };
+  }
+  if (idx === 1) {
+    return {
+      kind: 'cdd',
+      vestingSeconds: Number(body.vesting_seconds ?? 0),
+      startClaim: chainSec(body.start_claim),
+      earned: big(body.coin_seconds_earned),
+      lastUpdate: chainSec(body.coin_seconds_earned_last_update),
+    };
+  }
+  if (idx === 2) return { kind: 'instant' };
+  return { kind: 'unknown' };
+}
+
+export function classifyVesting(policy: unknown, cashbackSeconds?: number): VestingKind {
+  const p = parseVestingPolicy(policy);
+  if (p.kind === 'linear') return 'worker';
+  if (p.kind === 'cdd') {
+    if (cashbackSeconds != null && p.vestingSeconds === cashbackSeconds) return 'cashback';
+    if (p.vestingSeconds === WITNESS_PAY_VESTING_SECONDS && cashbackSeconds !== WITNESS_PAY_VESTING_SECONDS) return 'witness';
+    return 'other';
+  }
+  return 'other';
+}
+
+/**
+ * Amount that vesting_balance_withdraw may take at `nowSec`.
+ * Linear: nothing until after begin and the cliff; then begin_balance * elapsed / duration, minus what was already taken.
+ * CDD: coin-seconds (capped at balance * vesting period) / vesting period. Nothing at or before start_claim.
+ * Instant: the whole balance.
+ */
+export function vestingWithdrawable(policy: unknown, balanceAmount: bigint, nowSec: number): bigint {
+  if (balanceAmount < 0n) throw new Error('锁仓余额无效');
+  if (!Number.isInteger(nowSec)) throw new Error('时间无效');
+  const p = parseVestingPolicy(policy);
+  if (p.kind === 'instant') return balanceAmount;
+  if (p.kind === 'unknown') return 0n;
+  if (p.kind === 'linear') {
+    if (!Number.isFinite(p.begin) || nowSec <= p.begin) return 0n;
+    const elapsed = nowSec - p.begin;
+    if (elapsed < p.cliff) return 0n;
+    const vested = p.duration > 0 && elapsed < p.duration
+      ? (p.beginBalance * BigInt(elapsed)) / BigInt(p.duration)
+      : p.beginBalance;
+    const withdrawn = p.beginBalance - balanceAmount;
+    const allowed = vested - (withdrawn > 0n ? withdrawn : 0n);
+    if (allowed <= 0n) return 0n;
+    return allowed > balanceAmount ? balanceAmount : allowed;
+  }
+  if (!Number.isFinite(p.startClaim) || !Number.isFinite(p.lastUpdate)) return 0n;
+  if (nowSec <= p.startClaim) return 0n;
+  const period = BigInt(Math.max(p.vestingSeconds, 1));
+  const delta = BigInt(Math.max(0, nowSec - p.lastUpdate));
+  let earned = p.earned + balanceAmount * delta;
+  const cap = balanceAmount * period;
+  if (earned > cap) earned = cap;
+  if (earned < 0n) earned = 0n;
+  const allowed = earned / period;
+  return allowed > balanceAmount ? balanceAmount : allowed;
+}
+
+export const VESTING_KIND_LABEL: Record<VestingKind, { zh: string; en: string }> = {
+  cashback: { zh: '手续费返还', en: 'Cashback' },
+  worker: { zh: '预算项目', en: 'Worker' },
+  witness: { zh: '见证人报酬', en: 'Witness pay' },
+  other: { zh: '其他', en: 'Other' },
+};

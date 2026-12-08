@@ -22,6 +22,9 @@ export const WALLET_DEFI_OPS = [
   'proposal_create', 'proposal_update', 'proposal_delete',
   'witness_create', 'witness_update',
   'vesting_balance_create', 'vesting_balance_withdraw',
+  'credit_offer_create', 'credit_offer_delete', 'credit_offer_update', 'credit_offer_accept',
+  'credit_deal_repay', 'credit_deal_update',
+  'htlc_create', 'htlc_redeem', 'htlc_extend',
   ...ASSET_OP_NAMES,
 ] as const;
 
@@ -40,6 +43,9 @@ export const PROPOSABLE_OPS = [
   'witness_create', 'witness_update',
   'vesting_balance_create', 'vesting_balance_withdraw',
   'samet_fund_create', 'samet_fund_delete', 'samet_fund_update', 'samet_fund_borrow', 'samet_fund_repay',
+  'credit_offer_create', 'credit_offer_delete', 'credit_offer_update', 'credit_offer_accept',
+  'credit_deal_repay', 'credit_deal_update',
+  'htlc_create', 'htlc_redeem', 'htlc_extend',
   ...ASSET_OP_NAMES,
 ] as const;
 export type WalletDefiOp = typeof WALLET_DEFI_OPS[number];
@@ -94,6 +100,15 @@ function accountField(name: string, data: Record<string, unknown>): string | und
     account_update: 'account',
     vesting_balance_create: 'creator',
     vesting_balance_withdraw: 'owner',
+    credit_offer_create: 'owner_account',
+    credit_offer_delete: 'owner_account',
+    credit_offer_update: 'owner_account',
+    credit_offer_accept: 'borrower',
+    credit_deal_repay: 'account',
+    credit_deal_update: 'account',
+    htlc_create: 'from',
+    htlc_redeem: 'redeemer',
+    htlc_extend: 'update_issuer',
     liquidity_pool_create: 'account',
     liquidity_pool_delete: 'account',
     liquidity_pool_exchange: 'account',
@@ -168,6 +183,7 @@ export function assertWalletDefiOps(ops: Operation[], accountId: string, prefix?
       const pool = String((op[1] as { pool?: string }).pool ?? '');
       if (!/^1\.19\.\d+$/.test(pool)) throw new Error('流动池 ID 格式不正确');
     }
+    if (isCreditOrHtlc(opName(op))) assertCreditOrHtlc(opName(op), op[1] as Record<string, unknown>);
   }
 }
 
@@ -300,6 +316,86 @@ function assertProposableOp(op: Operation, prefix: string | undefined, depth: nu
   else if (name === 'vesting_balance_create') {
     assertAccountId(x.creator, '锁仓创建');
     assertAccountId(x.owner, '锁仓接收');
+  } else if (isCreditOrHtlc(name)) assertCreditOrHtlc(name, x);
+}
+
+const CREDIT_HTLC = new Set([
+  'credit_offer_create', 'credit_offer_delete', 'credit_offer_update', 'credit_offer_accept',
+  'credit_deal_repay', 'credit_deal_update',
+  'htlc_create', 'htlc_redeem', 'htlc_extend',
+]);
+
+function isCreditOrHtlc(name: string): boolean {
+  return CREDIT_HTLC.has(name);
+}
+
+function assertFeeRateField(v: unknown): void {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 1_000_000) throw new Error('费率必须是 0–1000000 的整数');
+}
+
+function assertAutoRepay(v: unknown): void {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 2) throw new Error('自动还款类型无效');
+}
+
+function assertHtlcHash(v: unknown): void {
+  if (!Array.isArray(v) || v.length !== 2) throw new Error('原像哈希格式不正确');
+  const idx = Number(v[0]);
+  const hex = String(v[1] ?? '');
+  const len = idx === 2 ? 64 : (idx === 0 || idx === 3) ? 40 : 0;
+  if (!len || !/^[0-9a-fA-F]+$/.test(hex) || hex.length !== len) throw new Error('原像哈希长度与算法不符');
+}
+
+function assertCreditOrHtlc(name: string, d: Record<string, unknown>): void {
+  if (name === 'credit_offer_create') {
+    if (!/^1\.3\.\d+$/.test(String(d.asset_type ?? ''))) throw new Error('借贷资产无效');
+    if (signedInt(d.balance, '出借') <= 0n) throw new Error('出借数量必须大于 0');
+    assertFeeRateField(d.fee_rate);
+    if (!Number.isInteger(Number(d.max_duration_seconds)) || Number(d.max_duration_seconds) <= 0) throw new Error('最长期限无效');
+    if (signedInt(d.min_deal_amount, '最小成交') < 0n) throw new Error('最小成交数量无效');
+    if (typeof d.enabled !== 'boolean') throw new Error('须指定是否启用');
+    if (!d.auto_disable_time) throw new Error('须指定自动关闭时间');
+  } else if (name === 'credit_offer_delete' || name === 'credit_offer_update' || name === 'credit_offer_accept') {
+    if (!/^1\.21\.\d+$/.test(String(d.offer_id ?? ''))) throw new Error('借贷报价 ID 格式不正确');
+  }
+  if (name === 'credit_offer_update' && d.fee_rate != null) assertFeeRateField(d.fee_rate);
+  if (name === 'credit_offer_accept') {
+    if (signedInt(d.borrow_amount, '借款') <= 0n) throw new Error('借款数量必须大于 0');
+    if (signedInt(d.collateral, '抵押') <= 0n) throw new Error('抵押数量必须大于 0');
+    assetIdOf(d.borrow_amount, '借款');
+    assetIdOf(d.collateral, '抵押');
+    assertFeeRateField(d.max_fee_rate);
+    if (!Number.isInteger(Number(d.min_duration_seconds)) || Number(d.min_duration_seconds) < 0) throw new Error('最短期限无效');
+  }
+  if (name === 'credit_deal_repay' || name === 'credit_deal_update') {
+    if (!/^1\.22\.\d+$/.test(String(d.deal_id ?? ''))) throw new Error('借贷合约 ID 格式不正确');
+  }
+  if (name === 'credit_deal_repay') {
+    if (signedInt(d.repay_amount, '还款') <= 0n) throw new Error('还款数量必须大于 0');
+    if (signedInt(d.credit_fee, '借贷费') < 0n) throw new Error('借贷费无效');
+    assetIdOf(d.repay_amount, '还款');
+    assetIdOf(d.credit_fee, '借贷费');
+  }
+  if (name === 'credit_deal_update') assertAutoRepay(d.auto_repay);
+  if (name === 'htlc_create') {
+    assertAccountId(d.to, 'HTLC 收款');
+    if (signedInt(d.amount, '锁定') <= 0n) throw new Error('锁定数量必须大于 0');
+    assetIdOf(d.amount, '锁定');
+    assertHtlcHash(d.preimage_hash);
+    const size = Number(d.preimage_size);
+    if (!Number.isInteger(size) || size < 1 || size > 65535) throw new Error('原像长度必须是 1–65535');
+    if (!Number.isInteger(Number(d.claim_period_seconds)) || Number(d.claim_period_seconds) <= 0) throw new Error('领取期限无效');
+  }
+  if (name === 'htlc_redeem' || name === 'htlc_extend') {
+    if (!/^1\.16\.\d+$/.test(String(d.htlc_id ?? ''))) throw new Error('HTLC ID 格式不正确');
+  }
+  if (name === 'htlc_redeem') {
+    const pre = String(d.preimage ?? '');
+    if (!/^[0-9a-fA-F]+$/.test(pre) || pre.length < 2 || pre.length % 2 !== 0) throw new Error('原像必须是十六进制');
+  }
+  if (name === 'htlc_extend' && (!Number.isInteger(Number(d.seconds_to_add)) || Number(d.seconds_to_add) <= 0)) {
+    throw new Error('延长时间必须大于 0 秒');
   }
 }
 

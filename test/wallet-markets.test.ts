@@ -1,0 +1,212 @@
+import { describe, it, expect } from 'vitest';
+import { ripemd160 } from '@noble/hashes/legacy.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '../src/lib/bytes';
+import {
+  collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, maxBorrowForCollateral, requiredCollateral,
+} from '../src/lib/credit';
+import { classifyVesting, vestingWithdrawable } from '../src/lib/vesting';
+import { generatePreimage, hashPreimage, prepareHtlcHash } from '../src/lib/htlc';
+import { filterPoolChoices, mapPoolChoices, mapSametFunds, mapTickets } from '../src/lib/pickers';
+import { csvEscape, filterHistory, historyFacts, historyToCsv, historyToJson } from '../src/lib/history-export';
+import { existingWorkerVotes, markWorkerFunding, replaceWorkerVotes } from '../src/lib/workers';
+import { assertWalletDefiOps } from '../src/lib/defi-ops';
+import { OPS_BY_NAME, type Operation } from '../src/lib/ops';
+import { buildProposalCreate } from '../src/lib/proposal-wrap';
+
+const utf8 = (s: string) => new TextEncoder().encode(s);
+const acct = '1.2.100';
+
+function op(name: string, data: Record<string, unknown>): Operation {
+  return [OPS_BY_NAME.get(name)!.id, data];
+}
+
+describe('credit accept math', () => {
+  it('rounds the fee up, matching the chain', () => {
+    expect(creditFee(1_000_000n, 10_000)).toBe(10_000n);
+    expect(creditFee(3n, 1)).toBe(1n);
+    expect(creditFee(0n, 10_000)).toBe(0n);
+    expect(creditFee(100n, 0)).toBe(0n);
+    expect(() => creditFee(1n, 1_000_001)).toThrow(/费率/);
+  });
+
+  it('computes max borrow from collateral price and the fee and duration', () => {
+    // ceil(borrow * 200 / 100) <= 10  => borrow <= 5
+    expect(maxBorrowForCollateral(10n, 100n, 200n)).toBe(5n);
+    expect(requiredCollateral(5n, 100n, 200n)).toBe(10n);
+    expect(requiredCollateral(6n, 100n, 200n)).toBe(12n);
+    const plan = creditAcceptPlan({
+      collateral: 10n, priceBase: 100n, priceQuote: 200n,
+      offerBalance: 4n, minDeal: 1n, borrowerRemaining: 3n,
+      borrow: 3n, feeRate: 10_000, minDurationSeconds: 3600, maxDurationSeconds: 86400,
+    });
+    expect(plan.maxBorrow).toBe(3n);
+    expect(plan.fee).toBe(creditFee(3n, 10_000));
+    expect(plan.loanSeconds).toBe(86400);
+    expect(plan.problems).toEqual([]);
+    const tooLong = creditAcceptPlan({
+      collateral: 10n, priceBase: 100n, priceQuote: 200n,
+      offerBalance: 100n, minDeal: 1n, borrowerRemaining: null,
+      borrow: 1n, feeRate: 0, minDurationSeconds: 100, maxDurationSeconds: 50,
+    });
+    expect(tooLong.problems.some((p) => /期限/.test(p))).toBe(true);
+    expect(collateralReleased(50n, 100n, 10n)).toBe(5n);
+    expect(collateralReleased(100n, 100n, 10n)).toBe(10n);
+    const price = collateralPriceFromPerUnit('1.3.0', 5, '1.3.113', 4, 25_000n);
+    expect(price.base).toEqual({ amount: '100000', asset_id: '1.3.0' });
+    expect(price.quote.asset_id).toBe('1.3.113');
+  });
+
+  it('accepts a wallet credit op and the same op inside a proposal', () => {
+    const created = op('credit_offer_create', {
+      owner_account: acct, asset_type: '1.3.0', balance: '1000', fee_rate: 10000,
+      max_duration_seconds: 86400, min_deal_amount: '1', enabled: true,
+      auto_disable_time: '2030-01-01T00:00:00', acceptable_collateral: [], acceptable_borrowers: [], extensions: [],
+    });
+    expect(() => assertWalletDefiOps([created], acct)).not.toThrow();
+    const wrapped = buildProposalCreate({
+      feePayingAccount: acct, expirationTime: '2030-01-02T00:00:00', operations: [created],
+    });
+    expect(() => assertWalletDefiOps([wrapped], acct)).not.toThrow();
+  });
+});
+
+describe('vesting withdrawable', () => {
+  const linear = [0, { begin_timestamp: '2020-01-01T00:00:00', vesting_cliff_seconds: 0, vesting_duration_seconds: 100, begin_balance: '1000' }];
+  const begin = Math.floor(Date.parse('2020-01-01T00:00:00Z') / 1000);
+
+  it('classifies cashback, worker, witness pay and other', () => {
+    expect(classifyVesting(linear)).toBe('worker');
+    expect(classifyVesting([1, { vesting_seconds: 2592000 }], 2592000)).toBe('cashback');
+    expect(classifyVesting([1, { vesting_seconds: 86400 }], 2592000)).toBe('witness');
+    expect(classifyVesting([2, {}])).toBe('other');
+    expect(classifyVesting([1, { vesting_seconds: 10 }], 2592000)).toBe('other');
+  });
+
+  it('matches linear and coin-days rules', () => {
+    expect(vestingWithdrawable(linear, 1000n, begin)).toBe(0n);
+    expect(vestingWithdrawable(linear, 1000n, begin + 50)).toBe(500n);
+    expect(vestingWithdrawable(linear, 800n, begin + 100)).toBe(800n);
+    const cdd = [1, {
+      vesting_seconds: 10, start_claim: '2020-01-01T00:00:00',
+      coin_seconds_earned: '0', coin_seconds_earned_last_update: '2020-01-01T00:00:00',
+    }];
+    expect(vestingWithdrawable(cdd, 100n, begin)).toBe(0n);
+    expect(vestingWithdrawable(cdd, 100n, begin + 10)).toBe(100n);
+    expect(vestingWithdrawable(cdd, 100n, begin + 4)).toBe(40n);
+    expect(vestingWithdrawable([2, {}], 7n, begin)).toBe(7n);
+  });
+});
+
+describe('HTLC hash and preimage', () => {
+  const abc = utf8('abc');
+  it('matches the published sha256 and ripemd160 vectors and chain hash160', () => {
+    expect(hashPreimage('sha256', abc)).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    expect(hashPreimage('ripemd160', abc)).toBe('8eb208f7e05d987a9b044a8e98c6b087f15a0bfc');
+    const hash160 = bytesToHex(ripemd160(sha256(abc)));
+    expect(hashPreimage('hash160', abc)).toBe(hash160);
+    expect(hash160).toHaveLength(40);
+    const built = prepareHtlcHash({ algo: 'sha256', preimage: abc });
+    expect(built.preimageHash[0]).toBe(2);
+    expect(built.preimageSize).toBe(3);
+    expect(built.preimageHex).toBe(bytesToHex(abc));
+    expect(JSON.stringify(built.preimageHash)).not.toContain(built.preimageHex!);
+    const supplied = prepareHtlcHash({ algo: 'hash160', hashHex: hash160, preimageSize: 3 });
+    expect(supplied.preimageHex).toBeNull();
+    expect(supplied.preimageHash).toEqual([3, hash160]);
+  });
+
+  it('generates a preimage of the requested length and never puts it in the hash field', () => {
+    const secret = generatePreimage(16);
+    expect(secret).toHaveLength(16);
+    const built = prepareHtlcHash({ algo: 'ripemd160', preimage: secret });
+    expect(built.preimageHash[0]).toBe(0);
+    expect(built.preimageHash[1]).toHaveLength(40);
+    expect(built.preimageHash[1]).not.toBe(built.preimageHex);
+  });
+});
+
+describe('picker mapping', () => {
+  it('maps pools, tickets and samet funds and keeps held pools first', () => {
+    const pools = mapPoolChoices(
+      [
+        { id: '1.19.2', asset_a: '1.3.0', asset_b: '1.3.113', share_asset: '1.3.9' },
+        { id: '1.19.8', asset_a: '1.3.0', asset_b: '1.3.121', share_asset: '1.3.50' },
+        { id: 'bad', asset_a: '1.3.0', asset_b: '1.3.1', share_asset: '1.3.2' },
+      ],
+      { '1.3.0': { symbol: 'BTS' }, '1.3.113': { symbol: 'CNY' }, '1.3.121': { symbol: 'USD' }, '1.3.50': { symbol: 'POOLUSD' }, '1.3.9': { symbol: 'POOLCNY' } },
+      ['1.3.50'],
+    );
+    expect(pools.map((p) => p.id)).toEqual(['1.19.8', '1.19.2']);
+    expect(pools[0]!.held).toBe(true);
+    expect(pools[0]!.label).toBe('BTS / USD');
+    expect(filterPoolChoices(pools, 'cny').map((p) => p.id)).toEqual(['1.19.2']);
+    expect(mapTickets([{ id: '1.18.4', account: acct, target_type: 1, current_type: 1, amount: '500000' }])).toEqual([
+      { id: '1.18.4', account: acct, targetType: 1, currentType: 1, amount: '500000', assetId: '1.3.0' },
+    ]);
+    expect(mapSametFunds([{ id: '1.20.3', owner_account: acct, asset_type: '1.3.0', balance: '9', fee_rate: 100 }])).toEqual([
+      { id: '1.20.3', owner: acct, assetId: '1.3.0', balance: '9', feeRate: 100 },
+    ]);
+  });
+});
+
+describe('history filter and csv', () => {
+  const assets = { '1.3.0': { symbol: 'BTS', precision: 5 } };
+  const accounts = { '1.2.9': 'alice' };
+  const transfer = historyFacts(
+    [0, { fee: { amount: '100', asset_id: '1.3.0' }, from: acct, to: '1.2.9', amount: { amount: '100000', asset_id: '1.3.0' }, memo: { message: 'aa' } }],
+    { accounts, assets }, acct, 'out',
+  );
+  const row = {
+    time: '2026-06-02T00:00:00', name: 'transfer', label: '转账', direction: 'out' as const,
+    amountsText: transfer.amountsText, counterparty: transfer.counterparty, feeText: transfer.feeText,
+    assetIds: transfer.assetIds, group: transfer.group, memo: 'say "hi", please',
+  };
+
+  it('filters by group, asset, direction and date', () => {
+    expect(transfer.amountsText).toContain('BTS');
+    expect(transfer.counterparty).toBe('alice');
+    expect(transfer.feeText).toContain('BTS');
+    expect(transfer.group).toBe('transfer');
+    const rows = [row, { ...row, time: '2026-01-01T00:00:00', direction: 'in' as const, name: 'htlc_create', group: 'htlc', label: 'HTLC' }];
+    expect(filterHistory(rows, { direction: 'out' })).toHaveLength(1);
+    expect(filterHistory(rows, { group: 'htlc' })).toHaveLength(1);
+    expect(filterHistory(rows, { asset: 'bts' })).toHaveLength(2);
+    expect(filterHistory(rows, { asset: '1.3.121' })).toHaveLength(0);
+    expect(filterHistory(rows, { from: '2026-06-01', to: '2026-06-02' })).toHaveLength(1);
+    expect(filterHistory(rows, { from: '2026-07-01' })).toHaveLength(0);
+  });
+
+  it('escapes csv fields that contain commas, quotes or newlines', () => {
+    expect(csvEscape('plain')).toBe('plain');
+    expect(csvEscape('1,000 BTS')).toBe('"1,000 BTS"');
+    expect(csvEscape('say "hi"')).toBe('"say ""hi"""');
+    const csv = historyToCsv([row]);
+    expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('"say ""hi"", please"');
+    expect(csv).toContain('alice');
+    const json = JSON.parse(historyToJson([row])) as { memo: string; opType: string }[];
+    expect(json[0]!.memo).toBe('say "hi", please');
+    expect(json[0]!.opType).toBe('转账');
+  });
+});
+
+describe('worker vote ids', () => {
+  it('replaces only worker votes and keeps the rest visible', () => {
+    const current = ['0:2', '1:4', '2:9', '2:9'];
+    expect(existingWorkerVotes(current)).toEqual(['2:9']);
+    expect(replaceWorkerVotes(current, ['2:3', '2:3'])).toEqual(['0:2', '1:4', '2:3']);
+    expect(() => replaceWorkerVotes(current, ['1:1'])).toThrow(/2:/);
+    const marked = markWorkerFunding([
+      { id: '1.14.1', dailyPay: 80n, votesFor: 50n, votesAgainst: 10n, beginSec: 0, endSec: 100, voteFor: '2:1' },
+      { id: '1.14.2', dailyPay: 40n, votesFor: 20n, votesAgainst: 0n, beginSec: 0, endSec: 100, voteFor: '2:2' },
+      { id: '1.14.3', dailyPay: 10n, votesFor: 1n, votesAgainst: 5n, beginSec: 0, endSec: 100, voteFor: '2:3' },
+      { id: '1.14.4', dailyPay: 10n, votesFor: 9n, votesAgainst: 0n, beginSec: 200, endSec: 300, voteFor: '2:4' },
+    ], 100n, 50);
+    const byId = Object.fromEntries(marked.map((w) => [w.id, w.funded]));
+    expect(byId['1.14.1']).toBe(true);
+    expect(byId['1.14.2']).toBe(true);
+    expect(byId['1.14.3']).toBe(false);
+    expect(byId['1.14.4']).toBe(false);
+  });
+});
