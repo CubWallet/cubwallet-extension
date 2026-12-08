@@ -1,6 +1,6 @@
 {
   "name": "cubwallet-extension",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "private": true,
   "description": "CubWallet (小熊钱包): BitShares MV3 browser extension wallet",
   "homepage": "https://cubwallet.github.io/",

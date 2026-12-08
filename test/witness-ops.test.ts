@@ -190,6 +190,6 @@ describe('witness create and update', () => {
     expect(voting).not.toContain('witness_create');
     expect(read('src/background/index.ts')).toContain('assertWalletDefiOps(ops, acct.id, NETWORKS[n].prefix)');
     expect(read('src/background/defi-data.ts')).toContain('get_witness_by_account');
-    expect(read('static/manifest.json')).toContain('"version": "0.31.0"');
+    expect(read('static/manifest.json')).toContain('"version": "0.32.0"');
   });
 });
