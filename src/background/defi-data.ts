@@ -4,6 +4,8 @@ import {
   isGloballySettled, ratioWarning, type PriceLike,
 } from '../lib/smartcoin';
 import { isSelfVoting, votingPowerFromStats, PROXY_TO_SELF } from '../lib/voting';
+import { parseChainTime } from '../lib/credit';
+import { loadWorkers } from './extra-data';
 import { isLifetimeMember } from '../lib/defi-ops';
 import { OPS_BY_ID, type Operation } from '../lib/ops';
 import { isWitnessOpName, witnessFromChain } from '../lib/witness-ops';
@@ -345,6 +347,11 @@ export async function loadVotingInfo(c: ChainClient, accountId: string): Promise
     .filter((x: VoteCandidate) => x.active || voted.has(x.voteId))
     .sort((a: VoteCandidate, b: VoteCandidate) => Number(BigInt(b.totalVotes) > BigInt(a.totalVotes) ? 1 : BigInt(b.totalVotes) < BigInt(a.totalVotes) ? -1 : 0) || a.name.localeCompare(b.name));
   const power = votingPowerFromStats(st ?? {});
+  const head = await c.getDynamicGlobalProperties().catch(() => null);
+  const nowSec = parseChainTime(String(head?.time ?? ''));
+  const workerBook = await loadWorkers(c, Number.isFinite(nowSec) ? nowSec : Math.floor(Date.now() / 1000)).catch((e) => ({
+    workers: [], budget: '0', note: { unsupported: false, error: (e as Error).message },
+  }));
   return {
     accountId,
     options: {
@@ -366,6 +373,9 @@ export async function loadVotingInfo(c: ChainClient, accountId: string): Promise
     },
     witnesses,
     committee,
+    workers: workerBook.workers,
+    workerBudget: workerBook.budget,
+    workersNote: workerBook.note.unsupported ? '当前节点不支持预算项目查询' : workerBook.note.error,
   };
 }
 

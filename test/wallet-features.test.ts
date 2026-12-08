@@ -337,8 +337,16 @@ describe('proposal confirm preview', () => {
     expect(named?.feePayerName).toBe('payer');
     const when = formatProposalExpiration('2026-12-15T08:43:27', 'Asia/Shanghai');
     expect(when.utc).toBe('2026-12-15 08:43:27 UTC');
-    expect(when.local).toContain('16:43');
+    expect(when.local).toMatch(/^2026-12-15 16:43 \(GMT/);
     expect(when.local).not.toContain('2026-12-15T08:43:27');
+    const enView = walletProposalView([wrapped], 'en', {
+      accounts: { [acct]: 'payer', [seller]: 'alice' },
+      assets: { '1.3.0': { symbol: 'BTS', precision: 5 }, '1.3.113': { symbol: 'CNY', precision: 4 } },
+      myAccounts: [acct],
+    });
+    expect(enView?.nested[0]?.label).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(enView?.nested[0]?.summary).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(enView?.nested[0]?.summary).toMatch(/alice/);
   });
 });
 

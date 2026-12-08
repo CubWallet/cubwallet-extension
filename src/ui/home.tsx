@@ -4,6 +4,7 @@ import { useWhitelist } from './whitelist-store';
 import { useT, usePrefs } from './prefs';
 import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
+import { isVestingDust } from '../lib/vesting';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
 import type { BalanceView, HomeAlerts, WalletState } from '../lib/messages';
@@ -209,6 +210,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
           <span className="small">{t('打开提案 / 多签', 'Open proposals')}</span>
         </button>
       ) : null}
+      <VestingHint accountId={account.id} onOpen={() => nav.go('defi', 'vesting')} />
       {alerts?.callOrderAlerts && alerts.positions.some((p) => p.accountId === account.id) ? (
         <HomeCalls positions={alerts.positions.filter((p) => p.accountId === account.id)} expanded={showAllCalls} onExpand={() => setShowAllCalls(true)} onOpen={() => nav.go('defi', 'smartcoin')} />
       ) : null}
@@ -254,6 +256,29 @@ function HomeCalls({ positions, expanded, onExpand, onOpen }: { positions: HomeA
         <button type="button" className="small-btn" data-testid="home-calls-more" onClick={onExpand}>{t(`查看全部 ${sorted.length} 个`, `Show all ${sorted.length}`)}</button>
       ) : null}
     </div>
+  );
+}
+
+function VestingHint({ accountId, onOpen }: { accountId: string; onOpen: () => void }) {
+  const t = useT();
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let stop = false;
+    void send<{ rows: { withdrawable: string; precision: number; assetId: string }[]; withdrawFee: string | null }>({ type: 'getVestingBalances', accountId }).then((v) => {
+      if (stop) return;
+      const fee = v.withdrawFee != null ? BigInt(v.withdrawFee) : null;
+      setN(v.rows.filter((r) => {
+        try { return !isVestingDust(BigInt(r.withdrawable), r.precision, r.assetId === '1.3.0' ? fee : null); } catch { return false; }
+      }).length);
+    }, () => { if (!stop) setN(0); });
+    return () => { stop = true; };
+  }, [accountId]);
+  if (!n) return null;
+  return (
+    <button type="button" className="home-alert" data-testid="vesting-banner" onClick={onOpen}>
+      <b>{t(`${n} 笔锁仓余额现在可以提取`, `${n} vesting balance${n > 1 ? 's' : ''} can be withdrawn now`)}</b>
+      <span className="small">{t('打开锁仓余额', 'Open vesting balances')}</span>
+    </button>
   );
 }
 

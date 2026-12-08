@@ -161,9 +161,11 @@ export function flattenOps(ops: Operation[], ctx: SimulateCtx, into: Operation[]
   return into;
 }
 
+/** Owner / active / special authority. Options and votes, including a preserved memo key, are not this wall. */
 function authorityChanged(payload: Record<string, unknown>): boolean {
-  return payload.owner != null || payload.active != null || payload.memo_key != null
-    || (payload.new_options != null && (payload as any).new_options?.memo_key != null);
+  if (payload.owner != null || payload.active != null) return true;
+  const ext = payload.extensions as { owner_special_authority?: unknown; active_special_authority?: unknown } | unknown[] | undefined;
+  return !!(ext && !Array.isArray(ext) && (ext.owner_special_authority || ext.active_special_authority));
 }
 
 function assetUpdatePermissionChange(payload: Record<string, unknown>, ctx: SimulateCtx): boolean {
@@ -191,7 +193,7 @@ export function assessOpRisk(op: Operation, ctx: SimulateCtx): { high: boolean; 
   let entireBalance = false;
 
   if (name === 'account_update' && authorityChanged(payload)) {
-    reasons.push({ zh: '此操作会修改账户权限（所有者/活跃/备注密钥）', en: 'This operation changes account authority (owner, active, or memo key)' });
+    reasons.push({ zh: '此操作会修改账户权限（所有者或活跃权限）', en: 'This operation changes account authority (owner or active)' });
     confirmName = acctName(payload.account, ctx);
   }
   if (name === 'account_upgrade') {
@@ -396,6 +398,45 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       if (amount && isMine(payload.account, ctx)) addDelta(deltaMap(acc), amount.assetId, -amount.amount, ctx);
       return;
     }
+    case 'vesting_balance_withdraw': {
+      takeFee(acc, payload, ctx, payload.owner);
+      const amount = amtOf(payload.amount);
+      if (amount && isMine(payload.owner, ctx)) addDelta(deltaMap(acc), amount.assetId, amount.amount, ctx);
+      return;
+    }
+    case 'htlc_create': {
+      takeFee(acc, payload, ctx, payload.from);
+      const amount = amtOf(payload.amount);
+      if (amount && isMine(payload.from, ctx)) addDelta(deltaMap(acc), amount.assetId, -amount.amount, ctx);
+      return;
+    }
+    case 'credit_offer_create': {
+      takeFee(acc, payload, ctx, payload.owner_account);
+      if (isMine(payload.owner_account, ctx) && payload.balance != null && payload.asset_type) {
+        addDelta(deltaMap(acc), String(payload.asset_type), -asBig(payload.balance), ctx);
+      }
+      return;
+    }
+    case 'credit_offer_accept': {
+      takeFee(acc, payload, ctx, payload.borrower);
+      if (isMine(payload.borrower, ctx)) {
+        const borrow = amtOf(payload.borrow_amount);
+        const col = amtOf(payload.collateral);
+        if (borrow) addDelta(deltaMap(acc), borrow.assetId, borrow.amount, ctx);
+        if (col) addDelta(deltaMap(acc), col.assetId, -col.amount, ctx);
+      }
+      return;
+    }
+    case 'credit_deal_repay': {
+      takeFee(acc, payload, ctx, payload.account);
+      if (isMine(payload.account, ctx)) {
+        const repay = amtOf(payload.repay_amount);
+        const fee = amtOf(payload.credit_fee);
+        if (repay) addDelta(deltaMap(acc), repay.assetId, -repay.amount, ctx);
+        if (fee && fee.amount > 0n) addDelta(deltaMap(acc), fee.assetId, -fee.amount, ctx);
+      }
+      return;
+    }
     case 'proposal_create':
       takeFee(acc, payload, ctx, payload.fee_paying_account);
       return; // nested ops are flattened separately
@@ -421,7 +462,6 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
     case 'committee_member_update':
     case 'worker_create':
     case 'vesting_balance_create':
-    case 'vesting_balance_withdraw':
     case 'withdraw_permission_create':
     case 'withdraw_permission_update':
     case 'withdraw_permission_claim':

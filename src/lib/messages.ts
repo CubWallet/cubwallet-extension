@@ -161,6 +161,15 @@ export type UiRequest =
   | { type: 'getPoolLiquidity'; poolId: string; accountId: string }
   | { type: 'getOpenOrders'; accountId: string }
   | { type: 'getVotingInfo'; accountId: string }
+  | { type: 'getCreditOffers'; assetId?: string; ownerId?: string }
+  | { type: 'getCreditDeals'; accountId: string; role: 'borrower' | 'lender' }
+  | { type: 'getCreditUnpaid'; offerId: string; accountId: string }
+  | { type: 'getVestingBalances'; accountId: string }
+  | { type: 'getHtlcs'; accountId: string }
+  | { type: 'getPoolChoices'; accountId: string; assetId?: string }
+  | { type: 'getAccountTickets'; accountId: string }
+  | { type: 'listSametFunds'; assetId?: string }
+  | { type: 'getWorkers' }
   | { type: 'getWitnessAccount'; accountId: string }
   | { type: 'lookupVoteCandidates'; kind: 'witness' | 'committee'; prefix: string }
   | { type: 'getPendingTxs' }
@@ -213,7 +222,7 @@ export interface SecurityPreview extends WalletOpsPreview {
   losePhrase: string;
 }
 
-export interface ProposalOpView { name: string; label: string; summaryZh: string; summaryEn: string; risk: string }
+export interface ProposalOpView { name: string; label: string; labelEn?: string; summaryZh: string; summaryEn: string; risk: string }
 
 export interface ProposalView {
   id: string;
@@ -346,9 +355,14 @@ export interface HistoryEntry {
   opId: number;
   name: string;
   label: string;
+  /** English operation name, for the English UI. */
+  labelEn?: string;
   summary: string;
+  /** English one-line summary. The detail view picks this when the UI is English. */
+  summaryEn?: string;
   /** compact one-line activity text */
   brief: string;
+  briefEn?: string;
   risk: string;
   /** for value transfers relative to the queried account */
   direction?: 'in' | 'out' | 'self';
@@ -357,6 +371,22 @@ export interface HistoryEntry {
   /** raw operation [type, data] and result, for the detail view */
   op?: [number, Record<string, unknown>];
   result?: unknown;
+  /** Amounts with symbols, excluding the fee. */
+  amountsText?: string;
+  counterparty?: string;
+  feeText?: string;
+  feeAmount?: string;
+  feeSymbol?: string;
+  /** Plain quote-per-1-base ratio for fills. Empty when the operation has no price. */
+  price?: string;
+  legs?: { assetId: string; symbol: string; amount: string; side?: string }[];
+  assetIds?: string[];
+  group?: string;
+  /**
+   * Memo plaintext. Filled only while the wallet is unlocked, and only on this response.
+   * Never written to storage.
+   */
+  memo?: string;
   /** local broadcast lifecycle (pending txs merged into activity) */
   status?: 'pending' | 'completed' | 'failed';
 }
@@ -541,6 +571,27 @@ export interface VotingInfo {
   power: { balance: string; inOrders: string; tickets: string; total: string; vpActive: string | null };
   witnesses: VoteCandidate[];
   committee: VoteCandidate[];
+  workers: WorkerVoteRow[];
+  workerBudget: string;
+  workersNote?: string;
+}
+
+export interface WorkerVoteRow {
+  id: string;
+  name: string;
+  url: string;
+  accountId: string;
+  accountName?: string;
+  dailyPay: string;
+  begin: string;
+  end: string;
+  votesFor: string;
+  votesAgainst: string;
+  voteFor: string;
+  voteAgainst: string;
+  netVotes: string;
+  phase: 'active' | 'upcoming' | 'ended';
+  funded: boolean;
 }
 
 import type { WhitelistEntry } from './whitelist';

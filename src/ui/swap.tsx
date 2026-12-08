@@ -3,7 +3,7 @@ import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { AssetIcon, Icon, Modal, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
-import { formatAmount, parseAmount } from '../lib/amount';
+import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
 import { minToReceive, rankPools, marketRestriction, PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, Quote, PoolObject } from '../lib/swap';
@@ -121,7 +121,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
 
   let sell: bigint | null = null, amountErr: string | null = null;
   if (amount && from) {
-    try { sell = parseAmount(amount, from.precision); if (sell <= 0n) amountErr = t('数量必须大于 0', 'Amount must be > 0'); } catch (e) { amountErr = (e as Error).message; }
+    try { sell = parseAmount(amount, from.precision); if (sell <= 0n) amountErr = t('数量必须大于 0', 'Amount must be > 0'); } catch (e) { amountErr = shownError(e, t); }
   }
   const ranked = useMemo(() => (data && sell && sell > 0n && pairPools.length ? rankPools(pairPools, fromId, sell, data.assets) : []), [data, sell, pairPools, fromId]);
   const chosen = ranked.find((r) => r.pool.id === poolPick) ?? ranked[0];

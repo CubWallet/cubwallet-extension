@@ -3,7 +3,7 @@
  * Price is "receive units per 1 sell unit", the same convention as limit_order_create.
  * delta_amount_to_sell is next_for_sale - current_for_sale (negative refunds the seller).
  */
-import { amountFromPrice } from './amount';
+import { amountFromPrice, biError } from './amount';
 
 export interface ChainAssetAmt { amount: string; asset_id: string }
 export interface ChainPrice { base: ChainAssetAmt; quote: ChainAssetAmt }
@@ -31,23 +31,23 @@ export function priceToChain(
   receivePrecision: number,
 ): ChainPrice {
   const t = price.trim();
-  if (!PRICE_RE.test(t)) throw new Error('价格格式无效');
+  if (!PRICE_RE.test(t)) throw biError('价格格式无效', 'Invalid price');
   const [i, f = ''] = t.split('.') as [string, string?];
-  if (f.length > 18) throw new Error('价格最多 18 位小数');
+  if (f.length > 18) throw biError('价格最多 18 位小数', 'Price can have at most 18 decimal places');
   const num = BigInt(i + f);
-  if (num <= 0n) throw new Error('价格必须大于 0');
-  if (!Number.isInteger(sellPrecision) || sellPrecision < 0 || sellPrecision > 18) throw new Error('卖出资产精度无效');
-  if (!Number.isInteger(receivePrecision) || receivePrecision < 0 || receivePrecision > 18) throw new Error('买入资产精度无效');
+  if (num <= 0n) throw biError('价格必须大于 0', 'Price must be greater than 0');
+  if (!Number.isInteger(sellPrecision) || sellPrecision < 0 || sellPrecision > 18) throw biError('卖出资产精度无效', 'Invalid precision for the asset being sold');
+  if (!Number.isInteger(receivePrecision) || receivePrecision < 0 || receivePrecision > 18) throw biError('买入资产精度无效', 'Invalid precision for the asset being bought');
   let baseSat = 10n ** BigInt(f.length) * 10n ** BigInt(sellPrecision);
   let quoteSat = num * 10n ** BigInt(receivePrecision);
   const g = gcd(baseSat, quoteSat);
   baseSat /= g;
   quoteSat /= g;
-  if (baseSat <= 0n || quoteSat <= 0n) throw new Error('价格无效');
-  if (baseSat >= 2n ** 63n || quoteSat >= 2n ** 63n) throw new Error('价格数值过大');
+  if (baseSat <= 0n || quoteSat <= 0n) throw biError('价格无效', 'Invalid price');
+  if (baseSat >= 2n ** 63n || quoteSat >= 2n ** 63n) throw biError('价格数值过大', 'Price is too large');
   // The encoded price must reproduce the same receive amount the create form would use.
   const check = amountFromPrice(baseSat, sellPrecision, receivePrecision, t);
-  if (check !== quoteSat) throw new Error('价格无法按资产精度精确表示');
+  if (check !== quoteSat) throw biError('价格无法按资产精度精确表示', 'This price cannot be represented exactly at the asset precision');
   return {
     base: { amount: baseSat.toString(), asset_id: sellAssetId },
     quote: { amount: quoteSat.toString(), asset_id: receiveAssetId },
@@ -56,7 +56,7 @@ export function priceToChain(
 
 /** Decimal string of receive units per 1 sell unit, trimmed, at most `digits` fractional digits. */
 export function humanPrice(baseAmt: bigint, quoteAmt: bigint, basePrecision: number, quotePrecision: number, digits = 8): string {
-  if (baseAmt <= 0n || quoteAmt <= 0n) throw new Error('价格无效');
+  if (baseAmt <= 0n || quoteAmt <= 0n) throw biError('价格无效', 'Invalid price');
   const scale = 10n ** BigInt(digits);
   const v = (quoteAmt * 10n ** BigInt(basePrecision) * scale) / (baseAmt * 10n ** BigInt(quotePrecision));
   const s = v.toString().padStart(digits + 1, '0');
@@ -67,11 +67,11 @@ export function humanPrice(baseAmt: bigint, quoteAmt: bigint, basePrecision: num
 
 /** Signed change in the amount still for sale. Null when the amount is unchanged. */
 export function deltaAmountToSell(currentForSale: bigint, nextForSale: bigint, assetId: string): ChainAssetAmt | null {
-  if (nextForSale <= 0n) throw new Error('改单后的卖出数量必须大于 0');
-  if (nextForSale >= 2n ** 63n) throw new Error('卖出数量过大');
+  if (nextForSale <= 0n) throw biError('改单后的卖出数量必须大于 0', 'The new amount for sale must be greater than 0');
+  if (nextForSale >= 2n ** 63n) throw biError('卖出数量过大', 'Amount for sale is too large');
   const d = nextForSale - currentForSale;
   if (d === 0n) return null;
-  if (d <= -(2n ** 63n) || d >= 2n ** 63n) throw new Error('数量变化超出范围');
+  if (d <= -(2n ** 63n) || d >= 2n ** 63n) throw biError('数量变化超出范围', 'The amount change is out of range');
   return { amount: d.toString(), asset_id: assetId };
 }
 
@@ -101,11 +101,11 @@ export interface LimitOrderUpdatePreview {
 }
 
 export function previewLimitOrderUpdate(input: LimitOrderUpdateInput): LimitOrderUpdatePreview {
-  if (!/^1\.2\.\d+$/.test(input.seller)) throw new Error('账户 ID 格式不正确');
-  if (!/^1\.7\.\d+$/.test(input.orderId)) throw new Error('订单 ID 格式不正确');
-  if (input.forSale <= 0n) throw new Error('当前挂单数量无效');
+  if (!/^1\.2\.\d+$/.test(input.seller)) throw biError('账户 ID 格式不正确', 'Invalid account id');
+  if (!/^1\.7\.\d+$/.test(input.orderId)) throw biError('订单 ID 格式不正确', 'Invalid order id');
+  if (input.forSale <= 0n) throw biError('当前挂单数量无效', 'The open amount is invalid');
   const delta = input.nextForSale - input.forSale;
-  if (input.nextForSale <= 0n) throw new Error('改单后的卖出数量必须大于 0');
+  if (input.nextForSale <= 0n) throw biError('改单后的卖出数量必须大于 0', 'The new amount for sale must be greater than 0');
   const keep = input.nextPrice == null || input.nextPrice.trim() === '';
   const encoded = keep ? null : priceToChain(input.nextPrice!, input.sellAssetId, input.sellPrecision, input.receiveAssetId, input.receivePrecision);
   const sameRatio = encoded != null && input.priceQuote * BigInt(encoded.base.amount) === input.priceBase * BigInt(encoded.quote.amount);
@@ -127,6 +127,6 @@ export function buildLimitOrderUpdate(input: LimitOrderUpdateInput): [string, Re
   const delta = deltaAmountToSell(input.forSale, input.nextForSale, input.sellAssetId);
   if (delta) data.delta_amount_to_sell = delta;
   if (input.newExpiration) data.new_expiration = input.newExpiration;
-  if (!data.new_price && !data.delta_amount_to_sell && !data.new_expiration) throw new Error('价格、数量和过期时间都没有变化');
+  if (!data.new_price && !data.delta_amount_to_sell && !data.new_expiration) throw biError('价格、数量和过期时间都没有变化', 'Price, amount, and expiration are unchanged');
   return ['limit_order_update', data];
 }

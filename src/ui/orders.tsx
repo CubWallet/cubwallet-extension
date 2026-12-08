@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { AssetIcon, PageHeader, TxSuccess } from './kit';
-import { amountFromPrice, formatAmount, parseAmount } from '../lib/amount';
+import { amountFromPrice, formatAmount, parseAmount, shownError } from '../lib/amount';
 import type { AssetRef, BalanceView, OpenOrderView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { formatProposalExpiration } from '../lib/proposal-wrap';
 import type { ConfirmVisual } from '../lib/confirm-visual';
 import { displayPrice, formatOrderPrice, MarketMid } from '../lib/market-mid';
 import { buildLimitOrderUpdate, humanPrice, knownAssetPrecision, previewLimitOrderUpdate } from '../lib/order-update';
@@ -140,7 +141,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
   try {
     if (sellAst && recvAst && amount && price) recvEst = formatAmount(amountFromPrice(parseAmount(amount, sellAst.precision), sellAst.precision, recvAst.precision, price).toString(), recvAst.precision);
   } catch { recvEst = ''; }
-  const go = () => { setFormError(null); void place().catch((e) => setFormError((e as Error).message)); };
+  const go = () => { setFormError(null); void place().catch((e) => setFormError(shownError(e, t))); };
   return (
     <div className="screen" data-testid="defi-orders">
       {embedded ? null : <PageHeader title={t('限价挂单', 'Limit orders')} onBack={onBack} />}
@@ -209,11 +210,11 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
                 <div className="grow left">
                   <b>{t('卖出', 'Sell')} {formatAmount(o.forSale, o.sellAsset.precision)} {o.sellAsset.symbol}</b>
                   <span className="menu-sub">{t('至少买入', 'Min receive')} {formatAmount(o.minReceive, o.receiveAsset.precision)} {o.receiveAsset.symbol} · {o.priceText}</span>
-                  <span className="menu-sub">{t('过期', 'Expires')} {o.expiration} · {o.id}</span>
+                  <span className="menu-sub">{t('过期', 'Expires')} {formatProposalExpiration(o.expiration).local} · {o.id}</span>
                 </div>
                 <div className="row">
                   <button type="button" className="small-btn" data-testid="order-edit" disabled={watchOnly || !knownAssetPrecision(o.sellAsset.precision) || !knownAssetPrecision(o.receiveAsset.precision)} onClick={() => beginEdit(o)}>{t('改单', 'Update')}</button>
-                  <button type="button" className="small-btn" data-testid="order-cancel" disabled={watchOnly} onClick={() => void cancel(o.id).catch((e) => setFormError((e as Error).message))}>{t('撤单', 'Cancel')}</button>
+                  <button type="button" className="small-btn" data-testid="order-cancel" disabled={watchOnly} onClick={() => void cancel(o.id).catch((e) => setFormError(shownError(e, t)))}>{t('撤单', 'Cancel')}</button>
                 </div>
                 {editId === o.id ? (
                   <div className="order-edit" data-testid="order-edit-form">
@@ -222,7 +223,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
                     <label className="field grow"><span className="field-label">{t('卖出数量', 'Amount for sale')}</span>
                       <input data-testid="order-edit-amount" value={editAmt} onChange={(e) => setEditAmt(e.target.value.trim())} inputMode="decimal" /></label>
                     <OrderEditPreview o={o} price={editPrice} amount={editAmt} />
-                    <button type="button" className="primary small-btn" data-testid="order-edit-go" onClick={() => { setFormError(null); void updateOrder(o).catch((e) => setFormError((e as Error).message)); }}>{t('预览改单', 'Preview update')}</button>
+                    <button type="button" className="primary small-btn" data-testid="order-edit-go" onClick={() => { setFormError(null); void updateOrder(o).catch((e) => setFormError(shownError(e, t))); }}>{t('预览改单', 'Preview update')}</button>
                   </div>
                 ) : null}
               </li>
@@ -250,7 +251,7 @@ function OrderEditPreview({ o, price, amount }: { o: OpenOrderView; price: strin
       : `${preview.delta > 0n ? '+' : ''}${formatAmount(preview.delta.toString(), o.sellAsset.precision)} ${o.sellAsset.symbol}`;
     text = `${t('价格', 'Price')} ${preview.humanPrice} ${o.receiveAsset.symbol}/${o.sellAsset.symbol} · ${t('数量变化', 'Amount change')} ${delta}`;
   } catch (e) {
-    text = (e as Error).message;
+    text = shownError(e, t);
   }
   return <p className="small muted" data-testid="order-edit-preview">{text}</p>;
 }

@@ -20,7 +20,8 @@ import {
   deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation, requiredAuthorities,
   mergeAuthorities, assertSignable, RequiredAuth,
 } from '../lib/ops';
-import { collectIds, collectMemos, compactOpLine, describeOperation } from '../lib/describe';
+import { collectIds, collectMemos, compactOpLine, describeOperation, opTypeName } from '../lib/describe';
+import { historyFacts } from '../lib/history-export';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
 import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn } from '../lib/phrase-vault';
@@ -36,6 +37,8 @@ import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMateria
 import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
 import { humanPrice } from '../lib/order-update';
 import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
+import { loadAccountTickets, loadCreditDeals, loadCreditOffers, loadHtlcs, loadPoolChoices, loadSametFunds, loadUnpaidOnOffer, loadVestingBalances, loadWorkers } from './extra-data';
+import { parseChainTime } from '../lib/credit';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
 import type { AccountSecurityView, ProposalParams, ProposalView, SecurityPreview, SecurityUpdateRequest } from '../lib/messages';
@@ -165,9 +168,10 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
   let items: HistoryEntry[] = page.items.map((it) => {
     const def = OPS_BY_ID.get(it.op[0]);
     let summary = def?.label ?? `操作 #${it.op[0]}`;
+    let summaryEn = opTypeName(def?.name ?? '', def?.label ?? '', 'en');
     let risk = def?.baseRisk ?? 'normal';
     try {
-      const v = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts });
+      const v = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts, lang: 'zh' });
       summary = v.summary;
       risk = v.risk;
       // History shows executed ops: the "virtual op, can't be signed" warning is a signing concern, not a risk.
@@ -175,13 +179,23 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     } catch {
       /* unknown/unexpected shape: keep label */
     }
+    try {
+      summaryEn = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts, lang: 'en' }).summary;
+    } catch {
+      /* keep the English type name */
+    }
     const d = it.op[1] ?? {};
     const from = d.from ?? d.from_account ?? d.issuer, to = d.to ?? d.issue_to_account ?? d.to_account;
     const direction = from && to ? (from === accountId && to === accountId ? 'self' : to === accountId ? 'in' : from === accountId ? 'out' : undefined) : undefined;
-    let brief = def?.label ?? `操作 #${it.op[0]}`;
-    try { brief = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId); } catch { /* keep label */ }
-    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, brief, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result };
+    const zhLabel = def?.label ?? `操作 #${it.op[0]}`;
+    let brief = zhLabel;
+    let briefEn = opTypeName(def?.name ?? '', zhLabel, 'en');
+    try { brief = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId, 'zh'); } catch { /* keep label */ }
+    try { briefEn = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId, 'en'); } catch { /* keep english type */ }
+    const facts = historyFacts(it.op as Operation, { accounts, assets }, accountId, direction);
+    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: zhLabel, labelEn: opTypeName(def?.name ?? '', zhLabel, 'en'), summary, summaryEn, brief, briefEn, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result, ...facts };
   });
+  if (await isUnlocked()) await attachHistoryMemos(items, s.preferences.language === 'en' ? '(could not decrypt memo)' : '(备注解密失败)');
   if (before == null) {
     const lang = s.preferences.language === 'en' ? 'en' : 'zh';
     items = mergePendingHistory(items, await store.getPendingTxs(), n, accountId, lang);
@@ -189,6 +203,31 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     items = sortHistoryNewestFirst(items);
   }
   return { items, next: page.next, source: page.source, esError: page.esError };
+}
+
+/** Decrypt transfer memos for this response only. The plaintext is not written to storage. */
+async function attachHistoryMemos(items: HistoryEntry[], failLabel: string): Promise<void> {
+  const found: { index: number; memo: any }[] = [];
+  items.forEach((it, index) => {
+    if (!it.op) return;
+    for (const m of collectMemos([it.op])) found.push({ index, memo: m.memo });
+  });
+  if (!found.length) return;
+  await withVault(async (data) => {
+    for (const { index, memo: m } of found) {
+      const k = data.accounts.flatMap((a) => a.keys).find((x) => x.pub === m.from || x.pub === m.to);
+      if (!k) continue;
+      const priv = hexToBytes(k.priv);
+      try {
+        const other = parsePublicKey(k.pub === m.from ? m.to : m.from).bytes;
+        items[index]!.memo = await decryptMemo(priv, other, String(m.nonce), hexToBytes(m.message));
+      } catch {
+        items[index]!.memo = failLabel;
+      } finally {
+        wipe(priv);
+      }
+    }
+  });
 }
 
 const PENDING_ALARM = 'bts-pending';
@@ -2476,10 +2515,17 @@ async function getProposals(accountId: string): Promise<{ items: ProposalView[];
     const aK: string[] = p.available_key_approvals ?? [];
     const opsRaw: Operation[] = p.proposed_transaction?.operations ?? [];
     const ops = opsRaw.map((o, i) => {
-      let summaryZh = '', summaryEn = '', label = '', risk = 'normal';
-      try { const v = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'zh' }); summaryZh = v.summary; label = v.label; risk = v.risk; } catch { /* keep */ }
-      try { summaryEn = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'en' }).summary; } catch { summaryEn = summaryZh; }
-      return { name: OPS_BY_ID.get(o[0])?.name ?? `op_${o[0]}`, label, summaryZh, summaryEn: summaryEn || summaryZh, risk };
+      const name = OPS_BY_ID.get(o[0])?.name ?? `op_${o[0]}`;
+      let summaryZh = '', summaryEn = '', label = name, labelEn = name, risk = 'normal';
+      try {
+        const zh = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'zh' });
+        summaryZh = zh.summary; label = zh.label; risk = zh.risk;
+      } catch { /* keep */ }
+      try {
+        const en = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'en' });
+        summaryEn = en.summary; labelEn = en.label;
+      } catch { summaryEn = summaryZh; }
+      return { name, label, labelEn, summaryZh, summaryEn: summaryEn || summaryZh, risk };
     });
     const memberOf = (R: string, role: 'active' | 'owner') => (reqMap.get(R)?.[role]?.account_auths ?? []).some(([id]: [string]) => id === acct.id);
     const keyIn = (R: string, role: 'active' | 'owner') => (reqMap.get(R)?.[role]?.key_auths ?? []).map(([k]: [string]) => k).filter((k: string) => activePubsMine.has(k));
@@ -2816,6 +2862,28 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return loadOpenOrders(client((await store.getMeta()).network), req.accountId);
     case 'getVotingInfo':
       return loadVotingInfo(client((await store.getMeta()).network), req.accountId);
+    case 'getCreditOffers':
+      return loadCreditOffers(client((await store.getMeta()).network), { assetId: req.assetId, ownerId: req.ownerId });
+    case 'getCreditDeals':
+      return loadCreditDeals(client((await store.getMeta()).network), req.accountId, req.role);
+    case 'getCreditUnpaid':
+      return loadUnpaidOnOffer(client((await store.getMeta()).network), req.offerId, req.accountId);
+    case 'getVestingBalances':
+      return loadVestingBalances(client((await store.getMeta()).network), req.accountId);
+    case 'getHtlcs':
+      return loadHtlcs(client((await store.getMeta()).network), req.accountId);
+    case 'getPoolChoices':
+      return loadPoolChoices(client((await store.getMeta()).network), req.accountId, req.assetId);
+    case 'getAccountTickets':
+      return loadAccountTickets(client((await store.getMeta()).network), req.accountId);
+    case 'listSametFunds':
+      return loadSametFunds(client((await store.getMeta()).network), req.assetId);
+    case 'getWorkers': {
+      const c = client((await store.getMeta()).network);
+      const head = await c.getDynamicGlobalProperties().catch(() => null);
+      const nowSec = parseChainTime(String(head?.time ?? ''));
+      return loadWorkers(c, Number.isFinite(nowSec) ? nowSec : Math.floor(Date.now() / 1000));
+    }
     case 'getWitnessAccount':
       return loadWitnessAccount(client((await store.getMeta()).network), req.accountId);
     case 'lookupVoteCandidates':

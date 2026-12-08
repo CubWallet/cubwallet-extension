@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { send } from './common';
 import { useT } from './prefs';
 import { Icon, shortId } from './kit';
+import { shownError } from '../lib/amount';
 import { totalWeight, type Authority } from '../lib/authority';
 
 /** Editable owner/active authority: threshold, keys and accounts with weights. */
@@ -53,7 +54,7 @@ export function AuthorityEditor({
       setAddVal('');
       setAddWeight('1');
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(shownError(e, t));
     }
   };
   return (

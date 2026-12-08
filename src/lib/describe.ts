@@ -106,12 +106,14 @@ const AUTO_REPAY = ['不自动还款', '到期全额自动还款', '到期按可
 
 export class Fmt {
   constructor(readonly r: Resolved) {}
+  private get en() { return this.r.lang === 'en'; }
   acct = (id: unknown): string => {
     const s = String(id);
-    if (s === '1.2.4') return 'temp-account [1.2.4](临时账户)';
+    if (s === '1.2.4') return this.en ? 'temp-account [1.2.4]' : 'temp-account [1.2.4](临时账户)';
     const n = this.r.accounts[s];
-    const mine = this.r.myAccounts.includes(s) ? '(我的账户)' : '';
-    return n ? `${n} [${s}]${mine}` : `[${s}] (未能解析账户名)`;
+    const mine = this.r.myAccounts.includes(s) ? (this.en ? ' (mine)' : '(我的账户)') : '';
+    if (n) return `${n} [${s}]${mine}`;
+    return this.en ? `[${s}] (unresolved account)` : `[${s}] (未能解析账户名)`;
   };
   sym = (id: unknown): string => {
     const a = this.r.assets[String(id)];
@@ -119,7 +121,7 @@ export class Fmt {
   };
   amt = (a: any): string => {
     const asset = this.r.assets[a?.asset_id];
-    if (!asset) return `${a?.amount} (原始单位) 资产 [${a?.asset_id}] (未能解析)`;
+    if (!asset) return this.en ? `${a?.amount} raw [${a?.asset_id}] (unresolved asset)` : `${a?.amount} (原始单位) 资产 [${a?.asset_id}] (未能解析)`;
     return `${formatAmount(a.amount, asset.precision)} ${asset.symbol} [${a.asset_id}]`;
   };
   price = (p: any): string => `${this.amt(p?.base)} / ${this.amt(p?.quote)}`;
@@ -132,7 +134,8 @@ export class Fmt {
   };
   opName = (n: unknown): string => {
     const d = OPS_BY_ID.get(Number(n));
-    return d ? `${d.label} (${d.name}, #${d.id})` : `#${n}`;
+    if (!d) return `#${n}`;
+    return this.en ? `${opTypeName(d.name, d.label, 'en')} (${d.name})` : `${d.label} (${d.name}, #${d.id})`;
   };
   /** generic value formatter with field-name hints */
   value = (key: string, v: any, path: string): string => {
@@ -315,19 +318,118 @@ function authText(o: Operation, f: Fmt): { text: string; owner: boolean } {
   return { text: parts.join(';') || '(无)', owner: req.owner.length > 0 };
 }
 
+/** English one-line summary. Side effects (warnings, risk) stay on the Chinese SPECIFIC pass. */
+function englishOpSummary(name: string, d: any, f: Fmt): string | undefined {
+  const a = (id: unknown) => f.acct(id);
+  const m = (x: any) => f.amt(x);
+  switch (name) {
+    case 'transfer': return `${a(d.from)} transfers ${m(d.amount)} to ${a(d.to)}`;
+    case 'limit_order_create': return `${a(d.seller)} sells ${m(d.amount_to_sell)}, minimum receive ${m(d.min_to_receive)}${d.extensions?.on_fill?.length ? ' (take-profit after fill)' : ''}`;
+    case 'limit_order_cancel': return `${a(d.fee_paying_account)} cancels order ${d.order}`;
+    case 'limit_order_update': return `${a(d.seller)} updates order ${d.order}${d.new_price ? ', new price ' + f.price(d.new_price) : ''}${d.delta_amount_to_sell ? ', sell change ' + m(d.delta_amount_to_sell) : ''}`;
+    case 'call_order_update': return `${a(d.funding_account)} adjusts debt: collateral ${m(d.delta_collateral)}, debt ${m(d.delta_debt)}`;
+    case 'fill_order': return `Order ${d.order_id} filled: ${a(d.account_id)} pays ${m(d.pays)} and receives ${m(d.receives)}`;
+    case 'account_create': return `${a(d.registrar)} registers “${d.name}”`;
+    case 'account_update': {
+      const parts: string[] = [];
+      if (d.owner) parts.push('owner authority');
+      if (d.active) parts.push('active authority');
+      if (d.extensions?.owner_special_authority || d.extensions?.active_special_authority) parts.push('special authority');
+      if (d.new_options) parts.push('options (memo key / votes / proxy)');
+      return `Update ${a(d.account)}: ${parts.join(', ') || '(no change)'}`;
+    }
+    case 'account_whitelist': return `${a(d.authorizing_account)} sets ${a(d.account_to_list)} listing to ${d.new_listing}`;
+    case 'account_upgrade': return `${a(d.account_to_upgrade)} upgrades to lifetime member`;
+    case 'account_transfer': return `Transfer account ${a(d.account_id)} to ${a(d.new_owner)}`;
+    case 'asset_create': return `${a(d.issuer)} creates asset ${d.symbol} (precision ${d.precision}${d.bitasset_opts ? ', smartcoin' : ''}${d.is_prediction_market ? ', prediction market' : ''})`;
+    case 'asset_update': return `${a(d.issuer)} updates asset ${f.sym(d.asset_to_update)}`;
+    case 'asset_update_bitasset': return `${a(d.issuer)} updates smartcoin ${f.sym(d.asset_to_update)} (backing ${f.sym(d.new_options?.short_backing_asset)})`;
+    case 'asset_update_feed_producers': return `${a(d.issuer)} sets feed producers for ${f.sym(d.asset_to_update)}: ${(d.new_feed_producers ?? []).map(a).join(', ') || '(none)'}`;
+    case 'asset_issue': return `${a(d.issuer)} issues ${m(d.asset_to_issue)} to ${a(d.issue_to_account)}`;
+    case 'asset_reserve': return `${a(d.payer)} burns ${m(d.amount_to_reserve)}`;
+    case 'asset_fund_fee_pool': return `${a(d.from_account)} funds the fee pool of ${f.sym(d.asset_id)} with ${m({ amount: d.amount, asset_id: '1.3.0' })}`;
+    case 'asset_settle': return `${a(d.account)} force-settles ${m(d.amount)}`;
+    case 'asset_global_settle': return `${a(d.issuer)} globally settles ${f.sym(d.asset_to_settle)} at ${f.price(d.settle_price)}`;
+    case 'asset_publish_feed': return `${a(d.publisher)} publishes a feed for ${f.sym(d.asset_id)}: ${f.price(d.feed?.settlement_price)}`;
+    case 'witness_create': return `${a(d.witness_account)} registers as a witness`;
+    case 'witness_update': return `${a(d.witness_account)} updates witness ${d.witness}`;
+    case 'proposal_create': return `${a(d.fee_paying_account)} creates a proposal (${(d.proposed_ops ?? []).length} ops), expires ${d.expiration_time} UTC`;
+    case 'proposal_update': {
+      const adds = [...(d.active_approvals_to_add ?? []), ...(d.owner_approvals_to_add ?? []), ...(d.key_approvals_to_add ?? [])];
+      return `${a(d.fee_paying_account)} ${adds.length ? 'approves' : 'revokes approval of'} proposal ${d.proposal}`;
+    }
+    case 'proposal_delete': return `${a(d.fee_paying_account)} deletes proposal ${d.proposal}`;
+    case 'withdraw_permission_create': return `${a(d.withdraw_from_account)} lets ${a(d.authorized_account)} withdraw on a schedule`;
+    case 'withdraw_permission_update': return `${a(d.withdraw_from_account)} updates withdrawal permission ${d.permission_to_update}`;
+    case 'withdraw_permission_claim': return `${a(d.withdraw_to_account)} claims ${m(d.amount_to_withdraw)} from ${a(d.withdraw_from_account)}`;
+    case 'withdraw_permission_delete': return `${a(d.withdraw_from_account)} revokes withdrawal permission ${d.withdrawal_permission}`;
+    case 'committee_member_create': return `${a(d.committee_member_account)} registers as a committee member`;
+    case 'committee_member_update': return `${a(d.committee_member_account)} updates committee member ${d.committee_member}`;
+    case 'committee_member_update_global_parameters': return 'Committee updates global chain parameters and the fee schedule';
+    case 'vesting_balance_create': return `${a(d.creator)} vests ${m(d.amount)} for ${a(d.owner)}`;
+    case 'vesting_balance_withdraw': return `${a(d.owner)} withdraws ${m(d.amount)} from vesting ${d.vesting_balance}`;
+    case 'worker_create': return `${a(d.owner)} creates worker “${d.name}”, daily pay ${m({ amount: d.daily_pay, asset_id: '1.3.0' })}`;
+    case 'custom': return `${a(d.payer)} submits custom data (id ${d.id}, ${String(d.data ?? '').length / 2} bytes)`;
+    case 'assert': return `${a(d.fee_paying_account)} submits ${(d.predicates ?? []).length} on-chain assertions`;
+    case 'balance_claim': return `${a(d.deposit_to_account)} claims balance ${d.balance_to_claim}: ${m(d.total_claimed)}`;
+    case 'override_transfer': return `Issuer ${a(d.issuer)} forces ${m(d.amount)} from ${a(d.from)} to ${a(d.to)}`;
+    case 'transfer_to_blind': return `${a(d.from)} moves ${m(d.amount)} into blind balances (${(d.outputs ?? []).length} outputs)`;
+    case 'blind_transfer': return `Blind transfer: ${(d.inputs ?? []).length} inputs → ${(d.outputs ?? []).length} outputs`;
+    case 'transfer_from_blind': return `Blind withdrawal of ${m(d.amount)} to ${a(d.to)}`;
+    case 'asset_settle_cancel': return `Settlement ${d.settlement} cancelled, ${m(d.amount)} returned to ${a(d.account)}`;
+    case 'asset_claim_fees': return `${a(d.issuer)} claims market fees ${m(d.amount_to_claim)}`;
+    case 'fba_distribute': return `FBA ${d.fba_id} pays ${m({ amount: d.amount, asset_id: '1.3.0' })} to ${a(d.account_id)}`;
+    case 'bid_collateral': return `${a(d.bidder)} bids collateral ${m(d.additional_collateral)} for debt ${m(d.debt_covered)}`;
+    case 'execute_bid': return `${a(d.bidder)} bid filled: debt ${m(d.debt)}, collateral ${m(d.collateral)}`;
+    case 'asset_claim_pool': return `${a(d.issuer)} claims ${m(d.amount_to_claim)} from the fee pool of ${f.sym(d.asset_id)}`;
+    case 'asset_update_issuer': return `${a(d.issuer)} transfers issuer of ${f.sym(d.asset_to_update)} to ${a(d.new_issuer)}`;
+    case 'htlc_create': return `${a(d.from)} creates an HTLC of ${m(d.amount)} to ${a(d.to)}, claimable for ${d.claim_period_seconds}s`;
+    case 'htlc_redeem': return `${a(d.redeemer)} redeems HTLC ${d.htlc_id}`;
+    case 'htlc_redeemed': return `HTLC ${d.htlc_id} redeemed by ${a(d.redeemer)} for ${m(d.amount)}`;
+    case 'htlc_extend': return `${a(d.update_issuer)} extends HTLC ${d.htlc_id} by ${d.seconds_to_add}s`;
+    case 'htlc_refund': return `HTLC ${d.htlc_id} refunds ${m(d.htlc_amount)} to ${a(d.to)}`;
+    case 'custom_authority_create': return `${a(d.account)} creates a custom authority for ${f.opName(d.operation_type)}`;
+    case 'custom_authority_update': return `${a(d.account)} updates custom authority ${d.authority_to_update}`;
+    case 'custom_authority_delete': return `${a(d.account)} deletes custom authority ${d.authority_to_delete}`;
+    case 'ticket_create': return `${a(d.account)} creates a voting ticket ${m(d.amount)}`;
+    case 'ticket_update': return `${a(d.account)} updates ticket ${d.ticket}`;
+    case 'liquidity_pool_create': return `${a(d.account)} creates pool ${f.sym(d.asset_a)} / ${f.sym(d.asset_b)} (share ${f.sym(d.share_asset)})`;
+    case 'liquidity_pool_delete': return `${a(d.account)} deletes pool ${d.pool}`;
+    case 'liquidity_pool_deposit': return `${a(d.account)} deposits ${m(d.amount_a)} + ${m(d.amount_b)} into pool ${d.pool}`;
+    case 'liquidity_pool_withdraw': return `${a(d.account)} withdraws share ${m(d.share_amount)} from pool ${d.pool}`;
+    case 'liquidity_pool_exchange': return `${a(d.account)} sells ${m(d.amount_to_sell)} in pool ${d.pool}, minimum ${m(d.min_to_receive)}`;
+    case 'liquidity_pool_update': return `${a(d.account)} updates fees of pool ${d.pool}`;
+    case 'samet_fund_create': return `${a(d.owner_account)} creates a flash-loan fund of ${m({ amount: d.balance, asset_id: d.asset_type })}`;
+    case 'samet_fund_delete': return `${a(d.owner_account)} deletes flash-loan fund ${d.fund_id}`;
+    case 'samet_fund_update': return `${a(d.owner_account)} updates flash-loan fund ${d.fund_id}`;
+    case 'samet_fund_borrow': return `${a(d.borrower)} borrows ${m(d.borrow_amount)} from fund ${d.fund_id}`;
+    case 'samet_fund_repay': return `${a(d.account)} repays fund ${d.fund_id}: ${m(d.repay_amount)} + fee ${m(d.fund_fee)}`;
+    case 'credit_offer_create': return `${a(d.owner_account)} creates a credit offer of ${m({ amount: d.balance, asset_id: d.asset_type })}`;
+    case 'credit_offer_delete': return `${a(d.owner_account)} deletes credit offer ${d.offer_id}`;
+    case 'credit_offer_update': return `${a(d.owner_account)} updates credit offer ${d.offer_id}`;
+    case 'credit_offer_accept': return `${a(d.borrower)} borrows ${m(d.borrow_amount)} against ${m(d.collateral)} (offer ${d.offer_id})`;
+    case 'credit_deal_repay': return `${a(d.account)} repays deal ${d.deal_id}: ${m(d.repay_amount)} + fee ${m(d.credit_fee)}`;
+    case 'credit_deal_expired': return `Deal ${d.deal_id} expired: ${a(d.borrower)} left ${m(d.unpaid_amount)} unpaid`;
+    case 'credit_deal_update': return `${a(d.account)} sets auto-repay on deal ${d.deal_id}`;
+    default: return undefined;
+  }
+}
+
 export function describeOperation(op: Operation, index: number, r: Resolved, path = String(index), depth = 0): OpView {
   const def = OPS_BY_ID.get(op[0]);
   if (!def) throw new Error(`不支持的操作 ${op[0]}`);
   const d: any = op[1];
+  const lang = r.lang === 'en' ? 'en' : 'zh';
   const f = new Fmt(r);
   const warnings: string[] = [];
   let risk: Risk = def.baseRisk;
   const ctx: Ctx = { d, f, path, warn: (w) => warnings.push(w), risk: (x) => { risk = x; } };
   let summary: string;
   try {
-    summary = SPECIFIC[def.name]?.(ctx) ?? def.label;
+    const zh = SPECIFIC[def.name]?.(ctx) ?? def.label;
+    summary = lang === 'en' ? (englishOpSummary(def.name, d, f) ?? opTypeName(def.name, def.label, 'en')) : zh;
   } catch {
-    summary = def.label;
+    summary = lang === 'en' ? opTypeName(def.name, def.label, 'en') : def.label;
   }
   const rows: [string, string][] = [];
   for (const [k, v] of Object.entries(d)) {
@@ -382,7 +484,8 @@ export function describeOperation(op: Operation, index: number, r: Resolved, pat
   if (warnings.some((w) => w.startsWith('⚠️'))) risk = 'high';
   const visual = confirmVisual(op, r);
   const headline = headlineOf(op, r);
-  return { path, index, name: def.name, label: def.label, risk, summary, headline, visual, rows, warnings, nested, nestedTitle, virtual: def.virtual };
+  const label = opTypeName(def.name, def.label, lang);
+  return { path, index, name: def.name, label, risk, summary, headline, visual, rows, warnings, nested, nestedTitle, virtual: def.virtual };
 }
 
 export function describeTransaction(tx: Transaction, r: Resolved) {
@@ -429,40 +532,49 @@ function plainAmt(r: Resolved, a: any): string {
   return `${formatAmount(a.amount, asset.precision)} ${asset.symbol}`;
 }
 
-/** One compact activity line (no object ids). Transfer / swap get a short phrase; other ops use the Chinese name. */
-export function compactOpLine(op: Operation, r: Resolved, accountId: string): string {
+/** English operation name. Virtual ops keep that fact when the Chinese label says so. */
+export function opTypeName(name: string, zhLabel: string, lang: 'zh' | 'en' = 'zh'): string {
+  if (lang !== 'en') return zhLabel;
+  const words = name.split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  const base = words || name;
+  return /虚拟/.test(zhLabel) && !/virtual/i.test(base) ? `${base} (virtual)` : base;
+}
+
+/** One compact activity line (no object ids). `lang` defaults to Chinese so existing callers stay stable. */
+export function compactOpLine(op: Operation, r: Resolved, accountId: string, lang: 'zh' | 'en' = 'zh'): string {
   const def = OPS_BY_ID.get(op[0]);
   const d: any = op[1] ?? {};
   const name = def?.name ?? '';
-  const label = def?.label ?? `操作 #${op[0]}`;
+  const label = opTypeName(name, def?.label ?? `操作 #${op[0]}`, lang);
+  const en = lang === 'en';
   switch (name) {
     case 'transfer': {
       const amt = plainAmt(r, d.amount);
-      if (d.from === accountId && d.to === accountId) return `转账 ${amt}`;
-      if (d.to === accountId) return `转入 ${amt} ← ${plainAcct(r, d.from)}`;
-      if (d.from === accountId) return `转出 ${amt} → ${plainAcct(r, d.to)}`;
-      return `转账 ${amt}`;
+      if (d.from === accountId && d.to === accountId) return en ? `Transfer ${amt}` : `转账 ${amt}`;
+      if (d.to === accountId) return en ? `In ${amt} ← ${plainAcct(r, d.from)}` : `转入 ${amt} ← ${plainAcct(r, d.from)}`;
+      if (d.from === accountId) return en ? `Out ${amt} → ${plainAcct(r, d.to)}` : `转出 ${amt} → ${plainAcct(r, d.to)}`;
+      return en ? `Transfer ${amt}` : `转账 ${amt}`;
     }
     case 'override_transfer':
-      return `强制转账 ${plainAmt(r, d.amount)} → ${plainAcct(r, d.to)}`;
+      return en ? `Forced transfer ${plainAmt(r, d.amount)} → ${plainAcct(r, d.to)}` : `强制转账 ${plainAmt(r, d.amount)} → ${plainAcct(r, d.to)}`;
     case 'liquidity_pool_exchange':
-      return `兑换 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
+      return en ? `Swap ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}` : `兑换 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
     case 'fill_order':
-      return `成交 ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}`;
+      return en ? `Fill ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}` : `成交 ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}`;
     case 'limit_order_create':
-      return `挂单 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
+      return en ? `Order ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}` : `挂单 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
     case 'limit_order_cancel':
-      return `撤单 ${d.order ?? ''}`.trim();
+      return (en ? `Cancel ${d.order ?? ''}` : `撤单 ${d.order ?? ''}`).trim();
     case 'limit_order_update':
-      return `改单 ${d.order ?? ''}`.trim();
+      return (en ? `Update order ${d.order ?? ''}` : `改单 ${d.order ?? ''}`).trim();
     case 'account_create':
-      return `注册 ${d.name ?? ''}`.trim();
+      return (en ? `Register ${d.name ?? ''}` : `注册 ${d.name ?? ''}`).trim();
     case 'account_upgrade':
-      return d.upgrade_to_lifetime_member ? '升级终身会员' : label;
+      return d.upgrade_to_lifetime_member ? (en ? 'Lifetime upgrade' : '升级终身会员') : label;
     case 'account_update':
-      return '更新账户';
+      return en ? 'Update account' : '更新账户';
     case 'asset_issue':
-      return `发行 ${plainAmt(r, d.asset_to_issue)} → ${plainAcct(r, d.issue_to_account)}`;
+      return en ? `Issue ${plainAmt(r, d.asset_to_issue)} → ${plainAcct(r, d.issue_to_account)}` : `发行 ${plainAmt(r, d.asset_to_issue)} → ${plainAcct(r, d.issue_to_account)}`;
     default:
       return label;
   }

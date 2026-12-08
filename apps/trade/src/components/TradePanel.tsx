@@ -4,7 +4,7 @@ import { useWallet } from '../lib/wallet-ctx';
 import { chain } from '../lib/chain';
 import type { ChainAsset } from '../lib/data';
 import { usePoll } from '../lib/data';
-import { formatAmount, parseAmount } from '../../../../src/lib/amount';
+import { formatAmount, parseAmount, shownError } from '../../../../src/lib/amount';
 import { rankPools, minToReceive, PRICE_IMPACT_WARN_BPS, PRICE_IMPACT_HIGH_BPS, type PoolObject, type SwapAsset } from '../../../../src/lib/swap';
 import { formatOrderPrice, marketMid } from '../../../../src/lib/market-mid';
 import { expirationIn, fmtPrice, limitOrderAmounts } from '../lib/market';
@@ -85,14 +85,14 @@ function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) 
   const calc = useMemo(() => {
     if (!amount) return null;
     let raw: bigint;
-    try { raw = parseAmount(amount, sell.precision); } catch (e) { return { error: (e as Error).message }; }
+    try { raw = parseAmount(amount, sell.precision); } catch (e) { return { error: shownError(e, t) }; }
     const list = (pools.data ?? []).filter(Boolean);
     if (!list.length) return { error: t('该交易对没有流动池,请使用限价单', 'No liquidity pool for this pair; use a limit order') };
     const ranked = rankPools(list, sell.id, raw, assets);
     const best = ranked[0];
     if (!best?.quote) return { error: best?.error ?? t('无法报价', 'Cannot quote') };
     let min: bigint;
-    try { min = minToReceive(best.quote.receive, slipBps); } catch (e) { return { error: (e as Error).message }; }
+    try { min = minToReceive(best.quote.receive, slipBps); } catch (e) { return { error: shownError(e, t) }; }
     return { raw, q: best.quote, min, pool: best.pool, alternatives: ranked.filter((r) => r.quote).length };
   }, [amount, sell, pools.data, assets, slipBps, t]);
   const bal = w.account ? w.balanceOf(sell.id) : null;
@@ -147,7 +147,7 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
   useEffect(() => { setTouched(false); setAmount(''); }, [token.id, quote.id]);
   useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); setTouched(true); } }, [pickedPrice, quote.precision]);
   let calc: { sell: bigint; receive: bigint } | null = null, err = '';
-  try { if (amount && price) calc = limitOrderAmounts(side, parseAmount(amount, token.precision), price, token.precision, quote.precision); } catch (e) { err = (e as Error).message; }
+  try { if (amount && price) calc = limitOrderAmounts(side, parseAmount(amount, token.precision), price, token.precision, quote.precision); } catch (e) { err = shownError(e, t); }
   const sellAsset = side === 'buy' ? quote : token;
   const bal = w.account ? w.balanceOf(sellAsset.id) : null;
   const insufficient = calc && bal != null && calc.sell > bal;

@@ -4,6 +4,7 @@ import { useT, usePrefs } from './prefs';
 import { Icon, PageHeader, Toggle } from './kit';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_ES } from '../lib/settings';
+import { formatProposalExpiration } from '../lib/proposal-wrap';
 import type { NodeProbe } from '../lib/chain';
 import type { WalletState } from '../lib/messages';
 
@@ -215,7 +216,8 @@ function EsNetworkSettings({ network }: { network: NetworkId }) {
       <div className="row wrap">
         <button type="button" data-testid={network === 'mainnet' ? 'es-test' : 'es-test-' + network} disabled={busy || !v} onClick={() => void run(async () => {
           const r: any = await send({ type: 'testEs', url: v });
-          setProbe(r.ok ? t(`可用 · ${r.latencyMs} ms · 最新数据 ${r.latest ?? '-'} UTC`, `OK · ${r.latencyMs} ms · latest ${r.latest ?? '-'} UTC`) : t(`不可用:${r.error}`, `Unavailable: ${r.error}`));
+          const latest = r.latest ? formatProposalExpiration(String(r.latest)).local : '-';
+          setProbe(r.ok ? t(`可用 · ${r.latencyMs} ms · 最新数据 ${latest}`, `OK · ${r.latencyMs} ms · latest ${latest}`) : t(`不可用:${r.error}`, `Unavailable: ${r.error}`));
         })}>{t('测试', 'Test')}</button>
         <button type="button" className="primary" data-testid={network === 'mainnet' ? 'es-save' : 'es-save-' + network} disabled={busy || v === cur} onClick={() => void save(v)}>{t('保存', 'Save')}</button>
         {fallback ? <button type="button" onClick={() => void save(fallback)}>{t('恢复默认', 'Default')}</button> : null}

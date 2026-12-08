@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { shownError } from '../lib/amount';
+import { useT } from './prefs';
 export { send } from '../lib/messages';
 
 export function useAsync() {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function run<T>(fn: () => Promise<T>): Promise<T | undefined> {
@@ -10,7 +13,7 @@ export function useAsync() {
     try {
       return await fn();
     } catch (e) {
-      setError((e as Error).message);
+      setError(shownError(e, t));
       return undefined;
     } finally {
       setBusy(false);

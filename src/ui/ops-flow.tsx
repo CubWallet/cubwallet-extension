@@ -68,7 +68,7 @@ export function ConfirmOps({
       <div className="small" data-testid="proposal-expiration">{t('过期', 'Expires')} <b>{when.local}</b> <span className="muted">({t('链上', 'on chain')} {when.utc})</span></div>
       <div className="small">{t('审核期', 'Review period')} <b>{proposal.reviewSeconds == null ? t('无', 'none') : `${proposal.reviewSeconds}s`}</b></div>
       <ol className="proposal-ops" data-testid="proposal-nested">
-        {proposal.nested.map((op) => <li key={op.path}><b>{op.label}</b> {lang === 'en' ? op.headline : op.summary}</li>)}
+        {proposal.nested.map((op) => <li key={op.path}><b>{op.label}</b> {op.summary}</li>)}
       </ol>
     </div>
   ) : null;

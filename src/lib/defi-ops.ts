@@ -4,6 +4,7 @@
  * service worker and tests share the same rules. Flash-loan borrow must be paired
  * with repay in the same tx.
  */
+import { biError } from './amount';
 import { OPS_BY_ID, OPS_BY_NAME, MAX_OPS_PER_LEVEL, MAX_PROPOSAL_DEPTH } from './ops';
 import type { Operation } from './ops';
 import { assertWitnessPayload, isWitnessOpName } from './witness-ops';
@@ -22,6 +23,9 @@ export const WALLET_DEFI_OPS = [
   'proposal_create', 'proposal_update', 'proposal_delete',
   'witness_create', 'witness_update',
   'vesting_balance_create', 'vesting_balance_withdraw',
+  'credit_offer_create', 'credit_offer_delete', 'credit_offer_update', 'credit_offer_accept',
+  'credit_deal_repay', 'credit_deal_update',
+  'htlc_create', 'htlc_redeem', 'htlc_extend',
   ...ASSET_OP_NAMES,
 ] as const;
 
@@ -40,6 +44,9 @@ export const PROPOSABLE_OPS = [
   'witness_create', 'witness_update',
   'vesting_balance_create', 'vesting_balance_withdraw',
   'samet_fund_create', 'samet_fund_delete', 'samet_fund_update', 'samet_fund_borrow', 'samet_fund_repay',
+  'credit_offer_create', 'credit_offer_delete', 'credit_offer_update', 'credit_offer_accept',
+  'credit_deal_repay', 'credit_deal_update',
+  'htlc_create', 'htlc_redeem', 'htlc_extend',
   ...ASSET_OP_NAMES,
 ] as const;
 export type WalletDefiOp = typeof WALLET_DEFI_OPS[number];
@@ -55,6 +62,19 @@ export const TICKET_TYPES: { id: number; zh: string; en: string }[] = [
 /** samet_fund fee_rate is millionths (1e6 = 100%). */
 export const SAMET_FEE_DENOM = 1_000_000n;
 
+/**
+ * Fee rate stored as millionths of the amount (10_000 = 1%).
+ * Uses enough decimals that a small rate such as 10 (0.001%) is not rounded to 0.00%.
+ */
+export function feeRatePercent(millionths: number): string {
+  if (!Number.isFinite(millionths)) return '—';
+  const pct = millionths / 10_000;
+  const abs = Math.abs(pct);
+  const decimals = abs === 0 ? 0 : abs >= 1 ? 2 : abs >= 0.01 ? 4 : 6;
+  const text = pct.toFixed(decimals).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return `${text}%`;
+}
+
 /** BitShares lifetime membership: self lifetime_referrer, or expiration at time_point_sec::maximum (2106-02-07). 1970-01-01 is a basic/expired account, not LTM. */
 export function isLifetimeMember(acc: { id: string; lifetime_referrer?: string; membership_expiration_date?: string }): boolean {
   if (acc.lifetime_referrer && acc.lifetime_referrer === acc.id) return true;
@@ -64,9 +84,9 @@ export function isLifetimeMember(acc: { id: string; lifetime_referrer?: string; 
 
 export function fundFeeAmount(borrowAmount: bigint, feeRate: number): bigint {
   if (!Number.isInteger(feeRate) || feeRate < 0 || feeRate > Number(SAMET_FEE_DENOM)) {
-    throw new Error('费率必须是 0–1000000 的整数(百万分比)');
+    throw biError('费率必须是 0–1000000 的整数(百万分比)', 'Fee rate must be an integer from 0 to 1000000 (millionths)');
   }
-  if (borrowAmount < 0n) throw new Error('借款数量无效');
+  if (borrowAmount < 0n) throw biError('借款数量无效', 'Invalid borrow amount');
   return (borrowAmount * BigInt(feeRate)) / SAMET_FEE_DENOM;
 }
 
@@ -94,6 +114,15 @@ function accountField(name: string, data: Record<string, unknown>): string | und
     account_update: 'account',
     vesting_balance_create: 'creator',
     vesting_balance_withdraw: 'owner',
+    credit_offer_create: 'owner_account',
+    credit_offer_delete: 'owner_account',
+    credit_offer_update: 'owner_account',
+    credit_offer_accept: 'borrower',
+    credit_deal_repay: 'account',
+    credit_deal_update: 'account',
+    htlc_create: 'from',
+    htlc_redeem: 'redeemer',
+    htlc_extend: 'update_issuer',
     liquidity_pool_create: 'account',
     liquidity_pool_delete: 'account',
     liquidity_pool_exchange: 'account',
@@ -168,6 +197,7 @@ export function assertWalletDefiOps(ops: Operation[], accountId: string, prefix?
       const pool = String((op[1] as { pool?: string }).pool ?? '');
       if (!/^1\.19\.\d+$/.test(pool)) throw new Error('流动池 ID 格式不正确');
     }
+    if (isCreditOrHtlc(opName(op))) assertCreditOrHtlc(opName(op), op[1] as Record<string, unknown>);
   }
 }
 
@@ -222,7 +252,7 @@ function assertLimitUpdateShape(d: Record<string, unknown>): void {
   if (!/^1\.2\.\d+$/.test(String(d.seller ?? ''))) throw new Error('改单账户无效');
   const price = d.new_price as { base?: unknown; quote?: unknown } | undefined;
   const delta = d.delta_amount_to_sell;
-  if (!price && delta == null && !d.new_expiration) throw new Error('改单至少要修改价格、数量或过期时间');
+  if (!price && delta == null && !d.new_expiration) throw biError('改单至少要修改价格、数量或过期时间', 'Change the price, the amount, or the expiration');
   if (price) {
     if (signedInt(price.base, '价格') <= 0n || signedInt(price.quote, '价格') <= 0n) throw new Error('新价格必须大于 0');
     assetIdOf(price.base, '价格');
@@ -300,6 +330,86 @@ function assertProposableOp(op: Operation, prefix: string | undefined, depth: nu
   else if (name === 'vesting_balance_create') {
     assertAccountId(x.creator, '锁仓创建');
     assertAccountId(x.owner, '锁仓接收');
+  } else if (isCreditOrHtlc(name)) assertCreditOrHtlc(name, x);
+}
+
+const CREDIT_HTLC = new Set([
+  'credit_offer_create', 'credit_offer_delete', 'credit_offer_update', 'credit_offer_accept',
+  'credit_deal_repay', 'credit_deal_update',
+  'htlc_create', 'htlc_redeem', 'htlc_extend',
+]);
+
+function isCreditOrHtlc(name: string): boolean {
+  return CREDIT_HTLC.has(name);
+}
+
+function assertFeeRateField(v: unknown): void {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 1_000_000) throw new Error('费率必须是 0–1000000 的整数');
+}
+
+function assertAutoRepay(v: unknown): void {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 2) throw new Error('自动还款类型无效');
+}
+
+function assertHtlcHash(v: unknown): void {
+  if (!Array.isArray(v) || v.length !== 2) throw new Error('原像哈希格式不正确');
+  const idx = Number(v[0]);
+  const hex = String(v[1] ?? '');
+  const len = idx === 2 ? 64 : (idx === 0 || idx === 3) ? 40 : 0;
+  if (!len || !/^[0-9a-fA-F]+$/.test(hex) || hex.length !== len) throw new Error('原像哈希长度与算法不符');
+}
+
+function assertCreditOrHtlc(name: string, d: Record<string, unknown>): void {
+  if (name === 'credit_offer_create') {
+    if (!/^1\.3\.\d+$/.test(String(d.asset_type ?? ''))) throw new Error('借贷资产无效');
+    if (signedInt(d.balance, '出借') <= 0n) throw new Error('出借数量必须大于 0');
+    assertFeeRateField(d.fee_rate);
+    if (!Number.isInteger(Number(d.max_duration_seconds)) || Number(d.max_duration_seconds) <= 0) throw new Error('最长期限无效');
+    if (signedInt(d.min_deal_amount, '最小成交') < 0n) throw new Error('最小成交数量无效');
+    if (typeof d.enabled !== 'boolean') throw new Error('须指定是否启用');
+    if (!d.auto_disable_time) throw new Error('须指定自动关闭时间');
+  } else if (name === 'credit_offer_delete' || name === 'credit_offer_update' || name === 'credit_offer_accept') {
+    if (!/^1\.21\.\d+$/.test(String(d.offer_id ?? ''))) throw new Error('借贷报价 ID 格式不正确');
+  }
+  if (name === 'credit_offer_update' && d.fee_rate != null) assertFeeRateField(d.fee_rate);
+  if (name === 'credit_offer_accept') {
+    if (signedInt(d.borrow_amount, '借款') <= 0n) throw new Error('借款数量必须大于 0');
+    if (signedInt(d.collateral, '抵押') <= 0n) throw new Error('抵押数量必须大于 0');
+    assetIdOf(d.borrow_amount, '借款');
+    assetIdOf(d.collateral, '抵押');
+    assertFeeRateField(d.max_fee_rate);
+    if (!Number.isInteger(Number(d.min_duration_seconds)) || Number(d.min_duration_seconds) < 0) throw new Error('最短期限无效');
+  }
+  if (name === 'credit_deal_repay' || name === 'credit_deal_update') {
+    if (!/^1\.22\.\d+$/.test(String(d.deal_id ?? ''))) throw new Error('借贷合约 ID 格式不正确');
+  }
+  if (name === 'credit_deal_repay') {
+    if (signedInt(d.repay_amount, '还款') <= 0n) throw new Error('还款数量必须大于 0');
+    if (signedInt(d.credit_fee, '借贷费') < 0n) throw new Error('借贷费无效');
+    assetIdOf(d.repay_amount, '还款');
+    assetIdOf(d.credit_fee, '借贷费');
+  }
+  if (name === 'credit_deal_update') assertAutoRepay(d.auto_repay);
+  if (name === 'htlc_create') {
+    assertAccountId(d.to, 'HTLC 收款');
+    if (signedInt(d.amount, '锁定') <= 0n) throw new Error('锁定数量必须大于 0');
+    assetIdOf(d.amount, '锁定');
+    assertHtlcHash(d.preimage_hash);
+    const size = Number(d.preimage_size);
+    if (!Number.isInteger(size) || size < 1 || size > 65535) throw new Error('原像长度必须是 1–65535');
+    if (!Number.isInteger(Number(d.claim_period_seconds)) || Number(d.claim_period_seconds) <= 0) throw new Error('领取期限无效');
+  }
+  if (name === 'htlc_redeem' || name === 'htlc_extend') {
+    if (!/^1\.16\.\d+$/.test(String(d.htlc_id ?? ''))) throw new Error('HTLC ID 格式不正确');
+  }
+  if (name === 'htlc_redeem') {
+    const pre = String(d.preimage ?? '');
+    if (!/^[0-9a-fA-F]+$/.test(pre) || pre.length < 2 || pre.length % 2 !== 0) throw new Error('原像必须是十六进制');
+  }
+  if (name === 'htlc_extend' && (!Number.isInteger(Number(d.seconds_to_add)) || Number(d.seconds_to_add) <= 0)) {
+    throw new Error('延长时间必须大于 0 秒');
   }
 }
 
