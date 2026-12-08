@@ -66,6 +66,47 @@ export function topHash(stack: Route[]): string {
   return routeHash(stack[stack.length - 1]);
 }
 
+export interface HistoryWrite {
+  op: 'replace' | 'push';
+  index: number;
+  stack: Route[];
+  hash: string;
+}
+
+/** Fresh full-view load. A deep link gets a home entry behind it so browser Back
+ * returns to the wallet home instead of leaving the tab (about:blank). The target
+ * entry keeps index 0 so the in-app back button still walks the synthetic stack. */
+export function seedFullHistory(hash: string, existing: unknown): { stack: Route[]; writes: HistoryWrite[] } {
+  const stack = parseHash(hash);
+  const h = topHash(stack);
+  if (isHistoryMark(existing)) {
+    return { stack: existing.stack, writes: [] };
+  }
+  if (!h) return { stack, writes: [{ op: 'replace', index: 0, stack, hash: '' }] };
+  const home: Route[] = [{ name: 'home' }];
+  return {
+    stack,
+    writes: [
+      { op: 'replace', index: 0, stack: home, hash: '' },
+      { op: 'push', index: 0, stack, hash: h },
+    ],
+  };
+}
+
+/** Popup load. An explicit hash wins. Otherwise the last route saved for this
+ * browser session is restored, so a reload does not drop a DeFi subsection. */
+export function routeAfterPopupLoad(hash: string, saved: string | null | undefined): Route[] {
+  const fromHash = parseHash(hash);
+  if (topHash(fromHash)) return fromHash;
+  if (saved) {
+    const fromSaved = parseHash(saved);
+    if (topHash(fromSaved)) return fromSaved;
+  }
+  return [{ name: 'home' }];
+}
+
+export const POPUP_ROUTE_KEY = 'cwPopupRoute';
+
 export interface NavSnapshot {
   stack: Route[];
   index: number;

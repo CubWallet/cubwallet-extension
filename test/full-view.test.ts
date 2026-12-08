@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { showAssetFlagControl } from '../src/ui/asset-issuer';
-import { rankWebTabs } from '../src/ui/full-site';
-import { historyMark, isHistoryMark, parseHash, reduceNav, topHash } from '../src/ui/route';
+import { orderedWebTabIds, rankWebTabs, shouldRememberWebTab } from '../src/ui/full-site';
+import { historyMark, isHistoryMark, parseHash, reduceNav, routeAfterPopupLoad, seedFullHistory, topHash } from '../src/ui/route';
+import { alertTargetHash } from '../src/background/alerts';
 
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
@@ -72,7 +73,7 @@ describe('full-view hash routing', () => {
 });
 
 describe('full-view site tab', () => {
-  it('skips this extension page and prefers the most recently used active web tab', () => {
+  it('skips this extension page and prefers the most recently used web tab, including a background tab', () => {
     const ids = rankWebTabs([
       { id: 1, active: true, url: 'chrome-extension://abc/home.html', lastAccessed: 90 },
       { id: 2, active: true, url: 'https://example.com/app', lastAccessed: 10 },
@@ -80,7 +81,14 @@ describe('full-view site tab', () => {
       { id: 4, active: false, url: 'https://idle.test/', lastAccessed: 100 },
       { id: 6, active: true, url: 'chrome://settings', lastAccessed: 80 },
     ], 1, 'chrome-extension://abc/');
-    expect(ids).toEqual([3, 2]);
+    expect(ids).toEqual([4, 3, 2]);
+    expect(orderedWebTabIds(3, [
+      { id: 4, active: false, url: 'https://idle.test/', lastAccessed: 100 },
+      { id: 3, active: true, url: 'https://other.test/', lastAccessed: 40 },
+    ], 1, 'chrome-extension://abc/')).toEqual([3, 4]);
+    expect(shouldRememberWebTab('https://dapp.example/', 'chrome-extension://abc/')).toBe(true);
+    expect(shouldRememberWebTab('chrome-extension://abc/home.html', 'chrome-extension://abc/')).toBe(false);
+    expect(shouldRememberWebTab(undefined, 'chrome-extension://abc/')).toBe(false);
   });
 
   it('still considers a tab whose URL is hidden (no tabs permission)', () => {
@@ -88,6 +96,37 @@ describe('full-view site tab', () => {
       { id: 9, active: true, lastAccessed: 3 },
       { id: 5, active: true, lastAccessed: 1 },
     ], 9, 'chrome-extension://x/')).toEqual([5]);
+  });
+});
+
+describe('full-view deep link and popup defi route', () => {
+  it('puts the wallet home behind a deep link so browser Back does not leave the tab', () => {
+    const seeded = seedFullHistory('#/settings/security', null);
+    expect(seeded.writes.map((w) => w.op)).toEqual(['replace', 'push']);
+    expect(seeded.writes[0]?.hash).toBe('');
+    expect(seeded.writes[0]?.stack).toEqual([{ name: 'home' }]);
+    expect(topHash(seeded.stack)).toBe('#/settings/security');
+    expect(seeded.writes[1]?.index).toBe(0);
+    const again = seedFullHistory('#/settings/security', historyMark(0, seeded.stack));
+    expect(again.writes).toEqual([]);
+    expect(seedFullHistory('', null).writes).toEqual([{ op: 'replace', index: 0, stack: [{ name: 'home' }], hash: '' }]);
+  });
+
+  it('restores a popup DeFi subsection from the hash or the saved route', () => {
+    expect(routeAfterPopupLoad('#/defi/orders', null)).toEqual([{ name: 'defi', arg: 'orders' }]);
+    expect(routeAfterPopupLoad('', '#/defi/orders')).toEqual([{ name: 'defi', arg: 'orders' }]);
+    expect(routeAfterPopupLoad('', null)).toEqual([{ name: 'home' }]);
+    expect(topHash(routeAfterPopupLoad('#/defi/orders', '#/defi'))).toBe('#/defi/orders');
+  });
+});
+
+describe('alert notification opens the existing wallet tab', () => {
+  it('maps proposal and debt alerts onto DeFi routes', () => {
+    expect(alertTargetHash('alert:proposal:1.10.5')).toBe('#/defi/proposals');
+    expect(alertTargetHash('alert:call:1.2.3:danger')).toBe('#/defi/smartcoin');
+    expect(alertTargetHash('tx:1')).toBeNull();
+    expect(read('src/background/index.ts')).toContain('openAlertNotification(nid, openHomeTab)');
+    expect(read('src/background/alerts.ts')).not.toContain('tabs.create');
   });
 });
 
@@ -121,6 +160,10 @@ describe('full-view layout containment', () => {
     expect(read('src/ui/ops-flow.tsx')).toContain('<ColumnLayer>');
     expect(read('src/ui/swap.tsx')).toContain('<ColumnLayer>');
     expect(read('src/ui/security.tsx')).toContain('<ColumnLayer>');
+    expect(read('src/ui/popup.tsx')).toContain('seedFullHistory');
+    expect(read('src/ui/popup.tsx')).toContain('<Header state={state} nav={nav} full />');
+    expect(css).toContain('body.full .screen-scroll { display: flex; flex-direction: column; }');
+    expect(css).toContain('body.full .screen-scroll > .screen { flex: 1 0 auto;');
     expect(read('src/ui/popup.tsx')).toContain("addEventListener('popstate'");
     expect(read('src/ui/popup.tsx')).toContain("addEventListener('hashchange'");
     expect(read('src/ui/popup.tsx')).toContain('history.pushState');
@@ -144,6 +187,19 @@ describe('full-view layout containment', () => {
           </div>
         </div>
       </div>`;
+    const scroll = document.createElement('div');
+    scroll.className = 'screen-scroll';
+    const screen = document.createElement('div');
+    screen.className = 'screen send-flow';
+    const footer = document.createElement('div');
+    footer.className = 'send-footer';
+    screen.appendChild(footer);
+    scroll.appendChild(screen);
+    document.querySelector('.app-col')!.appendChild(scroll);
+    expect(getComputedStyle(scroll).display).toBe('flex');
+    expect(getComputedStyle(scroll).flexDirection).toBe('column');
+    expect(getComputedStyle(screen).flexGrow).toBe('1');
+    expect(getComputedStyle(footer).marginTop).toBe('auto');
     const overlay = document.querySelector('.overlay') as HTMLElement;
     const cover = document.querySelector('.confirm-cover') as HTMLElement;
     const col = document.querySelector('.app-col') as HTMLElement;

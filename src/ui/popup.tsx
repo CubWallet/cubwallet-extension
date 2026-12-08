@@ -19,7 +19,7 @@ import { AssetIssuerScreen } from './asset-issuer';
 import { HistoryScreen } from './history';
 import type { Nav } from './nav';
 import { installOverlayScroll } from './overlay-scroll';
-import { TAB_ROUTES, historyMark, isHistoryMark, parseHash, reduceNav, topHash, type NavAction, type Route } from './route';
+import { POPUP_ROUTE_KEY, TAB_ROUTES, historyMark, isHistoryMark, parseHash, reduceNav, routeAfterPopupLoad, seedFullHistory, topHash, type NavAction, type Route } from './route';
 
 /** home.html = full-page view (onboarding + expanded wallet); popup.html = toolbar popup */
 const FULL = document.body.classList.contains('full');
@@ -63,6 +63,9 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
       else history.replaceState(mark, '', url);
     } else if (location.hash !== h) {
       history.replaceState(null, '', url);
+      try { void chrome.storage.session.set({ [POPUP_ROUTE_KEY]: h }); } catch { /* popup route is best-effort */ }
+    } else {
+      try { void chrome.storage.session.set({ [POPUP_ROUTE_KEY]: h }); } catch { /* */ }
     }
   }, []);
 
@@ -79,11 +82,31 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
   }, [writeUrl]);
 
   useEffect(() => {
-    const initial = parseHash(location.hash);
-    const h = topHash(initial);
-    if (FULL) history.replaceState(historyMark(0, initial), '', `${location.pathname}${h}`);
-    else if (location.hash !== h) history.replaceState(null, '', `${location.pathname}${h}`);
-    setStack(initial);
+    if (FULL) {
+      const seeded = seedFullHistory(location.hash, history.state);
+      for (const w of seeded.writes) {
+        const url = `${location.pathname}${w.hash}`;
+        const mark = historyMark(w.index, w.stack);
+        if (w.op === 'push') history.pushState(mark, '', url);
+        else history.replaceState(mark, '', url);
+      }
+      setStack(seeded.stack);
+      return;
+    }
+    let cancel = false;
+    void (async () => {
+      let saved: string | null = null;
+      try {
+        const r = await chrome.storage.session.get(POPUP_ROUTE_KEY);
+        saved = typeof r[POPUP_ROUTE_KEY] === 'string' ? r[POPUP_ROUTE_KEY] : null;
+      } catch { /* open on the hash alone */ }
+      if (cancel) return;
+      const stack = routeAfterPopupLoad(location.hash, saved);
+      const h = topHash(stack);
+      if (location.hash !== h) history.replaceState(null, '', `${location.pathname}${h}`);
+      setStack(stack);
+    })();
+    return () => { cancel = true; };
   }, []);
 
   useEffect(() => {
@@ -150,7 +173,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
   }
   const column = (
     <div className={`app-col${isTab ? ' has-tabs' : ''}`}>
-      {!FULL && isTab ? <Header state={state} nav={nav} full={FULL} /> : null}
+      {!FULL && isTab ? <Header state={state} nav={nav} full={false} /> : null}
       <div className={isTab ? 'tab-body' : (FULL ? 'screen-scroll' : undefined)}>{body}</div>
       {isTab ? <TabBar current={route.name} nav={nav} /> : null}
     </div>
@@ -162,7 +185,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
           <div className="full-top">
             <div className="full-top-inner">
               <div className="full-brand"><BrandLogo size={32} /> CubWallet</div>
-              {isTab ? <Header state={state} nav={nav} full /> : null}
+              <Header state={state} nav={nav} full />
             </div>
           </div>
           <div className="full-stage">{column}</div>

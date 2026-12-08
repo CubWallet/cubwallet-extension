@@ -4,7 +4,7 @@ import { usePrefs, useT } from './prefs';
 import { siteFollowNote } from './product-copy';
 import { siteAccess, type Permissions, type SiteAccess } from '../lib/dapp-accounts';
 import type { WalletState } from '../lib/messages';
-import { rankWebTabs, type TabCandidate } from './full-site';
+import { LAST_WEB_TAB_KEY, orderedWebTabIds, type TabCandidate } from './full-site';
 
 async function askOrigin(tabId: number): Promise<string | null> {
   try {
@@ -30,7 +30,13 @@ export async function currentSiteOrigin(): Promise<string | null> {
         try { tabs = await chrome.tabs.query({ active: true }); } catch { tabs = []; }
       }
       const base = chrome.runtime.getURL('');
-      for (const id of rankWebTabs(tabs, self?.id, base)) {
+      let savedId: number | undefined;
+      try {
+        const saved = await chrome.storage.session.get(LAST_WEB_TAB_KEY);
+        const id = saved[LAST_WEB_TAB_KEY];
+        if (typeof id === 'number') savedId = id;
+      } catch { /* session storage unavailable */ }
+      for (const id of orderedWebTabIds(savedId, tabs, self?.id, base)) {
         const origin = await askOrigin(id);
         if (origin) return origin;
       }
