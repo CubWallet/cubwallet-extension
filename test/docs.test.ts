@@ -34,7 +34,7 @@ describe('developer docs and dApp test page', () => {
     expect(inpage).toMatch(/bitshares#initialized/);
 
     const bg = read('src/background/index.ts');
-    for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast']) {
+    for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast', 'bts_signMessage']) {
       expect(bg).toContain(`'${m}'`);
     }
     expect(bg).toMatch(/event: 'lock'/);
@@ -45,7 +45,7 @@ describe('developer docs and dApp test page', () => {
     for (const lang of ['', 'en/']) {
       const api = read(`docs-dist/${lang}api.html`);
       const events = read(`docs-dist/${lang}events.html`);
-      for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast']) {
+      for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast', 'bts_signMessage']) {
         expect(api).toContain(m);
         expect(api).toContain(`id="${m}"`);
       }
@@ -98,6 +98,8 @@ describe('developer docs and dApp test page', () => {
     expect(dts).toContain('interface CubWalletProvider');
     expect(dts).toContain('isCubWallet: true');
     expect(dts).toContain("method: 'bts_signAndBroadcast'");
+    expect(dts).toContain("method: 'bts_signMessage'");
+    expect(dts).toContain('CubSignMessageResult');
     expect(dts).toContain("event: 'chainChanged'");
     expect(dts).toContain('bitshares#initialized');
     expect(dts).toContain('interface Window');
@@ -125,6 +127,9 @@ describe('developer docs and dApp test page', () => {
     expect(html).toContain('https://cubwallet.github.io/docs/api.html#bts_requestAccounts');
     expect(js).toContain("request('bts_requestAccounts')");
     expect(js).toContain("'bts_signAndBroadcast'");
+    expect(js).toContain("'bts_signMessage'");
+    expect(html).toContain('data-testid="sign-message"');
+    expect(html).toContain('data-testid="msg-text"');
     expect(js).toContain('liquidity_pool_exchange');
     expect(js).toContain('proposal_create');
     expect(js).toContain("provider.on('lock'");

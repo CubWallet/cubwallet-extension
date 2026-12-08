@@ -16,10 +16,76 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--fg); background: var(--bg); }
 body.popup { width: 360px; min-height: 600px; }
-body.approval { min-height: 100vh; width: 100%; }
-.approval-page { display: flex; flex-direction: column; min-height: 100vh; }
+/*
+ * Confirm window column (measured at 380×620 on 8a0560b):
+ * content was 688px, footer top at y=543, so the English "can't sign" box
+ * (y=538–592) and Show less sat under the footer. Document scroll plus
+ * bottom padding does not keep a tall screen (memo-key warning included)
+ * clear of that footer.
+ *
+ * Contract: html/body/#root/.approval-page are a fixed-height column.
+ * Header (origin, title, blocked reason) does not scroll. The body is the
+ * only scrollport (flex 1, min-height 0, overflow-y auto) and shows a
+ * classic scrollbar in Chromium when it overflows. The footer is a normal
+ * flex item at the bottom of the viewport, not position:sticky, and does
+ * not use .send-footer. The blocked reason lives in the header so it and
+ * Sign/Close are on screen at 380×620 without scrolling. The account and
+ * the message preview come before the warnings, and the header and warnings
+ * are compact, so a short English message stays above the footer when the
+ * missing-memo reason and the overlap warning are both shown. Message text
+ * does not use the 240px .raw inner scroller. The body row is minmax(0, 1fr),
+ * so extra content scrolls there instead of painting under the footer.
+ */
+html:has(body.approval) { height: 100%; overflow: hidden; }
+body.approval {
+  width: 100%; height: 100%; height: 100dvh; max-height: 100dvh;
+  margin: 0; overflow: hidden; display: flex; flex-direction: column;
+}
+body.approval #root {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+.approval-page {
+  flex: 1 1 auto; min-height: 0; width: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  overflow: hidden;
+}
+.approval-page > .approval-head { grid-row: 1; }
+.approval-page > .approval-body { grid-row: 2; }
+.approval-page > .error { grid-row: 3; }
+.approval-page > .approval-footer { grid-row: 4; }
+.approval-head {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 16px 6px;
+}
+.approval-head h1 { margin: 0; font-size: 16px; line-height: 1.25; }
+.approval-head .origin-box { padding: 6px 8px; }
+.approval-head .error { margin: 0; padding: 6px 8px; font-size: 12.5px; line-height: 1.35; }
 .approval-body { flex: 1; overflow: auto; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.approval-footer { flex: none; }
+.approval-page > .approval-body {
+  min-height: 0;
+  overflow-x: hidden; overflow-y: auto;
+  padding: 6px 12px 10px 16px;
+  gap: 8px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.approval-body .warn { margin-top: 0; padding: 6px 8px; font-size: 12px; line-height: 1.35; }
+.approval-page > .approval-body::-webkit-scrollbar { width: 10px; }
+.approval-page > .approval-body::-webkit-scrollbar-thumb {
+  background: var(--fg3); border-radius: 8px;
+}
+.approval-page > .approval-body::-webkit-scrollbar-track { background: transparent; }
+.approval-page > .risk-wall { grid-row: 1 / -1; min-height: 0; overflow-y: auto; padding: 14px 16px 16px; }
+.approval-footer {
+  position: relative; bottom: auto; margin-top: 0;
+  background: var(--bg); border-top: 1px solid var(--line);
+  padding: 8px 16px 10px; display: flex; gap: 10px; z-index: 2;
+}
+.approval-footer button { flex: 1; border-radius: 24px; padding: 10px 14px; font-size: 14px; }
+/* Message text scrolls with the body only. .raw's 240px cap is for transaction hex. */
+.approval-body pre.msg-body { max-height: none; overflow: visible; }
 a { color: var(--accent); }
 h1 { font-size: 18px; margin: 4px 0; }
 h2 { font-size: 14px; margin: 14px 0 4px; color: var(--fg2); font-weight: 600; }
@@ -283,6 +349,10 @@ body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px au
 .op th { text-align: left; color: var(--fg2); font-weight: 500; width: 92px; vertical-align: top; padding: 2px 4px 2px 0; }
 .op td { word-break: break-all; padding: 2px 0; }
 .raw { max-height: 240px; overflow: auto; background: #111; color: #cfe; font-size: 11px; padding: 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
+.msg-card table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.msg-card th { text-align: left; color: var(--fg3); font-weight: 600; padding: 3px 8px 3px 0; white-space: nowrap; vertical-align: top; }
+.msg-card td { padding: 3px 0; word-break: break-all; }
+.msg-body { margin: 6px 0 0; }
 .ack { background: var(--bad-bg); padding: 8px; border-radius: 8px; }
 .badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; font-weight: 500; margin-left: 4px; }
 .summary { margin: 2px 0 6px; font-size: 13px; }

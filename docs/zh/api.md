@@ -2,7 +2,7 @@
 title: API 参考
 nav: API 参考
 order: 4
-description: bts_chainId、bts_accounts、bts_requestAccounts、bts_signTransaction、bts_signAndBroadcast 的参数、返回值和错误。
+description: bts_chainId、bts_accounts、bts_requestAccounts、bts_signTransaction、bts_signAndBroadcast、bts_signMessage 的参数、返回值和错误。
 ---
 
 # API 参考
@@ -14,11 +14,11 @@ const result = await window.bitshares.request({ method, params });
 ```
 
 - `method` 必须是字符串，否则 Promise 会以错误 `method required` 拒绝。
-- `params` 可选。下面四个方法里，只有签名类方法会读取 `params.operations`。
+- `params` 可选。`bts_signTransaction` 和 `bts_signAndBroadcast` 读取 `params.operations`。`bts_signMessage` 读取 `params.message`，以及可选的 `encoding` 和 `account`。
 - 成功时 resolve 为该方法的返回值；失败时 reject 一个 `Error`，**只有 `message` 字符串，没有数字错误码**。完整错误列表见 [错误](errors.html)。
 - 未知方法会返回：`不支持的方法: <method>`。
 
-当前实现的方法只有下面四个。
+当前实现的方法只有下面这些。
 
 ## `bts_chainId` {#bts_chainId}
 
@@ -142,3 +142,86 @@ const result = await window.bitshares.request({ method, params });
 这是会改变链上状态的写操作。请只在用户明确点击“提交 / 广播 / 确认上链”之后调用，不要在页面加载、路由切换或轮询里自动调用。测试页上这类按钮都标成了“会广播”。
 
 如果用户在确认窗口拒绝，交易不会被签名，也不会广播。
+
+## `bts_signMessage` {#bts_signMessage}
+
+请钱包用某个已授权账户的**当前备注（memo）私钥**对一条任意消息签名。这不是交易。钱包不会构造、签名或广播 BitShares 交易，也不会使用 active 或 owner 私钥。
+
+摘要是消息字节的 `sha256`。签名是 bitsharesjs 里 `Signature.signBuffer` / `Signature.sign` 使用的 65 字节 graphene 紧凑格式（130 位十六进制，不加 `0x`）。
+
+**为什么用备注密钥。** 交易签名是用 active 或 owner 权限里的密钥对 `sha256(chainId || 序列化后的交易)` 签名。如果用 active 私钥给任意字节签名，站点就可以把 `chainId || 交易字节` 当成“消息”交给钱包，拿回一张可以广播的交易签名。备注私钥不能授权转账。Beet 在核对账户时接受 active、owner 和 memo 三种公钥，因此按这个规则验证时，只要 `pubkey` 等于账户当前的 `options.memo_key`，这条签名就是有效的。
+
+确认窗口每次都会打开。用户点同意之前不会签名，也没有静默或记住的同意。钱包如果锁着，同一个窗口会先要求输入密码，再显示消息。这个方法返回的每一条 `error.message` 都跟随钱包语言。用户拒绝时是 `用户拒绝了请求` 或 `The user rejected the request`；直接关闭窗口时是 `用户关闭了确认窗口` 或 `The user closed the confirmation window`。如果窗口已经确定签不了（例如没有备注私钥），关闭窗口会返回那个具体错误，语言相同。完整列表见 [错误](errors.html)。
+
+**参数：**
+
+```json
+{
+  "message": "login challenge",
+  "encoding": "utf8",
+  "account": "1.2.17"
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `message` | 字符串，必填 | 要签名的内容。`utf8`（默认）时就是这段文字本身。`hex` 时必须是偶数长度的十六进制，**不要**加 `0x`；钱包先把十六进制解成字节，再对字节做哈希，而不是对十六进制那串字符做哈希 |
+| `encoding` | `"utf8"` \| `"hex"` | 默认 `"utf8"`。`hex` 用来传原始字节。确认窗口会显示十六进制预览，过长时先截断，用户可以展开 |
+| `account` | 字符串 | 可选，必须是本站已授权的账户 id（`1.2.x`）。省略时，钱包用 `bts_accounts` 会排在第一位的那个账户（钱包当前账户如果已授权给本站，就是它） |
+
+限制：消息编码后不能为空，最多 **8192 字节**。字节以主网或测试网 chain id 开头的内容会被拒绝（`该内容以 chain_id 开头,看起来是一笔交易,消息签名已拒绝。请改用 bts_signTransaction`），因为那就是交易签名的原文。不可打印的 UTF-8 可以签，窗口会改用十六进制显示，避免乱码。
+
+**返回值：**
+
+```json
+{
+  "account": { "id": "1.2.17", "name": "alice" },
+  "role": "memo",
+  "pubkey": "BTS...",
+  "encoding": "utf8",
+  "message": "login challenge",
+  "bytes": "6c6f67696e206368616c6c656e6765",
+  "signature": "…130 位十六进制…"
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `account` | `{ id, name }` | 签名的账户 |
+| `role` | `"memo"` | 始终是备注密钥。这个方法不会动用 owner 私钥 |
+| `pubkey` | 字符串 | 产生这条签名的备注公钥（主网 `BTS…`，测试网 `TEST…`） |
+| `encoding` | `"utf8"` \| `"hex"` | `message` 的编码 |
+| `message` | 字符串 | 调用时传入的 `message`，原样返回 |
+| `bytes` | 字符串 | 实际被哈希的字节，小写十六进制，无 `0x`。验证时用它，不要自己再猜编码 |
+| `signature` | 字符串 | 130 位十六进制的 graphene 紧凑签名，无 `0x` |
+
+**验证**使用 bitsharesjs（也就是 `Signature.verifyBuffer` 做的那件事）。还要把 `pubkey` 和 `bts_chainId` 对应那条链上该账户当前的 `options.memo_key` 比对。别的密钥签出来的结果不能证明你控制这个账户。
+
+```js
+import { Signature, PublicKey } from 'bitsharesjs';
+import { ChainConfig } from 'bitsharesjs-ws';
+
+function verifyCubMessage(result) {
+  ChainConfig.setPrefix(result.pubkey.startsWith('TEST') ? 'TEST' : 'BTS');
+  const bytes = Buffer.from(result.bytes, 'hex');
+  const sig = Signature.fromHex(result.signature);
+  const pub = PublicKey.fromPublicKeyString(result.pubkey);
+  return !!pub
+    && sig.verifyBuffer(bytes, pub)
+    && sig.recoverPublicKeyFromBuffer(bytes).toString() === result.pubkey
+    && result.role === 'memo';
+}
+```
+
+`encoding` 为 `"utf8"` 时，`Buffer.from(result.message, 'utf8')` 与 `Buffer.from(result.bytes, 'hex')` 相同。`encoding` 为 `"hex"` 时，要对解码后的字节（`result.bytes`）做哈希，而不是对十六进制文本做哈希。
+
+Beet 自己的 `signMessage` 会先把文字包进一个 JSON 数组（`from`、账户名、`key`、公钥、`time`、正文，有时还有 `chain`），再对这个字符串调用 `Signature.signBuffer`。CubWallet 签的是你传入的字节。如果你需要 Beet 那种信封，请自己拼好 JSON 字符串，当作 `message` 传入。本方法不返回 Beet 的 `{ signed, payload, signature }`，只返回上面这些字段。
+
+**前置条件：**
+
+- 必须先完成本站授权，否则：`未授权:请先调用 bts_requestAccounts`。
+- 观察账户会得到 `账户 <id> 是观察账户,没有私钥,不能签名消息`。
+- 钱包必须持有该账户**当前链上备注公钥**对应的私钥。只存着一把公钥对不上的密钥是不够的：`本钱包没有账户 <name> 当前的备注(memo)私钥,无法签名消息`。
+- 如果这条备注公钥同时也出现在 active 或 owner 权限里，确认窗口会额外提示。签名覆盖的仍然只是这条消息。
+
+这个方法不会解密 owner 私钥。

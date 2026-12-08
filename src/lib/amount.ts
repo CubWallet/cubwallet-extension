@@ -1,10 +1,17 @@
 /** Integer-only amount formatting/parsing (no floating point). */
 export interface BiError extends Error { en: string }
 
+/** Background errors cross the extension boundary as a string, so a few UI strings are translated here. */
+const UI_EN: Record<string, string> = {
+  '密码错误': 'Incorrect password',
+};
+
 export function shownError(e: unknown, tr: (zh: string, en: string) => string): string {
   const err = e as BiError;
-  if (err?.en) return tr(err.message, err.en);
-  return err?.message || String(e);
+  const msg = err?.message || String(e);
+  const en = err?.en || UI_EN[msg];
+  if (en) return tr(msg, en);
+  return msg;
 }
 
 export function biError(zh: string, en: string): BiError {

@@ -67,6 +67,11 @@ export function OwnerPasswordFields({
   verified: boolean;
 }) {
   const t = useT();
+  const shown = error === '密码错误'
+    ? t('密码错误', 'Incorrect password')
+    : error === '请输入钱包密码'
+      ? t('请输入钱包密码', 'Enter the wallet password')
+      : error;
   return (
     <>
       <input
@@ -91,7 +96,7 @@ export function OwnerPasswordFields({
           {busy ? t('验证中…', 'Checking…') : t('确认密码', 'Confirm password')}
         </button>
       )}
-      {error ? <div className="error" role="alert" data-testid="owner-pw-error">{error}</div> : null}
+      {shown ? <div className="error" role="alert" data-testid="owner-pw-error">{shown}</div> : null}
     </>
   );
 }

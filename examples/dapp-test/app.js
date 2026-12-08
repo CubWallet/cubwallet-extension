@@ -402,6 +402,14 @@ document.addEventListener('DOMContentLoaded', () => {
     log('', '已在本页断开(未调用钱包;站点授权仍保留,可在钱包设置中撤销)');
   });
   $('#btn-accounts').addEventListener('click', guard(async () => renderAccounts(await request('bts_accounts'))));
+  $('#btn-sign-message').addEventListener('click', guard(async () => {
+    const message = $('#msg-text').value;
+    const encoding = $('#msg-hex').checked ? 'hex' : 'utf8';
+    const params = { message, encoding };
+    if ($('#signer').value) params.account = signer();
+    const r = await request('bts_signMessage', params);
+    $('#msg-result').textContent = JSON.stringify(r, null, 2);
+  }));
   $('#btn-orders').addEventListener('click', guard(onLoadOrders));
   const bindForm = (form, fn, signBtn, broadcastBtn) => {
     if (!form) return;

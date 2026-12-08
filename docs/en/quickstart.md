@@ -97,4 +97,25 @@ bts.on('unlock', async () => {
 });
 ```
 
+## 5. Sign a message
+
+This does not create a transaction. The wallet signs with the account's memo key and returns a signature you can verify. The user still has to approve it.
+
+```js
+async function signLogin(bts, accountId) {
+  const result = await bts.request({
+    method: 'bts_signMessage',
+    params: {
+      account: accountId,          // optional; defaults to the current authorized account
+      message: 'login challenge',  // UTF-8 text. Use encoding: 'hex' for raw bytes
+    },
+  });
+  // result.role === 'memo'
+  // result.pubkey, result.signature, result.bytes
+  return result;
+}
+```
+
+See [bts_signMessage](api.html#bts_signMessage) for the return value and the bitsharesjs verify snippet.
+
 See the [API reference](api.html) for parameters, return values and errors. You can also walk through each call on the [test dApp](/test-dapp/).
