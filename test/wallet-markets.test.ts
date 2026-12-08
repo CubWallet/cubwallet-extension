@@ -10,7 +10,10 @@ import { diffVotes } from '../src/lib/voting';
 import { opTypeName } from '../src/lib/describe';
 import { generatePreimage, hashPreimage, prepareHtlcHash } from '../src/lib/htlc';
 import { filterPoolChoices, mapPoolChoices, mapSametFunds, mapTickets } from '../src/lib/pickers';
-import { csvEscape, filterHistory, historyFacts, historyToCsv, historyToJson } from '../src/lib/history-export';
+import { csvEscape, filterHistory, historyExportRecords, historyFacts, historyToCsv, historyToJson } from '../src/lib/history-export';
+import { feeRatePercent } from '../src/lib/defi-ops';
+import { buildLimitOrderUpdate } from '../src/lib/order-update';
+import { describeOperation } from '../src/lib/describe';
 import { existingWorkerVotes, markWorkerFunding, replaceWorkerVotes } from '../src/lib/workers';
 import { assertWalletDefiOps } from '../src/lib/defi-ops';
 import { OPS_BY_NAME, type Operation } from '../src/lib/ops';
@@ -248,22 +251,56 @@ describe('history filter and csv', () => {
     expect(nasty).toContain("'=1+1");
     expect(historyToCsv([{ ...row, feeAmount: '-2', name: 'transfer' }])).toContain("'-2");
   });
+
+  it('puts the fee on the first fill leg and tags buy and sell', () => {
+    const facts = historyFacts(
+      [4, {
+        fee: { amount: '1000', asset_id: '1.3.0' },
+        order_id: '1.7.8',
+        account_id: acct,
+        pays: { amount: '500000', asset_id: '1.3.0' },
+        receives: { amount: '20000', asset_id: '1.3.113' },
+      }],
+      { accounts, assets: { ...assets, '1.3.113': { symbol: 'CNY', precision: 4 } } },
+      acct,
+      'in',
+    );
+    expect(facts.legs.map((l) => l.side)).toEqual(['pays', 'receives']);
+    const exported = historyExportRecords([{
+      ...row, name: 'fill_order', legs: facts.legs, feeAmount: facts.feeAmount, feeSymbol: facts.feeSymbol,
+    }]);
+    expect(exported).toHaveLength(2);
+    expect(exported[0]!.leg_index).toBe('0');
+    expect(exported[0]!.direction).toBe('pays');
+    expect(exported[0]!.side).toBe('sell');
+    expect(exported[0]!.fee).toBe(facts.feeAmount);
+    expect(exported[1]!.leg_index).toBe('1');
+    expect(exported[1]!.direction).toBe('receives');
+    expect(exported[1]!.side).toBe('buy');
+    expect(exported[1]!.fee).toBe('');
+    expect(exported[1]!.fee_symbol).toBe('');
+    expect(exported[1]!.asset_symbol).toBe('CNY');
+  });
 });
 
 describe('browser follow-ups', () => {
-  it('hides vesting dust under the fee or under 0.001 of a token', () => {
+  it('hides vesting dust under the fee or under 0.01 of a token when precision is at least 4', () => {
     expect(isVestingDust(50n, 5, 100_000n)).toBe(true);
     expect(isVestingDust(200_000n, 5, 100_000n)).toBe(false);
     expect(isVestingDust(50n, 5)).toBe(true);
     expect(isVestingDust(1_000n, 5)).toBe(false);
+    expect(isVestingDust(11n, 4)).toBe(true);
+    expect(isVestingDust(100n, 4)).toBe(false);
   });
-  it('sorts funded enabled offers ahead of empty and disabled ones', () => {
+  it('sorts funded enabled offers ahead of empty and disabled ones, balance descending inside a group', () => {
     const rows = sortCreditOffers([
       { id: '1.21.2', enabled: false, currentBalance: '5' },
+      { id: '1.21.4', enabled: false, currentBalance: '80' },
       { id: '1.21.3', enabled: true, currentBalance: '0' },
+      { id: '1.21.5', enabled: true, currentBalance: '4' },
       { id: '1.21.1', enabled: true, currentBalance: '9' },
     ]);
-    expect(rows.map((r) => r.id)).toEqual(['1.21.1', '1.21.3', '1.21.2']);
+    expect(rows.map((r) => r.id)).toEqual(['1.21.1', '1.21.5', '1.21.3', '1.21.4', '1.21.2']);
     expect(creditOfferIdle(rows[2]!)).toBe(true);
     expect(creditOfferIdle(rows[0]!)).toBe(false);
   });
@@ -275,6 +312,35 @@ describe('browser follow-ups', () => {
   it('translates virtual op labels', () => {
     expect(opTypeName('fill_order', '订单成交(虚拟操作)', 'en')).toBe('Fill Order (virtual)');
     expect(opTypeName('fill_order', '订单成交(虚拟操作)', 'zh')).toBe('订单成交(虚拟操作)');
+  });
+  it('formats small fee rates with enough decimals', () => {
+    expect(feeRatePercent(10)).toBe('0.001%');
+    expect(feeRatePercent(300)).toBe('0.03%');
+    expect(feeRatePercent(10000)).toBe('1%');
+  });
+  it('describes a nested transfer in English and rejects an unchanged order edit in English', () => {
+    const view = describeOperation(
+      [0, { fee: { amount: 0, asset_id: '1.3.0' }, from: '1.2.1', to: '1.2.9', amount: { amount: '100000', asset_id: '1.3.0' }, extensions: [] }],
+      0,
+      { accounts: { '1.2.1': 'alice', '1.2.9': 'bob' }, assets: { '1.3.0': { symbol: 'BTS', precision: 5 } }, myAccounts: ['1.2.1'], lang: 'en' },
+    );
+    expect(view.label).toBe('Transfer');
+    expect(view.summary).toMatch(/transfers/i);
+    expect(view.summary).not.toMatch(/转账/);
+    expect(() => buildLimitOrderUpdate({
+      seller: '1.2.1', orderId: '1.7.1', sellAssetId: '1.3.0', receiveAssetId: '1.3.113',
+      sellPrecision: 5, receivePrecision: 4, forSale: 100000n, nextForSale: 100000n,
+      priceBase: 100000n, priceQuote: 10000n, nextPrice: null,
+    })).toThrow(/unchanged|没有变化/);
+    try {
+      buildLimitOrderUpdate({
+        seller: '1.2.1', orderId: '1.7.1', sellAssetId: '1.3.0', receiveAssetId: '1.3.113',
+        sellPrecision: 5, receivePrecision: 4, forSale: 100000n, nextForSale: 100000n,
+        priceBase: 100000n, priceQuote: 10000n, nextPrice: null,
+      });
+    } catch (e) {
+      expect((e as { en?: string }).en).toMatch(/unchanged/i);
+    }
   });
 });
 

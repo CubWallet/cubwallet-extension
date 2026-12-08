@@ -18,7 +18,7 @@ export const HTLC_ALGOS: { id: HtlcAlgo; variant: 0 | 2 | 3; bytes: number; zh: 
 
 export function htlcAlgo(id: string): (typeof HTLC_ALGOS)[number] {
   const a = HTLC_ALGOS.find((x) => x.id === id);
-  if (!a) throw new Error('不支持的哈希算法');
+  if (!a) throw biError('不支持的哈希算法', 'Unsupported hash algorithm');
   return a;
 }
 
@@ -34,7 +34,7 @@ export function hashPreimage(algo: HtlcAlgo, preimage: Uint8Array): string {
 
 /** Local random preimage. Callers must show it; htlc_create only carries the hash. */
 export function generatePreimage(size: number): Uint8Array {
-  if (!Number.isInteger(size) || size < 1 || size > 65535) throw new Error('原像长度必须是 1–65535');
+  if (!Number.isInteger(size) || size < 1 || size > 65535) throw biError('原像长度必须是 1–65535', 'Preimage length must be 1–65535');
   const b = new Uint8Array(size);
   crypto.getRandomValues(b);
   return b;
@@ -42,7 +42,7 @@ export function generatePreimage(size: number): Uint8Array {
 
 export function parsePreimageHex(hex: string): Uint8Array {
   const t = hex.trim().toLowerCase();
-  if (!t || t.length % 2 !== 0) throw new Error('原像必须是偶数位十六进制');
+  if (!t || t.length % 2 !== 0) throw biError('原像必须是偶数位十六进制', 'Preimage must be an even-length hex string');
   return hexToBytes(t);
 }
 
@@ -66,7 +66,7 @@ export function prepareHtlcHash(opts: {
   const a = htlcAlgo(opts.algo);
   if (opts.preimage && opts.preimage.length) {
     const size = opts.preimage.length;
-    if (size > 65535) throw new Error('原像过长');
+    if (size > 65535) throw biError('原像过长', 'Preimage is too long');
     return { preimageHex: bytesToHex(opts.preimage), preimageHash: [a.variant, hashPreimage(a.id, opts.preimage)], preimageSize: size };
   }
   const hex = String(opts.hashHex ?? '').trim().toLowerCase();
@@ -74,7 +74,7 @@ export function prepareHtlcHash(opts: {
     throw biError(`请填写 ${a.bytes} 字节的哈希`, `Enter a ${a.bytes}-byte hash`);
   }
   const size = Number(opts.preimageSize);
-  if (!Number.isInteger(size) || size < 1 || size > 65535) throw new Error('原像长度必须是 1–65535');
+  if (!Number.isInteger(size) || size < 1 || size > 65535) throw biError('原像长度必须是 1–65535', 'Preimage length must be 1–65535');
   return { preimageHex: null, preimageHash: [a.variant, hex], preimageSize: size };
 }
 

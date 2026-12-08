@@ -4,6 +4,7 @@
  * service worker and tests share the same rules. Flash-loan borrow must be paired
  * with repay in the same tx.
  */
+import { biError } from './amount';
 import { OPS_BY_ID, OPS_BY_NAME, MAX_OPS_PER_LEVEL, MAX_PROPOSAL_DEPTH } from './ops';
 import type { Operation } from './ops';
 import { assertWitnessPayload, isWitnessOpName } from './witness-ops';
@@ -61,6 +62,19 @@ export const TICKET_TYPES: { id: number; zh: string; en: string }[] = [
 /** samet_fund fee_rate is millionths (1e6 = 100%). */
 export const SAMET_FEE_DENOM = 1_000_000n;
 
+/**
+ * Fee rate stored as millionths of the amount (10_000 = 1%).
+ * Uses enough decimals that a small rate such as 10 (0.001%) is not rounded to 0.00%.
+ */
+export function feeRatePercent(millionths: number): string {
+  if (!Number.isFinite(millionths)) return '—';
+  const pct = millionths / 10_000;
+  const abs = Math.abs(pct);
+  const decimals = abs === 0 ? 0 : abs >= 1 ? 2 : abs >= 0.01 ? 4 : 6;
+  const text = pct.toFixed(decimals).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+  return `${text}%`;
+}
+
 /** BitShares lifetime membership: self lifetime_referrer, or expiration at time_point_sec::maximum (2106-02-07). 1970-01-01 is a basic/expired account, not LTM. */
 export function isLifetimeMember(acc: { id: string; lifetime_referrer?: string; membership_expiration_date?: string }): boolean {
   if (acc.lifetime_referrer && acc.lifetime_referrer === acc.id) return true;
@@ -70,9 +84,9 @@ export function isLifetimeMember(acc: { id: string; lifetime_referrer?: string; 
 
 export function fundFeeAmount(borrowAmount: bigint, feeRate: number): bigint {
   if (!Number.isInteger(feeRate) || feeRate < 0 || feeRate > Number(SAMET_FEE_DENOM)) {
-    throw new Error('费率必须是 0–1000000 的整数(百万分比)');
+    throw biError('费率必须是 0–1000000 的整数(百万分比)', 'Fee rate must be an integer from 0 to 1000000 (millionths)');
   }
-  if (borrowAmount < 0n) throw new Error('借款数量无效');
+  if (borrowAmount < 0n) throw biError('借款数量无效', 'Invalid borrow amount');
   return (borrowAmount * BigInt(feeRate)) / SAMET_FEE_DENOM;
 }
 
@@ -238,7 +252,7 @@ function assertLimitUpdateShape(d: Record<string, unknown>): void {
   if (!/^1\.2\.\d+$/.test(String(d.seller ?? ''))) throw new Error('改单账户无效');
   const price = d.new_price as { base?: unknown; quote?: unknown } | undefined;
   const delta = d.delta_amount_to_sell;
-  if (!price && delta == null && !d.new_expiration) throw new Error('改单至少要修改价格、数量或过期时间');
+  if (!price && delta == null && !d.new_expiration) throw biError('改单至少要修改价格、数量或过期时间', 'Change the price, the amount, or the expiration');
   if (price) {
     if (signedInt(price.base, '价格') <= 0n || signedInt(price.quote, '价格') <= 0n) throw new Error('新价格必须大于 0');
     assetIdOf(price.base, '价格');

@@ -102,7 +102,7 @@ function TxDetail({ it, network, onClose }: { it: HistoryEntry; network: Network
       <div className="tx-detail">
         <div className="tx-sum big">{it.summary}</div>
         <dl className="kv-list">
-          <dt>{t('时间', 'Time')}</dt><dd>{it.time ? `${fmtTime(it.time, lang)} (${t('本地时间', 'local')})` : '-'}</dd>
+          <dt>{t('时间', 'Time')}</dt><dd>{it.time ? fmtTime(it.time, lang) : '-'}</dd>
           <dt>{t('区块', 'Block')}</dt><dd>{blockUrl ? <a href={blockUrl} target="_blank" rel="noreferrer noopener" data-testid="tx-block-link">{it.block_num}</a> : it.block_num}</dd>
           <dt>{t('操作 ID', 'Operation id')}</dt><dd><CopyChip text={it.id} /></dd>
           <dt>{t('交易 ID', 'Transaction id')}</dt><dd>{it.trx_id ? <CopyChip text={it.trx_id} display={`${it.trx_id.slice(0, 10)}…${it.trx_id.slice(-6)}`} testid="tx-trxid" /> : t('(虚拟操作,无交易)', '(virtual op, no transaction)')}</dd>

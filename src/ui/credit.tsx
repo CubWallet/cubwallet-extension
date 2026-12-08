@@ -7,7 +7,7 @@ import {
   AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditCreateTerms, creditFee, creditOfferIdle, sortCreditOffers,
 } from '../lib/credit';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
-import { biError, type BiError } from '../lib/amount';
+import { biError, shownError, type BiError } from '../lib/amount';
 import type { CreditDealView, CreditOfferView } from '../background/extra-data';
 import type { BalanceView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -134,7 +134,7 @@ export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: W
             <div className="field-row">
               <label className="field grow"><span className="field-label">{t('搜索任意资产', 'Search any asset')}</span>
                 <input data-testid="credit-asset-q" value={assetQ} onChange={(e) => setAssetQ(e.target.value)} placeholder="USD" spellCheck={false} /></label>
-              <button type="button" data-testid="credit-asset-search" onClick={() => void send<{ id: string; symbol: string }[]>({ type: 'searchAssets', query: assetQ.trim() }).then((rows) => {
+              <button type="button" className="small-btn inline-btn" data-testid="credit-asset-search" onClick={() => void send<{ id: string; symbol: string }[]>({ type: 'searchAssets', query: assetQ.trim() }).then((rows) => {
                 const hit = rows.find((a) => a.symbol.toLowerCase() === assetQ.trim().toLowerCase()) ?? rows[0];
                 if (!hit) { flow.previewRun.setError(t('找不到该资产', 'Asset not found')); return; }
                 setFoundAsset(hit); setAssetId(hit.id);
@@ -347,7 +347,7 @@ function BorrowForm(props: {
     void send<{ unpaid: string; known: boolean; note: { error?: string } }>({ type: 'getCreditUnpaid', offerId: offer.id, accountId: props.accountId }).then((r) => {
       if (stop) return;
       setUnpaid({ known: r.known, amount: BigInt(r.unpaid || '0'), error: r.known ? undefined : (r.note.error || t('无法读取已借未还', 'Could not load unpaid debt')) });
-    }, (e) => { if (!stop) setUnpaid({ known: false, amount: 0n, error: (e as Error).message }); });
+    }, (e) => { if (!stop) setUnpaid({ known: false, amount: 0n, error: shownError(e, t) }); });
     return () => { stop = true; };
   }, [offer?.id, props.accountId]);
   const plan = useMemo(() => {

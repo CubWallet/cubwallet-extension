@@ -109,15 +109,25 @@ export function vestingWithdrawable(policy: unknown, balanceAmount: bigint, nowS
 }
 
 /**
- * Home banner hides amounts that are not worth a withdraw:
- * below 0.001 of one whole token, or not greater than the withdraw fee when that fee is known.
+ * Home banner skips a vesting balance that is not worth withdrawing.
+ *
+ * A row is dust when any of these holds:
+ * - the amount is zero or negative;
+ * - a withdraw fee for the same asset is known and the amount is not greater than that fee
+ *   (the home banner looks this fee up for BTS only);
+ * - precision is 4 or more and the amount is below 0.01 of one whole token
+ *   (0.0011 EUR at precision 4 is 11 raw units, and 0.01 of the token is 100, so it is skipped);
+ * - precision is 3 and the amount is below 0.001 of one whole token;
+ * - precision is 0–2 and the amount is below 1 raw unit.
+ *
+ * The token cutoff is strict: exactly 0.01 (or 0.001) of a token is still shown.
  */
 export function isVestingDust(amount: bigint, precision: number, withdrawFee?: bigint | null): boolean {
   if (amount <= 0n) return true;
   if (withdrawFee != null && withdrawFee > 0n && amount <= withdrawFee) return true;
   const prec = Math.max(0, Math.floor(precision));
-  const thousandth = prec >= 3 ? 10n ** BigInt(prec - 3) : 1n;
-  return amount < thousandth;
+  const exp = prec >= 4 ? prec - 2 : prec >= 3 ? prec - 3 : 0;
+  return amount < 10n ** BigInt(exp);
 }
 
 export const VESTING_KIND_LABEL: Record<VestingKind, { zh: string; en: string }> = {

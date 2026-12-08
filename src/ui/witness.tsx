@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
+import { shownError } from '../lib/amount';
 import { NETWORKS } from '../lib/networks';
 import { buildWitnessCreate, buildWitnessUpdate } from '../lib/witness-ops';
 import type { WalletState, WitnessAccountView } from '../lib/messages';
@@ -103,7 +104,7 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
       const packed = await propose.wrap([op]);
       void flow.runPreview(packed.operations, packed.signer);
     } catch (e) {
-      flow.previewRun.setError((e as Error).message);
+      flow.previewRun.setError(shownError(e, t));
     }
   };
 

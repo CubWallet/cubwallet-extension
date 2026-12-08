@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { humanPrice, previewLimitOrderUpdate, updateOrderOp } from '../lib/wallet';
 import { knownAssetPrecision } from '../../../../src/lib/order-update';
-import { formatAmount, parseAmount } from '../../../../src/lib/amount';
+import { formatAmount, parseAmount, shownError } from '../../../../src/lib/amount';
 import type { LimitOrder } from '../lib/wallet-ctx';
 
 /** Change the price and/or amount of an open limit order (limit_order_update). */
@@ -46,7 +46,7 @@ export function EditOrder({
     const delta = p.delta === 0n ? t('数量不变', 'amount unchanged') : `${p.delta > 0n ? '+' : ''}${formatAmount(p.delta.toString(), sellPrec)}`;
     preview = `${t('价格', 'Price')} ${p.humanPrice} · ${t('数量变化', 'Amount change')} ${delta}`;
   } catch (e) {
-    preview = (e as Error).message;
+    preview = shownError(e, t);
   }
   const save = async () => {
     setErr('');
@@ -59,7 +59,7 @@ export function EditOrder({
       });
       await onSubmit(op);
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(shownError(e, t));
     }
   };
   return (

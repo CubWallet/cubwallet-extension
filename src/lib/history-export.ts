@@ -27,7 +27,7 @@ export function historyGroupId(name: string, direction?: 'in' | 'out' | 'self', 
   return HISTORY_GROUPS.find((g) => g.categories.includes(cat))?.id ?? 'other';
 }
 
-export interface HistoryLeg { assetId: string; symbol: string; amount: string }
+export interface HistoryLeg { assetId: string; symbol: string; amount: string; side?: string }
 
 export interface HistoryFacts {
   amountsText: string;
@@ -50,7 +50,7 @@ function amtText(a: any, assets: Record<string, AssetMeta>): string {
   return `${formatAmount(a.amount, meta.precision)} ${meta.symbol}`;
 }
 
-function walkAssets(v: unknown, into: { amount: string; assetId: string }[], skipFee: boolean): void {
+function walkAssets(v: unknown, into: { amount: string; assetId: string; side?: string }[], skipFee: boolean): void {
   if (!v || typeof v !== 'object') return;
   if (Array.isArray(v)) {
     v.forEach((x) => walkAssets(x, into, skipFee));
@@ -80,7 +80,15 @@ export function historyFacts(
   const feeMeta = d.fee?.asset_id ? resolved.assets[String(d.fee.asset_id)] : undefined;
   const feeAmount = d.fee?.amount != null ? plainAmount(d.fee.amount, feeMeta?.precision ?? 0) : '';
   const feeSymbol = feeMeta?.symbol || (d.fee?.asset_id ? String(d.fee.asset_id) : '');
-  const parts: { amount: string; assetId: string }[] = [];
+  const parts: { amount: string; assetId: string; side?: string }[] = [];
+  if (name === 'fill_order') {
+    const tag = (a: any, side: string) => {
+      if (a?.amount == null || typeof a.asset_id !== 'string') return;
+      parts.push({ amount: String(a.amount), assetId: a.asset_id, side });
+    };
+    tag(d.pays, 'pays');
+    tag(d.receives, 'receives');
+  }
   if (op) walkAssets(d, parts, true);
   const seen = new Set<string>();
   const amounts: string[] = [];
@@ -97,6 +105,7 @@ export function historyFacts(
       assetId: p.assetId,
       symbol: meta?.symbol || p.assetId,
       amount: plainAmount(p.amount, meta?.precision ?? 0),
+      side: p.side,
     });
   }
   const names = new Set<string>();
@@ -200,6 +209,10 @@ export interface HistoryExportRecord {
   counterparty: string;
   asset_symbol: string;
   amount: string;
+  /** 0 on the first asset leg. The fee is recorded only on that leg. */
+  leg_index: string;
+  /** Fill orders: pays (sell this asset) or receives (buy this asset). */
+  side: string;
   fee: string;
   fee_symbol: string;
   memo: string;
@@ -221,27 +234,30 @@ export function historyExportRecords(rows: HistoryFilterInput[]): HistoryExportR
   const out: HistoryExportRecord[] = [];
   for (const r of rows) {
     const legs = r.legs?.length ? r.legs : [{ assetId: '', symbol: '', amount: '' }];
-    for (const leg of legs) {
+    legs.forEach((leg, i) => {
+      const fillSide = r.name === 'fill_order' ? (leg.side === 'pays' ? 'sell' : leg.side === 'receives' ? 'buy' : '') : '';
       out.push({
         time: historyIsoTime(r.time),
         txid: r.trx_id ?? '',
         block_num: r.block_num != null && r.block_num > 0 ? String(r.block_num) : '',
         op_id: r.id ?? '',
         op_type: r.name,
-        direction: r.direction ?? '',
+        direction: leg.side || r.direction || '',
         counterparty: r.counterparty ?? '',
         asset_symbol: leg.symbol,
         amount: leg.amount,
-        fee: r.feeAmount ?? '',
-        fee_symbol: r.feeSymbol ?? '',
+        leg_index: String(i),
+        side: fillSide,
+        fee: i === 0 ? (r.feeAmount ?? '') : '',
+        fee_symbol: i === 0 ? (r.feeSymbol ?? '') : '',
         memo: r.memo ?? '',
       });
-    }
+    });
   }
   return out;
 }
 
-const CSV_KEYS = ['time', 'txid', 'block_num', 'op_id', 'op_type', 'direction', 'counterparty', 'asset_symbol', 'amount', 'fee', 'fee_symbol', 'memo'] as const;
+const CSV_KEYS = ['time', 'txid', 'block_num', 'op_id', 'op_type', 'direction', 'counterparty', 'asset_symbol', 'amount', 'leg_index', 'side', 'fee', 'fee_symbol', 'memo'] as const;
 
 /** RFC 4180. A field that contains a comma, quote or newline is quoted, and quotes are doubled. */
 export function csvEscape(value: string): string {

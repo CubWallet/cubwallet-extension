@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
-import { parseAmount } from '../lib/amount';
+import { parseAmount, shownError } from '../lib/amount';
 import { cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, type Authority } from '../lib/authority';
 import type { AccountSecurityView, AssetRef, ProposalParams, ProposalView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { formatProposalExpiration } from '../lib/proposal-wrap';
 import { AuthorityEditor } from './authority-editor';
 
 const FEE0 = { amount: 0, asset_id: '1.3.0' };
@@ -17,11 +18,7 @@ function chainPlus(head: string, seconds: number): string {
 }
 
 function localTime(chain: string): string {
-  const ms = Date.parse(/Z$/.test(chain) ? chain : chain + 'Z');
-  if (!Number.isFinite(ms)) return chain;
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return formatProposalExpiration(chain).local;
 }
 
 export function ProposalsScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
@@ -68,7 +65,7 @@ function ProposalList({ accountId, account, watchOnly, busy, onRun }: { accountI
   const summary = (p: ProposalView, action: string) => (
     <>
       <div className="diff-title">{action} · {p.id}</div>
-      <ol className="proposal-ops">{p.ops.map((o, i) => <li key={i}><b>{o.label || o.name}</b> {lang === 'en' ? o.summaryEn : o.summaryZh}</li>)}</ol>
+      <ol className="proposal-ops">{p.ops.map((o, i) => <li key={i}><b>{lang === 'en' ? (o.labelEn || o.name) : (o.label || o.name)}</b> {lang === 'en' ? o.summaryEn : o.summaryZh}</li>)}</ol>
       <div className="small muted">{t('过期', 'Expires')} {localTime(p.expiration)}</div>
     </>
   );
@@ -98,7 +95,7 @@ function ProposalList({ accountId, account, watchOnly, busy, onRun }: { accountI
             </div>
             <div className="small muted">{t('发起人', 'Proposer')} {name(p, p.proposer)}{p.reviewPeriodTime ? ` · ${t('审核期开始', 'Review from')} ${localTime(p.reviewPeriodTime)}` : ''}</div>
             <ol className="proposal-ops">
-              {p.ops.map((o, i) => <li key={i} className={o.risk === 'high' ? 'bad-text' : undefined}><b>{o.label || o.name}</b> {lang === 'en' ? o.summaryEn : o.summaryZh}</li>)}
+              {p.ops.map((o, i) => <li key={i} className={o.risk === 'high' ? 'bad-text' : undefined}><b>{lang === 'en' ? (o.labelEn || o.name) : (o.label || o.name)}</b> {lang === 'en' ? o.summaryEn : o.summaryZh}</li>)}
             </ol>
             <div className="proposal-approvals">
               {p.status.map((s) => (
@@ -221,7 +218,7 @@ function ProposalCreate({ accountId, account, watchOnly, busy, onRun }: { accoun
         </>
       ));
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(shownError(e, t));
     }
   };
 

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
-import { formatAmount, parseAmount } from '../lib/amount';
+import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { applyDeltas, asBig, collateralRatioX1000, formatRatioPct, percentToRatio, ratioWarning } from '../lib/smartcoin';
 import type { AssetRef, CallPositionView, SmartcoinState, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -69,9 +69,9 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
       const warn = mode === 'bid' ? null : ratioWarning(cr, market.mcr, tcr);
       return { dCol, dDebt, next, tcr, cr, warn };
     } catch (e) {
-      return { error: (e as Error).message };
+      return { error: shownError(e, t) };
     }
-  }, [market, position, mode, colStr, debtStr, tcrStr]);
+  }, [market, position, mode, colStr, debtStr, tcrStr, t]);
 
   if (flow.step === 'success' && flow.txid) {
     return <TxSuccess title={t('智能币交易已提交', 'Smartcoin transaction submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;

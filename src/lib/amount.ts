@@ -1,6 +1,12 @@
 /** Integer-only amount formatting/parsing (no floating point). */
 export interface BiError extends Error { en: string }
 
+export function shownError(e: unknown, tr: (zh: string, en: string) => string): string {
+  const err = e as BiError;
+  if (err?.en) return tr(err.message, err.en);
+  return err?.message || String(e);
+}
+
 export function biError(zh: string, en: string): BiError {
   const e = new Error(zh) as BiError;
   e.en = en;

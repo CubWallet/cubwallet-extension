@@ -534,7 +534,8 @@ button.position-card.level-nofeed { background: var(--bg3); border-color: var(--
 .info-note { background: var(--accent-soft); color: var(--fg); border-radius: 10px; padding: 9px 11px; font-size: 12.5px; line-height: 1.55; }
 .acct-chip { display: flex; align-items: baseline; gap: 6px; }
 .form-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-.field-row { display: flex; gap: 8px; } .field-row.end { align-items: flex-end; } .field-row .grow { flex: 1; min-width: 0; }
+.field-row { display: flex; gap: 8px; align-items: flex-end; } .field-row.end { align-items: flex-end; } .field-row .grow { flex: 1; min-width: 0; }
+.inline-btn { align-self: flex-end; flex: none; width: auto; height: auto; border-radius: 8px; white-space: nowrap; }
 .w-96 { width: 96px; flex: none; }
 .load-btn { height: 38px; padding: 0 14px; font-size: 13px; }
 .defi-sub.tight { margin: 4px 0 0; font-size: 13px; }
@@ -687,7 +688,8 @@ html.is-scrolling .os-thumb { opacity: 1; transition-duration: .1s; }
 .mono-secret { font-family: ui-monospace, monospace; word-break: break-all; margin: 0; font-size: 12px; }
 .row.wrap, .screen-body .row { flex-wrap: wrap; }
 @media (max-width: 340px) {
-  .field-row { flex-direction: column; }
+  .field-row { flex-direction: column; align-items: stretch; }
+  .field-row > .inline-btn { align-self: flex-start; width: auto; }
   .history-filters .field { flex-basis: 100%; }
   .seg-tabs .seg { font-size: 12px; padding: 8px 6px; }
   .defi-card { padding: 10px; gap: 8px; }

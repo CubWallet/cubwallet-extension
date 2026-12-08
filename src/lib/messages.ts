@@ -222,7 +222,7 @@ export interface SecurityPreview extends WalletOpsPreview {
   losePhrase: string;
 }
 
-export interface ProposalOpView { name: string; label: string; summaryZh: string; summaryEn: string; risk: string }
+export interface ProposalOpView { name: string; label: string; labelEn?: string; summaryZh: string; summaryEn: string; risk: string }
 
 export interface ProposalView {
   id: string;

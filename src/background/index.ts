@@ -2509,10 +2509,17 @@ async function getProposals(accountId: string): Promise<{ items: ProposalView[];
     const aK: string[] = p.available_key_approvals ?? [];
     const opsRaw: Operation[] = p.proposed_transaction?.operations ?? [];
     const ops = opsRaw.map((o, i) => {
-      let summaryZh = '', summaryEn = '', label = '', risk = 'normal';
-      try { const v = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'zh' }); summaryZh = v.summary; label = v.label; risk = v.risk; } catch { /* keep */ }
-      try { summaryEn = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'en' }).summary; } catch { summaryEn = summaryZh; }
-      return { name: OPS_BY_ID.get(o[0])?.name ?? `op_${o[0]}`, label, summaryZh, summaryEn: summaryEn || summaryZh, risk };
+      const name = OPS_BY_ID.get(o[0])?.name ?? `op_${o[0]}`;
+      let summaryZh = '', summaryEn = '', label = name, labelEn = name, risk = 'normal';
+      try {
+        const zh = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'zh' });
+        summaryZh = zh.summary; label = zh.label; risk = zh.risk;
+      } catch { /* keep */ }
+      try {
+        const en = describeOperation(o, i, { accounts, assets, myAccounts, lang: 'en' });
+        summaryEn = en.summary; labelEn = en.label;
+      } catch { summaryEn = summaryZh; }
+      return { name, label, labelEn, summaryZh, summaryEn: summaryEn || summaryZh, risk };
     });
     const memberOf = (R: string, role: 'active' | 'owner') => (reqMap.get(R)?.[role]?.account_auths ?? []).some(([id]: [string]) => id === acct.id);
     const keyIn = (R: string, role: 'active' | 'owner') => (reqMap.get(R)?.[role]?.key_auths ?? []).map(([k]: [string]) => k).filter((k: string) => activePubsMine.has(k));

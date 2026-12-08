@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { Icon, PageHeader, TxSuccess } from './kit';
-import { formatAmount, parseAmount } from '../lib/amount';
+import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { NETWORKS } from '../lib/networks';
-import { TICKET_TYPES, buildFlashLoanPair, fundFeeAmount } from '../lib/defi-ops';
+import { TICKET_TYPES, buildFlashLoanPair, feeRatePercent, fundFeeAmount } from '../lib/defi-ops';
 import type { BalanceView, LifetimeStatus, WalletState } from '../lib/messages';
 import type { FundChoice, TicketChoice } from '../lib/pickers';
 import type { Nav } from './nav';
@@ -222,7 +222,7 @@ function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState;
         <p className="small muted">{t('提前将锁仓改为活期需要等待解锁期。永久锁定无法再解锁。', 'Changing a lock back to liquid requires a waiting period. A forever lock cannot be unlocked.')}</p>
         {propose.bar}
         <ErrorBox error={flow.previewRun.error} />
-        <button className="primary big" data-testid="lock-continue" disabled={watchOnly || flow.previewRun.busy || (mode === 'create' && !amount) || (mode === 'update' && !ticketId.trim())} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <button className="primary big" data-testid="lock-continue" disabled={watchOnly || flow.previewRun.busy || (mode === 'create' && !amount) || (mode === 'update' && !ticketId.trim())} onClick={() => void submit().catch((e) => flow.previewRun.setError(shownError(e, t)))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );
@@ -325,12 +325,10 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
               manualPlaceholder="1.20.…"
               choices={funds.map((f) => {
                 const prec = f.precision ?? 0;
-                const pct = (f.feeRate / 10000);
-                const pctText = Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(2)}%`;
-                return { id: f.id, title: `${f.symbol || f.assetId} · ${formatAmount(f.balance, prec)}`, sub: `${t('费率', 'Fee')} ${pctText}` };
+                return { id: f.id, title: `${f.symbol || f.assetId} · ${formatAmount(f.balance, prec)}`, sub: `${t('费率', 'Fee')} ${feeRatePercent(f.feeRate)}` };
               })}
             />
-            {fund ? <span className="hint">{t('余额', 'Balance')} {fund.balance ?? '—'} · {t('费率', 'Fee rate')} {fund.fee_rate ?? '—'} / 1,000,000</span> : null}
+            {fund ? <span className="hint" data-testid="flash-fund-hint">{t('余额', 'Balance')} {formatAmount(fund.balance ?? 0, precision)} {symbol} · {t('费率', 'Fee rate')} {feeRatePercent(Number(fund.fee_rate))}</span> : null}
             {fundErr ? <span className="hint bad">{fundErr}</span> : null}
           </>
         ) : null}
@@ -349,7 +347,7 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
         {borrowFee != null ? <div className="small" data-testid="flash-fee-preview">{t('预计资金池费用', 'Estimated fund fee')} {formatAmount(borrowFee.toString(), precision)} {symbol}</div> : null}
         {propose.bar}
         <ErrorBox error={flow.previewRun.error} />
-        <button className="primary big" data-testid="flash-continue" disabled={watchOnly || flow.previewRun.busy || (kind !== 'create' && !fundId.trim()) || ((kind === 'borrow' || kind === 'create') && !amount)} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <button className="primary big" data-testid="flash-continue" disabled={watchOnly || flow.previewRun.busy || (kind !== 'create' && !fundId.trim()) || ((kind === 'borrow' || kind === 'create') && !amount)} onClick={() => void submit().catch((e) => flow.previewRun.setError(shownError(e, t)))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );
@@ -391,7 +389,7 @@ function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; ac
         <ErrorBox error={flow.previewRun.error} />
         <button className="primary big" data-testid="ltm-continue" disabled={watchOnly || flow.previewRun.busy || !status || status.isLifetime} onClick={() => void propose.wrap([['account_upgrade', {
           fee: { amount: 0, asset_id: '1.3.0' }, account_to_upgrade: account.id, upgrade_to_lifetime_member: true, extensions: [],
-        }]]).then((packed) => flow.runPreview(packed.operations, packed.signer)).catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        }]]).then((packed) => flow.runPreview(packed.operations, packed.signer)).catch((e) => flow.previewRun.setError(shownError(e, t)))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );

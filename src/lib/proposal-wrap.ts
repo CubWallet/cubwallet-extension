@@ -69,16 +69,22 @@ export function proposalReferencedIds(ops: unknown[] | null | undefined): { acco
  * Local time for a chain timestamp (`YYYY-MM-DDTHH:mm:ss`, UTC) plus the UTC form.
  * `timeZone` is only for tests; the UI uses the browser zone.
  */
+/** `YYYY-MM-DD HH:mm (GMT+7)`. Same shape in every locale so day and month cannot be swapped. */
 export function formatProposalExpiration(chain: string, timeZone?: string): { local: string; utc: string } {
   const raw = String(chain ?? '').trim();
   const ms = Date.parse(/Z|[+-]\d\d:?\d\d$/.test(raw) ? raw : raw + 'Z');
   const utc = raw.replace('T', ' ').replace(/Z$/, '').trim() + ' UTC';
   if (!Number.isFinite(ms)) return { local: raw, utc };
   const zone = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const local = new Intl.DateTimeFormat('en-GB', {
+  const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short',
-  }).format(new Date(ms));
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'shortOffset',
+  }).formatToParts(new Date(ms));
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? '';
+  let off = get('timeZoneName').replace(/^GMT/i, '').replace(':00', '');
+  if (off === '' || off === '0') off = '+0';
+  if (!off.startsWith('+') && !off.startsWith('-')) off = `+${off}`;
+  const local = `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')} (GMT${off})`;
   return { local, utc };
 }
 

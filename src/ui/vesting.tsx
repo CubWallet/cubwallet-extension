@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
-import { formatAmount, parseAmount } from '../lib/amount';
+import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { VESTING_KIND_LABEL } from '../lib/vesting';
 import type { VestingBook } from '../background/extra-data';
 import type { WalletState } from '../lib/messages';
@@ -76,7 +76,7 @@ export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: 
         ) : null}
         {propose.bar}
         <ErrorBox error={flow.previewRun.error} />
-        <button className="primary big" data-testid="vesting-continue" disabled={watchOnly || flow.previewRun.busy || !row || BigInt(row?.withdrawable ?? '0') <= 0n || !amount} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <button className="primary big" data-testid="vesting-continue" disabled={watchOnly || flow.previewRun.busy || !row || BigInt(row?.withdrawable ?? '0') <= 0n || !amount} onClick={() => void submit().catch((e) => flow.previewRun.setError(shownError(e, t)))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );

@@ -161,13 +161,23 @@ export function shortId(s: string, head = 6, tail = 4) {
   return s.length > head + tail + 1 ? `${s.slice(0, head)}…${s.slice(-tail)}` : s;
 }
 
-/** ES / node times are UTC without a zone suffix; shown as local "YYYY-MM-DD HH:mm:ss" */
+/** ES / node times are UTC without a zone suffix. Local form is `YYYY-MM-DD HH:mm (GMT+7)`. */
 export function fmtTime(t?: string, _lang: 'zh' | 'en' = 'zh') {
   if (!t) return '';
+  return formatChainLocal(t);
+}
+
+function formatChainLocal(t: string): string {
   const d = new Date(/Z$|[+-]\d\d:?\d\d$/.test(t) ? t : `${t}Z`);
   if (isNaN(d.getTime())) return t;
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  const min = -d.getTimezoneOffset();
+  const sign = min >= 0 ? '+' : '-';
+  const abs = Math.abs(min);
+  const h = Math.floor(abs / 60);
+  const m = abs % 60;
+  const off = m ? `${sign}${h}:${p(m)}` : `${sign}${h}`;
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} (GMT${off})`;
 }
 
 /** relative time from an ES / node UTC timestamp (no zone suffix). */

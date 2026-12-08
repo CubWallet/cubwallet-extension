@@ -231,16 +231,26 @@ export function collateralPriceFromPerUnit(
   };
 }
 
-/** Enabled offers that still have balance come first; disabled or empty offers follow. */
+/** Enabled offers with balance, then enabled empty, then disabled. Within a group, larger balance first. */
 export function sortCreditOffers<T extends { enabled: boolean; currentBalance: string }>(rows: T[]): T[] {
+  const bal = (o: T) => {
+    try { return BigInt(o.currentBalance); } catch { return 0n; }
+  };
   const rank = (o: T) => {
-    let bal = 0n;
-    try { bal = BigInt(o.currentBalance); } catch { bal = 0n; }
-    if (o.enabled && bal > 0n) return 0;
+    const n = bal(o);
+    if (o.enabled && n > 0n) return 0;
     if (o.enabled) return 1;
     return 2;
   };
-  return [...rows].sort((a, b) => rank(a) - rank(b) || String((a as { id?: string }).id ?? '').localeCompare(String((b as { id?: string }).id ?? '')));
+  return [...rows].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    const ba = bal(a);
+    const bb = bal(b);
+    if (ba !== bb) return ba > bb ? -1 : 1;
+    return String((a as { id?: string }).id ?? '').localeCompare(String((b as { id?: string }).id ?? ''));
+  });
 }
 
 export function creditOfferIdle<T extends { enabled: boolean; currentBalance: string }>(o: T): boolean {

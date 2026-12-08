@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { AssetIcon, PageHeader, TxSuccess } from './kit';
-import { formatAmount, parseAmount } from '../lib/amount';
+import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { proportionalDeposit, quoteDeposit, quoteWithdraw } from '../lib/swap';
 import type { PoolLiquidityView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -65,9 +65,9 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: 
       if (s <= 0n) return null;
       return { kind: 'w' as const, q: quoteWithdraw(data.pool, s, supply) };
     } catch (e) {
-      return { error: (e as Error).message };
+      return { error: shownError(e, t) };
     }
-  }, [data, mode, aStr, bStr, shareStr]);
+  }, [data, mode, aStr, bStr, shareStr, t]);
 
   if (flow.step === 'success' && flow.txid) {
     return <TxSuccess title={t('流动池交易已提交', 'Pool transaction submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
@@ -180,7 +180,7 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: 
         <div className="row">
           <button type="button" onClick={() => { setAStr(''); setBStr(''); setShareStr(''); }}>{t('重置', 'Reset')}</button>
           {propose.bar}
-          <button type="button" className="primary" data-testid="pool-continue" disabled={watchOnly || flow.previewRun.busy || !quote || 'error' in quote} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : mode === 'deposit' ? t('注资', 'Deposit') : t('撤资', 'Withdraw')}</button>
+          <button type="button" className="primary" data-testid="pool-continue" disabled={watchOnly || flow.previewRun.busy || !quote || 'error' in quote} onClick={() => void submit().catch((e) => flow.previewRun.setError(shownError(e, t)))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : mode === 'deposit' ? t('注资', 'Deposit') : t('撤资', 'Withdraw')}</button>
         </div>
       </div>
     </div>

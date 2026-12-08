@@ -6,6 +6,7 @@ import { formatAmount, parseAmount } from '../lib/amount';
 import { HTLC_ALGOS, algoFromVariant, generatePreimage, parsePreimageHex, preimageMatches, prepareHtlcHash, type HtlcAlgo } from '../lib/htlc';
 import type { BiError } from '../lib/amount';
 import { chainTimePlus } from '../lib/credit';
+import { formatProposalExpiration } from '../lib/proposal-wrap';
 import type { HtlcRowView } from '../background/extra-data';
 import type { BalanceView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -175,7 +176,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
                 <span className="grow">
                   <b>{r.role === 'from' ? t('我锁定给', 'I locked for') : t('锁给我', 'Locked for me')} {r.role === 'from' ? (r.toName || r.to) : (r.fromName || r.from)}</b>
                   <span className="menu-sub">{formatAmount(r.amount, r.precision)} {r.symbol || r.assetId} · {r.id}</span>
-                  <span className="menu-sub">{t('到期', 'Expires')} {r.expiration} · {t('原像', 'Preimage')} {r.preimageSize} {t('字节', 'bytes')}</span>
+                  <span className="menu-sub">{t('到期', 'Expires')} {formatProposalExpiration(r.expiration).local} · {t('原像', 'Preimage')} {r.preimageSize} {t('字节', 'bytes')}</span>
                 </span>
                 <button type="button" className="small-btn" onClick={() => { setHtlcId(r.id); setTab(r.role === 'to' ? 'redeem' : 'extend'); }}>{r.role === 'to' ? t('兑付', 'Redeem') : t('延长', 'Extend')}</button>
               </li>

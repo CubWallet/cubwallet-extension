@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
-import { formatAmount } from '../lib/amount';
+import { formatAmount, shownError } from '../lib/amount';
 import { buildVotingOptions, diffVotes, isSelfVoting, PROXY_TO_SELF, type VoteKind } from '../lib/voting';
 import { existingWorkerVotes } from '../lib/workers';
 import type { VoteCandidate, VotingInfo, WalletState } from '../lib/messages';
@@ -186,7 +186,7 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
         {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
         <ErrorBox error={flow.previewRun.error} />
         {propose.bar}
-        <button className="primary big" data-testid="vote-continue" disabled={watchOnly || flow.previewRun.busy || !info} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <button className="primary big" data-testid="vote-continue" disabled={watchOnly || flow.previewRun.busy || !info} onClick={() => void submit().catch((e) => flow.previewRun.setError(shownError(e, t)))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );
