@@ -6,6 +6,7 @@
 import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, hexToBytes } from './bytes';
+import { biError } from './amount';
 
 export type HtlcAlgo = 'ripemd160' | 'sha256' | 'hash160';
 
@@ -69,7 +70,9 @@ export function prepareHtlcHash(opts: {
     return { preimageHex: bytesToHex(opts.preimage), preimageHash: [a.variant, hashPreimage(a.id, opts.preimage)], preimageSize: size };
   }
   const hex = String(opts.hashHex ?? '').trim().toLowerCase();
-  if (!/^[0-9a-f]+$/.test(hex) || hex.length !== a.bytes * 2) throw new Error(`请填写 ${a.bytes} 字节的哈希`);
+  if (!/^[0-9a-f]+$/.test(hex) || hex.length !== a.bytes * 2) {
+    throw biError(`请填写 ${a.bytes} 字节的哈希`, `Enter a ${a.bytes}-byte hash`);
+  }
   const size = Number(opts.preimageSize);
   if (!Number.isInteger(size) || size < 1 || size > 65535) throw new Error('原像长度必须是 1–65535');
   return { preimageHex: null, preimageHash: [a.variant, hex], preimageSize: size };

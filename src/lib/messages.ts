@@ -355,9 +355,12 @@ export interface HistoryEntry {
   opId: number;
   name: string;
   label: string;
+  /** English operation name, for the English UI. */
+  labelEn?: string;
   summary: string;
   /** compact one-line activity text */
   brief: string;
+  briefEn?: string;
   risk: string;
   /** for value transfers relative to the queried account */
   direction?: 'in' | 'out' | 'self';

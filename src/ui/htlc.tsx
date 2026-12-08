@@ -4,6 +4,7 @@ import { useT, useExplorer } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount } from '../lib/amount';
 import { HTLC_ALGOS, algoFromVariant, generatePreimage, parsePreimageHex, preimageMatches, prepareHtlcHash, type HtlcAlgo } from '../lib/htlc';
+import type { BiError } from '../lib/amount';
 import { chainTimePlus } from '../lib/credit';
 import type { HtlcRowView } from '../background/extra-data';
 import type { BalanceView, WalletState } from '../lib/messages';
@@ -19,6 +20,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
   const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const load = useAsync();
   const [tab, setTab] = useState<Tab>('list');
+  const [confirmNote, setConfirmNote] = useState<React.ReactNode>(null);
   const [rows, setRows] = useState<HtlcRowView[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [balances, setBalances] = useState<BalanceView[]>([]);
@@ -44,13 +46,17 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
   });
   useEffect(() => { void reload(); void send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => setBalances([])); }, [accountId]);
   useEffect(() => { setPrepared(null); setShownSecret(null); setSavedAck(false); }, [algo, preimageSize, mode]);
+  useEffect(() => {
+    if (tab !== 'create') { setPrepared(null); setShownSecret(null); setSavedAck(false); }
+  }, [tab]);
   const asset = balances.find((b) => b.asset_id === assetId) ?? balances[0] ?? { asset_id: '1.3.0', symbol: 'BTS', precision: 5, amount: '0' };
 
   if (flow.step === 'success' && flow.txid) {
     return <TxSuccess title={t('HTLC 已提交', 'HTLC submitted')} message={t('交易已提交。原像只保存在你刚才看到的页面上,钱包不会再显示它。', 'Submitted. The preimage existed only on the page you just saw; the wallet will not show it again.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={() => { flow.setStep('form'); setShownSecret(null); setSavedAck(false); void reload(); }} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
+  const leaveForm = () => { setPrepared(null); setShownSecret(null); setSavedAck(false); setConfirmNote(null); flow.backToForm(); };
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认 HTLC', 'Confirm HTLC')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} details={shownSecret ? <p className="small">{t('创建交易只包含哈希,不包含原像。', 'The create transaction contains the hash only, not the preimage.')}</p> : undefined} />;
+    return <ConfirmOps title={t('确认 HTLC', 'Confirm HTLC')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={leaveForm} onSubmit={flow.runExecute} details={confirmNote} />;
   }
 
   const create = async () => {
@@ -73,6 +79,16 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
       hash = parts.preimageHash;
       size = parts.preimageSize;
     }
+    const algoMeta = HTLC_ALGOS.find((a) => a.id === algo);
+    setConfirmNote(
+      <div data-testid="htlc-confirm-hash">
+        <p className="small">{t('创建交易只包含哈希,不包含原像。', 'The create transaction contains the hash only, not the preimage.')}</p>
+        <dl className="kv-list">
+          <dt>{t('算法', 'Algorithm')}</dt><dd>{algoMeta ? t(algoMeta.zh, algoMeta.en) : algo}</dd>
+          <dt>{t('哈希', 'Hash')}</dt><dd className="mono-secret">{hash[1]}</dd>
+        </dl>
+      </div>,
+    );
     const packed = await propose.wrap([['htlc_create', {
       fee: { amount: 0, asset_id: '1.3.0' },
       from: accountId,
@@ -95,17 +111,26 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
       setPrepared({ hash: parts.preimageHash, size: parts.preimageSize });
       setSavedAck(false);
     } catch (e) {
-      flow.previewRun.setError((e as Error).message);
+      const err = e as BiError;
+      flow.previewRun.setError(err.en ? t(err.message, err.en) : err.message);
     }
   };
 
+  const assertHtlc = async (id: string) => {
+    if (!/^1\.16\.\d+$/.test(id)) throw new Error(t('HTLC ID 格式不正确', 'HTLC id is not valid'));
+    if (rows.some((r) => r.id === id)) return;
+    try { await send({ type: 'getChainObject', id }); }
+    catch { throw new Error(t('链上没有这个 HTLC', 'This HTLC does not exist on chain')); }
+  };
   const redeem = async () => {
+    await assertHtlc(htlcId.trim());
     const row = rows.find((r) => r.id === htlcId.trim());
     const pre = parsePreimageHex(preimageHex);
     if (row) {
       const a = algoFromVariant(row.hashVariant);
       if (a && !preimageMatches(a, pre, row.hashHex, row.preimageSize)) throw new Error(t('原像与该 HTLC 的哈希或长度不一致', 'Preimage does not match this HTLC hash or length'));
     }
+    setConfirmNote(<p className="warn" data-testid="htlc-redeem-warn">{t('兑付会把原像写上链,之后任何人都能看到。', 'Redeeming publishes the preimage on chain, where anyone can read it.')}</p>);
     const packed = await propose.wrap([['htlc_redeem', {
       fee: { amount: 0, asset_id: '1.3.0' },
       htlc_id: htlcId.trim(),
@@ -117,8 +142,10 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
   };
 
   const extend = async () => {
+    await assertHtlc(htlcId.trim());
     const secs = Math.round(Number(extendHours) * 3600);
     if (!Number.isInteger(secs) || secs <= 0) throw new Error(t('延长时间无效', 'Extension is invalid'));
+    setConfirmNote(<p className="small" data-testid="htlc-extend-note">{t('延长只改超时,不暴露原像。', 'Extending only changes the timeout and does not reveal the preimage.')}</p>);
     const packed = await propose.wrap([['htlc_extend', {
       fee: { amount: 0, asset_id: '1.3.0' },
       htlc_id: htlcId.trim(),
@@ -183,9 +210,9 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
                 <button type="button" data-testid="htlc-reveal" onClick={reveal}>{t('生成并显示原像', 'Generate and show preimage')}</button>
                 {shownSecret ? (
                   <div className="secret-box" data-testid="htlc-secret">
-                    <b>{t('原像(只此一次,请立即保存)', 'Preimage (shown once — save it now)')}</b>
+                    <b>{t('原像(离开此页后会清除)', 'Preimage (cleared when you leave this page)')}</b>
                     <p className="mono-secret">{shownSecret}</p>
-                    <p className="small">{t('钱包不会把原像发给任何人,也不会再保存它。丢失后无法兑付。', 'The wallet never sends this preimage and does not keep it. If you lose it, the HTLC cannot be redeemed.')}</p>
+                    <p className="small">{t('原像会一直显示在创建页,直到你切换页面或从确认页返回。请先保存。钱包不会发送原像,丢失后无法兑付。', 'The preimage stays on this form until you switch away or go back from confirmation. Save it first. The wallet never sends it, and a lost preimage cannot redeem the HTLC.')}</p>
                     <label className="check-line"><input type="checkbox" data-testid="htlc-saved" checked={savedAck} onChange={(e) => setSavedAck(e.target.checked)} /> {t('我已离线保存原像', 'I have saved the preimage offline')}</label>
                   </div>
                 ) : null}
@@ -197,7 +224,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
             </label>
             {propose.bar}
             <ErrorBox error={flow.previewRun.error} />
-            <button className="primary big" data-testid="htlc-create-go" disabled={watchOnly || flow.previewRun.busy || !amount || !toName || (mode === 'generate' && (!shownSecret || !savedAck))} onClick={() => void create().catch((e) => flow.previewRun.setError((e as Error).message))}>{t('继续', 'Continue')}</button>
+            <button className="primary big" data-testid="htlc-create-go" disabled={watchOnly || flow.previewRun.busy || !amount || !toName || (mode === 'generate' && (!shownSecret || !savedAck))} onClick={() => void create().catch((e) => { const err = e as BiError; flow.previewRun.setError(err.en ? t(err.message, err.en) : err.message); })}>{t('继续', 'Continue')}</button>
           </>
         ) : null}
         {tab === 'redeem' || tab === 'extend' ? (
@@ -215,7 +242,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
             )}
             {propose.bar}
             <ErrorBox error={flow.previewRun.error} />
-            <button className="primary big" data-testid="htlc-action-go" disabled={watchOnly || flow.previewRun.busy || !htlcId || (tab === 'redeem' && !preimageHex)} onClick={() => void (tab === 'redeem' ? redeem() : extend()).catch((e) => flow.previewRun.setError((e as Error).message))}>{t('继续', 'Continue')}</button>
+            <button className="primary big" data-testid="htlc-action-go" disabled={watchOnly || flow.previewRun.busy || !htlcId || (tab === 'redeem' && !preimageHex)} onClick={() => void (tab === 'redeem' ? redeem() : extend()).catch((e) => { const err = e as BiError; flow.previewRun.setError(err.en ? t(err.message, err.en) : err.message); })}>{t('继续', 'Continue')}</button>
           </>
         ) : null}
       </div>

@@ -169,7 +169,7 @@ describe('simulateOperations', () => {
       op('account_update', {
         fee: { amount: '20', asset_id: BTS },
         account: '1.2.100',
-        new_options: { votes: ['0:1'] },
+        new_options: { memo_key: 'BTS6Y...', votes: ['0:1', '2:4'], voting_account: '1.2.5' },
       }),
     ], ctx());
     expect(s.highRisk).toBe(false);

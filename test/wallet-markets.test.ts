@@ -3,9 +3,11 @@ import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '../src/lib/bytes';
 import {
-  borrowRoom, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, maxBorrowForCollateral, requiredCollateral, sumUnpaidOnOffer,
+  borrowRoom, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, creditOfferIdle, maxBorrowForCollateral, requiredCollateral, sortCreditOffers, sumUnpaidOnOffer,
 } from '../src/lib/credit';
-import { classifyVesting, vestingWithdrawable } from '../src/lib/vesting';
+import { classifyVesting, isVestingDust, vestingWithdrawable } from '../src/lib/vesting';
+import { diffVotes } from '../src/lib/voting';
+import { opTypeName } from '../src/lib/describe';
 import { generatePreimage, hashPreimage, prepareHtlcHash } from '../src/lib/htlc';
 import { filterPoolChoices, mapPoolChoices, mapSametFunds, mapTickets } from '../src/lib/pickers';
 import { csvEscape, filterHistory, historyFacts, historyToCsv, historyToJson } from '../src/lib/history-export';
@@ -51,7 +53,7 @@ describe('credit accept math', () => {
       whitelist: null, borrower: acct, alreadyBorrowed: 0n, unpaidKnown: true,
       borrow: 1n, feeRate: 0, minDurationSeconds: 100, maxDurationSeconds: 50,
     });
-    expect(tooLong.problems.some((p) => /期限/.test(p))).toBe(true);
+    expect(tooLong.problems.some((p) => /期限/.test(p.zh) && /duration/i.test(p.en))).toBe(true);
     expect(collateralReleased(50n, 100n, 10n)).toBe(5n);
     expect(collateralReleased(100n, 100n, 10n)).toBe(10n);
     const price = collateralPriceFromPerUnit('1.3.0', 5, '1.3.113', 4, 25_000n);
@@ -236,9 +238,43 @@ describe('history filter and csv', () => {
     expect(csv.startsWith('\uFEFF')).toBe(true);
     expect(csv).toContain('"say ""hi"", please"');
     expect(csv).toContain('alice');
-    const json = JSON.parse(historyToJson([row])) as { memo: string; opType: string }[];
+    const json = JSON.parse(historyToJson([{ ...row, id: '1.11.9', trx_id: 'abc', block_num: 12, legs: [{ assetId: '1.3.0', symbol: 'BTS', amount: '1' }], feeAmount: '0.001', feeSymbol: 'BTS' }])) as { memo: string; op_type: string; time: string; txid: string; amount: string }[];
     expect(json[0]!.memo).toBe('say "hi", please');
-    expect(json[0]!.opType).toBe('转账');
+    expect(json[0]!.op_type).toBe('transfer');
+    expect(json[0]!.time.endsWith('Z')).toBe(true);
+    expect(json[0]!.txid).toBe('abc');
+    expect(json[0]!.amount).toBe('1');
+    const nasty = historyToCsv([{ ...row, memo: '=1+1', name: 'transfer' }]);
+    expect(nasty).toContain("'=1+1");
+    expect(historyToCsv([{ ...row, feeAmount: '-2', name: 'transfer' }])).toContain("'-2");
+  });
+});
+
+describe('browser follow-ups', () => {
+  it('hides vesting dust under the fee or under 0.001 of a token', () => {
+    expect(isVestingDust(50n, 5, 100_000n)).toBe(true);
+    expect(isVestingDust(200_000n, 5, 100_000n)).toBe(false);
+    expect(isVestingDust(50n, 5)).toBe(true);
+    expect(isVestingDust(1_000n, 5)).toBe(false);
+  });
+  it('sorts funded enabled offers ahead of empty and disabled ones', () => {
+    const rows = sortCreditOffers([
+      { id: '1.21.2', enabled: false, currentBalance: '5' },
+      { id: '1.21.3', enabled: true, currentBalance: '0' },
+      { id: '1.21.1', enabled: true, currentBalance: '9' },
+    ]);
+    expect(rows.map((r) => r.id)).toEqual(['1.21.1', '1.21.3', '1.21.2']);
+    expect(creditOfferIdle(rows[2]!)).toBe(true);
+    expect(creditOfferIdle(rows[0]!)).toBe(false);
+  });
+  it('names added and removed votes', () => {
+    const diff = diffVotes(['1:1', '2:9'], ['1:1', '0:3'], { '0:3': { name: 'alice', kind: 'committee' }, '2:9': { name: 'worker-a', kind: 'worker' } });
+    expect(diff.added.map((x) => x.name)).toEqual(['alice']);
+    expect(diff.removed.map((x) => x.name)).toEqual(['worker-a']);
+  });
+  it('translates virtual op labels', () => {
+    expect(opTypeName('fill_order', '订单成交(虚拟操作)', 'en')).toBe('Fill Order (virtual)');
+    expect(opTypeName('fill_order', '订单成交(虚拟操作)', 'zh')).toBe('订单成交(虚拟操作)');
   });
 });
 

@@ -166,7 +166,7 @@ export interface CreditAcceptPlan {
   fee: bigint;
   /** The chain sets the deal length to the offer's max duration. */
   loanSeconds: number;
-  problems: string[];
+  problems: { zh: string; en: string }[];
 }
 
 export function creditAcceptPlan(p: CreditAcceptInput): CreditAcceptPlan {
@@ -175,9 +175,9 @@ export function creditAcceptPlan(p: CreditAcceptInput): CreditAcceptPlan {
   if (!Number.isInteger(p.maxDurationSeconds) || p.maxDurationSeconds < 0) throw new Error('最长期限无效');
   const byCollateral = maxBorrowForCollateral(p.collateral, p.priceBase, p.priceQuote);
   const restricted = p.whitelist != null && p.whitelist.length > 0;
-  const problems: string[] = [];
+  const problems: { zh: string; en: string }[] = [];
   if (restricted && !p.unpaidKnown) {
-    problems.push('还没读到该报价上的未还,不能计算剩余额度');
+    problems.push({ zh: '还没读到该报价上的未还,不能计算剩余额度', en: 'Unpaid debt on this offer is not loaded yet, so the remaining allowance cannot be calculated' });
     return {
       maxBorrow: 0n,
       remainingAllowance: null,
@@ -197,14 +197,14 @@ export function creditAcceptPlan(p: CreditAcceptInput): CreditAcceptPlan {
     alreadyBorrowed: p.alreadyBorrowed,
   });
   const listed = !restricted || p.whitelist!.some((w) => w.accountId === p.borrower);
-  if (restricted && !listed) problems.push('不在允许的借款人名单中');
-  else if (room.remainingAllowance === 0n) problems.push('名单额度已被未还借款用完');
-  else if (room.headroom > 0n && room.headroom < p.minDeal) problems.push('剩余可借低于最小成交额');
-  if (p.borrow > room.maxBorrow) problems.push('借款超过可借上限');
-  if (p.borrow > 0n && p.borrow < p.minDeal) problems.push('低于该报价的最小成交额');
-  if (p.minDurationSeconds > p.maxDurationSeconds) problems.push('最短期限长于报价允许的最长期限');
+  if (restricted && !listed) problems.push({ zh: '不在允许的借款人名单中', en: 'This account is not on the borrower list' });
+  else if (room.remainingAllowance === 0n) problems.push({ zh: '名单额度已被未还借款用完', en: 'Unpaid debt has used up the borrower allowance' });
+  else if (room.headroom > 0n && room.headroom < p.minDeal) problems.push({ zh: '剩余可借低于最小成交额', en: 'The amount you can still borrow is below the minimum deal' });
+  if (p.borrow > room.maxBorrow) problems.push({ zh: '借款超过可借上限', en: 'Borrow amount is above the maximum' });
+  if (p.borrow > 0n && p.borrow < p.minDeal) problems.push({ zh: '低于该报价的最小成交额', en: 'Below this offer’s minimum deal' });
+  if (p.minDurationSeconds > p.maxDurationSeconds) problems.push({ zh: '最短期限长于报价允许的最长期限', en: 'Minimum duration is longer than the offer allows' });
   const required = p.borrow > 0n ? requiredCollateral(p.borrow, p.priceBase, p.priceQuote) : 0n;
-  if (p.borrow > 0n && required > p.collateral) problems.push('抵押不足');
+  if (p.borrow > 0n && required > p.collateral) problems.push({ zh: '抵押不足', en: 'Not enough collateral' });
   return {
     maxBorrow: room.maxBorrow,
     remainingAllowance: room.remainingAllowance,
@@ -229,6 +229,54 @@ export function collateralPriceFromPerUnit(
     base: { amount: base.toString(), asset_id: debtAsset },
     quote: { amount: perUnitRaw.toString(), asset_id: collateralAsset },
   };
+}
+
+/** Enabled offers that still have balance come first; disabled or empty offers follow. */
+export function sortCreditOffers<T extends { enabled: boolean; currentBalance: string }>(rows: T[]): T[] {
+  const rank = (o: T) => {
+    let bal = 0n;
+    try { bal = BigInt(o.currentBalance); } catch { bal = 0n; }
+    if (o.enabled && bal > 0n) return 0;
+    if (o.enabled) return 1;
+    return 2;
+  };
+  return [...rows].sort((a, b) => rank(a) - rank(b) || String((a as { id?: string }).id ?? '').localeCompare(String((b as { id?: string }).id ?? '')));
+}
+
+export function creditOfferIdle<T extends { enabled: boolean; currentBalance: string }>(o: T): boolean {
+  let bal = 0n;
+  try { bal = BigInt(o.currentBalance); } catch { bal = 0n; }
+  return !o.enabled || bal <= 0n;
+}
+
+/** Fee rate (millionths) and max duration from a wallet credit_offer_create, including inside a proposal. */
+export function creditCreateTerms(ops: unknown[] | null | undefined): { feeRate: number; maxDurationSeconds: number } | null {
+  const walk = (list: unknown[]): { feeRate: number; maxDurationSeconds: number } | null => {
+    for (const item of list) {
+      if (!Array.isArray(item) || item.length < 2) {
+        const wrapped = item as { op?: unknown };
+        if (wrapped?.op) {
+          const hit = walk([wrapped.op]);
+          if (hit) return hit;
+        }
+        continue;
+      }
+      const data = item[1] as Record<string, unknown>;
+      const name = typeof item[0] === 'string' ? item[0] : '';
+      if (name === 'credit_offer_create' || item[0] === 69) {
+        const feeRate = Number(data.fee_rate);
+        const maxDurationSeconds = Number(data.max_duration_seconds);
+        if (Number.isFinite(feeRate) && Number.isFinite(maxDurationSeconds)) return { feeRate, maxDurationSeconds };
+      }
+      const inner = data?.proposed_ops;
+      if (Array.isArray(inner)) {
+        const hit = walk(inner.map((w) => (w as { op?: unknown })?.op ?? w));
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  return Array.isArray(ops) ? walk(ops) : null;
 }
 
 export function chainTimePlus(seconds: number, nowMs = Date.now()): string {

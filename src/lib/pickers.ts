@@ -29,6 +29,8 @@ export interface FundChoice {
   assetId: string;
   balance: string;
   feeRate: number;
+  symbol?: string;
+  precision?: number;
 }
 
 type Sym = { symbol?: string };

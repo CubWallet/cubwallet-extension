@@ -429,40 +429,49 @@ function plainAmt(r: Resolved, a: any): string {
   return `${formatAmount(a.amount, asset.precision)} ${asset.symbol}`;
 }
 
-/** One compact activity line (no object ids). Transfer / swap get a short phrase; other ops use the Chinese name. */
-export function compactOpLine(op: Operation, r: Resolved, accountId: string): string {
+/** English operation name. Virtual ops keep that fact when the Chinese label says so. */
+export function opTypeName(name: string, zhLabel: string, lang: 'zh' | 'en' = 'zh'): string {
+  if (lang !== 'en') return zhLabel;
+  const words = name.split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  const base = words || name;
+  return /虚拟/.test(zhLabel) && !/virtual/i.test(base) ? `${base} (virtual)` : base;
+}
+
+/** One compact activity line (no object ids). `lang` defaults to Chinese so existing callers stay stable. */
+export function compactOpLine(op: Operation, r: Resolved, accountId: string, lang: 'zh' | 'en' = 'zh'): string {
   const def = OPS_BY_ID.get(op[0]);
   const d: any = op[1] ?? {};
   const name = def?.name ?? '';
-  const label = def?.label ?? `操作 #${op[0]}`;
+  const label = opTypeName(name, def?.label ?? `操作 #${op[0]}`, lang);
+  const en = lang === 'en';
   switch (name) {
     case 'transfer': {
       const amt = plainAmt(r, d.amount);
-      if (d.from === accountId && d.to === accountId) return `转账 ${amt}`;
-      if (d.to === accountId) return `转入 ${amt} ← ${plainAcct(r, d.from)}`;
-      if (d.from === accountId) return `转出 ${amt} → ${plainAcct(r, d.to)}`;
-      return `转账 ${amt}`;
+      if (d.from === accountId && d.to === accountId) return en ? `Transfer ${amt}` : `转账 ${amt}`;
+      if (d.to === accountId) return en ? `In ${amt} ← ${plainAcct(r, d.from)}` : `转入 ${amt} ← ${plainAcct(r, d.from)}`;
+      if (d.from === accountId) return en ? `Out ${amt} → ${plainAcct(r, d.to)}` : `转出 ${amt} → ${plainAcct(r, d.to)}`;
+      return en ? `Transfer ${amt}` : `转账 ${amt}`;
     }
     case 'override_transfer':
-      return `强制转账 ${plainAmt(r, d.amount)} → ${plainAcct(r, d.to)}`;
+      return en ? `Forced transfer ${plainAmt(r, d.amount)} → ${plainAcct(r, d.to)}` : `强制转账 ${plainAmt(r, d.amount)} → ${plainAcct(r, d.to)}`;
     case 'liquidity_pool_exchange':
-      return `兑换 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
+      return en ? `Swap ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}` : `兑换 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
     case 'fill_order':
-      return `成交 ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}`;
+      return en ? `Fill ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}` : `成交 ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}`;
     case 'limit_order_create':
-      return `挂单 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
+      return en ? `Order ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}` : `挂单 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
     case 'limit_order_cancel':
-      return `撤单 ${d.order ?? ''}`.trim();
+      return (en ? `Cancel ${d.order ?? ''}` : `撤单 ${d.order ?? ''}`).trim();
     case 'limit_order_update':
-      return `改单 ${d.order ?? ''}`.trim();
+      return (en ? `Update order ${d.order ?? ''}` : `改单 ${d.order ?? ''}`).trim();
     case 'account_create':
-      return `注册 ${d.name ?? ''}`.trim();
+      return (en ? `Register ${d.name ?? ''}` : `注册 ${d.name ?? ''}`).trim();
     case 'account_upgrade':
-      return d.upgrade_to_lifetime_member ? '升级终身会员' : label;
+      return d.upgrade_to_lifetime_member ? (en ? 'Lifetime upgrade' : '升级终身会员') : label;
     case 'account_update':
-      return '更新账户';
+      return en ? 'Update account' : '更新账户';
     case 'asset_issue':
-      return `发行 ${plainAmt(r, d.asset_to_issue)} → ${plainAcct(r, d.issue_to_account)}`;
+      return en ? `Issue ${plainAmt(r, d.asset_to_issue)} → ${plainAcct(r, d.issue_to_account)}` : `发行 ${plainAmt(r, d.asset_to_issue)} → ${plainAcct(r, d.issue_to_account)}`;
     default:
       return label;
   }

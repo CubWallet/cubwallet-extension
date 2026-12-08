@@ -13,6 +13,8 @@ import * as store from './store';
 const MEMORY_KEY = 'alertMemory';
 const CACHE_KEY = 'homeAlertsCache';
 const SCAN_CONCURRENCY = 3;
+/** One account must not stall the whole home scan. */
+const ACCOUNT_TIMEOUT_MS = 8_000;
 export const ALERT_ALARM = 'bts-alerts';
 export function alertAlarmName() { return ALERT_ALARM; }
 
@@ -61,6 +63,13 @@ export function runAlertScan(): Promise<HomeAlerts> {
   return scanning;
 }
 
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('timeout')), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
 async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
@@ -89,45 +98,33 @@ async function scanAlerts(): Promise<HomeAlerts> {
     const n = meta.network;
     const accounts = meta.accounts.filter((a) => a.network === n);
     const cached = await readCache(n);
-    let positionsOk = true;
-    let byAccount = new Map<string, HomeAlerts['positions']>();
-    try {
-      const batch = await loadCallPositionsBatch(deps.client(n), accounts.map((a) => a.id));
-      for (const [id, list] of batch) {
-        byAccount.set(id, list.map((p) => ({
+    const perAccount = await mapPool(accounts, SCAN_CONCURRENCY, async (a) => {
+      let positions: HomeAlerts['positions'] = [];
+      let positionsOk = false;
+      try {
+        const batch = await withTimeout(loadCallPositionsBatch(deps!.client(n), [a.id]), ACCOUNT_TIMEOUT_MS);
+        positionsOk = true;
+        positions = (batch.get(a.id) ?? []).map((p) => ({
           ...p,
           level: callOrderAlertLevel(p.crX1000 != null ? BigInt(p.crX1000) : null, p.mcr, prefs.callOrderWarnExtra),
-          accountId: id,
-          accountName: accounts.find((a) => a.id === id)?.name ?? id,
-        })));
+          accountId: a.id,
+          accountName: a.name,
+        }));
+      } catch {
+        positionsOk = false;
       }
-    } catch {
-      positionsOk = false;
-    }
-    const proposalRows = await mapPool(accounts, SCAN_CONCURRENCY, async (a) => {
-      if (a.watchOnly) return { accountId: a.id, ok: true, proposals: [] as HomeAlerts['proposals'] };
+      if (a.watchOnly) return { accountId: a.id, accountName: a.name, proposalsOk: true, positionsOk, proposals: [] as HomeAlerts['proposals'], positions };
       try {
-        const r = await deps!.getProposals(a.id);
+        const r = await withTimeout(deps!.getProposals(a.id), ACCOUNT_TIMEOUT_MS);
         return {
-          accountId: a.id, ok: true,
+          accountId: a.id, accountName: a.name, proposalsOk: true, positionsOk, positions,
           proposals: r.items.filter((p) => p.needsApproval).map((p) => ({ id: p.id, accountId: a.id, accountName: a.name })),
         };
       } catch {
-        return { accountId: a.id, ok: false, proposals: [] as HomeAlerts['proposals'] };
+        return { accountId: a.id, accountName: a.name, proposalsOk: false, positionsOk, proposals: [] as HomeAlerts['proposals'], positions };
       }
     });
-    const slices = mergeAccountSlices(cached?.slices, accounts.map((a) => {
-      const prop = proposalRows.find((p) => p.accountId === a.id);
-      const positions = byAccount.get(a.id) ?? [];
-      return {
-        accountId: a.id,
-        accountName: a.name,
-        proposalsOk: prop?.ok ?? false,
-        positionsOk,
-        proposals: prop?.proposals ?? [],
-        positions,
-      };
-    })) as AccountAlertSlice[];
+    const slices = mergeAccountSlices(cached?.slices, perAccount) as AccountAlertSlice[];
     const proposals = slices.flatMap((s) => s.proposals);
     const positions = slices.flatMap((s) => s.positions) as HomeAlerts['positions'];
     const plan = planAlerts({
@@ -158,6 +155,11 @@ async function scanAlerts(): Promise<HomeAlerts> {
     await chrome.storage.local.set({ [CACHE_KEY]: { network: n, slices, view } });
     return view;
   } catch {
+    try {
+      const meta = await store.getMeta();
+      const cached = await readCache(meta.network);
+      if (cached?.view) return cached.view;
+    } catch { /* still empty */ }
     return emptyAlerts();
   }
 }

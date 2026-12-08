@@ -161,9 +161,11 @@ export function flattenOps(ops: Operation[], ctx: SimulateCtx, into: Operation[]
   return into;
 }
 
+/** Owner / active / special authority. Options and votes, including a preserved memo key, are not this wall. */
 function authorityChanged(payload: Record<string, unknown>): boolean {
-  return payload.owner != null || payload.active != null || payload.memo_key != null
-    || (payload.new_options != null && (payload as any).new_options?.memo_key != null);
+  if (payload.owner != null || payload.active != null) return true;
+  const ext = payload.extensions as { owner_special_authority?: unknown; active_special_authority?: unknown } | unknown[] | undefined;
+  return !!(ext && !Array.isArray(ext) && (ext.owner_special_authority || ext.active_special_authority));
 }
 
 function assetUpdatePermissionChange(payload: Record<string, unknown>, ctx: SimulateCtx): boolean {
@@ -191,7 +193,7 @@ export function assessOpRisk(op: Operation, ctx: SimulateCtx): { high: boolean; 
   let entireBalance = false;
 
   if (name === 'account_update' && authorityChanged(payload)) {
-    reasons.push({ zh: '此操作会修改账户权限（所有者/活跃/备注密钥）', en: 'This operation changes account authority (owner, active, or memo key)' });
+    reasons.push({ zh: '此操作会修改账户权限（所有者或活跃权限）', en: 'This operation changes account authority (owner or active)' });
     confirmName = acctName(payload.account, ctx);
   }
   if (name === 'account_upgrade') {

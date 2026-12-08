@@ -4,8 +4,10 @@ import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount } from '../lib/amount';
 import {
-  AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee,
+  AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditCreateTerms, creditFee, creditOfferIdle, sortCreditOffers,
 } from '../lib/credit';
+import { formatProposalExpiration } from '../lib/proposal-wrap';
+import { biError, type BiError } from '../lib/amount';
 import type { CreditDealView, CreditOfferView } from '../background/extra-data';
 import type { BalanceView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -22,9 +24,27 @@ function allowZero(input: string, precision: number): bigint {
 }
 
 function fmtDur(sec: number, zh: boolean): string {
-  if (sec % 86400 === 0) return zh ? `${sec / 86400} 天` : `${sec / 86400} d`;
-  if (sec % 3600 === 0) return zh ? `${sec / 3600} 小时` : `${sec / 3600} h`;
-  return zh ? `${sec} 秒` : `${sec} s`;
+  if (!Number.isFinite(sec) || sec < 0) return zh ? '—' : '—';
+  if (sec % 86400 === 0) {
+    const n = sec / 86400;
+    return zh ? `${n} 天` : `${n} ${n === 1 ? 'day' : 'days'}`;
+  }
+  if (sec % 3600 === 0) {
+    const n = sec / 3600;
+    return zh ? `${n} 小时` : `${n} ${n === 1 ? 'hour' : 'hours'}`;
+  }
+  return zh ? `${sec} 秒` : `${sec} ${sec === 1 ? 'second' : 'seconds'}`;
+}
+
+function errText(e: unknown, langEn: boolean): string {
+  const err = e as BiError;
+  if (langEn && err?.en) return err.en;
+  return err?.message || String(e);
+}
+
+function failText(e: unknown, tr: (zh: string, en: string) => string): string {
+  const err = e as BiError;
+  return err.en ? tr(err.message, err.en) : (err.message || String(e));
 }
 
 export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
@@ -37,6 +57,9 @@ export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: W
   const [tab, setTab] = useState<Tab>('browse');
   const [balances, setBalances] = useState<BalanceView[]>([]);
   const [assetId, setAssetId] = useState('1.3.0');
+  const [assetQ, setAssetQ] = useState('');
+  const [foundAsset, setFoundAsset] = useState<{ id: string; symbol: string } | null>(null);
+  const [showIdle, setShowIdle] = useState(false);
   const [offers, setOffers] = useState<CreditOfferView[]>([]);
   const [mine, setMine] = useState<CreditOfferView[]>([]);
   const [deals, setDeals] = useState<CreditDealView[]>([]);
@@ -80,7 +103,14 @@ export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: W
     return <TxSuccess title={t('借贷交易已提交', 'Credit transaction submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={() => { flow.setStep('form'); if (tab === 'mine') void reloadMine(); else if (tab === 'deals') void reloadDeals(); else void reloadOffers(); }} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认借贷操作', 'Confirm credit operation')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+    const terms = creditCreateTerms(flow.ops);
+    const details = terms ? (
+      <dl className="kv-list" data-testid="credit-create-terms">
+        <dt>{t('费率', 'Fee rate')}</dt><dd>{(terms.feeRate / 10000).toFixed(2)}%</dd>
+        <dt>{t('最长期限', 'Maximum duration')}</dt><dd>{fmtDur(terms.maxDurationSeconds, lang !== 'en')}</dd>
+      </dl>
+    ) : undefined;
+    return <ConfirmOps title={t('确认借贷操作', 'Confirm credit operation')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} details={details} />;
   }
 
   return (
@@ -95,13 +125,29 @@ export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: W
         <ErrorBox error={load.error} />
         {note ? <div className="warn" data-testid="credit-note">{note}</div> : null}
         {tab === 'browse' || tab === 'borrow' ? (
-          <label className="field"><span className="field-label">{t('按资产筛选', 'Filter by asset')}</span>
-            <select data-testid="credit-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
-              {(balances.length ? balances : [asset]).map((b) => <option key={b.asset_id} value={b.asset_id}>{b.symbol}</option>)}
-            </select>
-          </label>
+          <>
+            <label className="field"><span className="field-label">{t('按资产筛选', 'Filter by asset')}</span>
+              <select data-testid="credit-asset" value={assetId} onChange={(e) => setAssetId(e.target.value)}>
+                {(foundAsset && !balances.some((b) => b.asset_id === foundAsset.id) ? [{ asset_id: foundAsset.id, symbol: foundAsset.symbol, precision: 5, amount: '0' }] : []).concat(balances.length ? balances : [asset]).map((b) => <option key={b.asset_id} value={b.asset_id}>{b.symbol}</option>)}
+              </select>
+            </label>
+            <div className="field-row">
+              <label className="field grow"><span className="field-label">{t('搜索任意资产', 'Search any asset')}</span>
+                <input data-testid="credit-asset-q" value={assetQ} onChange={(e) => setAssetQ(e.target.value)} placeholder="USD" spellCheck={false} /></label>
+              <button type="button" data-testid="credit-asset-search" onClick={() => void send<{ id: string; symbol: string }[]>({ type: 'searchAssets', query: assetQ.trim() }).then((rows) => {
+                const hit = rows.find((a) => a.symbol.toLowerCase() === assetQ.trim().toLowerCase()) ?? rows[0];
+                if (!hit) { flow.previewRun.setError(t('找不到该资产', 'Asset not found')); return; }
+                setFoundAsset(hit); setAssetId(hit.id);
+              }, (e) => flow.previewRun.setError(errText(e, lang === 'en')))}>{t('搜索', 'Search')}</button>
+            </div>
+          </>
         ) : null}
-        {tab === 'browse' ? <OfferList offers={offers.filter((o) => o.owner !== accountId)} onBorrow={(o) => { setOffer(o); setTab('borrow'); setColIdx(0); }} /> : null}
+        {tab === 'browse' ? (
+          <>
+            <label className="check-line"><input type="checkbox" data-testid="credit-show-idle" checked={showIdle} onChange={(e) => setShowIdle(e.target.checked)} /> {t('显示已关闭或余额为 0 的报价', 'Show disabled or empty offers')}</label>
+            <OfferList offers={sortCreditOffers(offers.filter((o) => o.owner !== accountId)).filter((o) => showIdle || !creditOfferIdle(o))} onBorrow={(o) => { setOffer(o); setTab('borrow'); setColIdx(0); }} zh={lang !== 'en'} />
+          </>
+        ) : null}
         {tab === 'mine' ? <MineOffers accountId={accountId} watchOnly={watchOnly} offers={mine} propose={propose} flow={flow} /> : null}
         {tab === 'borrow' ? (
           <BorrowForm
@@ -126,7 +172,7 @@ export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: W
   );
 }
 
-function OfferList({ offers, onBorrow }: { offers: CreditOfferView[]; onBorrow: (o: CreditOfferView) => void }) {
+function OfferList({ offers, onBorrow, zh }: { offers: CreditOfferView[]; onBorrow: (o: CreditOfferView) => void; zh: boolean }) {
   const t = useT();
   if (!offers.length) return <div className="empty">{t('没有进行中的报价', 'No open offers')}</div>;
   return (
@@ -135,7 +181,7 @@ function OfferList({ offers, onBorrow }: { offers: CreditOfferView[]; onBorrow: 
         <li key={o.id} data-testid="credit-offer">
           <span className="grow">
             <b>{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}</b>
-            <span className="menu-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {(o.feeRate / 10000).toFixed(2)}% · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, true)}</span>
+            <span className="menu-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {(o.feeRate / 10000).toFixed(2)}% · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, zh)}</span>
             <span className="menu-sub">{o.id}{o.enabled ? '' : ` · ${t('已关闭', 'disabled')}`}</span>
           </span>
           <button type="button" className="small-btn" disabled={!o.enabled} onClick={() => onBorrow(o)}>{t('借入', 'Borrow')}</button>
@@ -225,7 +271,7 @@ function CreateOffer({ accountId, watchOnly, balances, propose, flow }: {
       <p className="small muted">{t('费率按还款金额一次性计算,10000 = 1%。抵押价格的 base 是借款资产。', 'The fee is a one-time percent of the repaid amount; 10000 = 1%. The price base is the debt asset.')}</p>
       {propose.bar}
       <ErrorBox error={flow.previewRun.error} />
-      <button type="button" className="primary" data-testid="credit-create-go" disabled={watchOnly || !amount} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{t('继续', 'Continue')}</button>
+      <button type="button" className="primary" data-testid="credit-create-go" disabled={watchOnly || !amount} onClick={() => void submit().catch((e) => flow.previewRun.setError(failText(e, t)))}>{t('继续', 'Continue')}</button>
     </div>
   );
 }
@@ -251,7 +297,7 @@ function MineOffers({ accountId, watchOnly, offers, propose, flow }: {
           <li key={o.id} className="order-li" data-testid="credit-mine-row">
             <span className="grow"><b>{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}</b><span className="menu-sub">{o.id} · {o.enabled ? t('启用', 'on') : t('关闭', 'off')}</span></span>
             <button type="button" className="small-btn" onClick={() => { setEdit(o.id); setFeeRate(String(o.feeRate)); setEnabled(o.enabled); }}>{t('修改', 'Edit')}</button>
-            <button type="button" className="small-btn danger" data-testid="credit-delete" disabled={watchOnly} onClick={() => void run([['credit_offer_delete', { fee: FEE, owner_account: accountId, offer_id: o.id, extensions: [] }]]).catch((e) => flow.previewRun.setError((e as Error).message))}>{t('删除', 'Delete')}</button>
+            <button type="button" className="small-btn danger" data-testid="credit-delete" disabled={watchOnly} onClick={() => void run([['credit_offer_delete', { fee: FEE, owner_account: accountId, offer_id: o.id, extensions: [] }]]).catch((e) => flow.previewRun.setError(failText(e, t)))}>{t('删除', 'Delete')}</button>
             {edit === o.id ? (
               <div className="order-edit">
                 <label className="field"><span className="field-label">{t('数量变化(正数增加)', 'Delta (positive adds)')}</span>
@@ -268,7 +314,7 @@ function MineOffers({ accountId, watchOnly, offers, propose, flow }: {
                     body.delta_amount = { amount: (neg ? -raw : raw).toString(), asset_id: o.assetId };
                   }
                   if (feeRate) body.fee_rate = Number(feeRate);
-                  void run([['credit_offer_update', body]]).catch((e) => flow.previewRun.setError((e as Error).message));
+                  void run([['credit_offer_update', body]]).catch((e) => flow.previewRun.setError(failText(e, t)));
                 }}>{t('继续', 'Continue')}</button>
               </div>
             ) : null}
@@ -306,9 +352,14 @@ function BorrowForm(props: {
   }, [offer?.id, props.accountId]);
   const plan = useMemo(() => {
     if (!offer || !col) return null;
+    const loose = (input: string, precision: number) => {
+      const raw = input.trim();
+      if (!raw || /^0+(\.0+)?$/.test(raw)) return 0n;
+      return parseAmount(raw, precision);
+    };
     try {
-      const collateral = props.colAmt ? parseAmount(props.colAmt, col.precision) : 0n;
-      const borrow = props.borrowAmt ? parseAmount(props.borrowAmt, offer.precision) : 0n;
+      const collateral = loose(props.colAmt, col.precision);
+      const borrow = loose(props.borrowAmt, offer.precision);
       const minSec = props.minHours.trim() === '' ? offer.maxDurationSeconds : Math.round(Number(props.minHours) * 3600);
       return creditAcceptPlan({
         collateral, priceBase: BigInt(col.baseAmount), priceQuote: BigInt(col.quoteAmount),
@@ -320,13 +371,14 @@ function BorrowForm(props: {
         borrow, feeRate: offer.feeRate, minDurationSeconds: minSec, maxDurationSeconds: offer.maxDurationSeconds,
       });
     } catch (e) {
-      return { error: (e as Error).message } as const;
+      const err = e as BiError;
+      return { error: err.message, errorEn: err.en || err.message } as const;
     }
   }, [offer, col, props.colAmt, props.borrowAmt, props.minHours, props.accountId, unpaid]);
 
   const submit = async () => {
     if (!offer || !col || !plan || 'error' in plan) return;
-    if (plan.problems.length) throw new Error(plan.problems[0]);
+    if (plan.problems.length) throw biError(plan.problems[0]!.zh, plan.problems[0]!.en);
     const minSec = props.minHours.trim() === '' ? offer.maxDurationSeconds : Math.round(Number(props.minHours) * 3600);
     const packed = await props.propose.wrap([['credit_offer_accept', {
       fee: FEE, borrower: props.accountId, offer_id: offer.id,
@@ -375,13 +427,15 @@ function BorrowForm(props: {
               <dt>{t('合约期限', 'Deal length')}</dt><dd>{fmtDur(plan.loanSeconds, props.langZh)}</dd>
             </dl>
           ) : null}
-          {plan && 'error' in plan ? <div className="error">{plan.error}</div> : null}
-          {plan && !('error' in plan) && plan.problems.length ? <div className="warn">{plan.problems[0]}</div> : null}
+          {plan && 'error' in plan ? <div className="error">{props.langZh ? plan.error : plan.errorEn}</div> : null}
+          {plan && !('error' in plan) && plan.problems.length ? <div className="warn" data-testid="credit-problems">{plan.problems.map((p) => t(p.zh, p.en)).join(' · ')}</div> : null}
           <label className="field"><span className="field-label">{t('借款数量', 'Amount to borrow')}</span>
             <div className="field-row">
               <input className="grow" data-testid="credit-borrow-amt" value={props.borrowAmt} onChange={(e) => props.setBorrowAmt(e.target.value.trim())} inputMode="decimal" />
-              {plan && !('error' in plan) ? <button type="button" data-testid="credit-borrow-max" onClick={() => props.setBorrowAmt(formatAmount(plan.maxBorrow.toString(), offer.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button> : null}
-            </div></label>
+              <button type="button" data-testid="credit-borrow-max" disabled={!(plan && !('error' in plan) && plan.maxBorrow > 0n)} onClick={() => { if (plan && !('error' in plan) && plan.maxBorrow > 0n) props.setBorrowAmt(formatAmount(plan.maxBorrow.toString(), offer.precision).replace(/,/g, '')); }}>{t('最大', 'Max')}</button>
+            </div>
+            {plan && !('error' in plan) && plan.maxBorrow === 0n ? <span className="hint bad" data-testid="credit-max-reason">{plan.problems[0] ? t(plan.problems[0].zh, plan.problems[0].en) : t('当前不能借入', 'Nothing can be borrowed')}</span> : null}
+          </label>
           <label className="field"><span className="field-label">{t('可接受的最短期限(小时,默认为报价最长)', 'Minimum duration you accept (hours, default is the offer max)')}</span>
             <input data-testid="credit-min-hours" value={props.minHours} onChange={(e) => props.setMinHours(e.target.value.trim())} inputMode="decimal" placeholder={String(offer.maxDurationSeconds / 3600)} /></label>
           <label className="field"><span className="field-label">{t('自动还款', 'Auto-repay')}</span>
@@ -390,7 +444,7 @@ function BorrowForm(props: {
             </select></label>
           {props.propose.bar}
           <ErrorBox error={props.flow.previewRun.error} />
-          <button type="button" className="primary big" data-testid="credit-borrow-go" disabled={props.watchOnly || props.flow.previewRun.busy} onClick={() => void submit().catch((e) => props.flow.previewRun.setError((e as Error).message))}>{t('继续', 'Continue')}</button>
+          <button type="button" className="primary big" data-testid="credit-borrow-go" disabled={props.watchOnly || props.flow.previewRun.busy} onClick={() => void submit().catch((e) => props.flow.previewRun.setError(failText(e, t)))}>{t('继续', 'Continue')}</button>
         </>
       ) : null}
     </div>
@@ -418,15 +472,18 @@ function Deals(props: {
       </div>
       <ul className="card-list">
         {props.deals.length === 0 ? <li className="empty-card">{t('没有合约', 'No deals')}</li> : null}
-        {props.deals.map((d) => (
-          <li key={d.id} data-testid="credit-deal">
+        {props.deals.map((d) => {
+          const when = d.latestRepayTime ? formatProposalExpiration(d.latestRepayTime) : null;
+          return (
+          <li key={d.id} data-testid="credit-deal" className={props.repayId === d.id ? 'selected' : undefined}>
             <button type="button" className="grow left" onClick={() => { props.setRepayId(d.id); props.setRepayAmt(formatAmount(d.debtAmount, d.debtPrecision).replace(/,/g, '')); }}>
               <b>{formatAmount(d.debtAmount, d.debtPrecision)} {d.debtSymbol || d.debtAsset}</b>
               <span className="menu-sub">{props.role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {d.id}</span>
-              <span className="menu-sub">{t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {d.latestRepayTime}</span>
+              <span className="menu-sub">{t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? `${when.local}` : d.latestRepayTime}</span>
             </button>
           </li>
-        ))}
+          );
+        })}
       </ul>
       {props.role === 'borrower' && deal ? (
         <>
@@ -450,12 +507,12 @@ function Deals(props: {
                 repay_amount: { amount: parseAmount(props.repayAmt, deal.debtPrecision).toString(), asset_id: deal.debtAsset },
                 credit_fee: { amount: fee.toString(), asset_id: deal.debtAsset },
                 extensions: [],
-              }]]).catch((e) => props.flow.previewRun.setError((e as Error).message));
+              }]]).catch((e) => props.flow.previewRun.setError(failText(e, t)));
             }}>{t('还款', 'Repay')}</button>
             <button type="button" data-testid="credit-autorepay-go" disabled={props.watchOnly} onClick={() => {
               const sel = document.getElementById('credit-deal-auto') as HTMLSelectElement | null;
               const n = Number(sel?.value ?? deal.autoRepay);
-              void run([['credit_deal_update', { fee: FEE, account: props.accountId, deal_id: deal.id, auto_repay: n, extensions: [] }]]).catch((e) => props.flow.previewRun.setError((e as Error).message));
+              void run([['credit_deal_update', { fee: FEE, account: props.accountId, deal_id: deal.id, auto_repay: n, extensions: [] }]]).catch((e) => props.flow.previewRun.setError(failText(e, t)));
             }}>{t('设置自动还款', 'Set auto-repay')}</button>
           </div>
         </>

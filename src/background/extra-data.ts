@@ -239,7 +239,7 @@ export interface VestingRowView {
   policy: unknown;
 }
 
-export interface VestingBook { rows: VestingRowView[]; cashbackSeconds: number; now: string; note: ApiNote }
+export interface VestingBook { rows: VestingRowView[]; cashbackSeconds: number; now: string; note: ApiNote; withdrawFee: string | null }
 
 export async function loadVestingBalances(c: ChainClient, accountId: string): Promise<VestingBook> {
   const [raw, gp, dyn] = await Promise.all([
@@ -271,7 +271,21 @@ export async function loadVestingBalances(c: ChainClient, accountId: string): Pr
       policy: o.policy,
     });
   }
-  return { rows, cashbackSeconds: Number.isFinite(cashbackSeconds) ? cashbackSeconds : 0, now, note: raw.note };
+  let withdrawFee: string | null = null;
+  const core = rows.find((r) => r.assetId === '1.3.0');
+  if (core) {
+    try {
+      const { normalizeOperations } = await import('../lib/ops');
+      const ops = normalizeOperations([['vesting_balance_withdraw', {
+        fee: { amount: 0, asset_id: '1.3.0' }, vesting_balance: core.id, owner: accountId,
+        amount: { amount: '1', asset_id: '1.3.0' },
+      }]]);
+      const fees = await c.getRequiredFees(ops, '1.3.0');
+      const top = Array.isArray(fees[0]) ? fees[0][0] : fees[0];
+      if (top?.amount != null) withdrawFee = String(top.amount);
+    } catch { /* banner falls back to the precision threshold */ }
+  }
+  return { rows, cashbackSeconds: Number.isFinite(cashbackSeconds) ? cashbackSeconds : 0, now, note: raw.note, withdrawFee };
 }
 
 export interface HtlcRowView {
@@ -370,6 +384,8 @@ export async function loadSametFunds(c: ChainClient, assetId?: string): Promise<
   }
   let funds = mapSametFunds(asList(raw.value));
   if (assetId && /^1\.3\.\d+$/.test(assetId)) funds = funds.filter((f) => f.assetId === assetId);
+  const metas = await assetMeta(c, funds.map((f) => f.assetId));
+  funds = funds.map((f) => ({ ...f, symbol: metas[f.assetId]?.symbol, precision: metas[f.assetId]?.precision }));
   return { funds, note: raw.note };
 }
 
@@ -392,11 +408,14 @@ export interface WorkerRowView {
 }
 
 export async function loadWorkers(c: ChainClient, nowSec: number): Promise<{ workers: WorkerRowView[]; budget: string; note: ApiNote }> {
-  const [gp, listed] = await Promise.all([
+  const [gp, listed, expired] = await Promise.all([
     c.call<any>('database', 'get_global_properties', []).catch(() => null),
     firstOk<any[]>(c, 'get_all_workers', [[false], []]),
+    firstOk<any[]>(c, 'get_all_workers', [[true]]),
   ]);
-  let raw = listed;
+  let raw = listed.value == null && expired.value == null
+    ? listed
+    : { value: [...asList(listed.value), ...asList(expired.value)], note: listed.note.unsupported && expired.note.unsupported ? listed.note : { unsupported: false, error: listed.note.error && expired.note.error ? listed.note.error : undefined } };
   if (raw.value == null) {
     const names = await firstOk<any[]>(c, 'lookup_worker_accounts', [['', 100], ['', 50]]);
     const ids = asList(names.value).map((row) => (Array.isArray(row) ? String(row[1] ?? row[0]) : '')).filter((id) => /^1\.14\.\d+$/.test(id));
@@ -407,7 +426,9 @@ export async function loadWorkers(c: ChainClient, nowSec: number): Promise<{ wor
   }
   const budgetRaw = gp?.worker_budget ?? gp?.parameters?.worker_budget_per_day ?? 0;
   const budget = BigInt(String(budgetRaw));
-  const inputs = asList(raw.value).map((o) => ({
+  const uniq = new Map<string, any>();
+  for (const o of asList(raw.value)) if (o?.id) uniq.set(String(o.id), o);
+  const inputs = [...uniq.values()].map((o) => ({
     id: String(o.id ?? ''),
     dailyPay: BigInt(String(o.daily_pay ?? 0)),
     votesFor: BigInt(String(o.total_votes_for ?? 0)),
@@ -426,7 +447,6 @@ export async function loadWorkers(c: ChainClient, nowSec: number): Promise<{ wor
   const names = await namesOf(c, marked.map((w) => w.accountId));
   const byId = new Map(inputs.map((o) => [o.id, o]));
   const workers: WorkerRowView[] = marked
-    .filter((w) => w.phase !== 'ended')
     .map((w) => {
       const src = byId.get(w.id)!;
       return {

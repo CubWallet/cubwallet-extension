@@ -323,7 +323,12 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
               onPick={setFundId}
               placeholder={t('搜索闪电贷资金池', 'Search flash-loan funds')}
               manualPlaceholder="1.20.…"
-              choices={funds.map((f) => ({ id: f.id, title: `${f.assetId} · ${f.balance}`, sub: `${t('费率', 'Fee')} ${f.feeRate}` }))}
+              choices={funds.map((f) => {
+                const prec = f.precision ?? 0;
+                const pct = (f.feeRate / 10000);
+                const pctText = Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(2)}%`;
+                return { id: f.id, title: `${f.symbol || f.assetId} · ${formatAmount(f.balance, prec)}`, sub: `${t('费率', 'Fee')} ${pctText}` };
+              })}
             />
             {fund ? <span className="hint">{t('余额', 'Balance')} {fund.balance ?? '—'} · {t('费率', 'Fee rate')} {fund.fee_rate ?? '—'} / 1,000,000</span> : null}
             {fundErr ? <span className="hint bad">{fundErr}</span> : null}

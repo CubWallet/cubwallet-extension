@@ -30,6 +30,27 @@ export interface AccountOptions {
   extensions?: unknown;
 }
 
+export interface NamedVote { voteId: string; name: string; kind: VoteKind }
+
+/** Added and removed vote ids, named when the caller knows them. */
+export function diffVotes(
+  before: string[],
+  after: string[],
+  names: Record<string, { name: string; kind?: VoteKind }>,
+): { added: NamedVote[]; removed: NamedVote[] } {
+  const prev = new Set(before);
+  const next = new Set(after);
+  const row = (id: string): NamedVote => {
+    let kind: VoteKind = 'worker';
+    try { kind = names[id]?.kind ?? voteKind(id); } catch { kind = names[id]?.kind ?? 'worker'; }
+    return { voteId: id, name: names[id]?.name || id, kind };
+  };
+  return {
+    added: [...next].filter((id) => !prev.has(id)).map(row),
+    removed: [...prev].filter((id) => !next.has(id)).map(row),
+  };
+}
+
 export function countVotes(votes: string[]): { witness: number; committee: number; worker: number } {
   const out = { witness: 0, committee: 0, worker: 0 };
   for (const v of votes) out[voteKind(v)]++;

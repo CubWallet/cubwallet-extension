@@ -4,6 +4,7 @@ import { useWhitelist } from './whitelist-store';
 import { useT, usePrefs } from './prefs';
 import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
+import { isVestingDust } from '../lib/vesting';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
 import type { BalanceView, HomeAlerts, WalletState } from '../lib/messages';
@@ -263,9 +264,12 @@ function VestingHint({ accountId, onOpen }: { accountId: string; onOpen: () => v
   const [n, setN] = useState(0);
   useEffect(() => {
     let stop = false;
-    void send<{ rows: { withdrawable: string }[] }>({ type: 'getVestingBalances', accountId }).then((v) => {
+    void send<{ rows: { withdrawable: string; precision: number; assetId: string }[]; withdrawFee: string | null }>({ type: 'getVestingBalances', accountId }).then((v) => {
       if (stop) return;
-      setN(v.rows.filter((r) => { try { return BigInt(r.withdrawable) > 0n; } catch { return false; } }).length);
+      const fee = v.withdrawFee != null ? BigInt(v.withdrawFee) : null;
+      setN(v.rows.filter((r) => {
+        try { return !isVestingDust(BigInt(r.withdrawable), r.precision, r.assetId === '1.3.0' ? fee : null); } catch { return false; }
+      }).length);
     }, () => { if (!stop) setN(0); });
     return () => { stop = true; };
   }, [accountId]);

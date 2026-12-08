@@ -20,7 +20,7 @@ import {
   deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation, requiredAuthorities,
   mergeAuthorities, assertSignable, RequiredAuth,
 } from '../lib/ops';
-import { collectIds, collectMemos, compactOpLine, describeOperation } from '../lib/describe';
+import { collectIds, collectMemos, compactOpLine, describeOperation, opTypeName } from '../lib/describe';
 import { historyFacts } from '../lib/history-export';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
@@ -181,10 +181,13 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     const d = it.op[1] ?? {};
     const from = d.from ?? d.from_account ?? d.issuer, to = d.to ?? d.issue_to_account ?? d.to_account;
     const direction = from && to ? (from === accountId && to === accountId ? 'self' : to === accountId ? 'in' : from === accountId ? 'out' : undefined) : undefined;
-    let brief = def?.label ?? `操作 #${it.op[0]}`;
-    try { brief = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId); } catch { /* keep label */ }
+    const zhLabel = def?.label ?? `操作 #${it.op[0]}`;
+    let brief = zhLabel;
+    let briefEn = opTypeName(def?.name ?? '', zhLabel, 'en');
+    try { brief = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId, 'zh'); } catch { /* keep label */ }
+    try { briefEn = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId, 'en'); } catch { /* keep english type */ }
     const facts = historyFacts(it.op as Operation, { accounts, assets }, accountId, direction);
-    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: def?.label ?? `操作 #${it.op[0]}`, summary, brief, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result, ...facts };
+    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: zhLabel, labelEn: opTypeName(def?.name ?? '', zhLabel, 'en'), summary, brief, briefEn, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result, ...facts };
   });
   if (await isUnlocked()) await attachHistoryMemos(items, s.preferences.language === 'en' ? '(could not decrypt memo)' : '(备注解密失败)');
   if (before == null) {

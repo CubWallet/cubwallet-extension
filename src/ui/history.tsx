@@ -76,7 +76,7 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
           <li key={it.id}>
             <button type="button" className="tx-row compact" data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
               <TxIcon it={it} />
-              <span className="tx-brief">{it.brief || it.label}{it.memo ? <span className="tx-memo" data-testid="history-memo">{it.memo}</span> : null}</span>
+              <span className="tx-brief">{(lang === 'en' ? (it.briefEn || it.labelEn) : (it.brief || it.label)) || it.name}{it.memo ? <span className="tx-memo" data-testid="history-memo">{it.memo}</span> : null}</span>
               {it.status ? <span className={`tx-status status-${it.status}`} data-testid="tx-status" data-status={it.status}>{it.status === 'pending' ? t('处理中', 'Pending') : it.status === 'failed' ? t('失败', 'Failed') : t('已完成', 'Completed')}</span> : null}
               <span className="tx-time small muted">{it.time ? fmtRelative(it.time, lang) : it.block_num ? `#${it.block_num}` : ''}</span>
             </button>
@@ -98,7 +98,7 @@ function TxDetail({ it, network, onClose }: { it: HistoryEntry; network: Network
   const opUrl = explorer('op', it.id);
   const blockUrl = explorer('block', it.block_num);
   return (
-    <Modal onClose={onClose} testid="tx-detail" title={<span className="tx-detail-title"><TxIcon it={it} /><span>{it.label}</span></span>}>
+    <Modal onClose={onClose} testid="tx-detail" title={<span className="tx-detail-title"><TxIcon it={it} /><span>{lang === 'en' ? (it.labelEn || it.briefEn || it.name) : it.label}</span></span>}>
       <div className="tx-detail">
         <div className="tx-sum big">{it.summary}</div>
         <dl className="kv-list">

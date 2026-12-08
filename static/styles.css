@@ -91,7 +91,7 @@ body.full .app-col { width: 100%; max-width: 460px; background: var(--bg); borde
 .account-btn { border: none; background: none; padding: 2px 4px; gap: 6px; font-weight: 600; font-size: 15px; justify-content: flex-start; border-radius: 8px; min-width: 0; max-width: 100%; overflow: hidden; }
 .account-line .account-btn { flex: 1 1 auto; max-width: 100%; min-width: 0; overflow: hidden; }
 .account-btn:hover { background: var(--bg2); }
-.account-btn-name { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-btn-name { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; white-space: normal; word-break: break-word; line-height: 1.15; font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 body.popup .topbar { padding-left: 8px; padding-right: 8px; gap: 6px; }
 body.popup .topbar-left { flex: 1 1 auto; min-width: 0; }
 body.popup .topbar-right { flex: 0 0 auto; gap: 0; }
@@ -514,6 +514,7 @@ button.position-card.level-nofeed { background: var(--bg3); border-color: var(--
 .empty-card { background: var(--bg2); border: 1px dashed var(--line); border-radius: 12px; padding: 14px; text-align: center; }
 .card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .card-list li { display: flex; align-items: center; gap: 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.card-list li.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .card-list li.order-li { flex-wrap: wrap; align-items: flex-start; }
 .order-edit { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .home-alert { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; }

@@ -1,4 +1,24 @@
 /** Integer-only amount formatting/parsing (no floating point). */
+export interface BiError extends Error { en: string }
+
+export function biError(zh: string, en: string): BiError {
+  const e = new Error(zh) as BiError;
+  e.en = en;
+  return e;
+}
+
+/** Same digits as formatAmount, without thousand separators. */
+export function plainAmount(raw: string | number | bigint, precision: number): string {
+  let v = BigInt(raw);
+  const neg = v < 0n;
+  if (neg) v = -v;
+  const s = v.toString().padStart(precision + 1, '0');
+  const int = s.slice(0, s.length - precision) || '0';
+  let frac = precision > 0 ? s.slice(s.length - precision) : '';
+  frac = frac.replace(/0+$/, '');
+  return (neg ? '-' : '') + int + (frac ? '.' + frac : '');
+}
+
 export function formatAmount(raw: string | number | bigint, precision: number): string {
   let v = BigInt(raw);
   const neg = v < 0n;
@@ -13,12 +33,12 @@ export function formatAmount(raw: string | number | bigint, precision: number): 
 
 export function parseAmount(input: string, precision: number): bigint {
   const t = input.trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('金额格式无效');
+  if (!/^\d+(\.\d+)?$/.test(t)) throw biError('金额格式无效', 'Invalid amount');
   const [i, f = ''] = t.split('.') as [string, string?];
-  if (f.length > precision) throw new Error(`该资产最多 ${precision} 位小数`);
+  if (f.length > precision) throw biError(`该资产最多 ${precision} 位小数`, `This asset allows at most ${precision} decimal places`);
   const v = BigInt(i + f.padEnd(precision, '0'));
-  if (v <= 0n) throw new Error('金额必须大于 0');
-  if (v >= 2n ** 63n) throw new Error('金额过大');
+  if (v <= 0n) throw biError('金额必须大于 0', 'Amount must be greater than 0');
+  if (v >= 2n ** 63n) throw biError('金额过大', 'Amount is too large');
   return v;
 }
 

@@ -56,7 +56,7 @@ export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: 
             const lab = VESTING_KIND_LABEL[r.kind];
             const open = pick === r.id;
             return (
-              <li key={r.id} data-testid="vesting-row" className={open ? 'order-li' : undefined}>
+              <li key={r.id} data-testid="vesting-row" className={open ? 'order-li selected' : undefined}>
                 <button type="button" className="grow left" onClick={() => { setPick(r.id); setAmount(formatAmount(r.withdrawable, r.precision).replace(/,/g, '')); }}>
                   <b>{lab ? t(lab.zh, lab.en) : r.kind} · {r.symbol}</b>
                   <span className="menu-sub">{r.id}</span>

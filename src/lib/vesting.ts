@@ -108,6 +108,18 @@ export function vestingWithdrawable(policy: unknown, balanceAmount: bigint, nowS
   return allowed > balanceAmount ? balanceAmount : allowed;
 }
 
+/**
+ * Home banner hides amounts that are not worth a withdraw:
+ * below 0.001 of one whole token, or not greater than the withdraw fee when that fee is known.
+ */
+export function isVestingDust(amount: bigint, precision: number, withdrawFee?: bigint | null): boolean {
+  if (amount <= 0n) return true;
+  if (withdrawFee != null && withdrawFee > 0n && amount <= withdrawFee) return true;
+  const prec = Math.max(0, Math.floor(precision));
+  const thousandth = prec >= 3 ? 10n ** BigInt(prec - 3) : 1n;
+  return amount < thousandth;
+}
+
 export const VESTING_KIND_LABEL: Record<VestingKind, { zh: string; en: string }> = {
   cashback: { zh: '手续费返还', en: 'Cashback' },
   worker: { zh: '预算项目', en: 'Worker' },

@@ -4,7 +4,7 @@
  */
 import { OPS_BY_ID, type Operation } from './ops';
 import { historyIcon } from './history-icons';
-import { formatAmount } from './amount';
+import { formatAmount, plainAmount } from './amount';
 import { historyTimeMs } from './pending';
 
 export interface HistoryGroup { id: string; zh: string; en: string; categories: string[] }
@@ -27,10 +27,16 @@ export function historyGroupId(name: string, direction?: 'in' | 'out' | 'self', 
   return HISTORY_GROUPS.find((g) => g.categories.includes(cat))?.id ?? 'other';
 }
 
+export interface HistoryLeg { assetId: string; symbol: string; amount: string }
+
 export interface HistoryFacts {
   amountsText: string;
   counterparty: string;
   feeText: string;
+  /** Plain fee amount, no thousand separators. */
+  feeAmount: string;
+  feeSymbol: string;
+  legs: HistoryLeg[];
   assetIds: string[];
   group: string;
 }
@@ -71,11 +77,15 @@ export function historyFacts(
   const name = def?.name ?? '';
   const d = (op?.[1] ?? {}) as Record<string, any>;
   const feeText = amtText(d.fee, resolved.assets);
+  const feeMeta = d.fee?.asset_id ? resolved.assets[String(d.fee.asset_id)] : undefined;
+  const feeAmount = d.fee?.amount != null ? plainAmount(d.fee.amount, feeMeta?.precision ?? 0) : '';
+  const feeSymbol = feeMeta?.symbol || (d.fee?.asset_id ? String(d.fee.asset_id) : '');
   const parts: { amount: string; assetId: string }[] = [];
   if (op) walkAssets(d, parts, true);
   const seen = new Set<string>();
   const amounts: string[] = [];
   const assetIds: string[] = [];
+  const legs: HistoryLeg[] = [];
   for (const p of parts) {
     const key = `${p.amount}:${p.assetId}`;
     if (seen.has(key)) continue;
@@ -83,6 +93,11 @@ export function historyFacts(
     assetIds.push(p.assetId);
     const meta = resolved.assets[p.assetId];
     amounts.push(meta ? `${formatAmount(p.amount, meta.precision)} ${meta.symbol}` : `${p.amount} ${p.assetId}`);
+    legs.push({
+      assetId: p.assetId,
+      symbol: meta?.symbol || p.assetId,
+      amount: plainAmount(p.amount, meta?.precision ?? 0),
+    });
   }
   const names = new Set<string>();
   const consider = (id: unknown) => {
@@ -104,6 +119,9 @@ export function historyFacts(
     amountsText: amounts.join(' · '),
     counterparty: [...names].join(' · '),
     feeText,
+    feeAmount,
+    feeSymbol,
+    legs,
     assetIds: [...new Set(assetIds)],
     group: historyGroupId(name, direction, op),
   };
@@ -120,7 +138,13 @@ export interface HistoryFilterInput {
   feeText?: string;
   memo?: string;
   assetIds?: string[];
+  legs?: HistoryLeg[];
+  feeAmount?: string;
+  feeSymbol?: string;
   group?: string;
+  id?: string;
+  trx_id?: string;
+  block_num?: number;
   brief?: string;
   summary?: string;
 }
@@ -168,23 +192,56 @@ export function filterHistory<T extends HistoryFilterInput>(rows: T[], f: Histor
 
 export interface HistoryExportRecord {
   time: string;
-  opType: string;
-  amounts: string;
+  txid: string;
+  block_num: string;
+  op_id: string;
+  op_type: string;
+  direction: string;
   counterparty: string;
+  asset_symbol: string;
+  amount: string;
   fee: string;
+  fee_symbol: string;
   memo: string;
 }
 
-export function historyExportRecords(rows: HistoryFilterInput[]): HistoryExportRecord[] {
-  return rows.map((r) => ({
-    time: r.time ?? '',
-    opType: r.label || r.name,
-    amounts: r.amountsText ?? '',
-    counterparty: r.counterparty ?? '',
-    fee: r.feeText ?? '',
-    memo: r.memo ?? '',
-  }));
+/** Chain timestamps without a zone are UTC. */
+export function historyIsoTime(t?: string): string {
+  const raw = String(t ?? '').trim();
+  if (!raw) return '';
+  if (/Z$|[+-]\d\d:?\d\d$/.test(raw)) {
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : raw;
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(raw)) return `${raw}Z`;
+  return raw;
 }
+
+export function historyExportRecords(rows: HistoryFilterInput[]): HistoryExportRecord[] {
+  const out: HistoryExportRecord[] = [];
+  for (const r of rows) {
+    const legs = r.legs?.length ? r.legs : [{ assetId: '', symbol: '', amount: '' }];
+    for (const leg of legs) {
+      out.push({
+        time: historyIsoTime(r.time),
+        txid: r.trx_id ?? '',
+        block_num: r.block_num != null && r.block_num > 0 ? String(r.block_num) : '',
+        op_id: r.id ?? '',
+        op_type: r.name,
+        direction: r.direction ?? '',
+        counterparty: r.counterparty ?? '',
+        asset_symbol: leg.symbol,
+        amount: leg.amount,
+        fee: r.feeAmount ?? '',
+        fee_symbol: r.feeSymbol ?? '',
+        memo: r.memo ?? '',
+      });
+    }
+  }
+  return out;
+}
+
+const CSV_KEYS = ['time', 'txid', 'block_num', 'op_id', 'op_type', 'direction', 'counterparty', 'asset_symbol', 'amount', 'fee', 'fee_symbol', 'memo'] as const;
 
 /** RFC 4180. A field that contains a comma, quote or newline is quoted, and quotes are doubled. */
 export function csvEscape(value: string): string {
@@ -193,11 +250,16 @@ export function csvEscape(value: string): string {
   return s;
 }
 
+/** Spreadsheet formula injection: cells that start with = + - @ tab or CR become text. */
+export function csvGuard(value: string): string {
+  const s = String(value ?? '');
+  return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}
+
 export function historyToCsv(rows: HistoryFilterInput[]): string {
-  const header = ['time', 'op_type', 'amounts', 'counterparty', 'fee', 'memo'];
-  const lines = [header.join(',')];
+  const lines = [CSV_KEYS.join(',')];
   for (const r of historyExportRecords(rows)) {
-    lines.push([r.time, r.opType, r.amounts, r.counterparty, r.fee, r.memo].map(csvEscape).join(','));
+    lines.push(CSV_KEYS.map((k) => csvEscape(csvGuard(r[k]))).join(','));
   }
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
