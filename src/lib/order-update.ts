@@ -10,6 +10,11 @@ export interface ChainPrice { base: ChainAssetAmt; quote: ChainAssetAmt }
 
 const PRICE_RE = /^\d+(\.\d+)?$/;
 
+/** True when an asset's precision has been loaded. Zero is valid; missing is not. */
+export function knownAssetPrecision(p: number | null | undefined): p is number {
+  return typeof p === 'number' && Number.isInteger(p) && p >= 0 && p <= 18;
+}
+
 function gcd(a: bigint, b: bigint): bigint {
   let x = a < 0n ? -a : a;
   let y = b < 0n ? -b : b;

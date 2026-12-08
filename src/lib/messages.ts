@@ -389,7 +389,7 @@ export interface CallPositionView {
   feedText: string;
   callPriceText: string;
   targetRatio?: number;
-  level: 'ok' | 'near' | 'danger';
+  level: 'ok' | 'near' | 'danger' | 'nofeed';
   warningZh?: string;
   warningEn?: string;
 }
@@ -495,6 +495,8 @@ export interface IssuerAssetView {
   feedProducerNames: Record<string, string>;
   youAreIssuer: boolean;
   youCanPublishFeed: boolean;
+  /** Backing units per 1 debt unit, when a feed exists. Empty means the form must not invent a price. */
+  currentFeedInput?: string;
 }
 
 export interface WitnessRecordView {

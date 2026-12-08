@@ -104,13 +104,43 @@ export function badgeForAlerts(proposalCount: number, dangerCount: number, nearC
   return { text, color: '#2471a3' };
 }
 
+export interface AccountAlertSlice {
+  accountId: string;
+  accountName: string;
+  proposals: { id: string; accountId: string; accountName: string }[];
+  positions: { id: string; level: RatioLevel }[];
+}
+
+export interface SliceUpdate {
+  accountId: string;
+  accountName: string;
+  proposalsOk: boolean;
+  positionsOk: boolean;
+  proposals: AccountAlertSlice['proposals'];
+  positions: AccountAlertSlice['positions'];
+}
+
+/** Keep the previous slice for an account whose node call failed. */
+export function mergeAccountSlices(previous: AccountAlertSlice[] | undefined, updates: SliceUpdate[]): AccountAlertSlice[] {
+  const prev = new Map((previous ?? []).map((s) => [s.accountId, s]));
+  return updates.map((u) => {
+    const old = prev.get(u.accountId);
+    return {
+      accountId: u.accountId,
+      accountName: u.accountName || old?.accountName || u.accountId,
+      proposals: u.proposalsOk ? u.proposals : (old?.proposals ?? []),
+      positions: u.positionsOk ? u.positions : (old?.positions ?? []),
+    };
+  });
+}
+
 export function normalizeAlertMemory(stored: unknown): AlertMemory {
   const s = (stored && typeof stored === 'object' ? stored : {}) as Partial<AlertMemory>;
   const seen = Array.isArray(s.seenProposalIds) ? s.seenProposalIds.filter((id) => typeof id === 'string' && /^1\.10\.\d+$/.test(id)).slice(-SEEN_CAP) : [];
   const callLevels: Record<string, RatioLevel> = {};
   if (s.callLevels && typeof s.callLevels === 'object') {
     for (const [k, v] of Object.entries(s.callLevels)) {
-      if ((v === 'ok' || v === 'near' || v === 'danger') && /^[a-z]+:1\.8\.\d+$/.test(k)) callLevels[k] = v;
+      if ((v === 'ok' || v === 'near' || v === 'danger' || v === 'nofeed') && /^[a-z]+:1\.8\.\d+$/.test(k)) callLevels[k] = v;
     }
   }
   return { seenProposalIds: seen, callLevels };

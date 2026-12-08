@@ -177,6 +177,49 @@ export async function loadSmartcoinState(c: ChainClient, accountId: string, asse
   return out;
 }
 
+/** One get_full_accounts plus shared asset/bitasset lookups for every wallet account. */
+export async function loadCallPositionsBatch(c: ChainClient, accountIds: string[]): Promise<Map<string, CallPositionView[]>> {
+  const out = new Map<string, CallPositionView[]>();
+  const ids = [...new Set(accountIds.filter((id) => /^1\.2\.\d+$/.test(id)))];
+  for (const id of ids) out.set(id, []);
+  if (!ids.length) return out;
+  const rows = await c.call<any[]>('database', 'get_full_accounts', [ids, false]);
+  const fulls: { id: string; calls: any[] }[] = [];
+  for (const row of rows || []) {
+    const full = unwrapFull(row);
+    const id = String(full?.account?.id ?? (Array.isArray(row) ? row[0] : '') ?? '');
+    if (!id) continue;
+    fulls.push({ id, calls: full?.call_orders ?? [] });
+  }
+  const debtFromCall = (call: any) => String(call.call_price?.quote?.asset_id ?? '');
+  const backFromCall = (call: any) => String(call.call_price?.base?.asset_id ?? '1.3.0');
+  const assetIds = new Set<string>(['1.3.0']);
+  for (const f of fulls) for (const call of f.calls) { assetIds.add(debtFromCall(call)); assetIds.add(backFromCall(call)); }
+  const assets = await assetsById(c, [...assetIds]);
+  const debtIds = [...assetIds].filter((id) => id !== '1.3.0' && /^1\.3\.\d+$/.test(id));
+  const debtAssets = debtIds.length ? await c.call<any[]>('database', 'get_assets', [debtIds]) : [];
+  const baIds = (debtAssets || []).map((a: any) => a?.bitasset_data_id).filter(Boolean);
+  const baObjs = baIds.length ? await c.getObjects(baIds) : [];
+  const baByDebt = new Map<string, any>();
+  (debtAssets || []).forEach((a: any, i: number) => { if (a && baObjs[i]) baByDebt.set(a.id, baObjs[i]); });
+  const backingIds = [...baByDebt.values()].map((ba) => String(ba?.options?.short_backing_asset ?? '')).filter((id) => id && !assets[id]);
+  if (backingIds.length) Object.assign(assets, await assetsById(c, backingIds));
+  for (const f of fulls) {
+    const positions: CallPositionView[] = [];
+    for (const call of f.calls) {
+      const dId = debtFromCall(call);
+      const bId = backFromCall(call);
+      const debt = assets[dId];
+      const backing = assets[bId];
+      const ba = baByDebt.get(dId);
+      if (!debt || !backing || !ba) continue;
+      positions.push(positionView(call, debt, backing, ba));
+    }
+    out.set(f.id, positions);
+  }
+  return out;
+}
+
 export async function searchBitassets(c: ChainClient, query: string): Promise<(AssetRef & { bitasset: string })[]> {
   const q = query.trim().toUpperCase();
   if (!q) {

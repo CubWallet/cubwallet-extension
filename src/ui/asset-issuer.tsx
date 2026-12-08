@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
-import { useT, useExplorer } from './prefs';
+import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
+import { formatAmount } from '../lib/amount';
 import { ASSET_FLAG_BITS } from '../lib/asset-info';
 import {
   ALL_PERMISSION_MASK, NEW_ASSET_PLACEHOLDER, UIA_PERMISSION_MASK,
+  assetErrorText, assetUpdateDiff,
   buildAssetClaimFees, buildAssetClaimPool, buildAssetCreate, buildAssetFundFeePool, buildAssetIssue,
   buildAssetPublishFeed, buildAssetReserve, buildAssetUpdate, buildAssetUpdateBitasset, buildAssetUpdateFeedProducers,
   buildAssetUpdateIssuer, wholeToSat, type AssetOptionsInput, type BitassetOptionsInput,
@@ -48,11 +50,13 @@ function CreateAsset({ state, accountId, watchOnly, onBack }: { state: WalletSta
   const [perms, setPerms] = useState(0x01);
   const [flags, setFlags] = useState(0);
   const [err, setErr] = useState<string | null>(null);
+  const { lang } = usePrefs();
+  const caught = (fn: () => Promise<void> | void) => { setErr(null); void Promise.resolve().then(fn).catch((e) => setErr(assetErrorText(e, lang))); };
   if (flow.step === 'success' && flow.txid) {
     return <TxSuccess title={t('创建资产已提交', 'Asset creation submitted')} message={t('交易已提交。手续费已在确认页显示。', 'Submitted. The fee was shown on the confirmation page.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认创建资产', 'Confirm asset creation')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} headline={t(`创建资产 ${symbol.toUpperCase()}`, `Create asset ${symbol.toUpperCase()}`)} />;
+    return <ConfirmOps title={t('确认创建资产', 'Confirm asset creation')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} headline={t(`创建资产 ${symbol.toUpperCase()}`, `Create asset ${symbol.toUpperCase()}`)} />;
   }
   const toggle = (bit: number, on: boolean, which: 'p' | 'f') => {
     const set = which === 'p' ? setPerms : setFlags;
@@ -104,7 +108,7 @@ function CreateAsset({ state, accountId, watchOnly, onBack }: { state: WalletSta
         <BitBoxes bits={mpa ? ASSET_FLAG_BITS.filter((b) => (b.bit & ALL_PERMISSION_MASK) !== 0) : UIA_BITS} perms={perms} flags={flags} onPerm={(bit, on) => toggle(bit, on, 'p')} onFlag={(bit, on) => toggle(bit, on, 'f')} locked={new Set()} />
         {propose.bar}
         <ErrorBox error={err || flow.previewRun.error} />
-        <button className="primary big" data-testid="asset-create-go" disabled={watchOnly || flow.previewRun.busy} onClick={() => { setErr(null); void submit().catch((e) => setErr((e as Error).message)); }}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <button className="primary big" data-testid="asset-create-go" disabled={watchOnly || flow.previewRun.busy} onClick={() => caught(submit)}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );
@@ -119,13 +123,17 @@ function ManageAsset({ state, accountId, watchOnly, assetId, onBack, onCreate }:
   const [info, setInfo] = useState<IssuerAssetView | null>(null);
   const [tab, setTab] = useState<'update' | 'issue' | 'burn' | 'fees' | 'feed' | 'issuer'>('update');
   const [err, setErr] = useState<string | null>(null);
+  const [confirmHead, setConfirmHead] = useState('');
+  const [confirmDetails, setConfirmDetails] = useState<React.ReactNode>(null);
+  const { lang } = usePrefs();
   useEffect(() => { void load.run(async () => setInfo(await send<IssuerAssetView>({ type: 'getIssuerAsset', assetId, accountId }))); }, [assetId, accountId]);
   if (flow.step === 'success' && flow.txid) {
     return <TxSuccess title={t('资产操作已提交', 'Asset operation submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认资产操作', 'Confirm asset operation')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+    return <ConfirmOps title={t('确认资产操作', 'Confirm asset operation')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} headline={confirmHead || undefined} details={confirmDetails} />;
   }
+  const show = (head: string, details: React.ReactNode) => { setConfirmHead(head); setConfirmDetails(details); };
   const run = async (built: readonly [number, Record<string, unknown>], name: string) => {
     const packed = await propose.wrap([[name, built[1]]]);
     void flow.runPreview(packed.operations, packed.signer);
@@ -141,14 +149,14 @@ function ManageAsset({ state, accountId, watchOnly, assetId, onBack, onCreate }:
         {info && info.youAreIssuer ? (
           <>
             <p className="small muted">{info.symbol} · {info.id} · {t('手续费池', 'Fee pool')} {info.feePool} · {t('累计手续费', 'Accumulated fees')} {info.accumulatedFees}</p>
-            <div className="seg-pills wrap" data-testid="asset-tabs">
+            <div className="seg-pills scroll" data-testid="asset-tabs">
               {(['update', 'issue', 'burn', 'fees', 'feed', 'issuer'] as const).filter((k) => k !== 'feed' || info.isBitasset).map((k) => (
                 <button type="button" key={k} className={tab === k ? 'pill on' : 'pill'} data-testid={`asset-tab-${k}`} onClick={() => setTab(k)}>{label(t, k)}</button>
               ))}
             </div>
-            {tab === 'update' ? <UpdateForm info={info} onRun={(op) => run(op, 'asset_update')} /> : null}
-            {tab === 'issue' ? <AmountTo info={info} test="issue" labelText={t('发行给', 'Issue to')} onRun={(amt, to) => run(buildAssetIssue(accountId, info.id, amt, to, info.precision), 'asset_issue')} /> : null}
-            {tab === 'burn' ? <AmountForm info={info} test="burn" warn={t('销毁不可恢复。确认时需要输入账户名。', 'Burning cannot be undone. Confirmation asks for the account name.')} onRun={(amt) => run(buildAssetReserve(accountId, info.id, amt), 'asset_reserve')} /> : null}
+            {tab === 'update' ? <UpdateForm info={info} lang={lang} onRun={async (op, lines) => { show(t(`修改 ${info.symbol} (${info.id})`, `Update ${info.symbol} (${info.id})`), <ul className="proposal-ops" data-testid="asset-update-diff">{lines.map((l) => <li key={l.zh}>{lang === 'en' ? l.en : l.zh}</li>)}</ul>); await run(op, 'asset_update'); }} /> : null}
+            {tab === 'issue' ? <AmountTo info={info} lang={lang} test="issue" labelText={t('发行给', 'Issue to')} onRun={async (amt, to) => { const text = `${formatAmount(amt.toString(), info.precision)} ${info.symbol}`; show(t(`发行 ${text}`, `Issue ${text}`), <div>{info.symbol} · {info.id}</div>); await run(buildAssetIssue(accountId, info.id, amt, to, info.precision), 'asset_issue'); }} /> : null}
+            {tab === 'burn' ? <AmountForm info={info} lang={lang} test="burn" warn={t('销毁不可恢复。确认时需要输入账户名。', 'Burning cannot be undone. Confirmation asks for the account name.')} onRun={async (amt) => { const text = `${formatAmount(amt.toString(), info.precision)} ${info.symbol}`; show(t(`销毁 ${text}`, `Burn ${text}`), <div data-testid="burn-asset">{info.symbol} · {info.id} · {text}</div>); await run(buildAssetReserve(accountId, info.id, amt), 'asset_reserve'); }} /> : null}
             {tab === 'fees' ? <FeeForms info={info} accountId={accountId} onRun={run} /> : null}
             {tab === 'feed' && info.isBitasset ? <FeedForms info={info} accountId={accountId} onRun={run} /> : null}
             {tab === 'issuer' ? <IssuerForm onRun={(id) => run(buildAssetUpdateIssuer(accountId, info.id, id), 'asset_update_issuer')} /> : null}
@@ -178,16 +186,16 @@ function BitBoxes({ bits, perms, flags, onPerm, onFlag, locked }: { bits: { bit:
     <div data-testid="asset-bits">
       <p className="small warn-text">{t('发行人权限一旦取消就不能再打开。下面未勾选且已锁定的权限不能重新开启。', 'Issuer permissions can only be removed, never turned back on. Locked permissions below cannot be enabled again.')}</p>
       {bits.map((b) => (
-        <div key={b.bit} className="check-line">
+        <div key={b.bit} className="perm-row">
           <label><input type="checkbox" data-testid={`perm-${b.bit}`} checked={(perms & b.bit) !== 0} disabled={locked.has(b.bit)} onChange={(e) => onPerm(b.bit, e.target.checked)} /> {t(b.zh, b.en)} {t('权限', 'permission')}</label>
-          <label><input type="checkbox" data-testid={`flag-${b.bit}`} checked={(flags & b.bit) !== 0} disabled={(perms & b.bit) === 0} onChange={(e) => onFlag(b.bit, e.target.checked)} /> {t('标志', 'flag')}</label>
+          <label><input type="checkbox" data-testid={`flag-${b.bit}`} checked={(flags & b.bit) !== 0} disabled={(perms & b.bit) === 0 && (flags & b.bit) === 0} onChange={(e) => onFlag(b.bit, e.target.checked)} /> {t('标志', 'flag')}</label>
         </div>
       ))}
     </div>
   );
 }
 
-function UpdateForm({ info, onRun }: { info: IssuerAssetView; onRun: (op: readonly [number, Record<string, unknown>]) => Promise<void> }) {
+function UpdateForm({ info, lang, onRun }: { info: IssuerAssetView; lang: 'zh' | 'en'; onRun: (op: readonly [number, Record<string, unknown>], lines: { zh: string; en: string }[]) => Promise<void> }) {
   const t = useT();
   const [desc, setDesc] = useState(info.description);
   const [supply, setSupply] = useState('');
@@ -196,7 +204,7 @@ function UpdateForm({ info, onRun }: { info: IssuerAssetView; onRun: (op: readon
   const [flags, setFlags] = useState(info.flags);
   const [err, setErr] = useState<string | null>(null);
   const locked = new Set(ASSET_FLAG_BITS.filter((b) => (info.issuerPermissions & b.bit) === 0).map((b) => b.bit));
-  const submit = () => {
+  const submit = async () => {
     const prec = info.precision;
     const maxSupply = supply.trim() ? wholeToSat(supply, prec) : BigInt(info.maxSupply);
     const options: AssetOptionsInput = {
@@ -211,7 +219,13 @@ function UpdateForm({ info, onRun }: { info: IssuerAssetView; onRun: (op: readon
         quote: { amount: info.coreExchangeQuote || '1', asset_id: info.coreExchangeQuoteAsset || '1.3.0' },
       },
     };
-    return onRun(buildAssetUpdate({ issuer: info.issuer, assetId: info.id, previousPermissions: info.issuerPermissions, options, mpa: info.isBitasset }));
+    const lines = assetUpdateDiff({
+      symbol: info.symbol, assetId: info.id, precision: prec,
+      previousDescription: info.description, previousMaxSupply: BigInt(info.maxSupply),
+      previousMarketFeeRaw: info.marketFeeRaw, previousFlags: info.flags, previousPermissions: info.issuerPermissions,
+      next: options,
+    });
+    await onRun(buildAssetUpdate({ issuer: info.issuer, assetId: info.id, previousPermissions: info.issuerPermissions, previousFlags: info.flags, options, mpa: info.isBitasset }), lines);
   };
   const bits = info.isBitasset ? ASSET_FLAG_BITS : UIA_BITS;
   return (
@@ -225,12 +239,12 @@ function UpdateForm({ info, onRun }: { info: IssuerAssetView; onRun: (op: readon
       <BitBoxes bits={bits} perms={perms} flags={flags} locked={locked} onPerm={(bit, on) => { setPerms(on ? perms | bit : perms & ~bit); if (!on) setFlags((f) => f & ~bit); }} onFlag={(bit, on) => setFlags(on ? flags | bit : flags & ~bit)} />
       {info.isBitasset ? <p className="small muted">{t('智能资产的喂价和背书参数在「喂价」里修改。', 'Smartcoin feed and backing options are edited under Feeds.')}</p> : null}
       <ErrorBox error={err} />
-      <button type="button" className="primary" data-testid="asset-update-go" onClick={() => { setErr(null); void submit().catch((e) => setErr((e as Error).message)); }}>{t('继续', 'Continue')}</button>
+      <button type="button" className="primary" data-testid="asset-update-go" onClick={() => { setErr(null); void Promise.resolve().then(submit).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('继续', 'Continue')}</button>
     </div>
   );
 }
 
-function AmountForm({ info, test, warn, onRun }: { info: IssuerAssetView; test: string; warn?: string; onRun: (amt: bigint) => Promise<void> }) {
+function AmountForm({ info, lang, test, warn, onRun }: { info: IssuerAssetView; lang: 'zh' | 'en'; test: string; warn?: string; onRun: (amt: bigint) => Promise<void> }) {
   const t = useT();
   const [amt, setAmt] = useState('');
   const [err, setErr] = useState<string | null>(null);
@@ -240,12 +254,12 @@ function AmountForm({ info, test, warn, onRun }: { info: IssuerAssetView; test: 
       <label className="field"><span className="field-label">{t('数量', 'Amount')}</span>
         <input data-testid={`asset-${test}-amount`} value={amt} onChange={(e) => setAmt(e.target.value.trim())} inputMode="decimal" /></label>
       <ErrorBox error={err} />
-      <button type="button" className="primary" data-testid={`asset-${test}-go`} onClick={() => { setErr(null); void onRun(wholeToSat(amt, info.precision)).catch((e) => setErr((e as Error).message)); }}>{t('继续', 'Continue')}</button>
+      <button type="button" className="primary" data-testid={`asset-${test}-go`} onClick={() => { setErr(null); void Promise.resolve().then(() => onRun(wholeToSat(amt, info.precision))).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('继续', 'Continue')}</button>
     </div>
   );
 }
 
-function AmountTo({ info, test, labelText, onRun }: { info: IssuerAssetView; test: string; labelText: string; onRun: (amt: bigint, to: string) => Promise<void> }) {
+function AmountTo({ info, lang, test, labelText, onRun }: { info: IssuerAssetView; lang: 'zh' | 'en'; test: string; labelText: string; onRun: (amt: bigint, to: string) => Promise<void> }) {
   const t = useT();
   const [amt, setAmt] = useState('');
   const [to, setTo] = useState('');
@@ -262,7 +276,7 @@ function AmountTo({ info, test, labelText, onRun }: { info: IssuerAssetView; tes
       <label className="field"><span className="field-label">{labelText}</span>
         <input data-testid={`asset-${test}-to`} value={to} onChange={(e) => setTo(e.target.value)} spellCheck={false} /></label>
       <ErrorBox error={err} />
-      <button type="button" className="primary" data-testid={`asset-${test}-go`} onClick={() => { setErr(null); void go().catch((e) => setErr((e as Error).message)); }}>{t('继续', 'Continue')}</button>
+      <button type="button" className="primary" data-testid={`asset-${test}-go`} onClick={() => { setErr(null); void Promise.resolve().then(go).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('继续', 'Continue')}</button>
     </div>
   );
 }
@@ -273,14 +287,14 @@ function FeeForms({ info, accountId, onRun }: { info: IssuerAssetView; accountId
   const [claim, setClaim] = useState('');
   const [pool, setPool] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const { lang } = usePrefs();
   const go = (which: 'fund' | 'fees' | 'pool') => {
     setErr(null);
-    const task = which === 'fund'
-      ? onRun(buildAssetFundFeePool(accountId, info.id, wholeToSat(fund, 5)), 'asset_fund_fee_pool')
-      : which === 'fees'
-        ? onRun(buildAssetClaimFees(accountId, info.id, wholeToSat(claim, info.precision)), 'asset_claim_fees')
-        : onRun(buildAssetClaimPool(accountId, info.id, wholeToSat(pool, 5)), 'asset_claim_pool');
-    void task.catch((e) => setErr((e as Error).message));
+    void Promise.resolve().then(() => {
+      if (which === 'fund') return onRun(buildAssetFundFeePool(accountId, info.id, wholeToSat(fund, 5)), 'asset_fund_fee_pool');
+      if (which === 'fees') return onRun(buildAssetClaimFees(accountId, info.id, wholeToSat(claim, info.precision)), 'asset_claim_fees');
+      return onRun(buildAssetClaimPool(accountId, info.id, wholeToSat(pool, 5)), 'asset_claim_pool');
+    }).catch((e) => setErr(assetErrorText(e, lang)));
   };
   return (
     <div data-testid="asset-fee-forms">
@@ -301,7 +315,8 @@ function FeeForms({ info, accountId, onRun }: { info: IssuerAssetView; accountId
 
 function FeedForms({ info, accountId, onRun }: { info: IssuerAssetView; accountId: string; onRun: (op: readonly [number, Record<string, unknown>], name: string) => Promise<void> }) {
   const t = useT();
-  const [price, setPrice] = useState('1');
+  const { lang } = usePrefs();
+  const [price, setPrice] = useState(info.currentFeedInput ?? '');
   const [mcr, setMcr] = useState(String((info.maintenanceCollateralRatio ?? 1750) / 10));
   const [mssr, setMssr] = useState(String((info.maximumShortSqueezeRatio ?? 1500) / 10));
   const [producers, setProducers] = useState(info.feedProducers.join(', '));
@@ -354,13 +369,13 @@ function FeedForms({ info, accountId, onRun }: { info: IssuerAssetView; accountI
             <label className="field grow"><span className="field-label">MSSR %</span>
               <input data-testid="asset-feed-mssr" value={mssr} onChange={(e) => setMssr(e.target.value.trim())} inputMode="decimal" /></label>
           </div>
-          <button type="button" data-testid="asset-feed-go" onClick={() => { setErr(null); void publish().catch((e) => setErr((e as Error).message)); }}>{t('发布喂价', 'Publish feed')}</button>
+          <button type="button" data-testid="asset-feed-go" disabled={!price.trim()} onClick={() => { setErr(null); void Promise.resolve().then(publish).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('发布喂价', 'Publish feed')}</button>
         </>
       ) : <p className="small muted">{t('当前账户不在喂价人列表中,不能发布喂价。', 'This account is not a feed producer, so it cannot publish a feed.')}</p>}
       <label className="field"><span className="field-label">{t('喂价人(账户名或 ID,逗号分隔)', 'Feed producers (names or ids, comma-separated)')}</span>
         <input data-testid="asset-producers" value={producers} onChange={(e) => setProducers(e.target.value)} spellCheck={false} /></label>
-      <button type="button" data-testid="asset-producers-go" onClick={() => { setErr(null); void saveProducers().catch((e) => setErr((e as Error).message)); }}>{t('更新喂价人', 'Update feed producers')}</button>
-      <button type="button" data-testid="asset-bitasset-go" onClick={() => { setErr(null); void bit().catch((e) => setErr((e as Error).message)); }}>{t('更新智能资产参数', 'Update bitasset options')}</button>
+      <button type="button" data-testid="asset-producers-go" onClick={() => { setErr(null); void Promise.resolve().then(saveProducers).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('更新喂价人', 'Update feed producers')}</button>
+      <button type="button" data-testid="asset-bitasset-go" onClick={() => { setErr(null); void Promise.resolve().then(bit).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('更新智能资产参数', 'Update bitasset options')}</button>
       <ErrorBox error={err} />
     </div>
   );
@@ -368,6 +383,7 @@ function FeedForms({ info, accountId, onRun }: { info: IssuerAssetView; accountI
 
 function IssuerForm({ onRun }: { onRun: (id: string) => Promise<void> }) {
   const t = useT();
+  const { lang } = usePrefs();
   const [name, setName] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const go = async () => {
@@ -381,7 +397,7 @@ function IssuerForm({ onRun }: { onRun: (id: string) => Promise<void> }) {
       <label className="field"><span className="field-label">{t('新发行人', 'New issuer')}</span>
         <input data-testid="asset-new-issuer" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} /></label>
       <ErrorBox error={err} />
-      <button type="button" className="primary" data-testid="asset-issuer-go" onClick={() => { setErr(null); void go().catch((e) => setErr((e as Error).message)); }}>{t('继续', 'Continue')}</button>
+      <button type="button" className="primary" data-testid="asset-issuer-go" onClick={() => { setErr(null); void Promise.resolve().then(go).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('继续', 'Continue')}</button>
     </div>
   );
 }

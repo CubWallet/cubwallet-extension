@@ -7,7 +7,7 @@ import type { AssetRef, BalanceView, OpenOrderView, WalletState } from '../lib/m
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import type { ConfirmVisual } from '../lib/confirm-visual';
 import { displayPrice, formatOrderPrice, MarketMid } from '../lib/market-mid';
-import { buildLimitOrderUpdate, humanPrice, previewLimitOrderUpdate } from '../lib/order-update';
+import { buildLimitOrderUpdate, humanPrice, knownAssetPrecision, previewLimitOrderUpdate } from '../lib/order-update';
 import { usePropose } from './propose';
 
 function utcPlusDays(days: number): string {
@@ -65,7 +65,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
     return <TxSuccess title={t('挂单已提交', 'Order submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={() => { flow.setStep('form'); void reload(); }} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认挂单', 'Confirm order')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} headline={confirmHead} visual={confirmVisual} />;
+    return <ConfirmOps title={t('确认挂单', 'Confirm order')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} headline={confirmHead} visual={confirmVisual} />;
   }
 
   const place = async () => {
@@ -212,7 +212,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
                   <span className="menu-sub">{t('过期', 'Expires')} {o.expiration} · {o.id}</span>
                 </div>
                 <div className="row">
-                  <button type="button" className="small-btn" data-testid="order-edit" disabled={watchOnly} onClick={() => beginEdit(o)}>{t('改单', 'Update')}</button>
+                  <button type="button" className="small-btn" data-testid="order-edit" disabled={watchOnly || !knownAssetPrecision(o.sellAsset.precision) || !knownAssetPrecision(o.receiveAsset.precision)} onClick={() => beginEdit(o)}>{t('改单', 'Update')}</button>
                   <button type="button" className="small-btn" data-testid="order-cancel" disabled={watchOnly} onClick={() => void cancel(o.id).catch((e) => setFormError((e as Error).message))}>{t('撤单', 'Cancel')}</button>
                 </div>
                 {editId === o.id ? (

@@ -3,14 +3,16 @@
  * Badge and notifications are decided by the pure helpers in lib/alerts.ts.
  */
 import type { ChainClient } from '../lib/chain';
-import { badgeForAlerts, capNotices, normalizeAlertMemory, planAlerts, type AlertMemory } from '../lib/alerts';
+import { badgeForAlerts, capNotices, mergeAccountSlices, normalizeAlertMemory, planAlerts, type AccountAlertSlice, type AlertMemory } from '../lib/alerts';
 import type { HomeAlerts, ProposalView } from '../lib/messages';
 import type { NetworkId } from '../lib/networks';
 import { callOrderAlertLevel } from '../lib/smartcoin';
-import { loadSmartcoinState } from './defi-data';
+import { loadCallPositionsBatch } from './defi-data';
 import * as store from './store';
 
 const MEMORY_KEY = 'alertMemory';
+const CACHE_KEY = 'homeAlertsCache';
+const SCAN_CONCURRENCY = 3;
 export const ALERT_ALARM = 'bts-alerts';
 export function alertAlarmName() { return ALERT_ALARM; }
 
@@ -59,6 +61,26 @@ export function runAlertScan(): Promise<HomeAlerts> {
   return scanning;
 }
 
+async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+async function readCache(network: string): Promise<{ slices: AccountAlertSlice[]; view: HomeAlerts } | null> {
+  const r = await chrome.storage.local.get(CACHE_KEY);
+  const c = r[CACHE_KEY] as { network?: string; slices?: AccountAlertSlice[]; view?: HomeAlerts } | undefined;
+  if (!c || c.network !== network || !c.view || !Array.isArray(c.slices)) return null;
+  return { slices: c.slices, view: c.view };
+}
+
 async function scanAlerts(): Promise<HomeAlerts> {
   try {
     if (!deps) return emptyAlerts();
@@ -66,23 +88,48 @@ async function scanAlerts(): Promise<HomeAlerts> {
     const prefs = settings.preferences;
     const n = meta.network;
     const accounts = meta.accounts.filter((a) => a.network === n);
-    const proposals: HomeAlerts['proposals'] = [];
-    const positions: HomeAlerts['positions'] = [];
-    for (const a of accounts) {
-      if (!a.watchOnly) {
-        try {
-          const r = await deps.getProposals(a.id);
-          for (const p of r.items) if (p.needsApproval) proposals.push({ id: p.id, accountId: a.id, accountName: a.name });
-        } catch { /* node unavailable */ }
+    const cached = await readCache(n);
+    let positionsOk = true;
+    let byAccount = new Map<string, HomeAlerts['positions']>();
+    try {
+      const batch = await loadCallPositionsBatch(deps.client(n), accounts.map((a) => a.id));
+      for (const [id, list] of batch) {
+        byAccount.set(id, list.map((p) => ({
+          ...p,
+          level: callOrderAlertLevel(p.crX1000 != null ? BigInt(p.crX1000) : null, p.mcr, prefs.callOrderWarnExtra),
+          accountId: id,
+          accountName: accounts.find((a) => a.id === id)?.name ?? id,
+        })));
       }
-      try {
-        const st = await loadSmartcoinState(deps.client(n), a.id);
-        for (const p of st.positions) {
-          const level = callOrderAlertLevel(p.crX1000 != null ? BigInt(p.crX1000) : null, p.mcr, prefs.callOrderWarnExtra);
-          positions.push({ ...p, level, accountId: a.id, accountName: a.name });
-        }
-      } catch { /* node unavailable */ }
+    } catch {
+      positionsOk = false;
     }
+    const proposalRows = await mapPool(accounts, SCAN_CONCURRENCY, async (a) => {
+      if (a.watchOnly) return { accountId: a.id, ok: true, proposals: [] as HomeAlerts['proposals'] };
+      try {
+        const r = await deps!.getProposals(a.id);
+        return {
+          accountId: a.id, ok: true,
+          proposals: r.items.filter((p) => p.needsApproval).map((p) => ({ id: p.id, accountId: a.id, accountName: a.name })),
+        };
+      } catch {
+        return { accountId: a.id, ok: false, proposals: [] as HomeAlerts['proposals'] };
+      }
+    });
+    const slices = mergeAccountSlices(cached?.slices, accounts.map((a) => {
+      const prop = proposalRows.find((p) => p.accountId === a.id);
+      const positions = byAccount.get(a.id) ?? [];
+      return {
+        accountId: a.id,
+        accountName: a.name,
+        proposalsOk: prop?.ok ?? false,
+        positionsOk,
+        proposals: prop?.proposals ?? [],
+        positions,
+      };
+    })) as AccountAlertSlice[];
+    const proposals = slices.flatMap((s) => s.proposals);
+    const positions = slices.flatMap((s) => s.positions) as HomeAlerts['positions'];
     const plan = planAlerts({
       proposalAlerts: prefs.proposalAlerts,
       callOrderAlerts: prefs.callOrderAlerts,
@@ -99,7 +146,7 @@ async function scanAlerts(): Promise<HomeAlerts> {
     await notifyPlan(plan, prefs.language === 'en');
     const uniq = new Map<string, HomeAlerts['proposals'][number]>();
     for (const p of proposals) if (!uniq.has(p.id)) uniq.set(p.id, p);
-    return {
+    const view: HomeAlerts = {
       proposalCount: plan.proposalCount,
       proposals: [...uniq.values()],
       positions,
@@ -108,6 +155,8 @@ async function scanAlerts(): Promise<HomeAlerts> {
       proposalAlerts: prefs.proposalAlerts,
       callOrderAlerts: prefs.callOrderAlerts,
     };
+    await chrome.storage.local.set({ [CACHE_KEY]: { network: n, slices, view } });
+    return view;
   } catch {
     return emptyAlerts();
   }

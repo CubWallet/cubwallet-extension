@@ -77,7 +77,7 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
     return <TxSuccess title={t('智能币交易已提交', 'Smartcoin transaction submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认智能币操作', 'Confirm smartcoin')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+    return <ConfirmOps title={t('确认智能币操作', 'Confirm smartcoin')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
   }
 
   const search = () => void send<(AssetRef & { bitasset?: string })[]>({ type: 'searchBitassets', query }).then(setHits);

@@ -12,6 +12,11 @@ import {
 import { proposalNeedsApproval, walletCanStillApprove, type AuthoritySnap, type ProposalNeedInput } from '../src/lib/proposal-need';
 import { badgeForAlerts, capNotices, normalizeAlertMemory, planAlerts } from '../src/lib/alerts';
 import { callOrderAlertLevel } from '../src/lib/smartcoin';
+import { knownAssetPrecision } from '../src/lib/order-update';
+import { mergeAccountSlices } from '../src/lib/alerts';
+import { simulateOperations } from '../src/lib/simulate';
+import { validatePermissions, assetUpdateDiff, assetErrorText, AssetInputError } from '../src/lib/asset-ops';
+import { walletProposalView } from '../src/lib/proposal-wrap';
 
 const acct = '1.2.100';
 const FEE = { amount: 0, asset_id: '1.3.0' };
@@ -211,7 +216,7 @@ describe('call-order levels and alert dedupe', () => {
     expect(callOrderAlertLevel(1751n, mcr, 300)).toBe('near');
     expect(callOrderAlertLevel(2050n, mcr, 300)).toBe('near');
     expect(callOrderAlertLevel(2051n, mcr, 300)).toBe('ok');
-    expect(callOrderAlertLevel(null, mcr, 300)).toBe('danger');
+    expect(callOrderAlertLevel(null, mcr, 300)).toBe('nofeed');
   });
 
   it('notifies a proposal id once and a debt position only when its level changes', () => {
@@ -256,5 +261,81 @@ describe('call-order levels and alert dedupe', () => {
     expect(badgeForAlerts(quiet.proposalCount, quiet.dangerCount, quiet.nearCount).text).toBe('');
     expect(capNotices([1, 2, 3, 4, 5], 4)).toEqual({ shown: [1, 2, 3, 4], extra: 1 });
     expect(normalizeAlertMemory({ seenProposalIds: ['nope', '1.10.1'], callLevels: { 'mainnet:1.8.1': 'near', bad: 'ok' } }).seenProposalIds).toEqual(['1.10.1']);
+    const quietFeed = planAlerts({
+      proposalAlerts: true, callOrderAlerts: true,
+      proposals: [],
+      positions: [{ id: '1.8.9', network: 'mainnet', symbol: 'USD', level: 'nofeed', crText: '—', callPriceText: '—', accountName: 'alice' }],
+      memory: { seenProposalIds: [], callLevels: {} },
+    });
+    expect(quietFeed.callNotices).toHaveLength(0);
+    expect(quietFeed.dangerCount).toBe(0);
+    expect(badgeForAlerts(quietFeed.proposalCount, quietFeed.dangerCount, quietFeed.nearCount).text).toBe('');
+  });
+
+  it('keeps the previous slice when a later scan fails for that account', () => {
+    const prev = [{
+      accountId: '1.2.1', accountName: 'alice',
+      proposals: [{ id: '1.10.3', accountId: '1.2.1', accountName: 'alice' }],
+      positions: [{ id: '1.8.2', level: 'near' as const }],
+    }];
+    const merged = mergeAccountSlices(prev, [{
+      accountId: '1.2.1', accountName: 'alice', proposalsOk: false, positionsOk: true,
+      proposals: [], positions: [],
+    }]);
+    expect(merged[0]!.proposals.map((p) => p.id)).toEqual(['1.10.3']);
+    expect(merged[0]!.positions).toEqual([]);
+    const keptPos = mergeAccountSlices(prev, [{
+      accountId: '1.2.1', accountName: 'alice', proposalsOk: true, positionsOk: false,
+      proposals: [], positions: [],
+    }]);
+    expect(keptPos[0]!.positions.map((p) => p.id)).toEqual(['1.8.2']);
+    expect(keptPos[0]!.proposals).toEqual([]);
+  });
+});
+
+describe('proposal confirm preview', () => {
+  it('charges only the proposal fee now and labels inner effects as later', () => {
+    const inner = op('transfer', { fee: { amount: '0', asset_id: '1.3.0' }, from: acct, to: '1.2.9', amount: { amount: '100000', asset_id: '1.3.0' }, extensions: [] });
+    const s = simulateOperations([
+      op('proposal_create', { fee: { amount: '578', asset_id: '1.3.0' }, fee_paying_account: acct, expiration_time: '2030-01-02T00:00:00', proposed_ops: [{ op: inner }], extensions: [] }),
+    ], { accountId: acct, accountName: 'alice', myAccountIds: [acct], accountNames: {}, assets: { '1.3.0': { symbol: 'BTS', precision: 5 } } });
+    expect(s.summaryZh).toContain('手续费');
+    expect(s.summaryZh).toContain('提案执行后');
+    expect(s.deltas).toHaveLength(0);
+    expect(s.fees[0]!.amount).toBe(578n);
+    expect(s.laterDeltas?.some((d) => d.amount < 0n)).toBe(true);
+    const view = walletProposalView([['proposal_create', {
+      fee_paying_account: acct, expiration_time: '2030-01-04T00:00:00', review_period_seconds: 3600,
+      proposed_ops: [{ op: inner }], extensions: [],
+    }]]);
+    expect(view?.feePayer).toBe(acct);
+    expect(view?.reviewSeconds).toBe(3600);
+    expect(view?.nested[0]?.name).toBe('transfer');
+  });
+});
+
+describe('asset update flags and symbols', () => {
+  it('follows the chain: flags must be a subset of the new permissions, even if unchanged', () => {
+    expect(() => validatePermissions(0x01, 0x01, false)).not.toThrow();
+    expect(() => validatePermissions(0, 0x01, false, 0x01)).toThrow(/保持原样/);
+    try { validatePermissions(0, 0x03, false); } catch (e) {
+      expect(e).toBeInstanceOf(AssetInputError);
+      expect(assetErrorText(e, 'en')).toMatch(/subset of permissions/);
+      expect(assetErrorText(e, 'zh')).toMatch(/子集/);
+    }
+    expect(validateSymbol('ab.c1')).toBe('AB.C1');
+    expect(() => validateSymbol('AB')).toThrow(/3/);
+    expect(() => validateSymbol('AB.CD.E')).toThrow(/点|3–16|at most one/);
+    expect(() => validateSymbol('ABC.')).toThrow();
+    expect(knownAssetPrecision(0)).toBe(true);
+    expect(knownAssetPrecision(null)).toBe(false);
+    expect(knownAssetPrecision(undefined)).toBe(false);
+    const diff = assetUpdateDiff({
+      symbol: 'HUSD', assetId: '1.3.121', precision: 4,
+      previousDescription: 'old', previousMaxSupply: 10n, previousMarketFeeRaw: 0, previousFlags: 1, previousPermissions: 1,
+      next: { maxSupply: 10n, marketFeePercent: 0, maxMarketFee: 10n, issuerPermissions: 1, flags: 0, description: 'new', coreExchangeRate: { base: { amount: '1', asset_id: '1.3.121' }, quote: { amount: '1', asset_id: '1.3.0' } } },
+    });
+    expect(diff.some((l) => l.zh.includes('描述'))).toBe(true);
+    expect(diff.some((l) => l.en.includes('Turn flags off'))).toBe(true);
   });
 });

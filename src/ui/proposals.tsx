@@ -36,7 +36,7 @@ export function ProposalsScreen({ state, accountId, watchOnly, onBack }: { state
     return <TxSuccess title={t('提案交易已提交', 'Proposal transaction submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={() => { flow.setStep('form'); setTab('list'); }} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={title} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={account.name} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} details={details} headline={title} />;
+    return <ConfirmOps title={title} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={account.name} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} details={details} headline={title} />;
   }
   const run = (ttl: string, ops: unknown[], d?: React.ReactNode) => { setTitle(ttl); setDetails(d ?? null); void flow.runPreview(ops); };
   return (

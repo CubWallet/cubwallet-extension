@@ -33,7 +33,8 @@ import { alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } 
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMaterial, resolveKeyMaterial, type VaultKeyMaterial } from '../lib/sign-auth';
-import { applyDeltas, asBig, collateralRatioX1000, ratioWarning } from '../lib/smartcoin';
+import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
+import { humanPrice } from '../lib/order-update';
 import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
@@ -1064,7 +1065,24 @@ async function getIssuerAsset(assetId: string, accountId?: string): Promise<impo
     feedProducerNames: names,
     youAreIssuer: !!accountId && accountId === details.issuer,
     youCanPublishFeed: !!accountId && producers.includes(accountId),
+    currentFeedInput: await currentFeedInputOf(meta.network, details.id, details.precision, ba),
   };
+}
+
+async function currentFeedInputOf(n: NetworkId, debtAssetId: string, debtPrecision: number, ba: any): Promise<string | undefined> {
+  const settlement = ba?.current_feed?.settlement_price;
+  if (!settlement?.base?.amount) return undefined;
+  try {
+    const oriented = feedAsDebtPerCollateral(settlement, debtAssetId);
+    let backingPrec = 5;
+    if (oriented.backing !== '1.3.0') {
+      const [asset] = await client(n).getObjects([oriented.backing]);
+      if (asset?.precision != null) backingPrec = Number(asset.precision);
+    }
+    return humanPrice(oriented.base, oriented.quote, debtPrecision, backingPrec);
+  } catch {
+    return undefined;
+  }
 }
 
 async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean): Promise<ApprovalView> {

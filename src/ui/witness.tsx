@@ -61,6 +61,7 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
       <ConfirmOps
         title={title}
         preview={flow.preview}
+        operations={flow.ops}
         busy={flow.submit.busy}
         error={flow.submit.error}
         txError={flow.preview.txError}

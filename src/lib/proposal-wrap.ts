@@ -3,8 +3,9 @@
  * The fee-paying account signs the proposal; the inner operations run only after approval.
  * Virtual operations are rejected. Nesting cannot exceed MAX_PROPOSAL_DEPTH.
  */
-import { MAX_PROPOSAL_DEPTH, normalizeOperations, OPS_BY_NAME, type Operation } from './ops';
+import { MAX_PROPOSAL_DEPTH, normalizeOperations, OPS_BY_ID, OPS_BY_NAME, type Operation } from './ops';
 import { proposalNesting } from './defi-ops';
+import { describeOperation, type OpView } from './describe';
 
 const FEE = { amount: 0, asset_id: '1.3.0' };
 
@@ -42,4 +43,30 @@ export function buildProposalCreate(opts: {
   const built: Operation = [OPS_BY_NAME.get('proposal_create')!.id, data];
   if (proposalNesting(built) > MAX_PROPOSAL_DEPTH) throw new Error('提案嵌套过深');
   return built;
+}
+
+export interface WalletProposalView {
+  feePayer: string;
+  expiration: string;
+  reviewSeconds: number | null;
+  nested: OpView[];
+}
+
+/** When the wallet wrapped a form in proposal_create, describe that wrapper. Otherwise null. */
+export function walletProposalView(ops: unknown[] | null | undefined, lang: 'zh' | 'en' = 'zh'): WalletProposalView | null {
+  if (!ops?.length) return null;
+  let norm: Operation[];
+  try { norm = normalizeOperations(ops); } catch { return null; }
+  if (norm.length !== 1 || OPS_BY_ID.get(norm[0]![0])?.name !== 'proposal_create') return null;
+  const data = norm[0]![1] as { fee_paying_account?: string; expiration_time?: string; review_period_seconds?: number; proposed_ops?: { op: Operation }[] };
+  let view: OpView;
+  try {
+    view = describeOperation(norm[0]!, 0, { accounts: {}, assets: {}, myAccounts: [], lang });
+  } catch { return null; }
+  return {
+    feePayer: String(data.fee_paying_account ?? ''),
+    expiration: String(data.expiration_time ?? ''),
+    reviewSeconds: data.review_period_seconds == null ? null : Number(data.review_period_seconds),
+    nested: view.nested ?? [],
+  };
 }

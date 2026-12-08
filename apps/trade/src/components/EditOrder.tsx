@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { humanPrice, previewLimitOrderUpdate, updateOrderOp } from '../lib/wallet';
+import { knownAssetPrecision } from '../../../../src/lib/order-update';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import type { LimitOrder } from '../lib/wallet-ctx';
 
@@ -10,20 +11,28 @@ export function EditOrder({
 }: {
   order: LimitOrder;
   accountId: string;
-  precision: (assetId: string) => number;
+  precision: (assetId: string) => number | null;
   onSubmit: (op: ReturnType<typeof updateOrderOp>) => Promise<void>;
 }) {
   const t = useT();
   const sellId = String(order.sell_price.base.asset_id);
   const recvId = String(order.sell_price.quote.asset_id);
-  const sellPrec = precision(sellId);
-  const recvPrec = precision(recvId);
-  const initialPrice = (() => {
+  const sellPrecRaw = precision(sellId);
+  const recvPrecRaw = precision(recvId);
+  const ready = knownAssetPrecision(sellPrecRaw) && knownAssetPrecision(recvPrecRaw);
+  const sellPrec = sellPrecRaw ?? 0;
+  const recvPrec = recvPrecRaw ?? 0;
+  const initialPrice = ready ? (() => {
     try { return humanPrice(BigInt(order.sell_price.base.amount), BigInt(order.sell_price.quote.amount), sellPrec, recvPrec); }
     catch { return ''; }
-  })();
-  const [price, setPrice] = useState(initialPrice);
-  const [amount, setAmount] = useState(() => formatAmount(order.for_sale, sellPrec).replace(/,/g, ''));
+  })() : '';
+  const [price, setPrice] = useState('');
+  const [amount, setAmount] = useState('');
+  useEffect(() => {
+    if (!ready) { setPrice(''); setAmount(''); return; }
+    setAmount(formatAmount(order.for_sale, sellPrec).replace(/,/g, ''));
+    setPrice(initialPrice);
+  }, [ready, order.id, initialPrice, order.for_sale, sellPrec]);
   const [err, setErr] = useState('');
   let preview = '';
   try {
@@ -55,11 +64,12 @@ export function EditOrder({
   };
   return (
     <div className="order-edit" data-testid="trade-edit-order">
-      <input data-testid="trade-edit-price" value={price} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" aria-label={t('新价格', 'New price')} />
-      <input data-testid="trade-edit-amount" value={amount} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" aria-label={t('卖出数量', 'Amount for sale')} />
+      {!ready ? <span className="muted small" data-testid="trade-edit-wait">{t('正在读取资产精度,暂时不能改单。', 'Asset precision is still loading, so this order cannot be edited yet.')}</span> : null}
+      <input data-testid="trade-edit-price" value={price} disabled={!ready} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" aria-label={t('新价格', 'New price')} />
+      <input data-testid="trade-edit-amount" value={amount} disabled={!ready} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" aria-label={t('卖出数量', 'Amount for sale')} />
       <span className="muted small" data-testid="trade-edit-preview">{preview}</span>
       {err ? <span className="down small">{err}</span> : null}
-      <button type="button" className="small-btn" data-testid="trade-edit-go" onClick={() => void save()}>{t('确认改单', 'Confirm update')}</button>
+      <button type="button" className="small-btn" data-testid="trade-edit-go" disabled={!ready} onClick={() => void save()}>{t('确认改单', 'Confirm update')}</button>
     </div>
   );
 }

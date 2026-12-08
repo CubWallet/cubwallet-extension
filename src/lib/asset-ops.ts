@@ -3,6 +3,7 @@
  * Amounts are integer satoshis. Permissions may only lose bits on update.
  */
 import { OPS_BY_NAME, type Operation } from './ops';
+import { flagNames } from './asset-info';
 
 export const CORE_ASSET = '1.3.0';
 /** Placeholder the chain expects as the new asset in asset_create's core exchange rate. */
@@ -10,15 +11,31 @@ export const NEW_ASSET_PLACEHOLDER = '1.3.1';
 export const MAX_ASSET_PRECISION = 12;
 export const MAX_SHARE_SUPPLY = 1_000_000_000_000_000n; // 10^15
 export const GRAPHENE_100_PERCENT = 10_000;
-export const MIN_SYMBOL_LENGTH = 1;
+/** BitShares `GRAPHENE_MIN_ASSET_SYMBOL_LENGTH`. */
+export const MIN_SYMBOL_LENGTH = 3;
 export const MAX_SYMBOL_LENGTH = 16;
+
+/** Error whose `.message` stays Chinese (existing tests) and `.en` is the English UI string. */
+export class AssetInputError extends Error {
+  readonly en: string;
+  constructor(zh: string, en: string) {
+    super(zh);
+    this.name = 'AssetInputError';
+    this.en = en;
+  }
+}
+function fail(zh: string, en: string): never {
+  throw new AssetInputError(zh, en);
+}
+export function assetErrorText(err: unknown, lang: 'zh' | 'en'): string {
+  if (err instanceof AssetInputError) return lang === 'en' ? err.en : err.message;
+  return err instanceof Error ? err.message : String(err);
+}
 
 /** UIA permission bits. Force-settle / global-settle / feed bits require a bitasset. */
 export const UIA_PERMISSION_MASK = 0x01 | 0x02 | 0x04 | 0x08 | 0x40;
 export const MPA_PERMISSION_EXTRA = 0x10 | 0x20 | 0x80 | 0x100;
 export const ALL_PERMISSION_MASK = UIA_PERMISSION_MASK | MPA_PERMISSION_EXTRA;
-
-const SYMBOL_RE = /^[A-Z][A-Z0-9.]{0,15}$/;
 
 export interface AssetAmt { amount: string; asset_id: string }
 export interface Price { base: AssetAmt; quote: AssetAmt }
@@ -50,51 +67,116 @@ export interface BitassetOptionsInput {
 const FEE = { amount: 0, asset_id: CORE_ASSET };
 
 function idOk(id: string, kind: string): void {
-  if (!/^1\.2\.\d+$/.test(id)) throw new Error(`${kind}账户 ID 无效`);
+  if (!/^1\.2\.\d+$/.test(id)) fail(`${kind}账户 ID 无效`, `${kind} account id is invalid`);
 }
 function assetOk(id: string, kind: string): void {
-  if (!/^1\.3\.\d+$/.test(id)) throw new Error(`${kind}资产 ID 无效`);
+  if (!/^1\.3\.\d+$/.test(id)) fail(`${kind}资产 ID 无效`, `${kind} asset id is invalid`);
 }
 
 export function validateSymbol(raw: string): string {
   const symbol = String(raw ?? '').trim().toUpperCase();
-  if (symbol.length < MIN_SYMBOL_LENGTH || symbol.length > MAX_SYMBOL_LENGTH || !SYMBOL_RE.test(symbol)) {
-    throw new Error('资产符号须为 1–16 位,以大写字母开头,只能包含大写字母、数字和点');
+  const dots = symbol.split('.').length - 1;
+  const ok = symbol.length >= MIN_SYMBOL_LENGTH && symbol.length <= MAX_SYMBOL_LENGTH
+    && /^[A-Z][A-Z0-9.]*[A-Z0-9]$/.test(symbol)
+    && dots <= 1;
+  if (!ok) {
+    fail(
+      '资产符号须为 3–16 位:以大写字母开头,以字母或数字结尾,只能包含大写字母、数字和最多一个点',
+      'Asset symbol must be 3–16 characters: start with a letter, end with a letter or digit, and contain only A–Z, 0–9 and at most one dot',
+    );
   }
-  if (symbol.startsWith('.') || symbol.endsWith('.') || symbol.includes('..')) throw new Error('资产符号中的点不能在首尾或连续出现');
   return symbol;
 }
 
 export function validatePrecision(n: number): number {
-  if (!Number.isInteger(n) || n < 0 || n > MAX_ASSET_PRECISION) throw new Error(`精度须在 0–${MAX_ASSET_PRECISION} 之间`);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_ASSET_PRECISION) fail(`精度须在 0–${MAX_ASSET_PRECISION} 之间`, `Precision must be 0–${MAX_ASSET_PRECISION}`);
   return n;
 }
 
 export function validateMaxSupply(raw: bigint): bigint {
-  if (raw <= 0n) throw new Error('最大供应量必须大于 0');
-  if (raw > MAX_SHARE_SUPPLY) throw new Error('最大供应量不能超过 10^15(链上整数上限)');
+  if (raw <= 0n) fail('最大供应量必须大于 0', 'Max supply must be greater than 0');
+  if (raw > MAX_SHARE_SUPPLY) fail('最大供应量不能超过 10^15(链上整数上限)', 'Max supply cannot exceed 10^15 (the chain integer limit)');
   return raw;
 }
 
 export function validateMarketFee(percentHundredths: number, maxFee: bigint): void {
   if (!Number.isInteger(percentHundredths) || percentHundredths < 0 || percentHundredths > GRAPHENE_100_PERCENT) {
-    throw new Error('市场手续费须在 0–100% 之间');
+    fail('市场手续费须在 0–100% 之间', 'Market fee must be between 0% and 100%');
   }
-  if (maxFee < 0n || maxFee > MAX_SHARE_SUPPLY) throw new Error('市场手续费上限无效');
+  if (maxFee < 0n || maxFee > MAX_SHARE_SUPPLY) fail('市场手续费上限无效', 'Market fee cap is invalid');
 }
 
-/** Flags must be a subset of permissions. MPA-only bits are rejected for a UIA. */
-export function validatePermissions(perms: number, flags: number, mpa: boolean): void {
-  if (!Number.isInteger(perms) || perms < 0 || !Number.isInteger(flags) || flags < 0) throw new Error('权限或标志无效');
-  if ((perms & ~ALL_PERMISSION_MASK) !== 0 || (flags & ~ALL_PERMISSION_MASK) !== 0) throw new Error('包含未知的权限位');
-  if ((perms & flags) !== flags) throw new Error('标志必须是权限的子集(没有对应权限的标志不能打开)');
-  if (!mpa && (perms & MPA_PERMISSION_EXTRA) !== 0) throw new Error('用户发行资产不能开启清算或喂价权限;请改为智能资产');
-  if ((perms & 0x80) !== 0 && (perms & 0x100) !== 0) throw new Error('不能同时开启见证人喂价和理事会喂价');
+function bitList(mask: number, lang: 'zh' | 'en'): string {
+  const names = flagNames(mask);
+  if (!names.length) return lang === 'en' ? 'unknown bits' : '未知标志';
+  return names.map((n) => (lang === 'en' ? n.en : n.zh)).join(', ');
+}
+
+/**
+ * Chain rule (`asset_options::validate`): flags must be a subset of the *new*
+ * issuer_permissions. Keeping a historical flag whose permission was already
+ * removed is still rejected. Permissions themselves cannot gain bits
+ * (`asset_update_evaluator`).
+ */
+export function validatePermissions(perms: number, flags: number, mpa: boolean, previousFlags?: number): void {
+  if (!Number.isInteger(perms) || perms < 0 || !Number.isInteger(flags) || flags < 0) fail('权限或标志无效', 'Permissions or flags are invalid');
+  if ((perms & ~ALL_PERMISSION_MASK) !== 0 || (flags & ~ALL_PERMISSION_MASK) !== 0) fail('包含未知的权限位', 'Unknown permission bits');
+  const illegal = flags & ~perms & ALL_PERMISSION_MASK;
+  if (illegal) {
+    const zhBits = bitList(illegal, 'zh');
+    const enBits = bitList(illegal, 'en');
+    const unchanged = previousFlags != null && flags === previousFlags;
+    if (unchanged) {
+      fail(
+        `链上要求标志必须是本次提交的发行人权限的子集。这些标志对应的权限已经不在,保持原样会被拒绝:${zhBits}。请先取消这些标志,再修改其它参数。`,
+        `The chain requires flags to be a subset of the issuer permissions in this update. These flags no longer have that permission, so leaving them unchanged would be rejected: ${enBits}. Turn those flags off before changing anything else.`,
+      );
+    }
+    fail(`标志必须是权限的子集:${zhBits}`, `Flags must be a subset of permissions: ${enBits}`);
+  }
+  if (!mpa && (perms & MPA_PERMISSION_EXTRA) !== 0) fail('用户发行资产不能开启清算或喂价权限;请改为智能资产', 'A user-issued asset cannot enable settlement or feed permissions; create a smartcoin instead');
+  if ((perms & 0x80) !== 0 && (perms & 0x100) !== 0) fail('不能同时开启见证人喂价和理事会喂价', 'Witness-fed and committee-fed cannot both be enabled');
 }
 
 /** New permission bits must be a subset of the current ones (bits can only be removed). */
 export function assertPermissionsRemovedOnly(previous: number, next: number): void {
-  if ((previous & next) !== next) throw new Error('发行人权限只能取消,不能重新打开');
+  if ((previous & next) !== next) fail('发行人权限只能取消,不能重新打开', 'Issuer permissions can only be removed, not turned back on');
+}
+
+export interface AssetUpdateDiffLine { zh: string; en: string }
+
+/** Human diff of asset_update fields the form is about to submit. */
+export function assetUpdateDiff(input: {
+  symbol: string;
+  assetId: string;
+  precision: number;
+  previousDescription: string;
+  previousMaxSupply: bigint;
+  previousMarketFeeRaw: number;
+  previousFlags: number;
+  previousPermissions: number;
+  next: AssetOptionsInput;
+}): AssetUpdateDiffLine[] {
+  const lines: AssetUpdateDiffLine[] = [
+    { zh: `资产 ${input.symbol} (${input.assetId})`, en: `Asset ${input.symbol} (${input.assetId})` },
+  ];
+  if (input.next.description !== input.previousDescription) {
+    lines.push({ zh: `描述:${input.previousDescription || '（空）'} → ${input.next.description || '（空）'}`, en: `Description: ${input.previousDescription || '(empty)'} → ${input.next.description || '(empty)'}` });
+  }
+  if (input.next.maxSupply !== input.previousMaxSupply) {
+    lines.push({ zh: `最大供应量:${input.previousMaxSupply.toString()} → ${input.next.maxSupply.toString()}`, en: `Max supply: ${input.previousMaxSupply.toString()} → ${input.next.maxSupply.toString()}` });
+  }
+  if (input.next.marketFeePercent !== input.previousMarketFeeRaw) {
+    lines.push({ zh: `市场手续费:${input.previousMarketFeeRaw / 100}% → ${input.next.marketFeePercent / 100}%`, en: `Market fee: ${input.previousMarketFeeRaw / 100}% → ${input.next.marketFeePercent / 100}%` });
+  }
+  const removed = input.previousPermissions & ~input.next.issuerPermissions;
+  if (removed) lines.push({ zh: `取消权限:${bitList(removed, 'zh')}`, en: `Remove permissions: ${bitList(removed, 'en')}` });
+  const flagOff = input.previousFlags & ~input.next.flags;
+  const flagOn = input.next.flags & ~input.previousFlags;
+  if (flagOff) lines.push({ zh: `关闭标志:${bitList(flagOff, 'zh')}`, en: `Turn flags off: ${bitList(flagOff, 'en')}` });
+  if (flagOn) lines.push({ zh: `打开标志:${bitList(flagOn, 'zh')}`, en: `Turn flags on: ${bitList(flagOn, 'en')}` });
+  if (lines.length === 1) lines.push({ zh: '其它参数保持不变', en: 'Other parameters stay the same' });
+  return lines;
 }
 
 export function assetDescription(main: string, shortName?: string): string {
@@ -107,12 +189,12 @@ export function assetDescription(main: string, shortName?: string): string {
 export function wholeToSat(whole: string, precision: number): bigint {
   validatePrecision(precision);
   const t = whole.trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('数量格式无效');
+  if (!/^\d+(\.\d+)?$/.test(t)) fail('数量格式无效', 'Amount format is invalid');
   const [i, f = ''] = t.split('.') as [string, string?];
-  if (f.length > precision) throw new Error(`该资产最多 ${precision} 位小数`);
+  if (f.length > precision) fail(`该资产最多 ${precision} 位小数`, `This asset allows at most ${precision} decimal places`);
   const v = BigInt(i + f.padEnd(precision, '0'));
-  if (v <= 0n) throw new Error('数量必须大于 0');
-  if (v > MAX_SHARE_SUPPLY) throw new Error('数量超过链上上限');
+  if (v <= 0n) fail('数量必须大于 0', 'Amount must be greater than 0');
+  if (v > MAX_SHARE_SUPPLY) fail('数量超过链上上限', 'Amount exceeds the chain limit');
   return v;
 }
 
@@ -125,7 +207,7 @@ function op(name: string, data: Record<string, unknown>): Operation {
 function optionsOf(o: AssetOptionsInput): Record<string, unknown> {
   validateMaxSupply(o.maxSupply);
   validateMarketFee(o.marketFeePercent, o.maxMarketFee);
-  if (o.coreExchangeRate.base.amount === '0' || o.coreExchangeRate.quote.amount === '0') throw new Error('手续费兑换率必须大于 0');
+  if (o.coreExchangeRate.base.amount === '0' || o.coreExchangeRate.quote.amount === '0') fail('手续费兑换率必须大于 0', 'Core exchange rate must be greater than 0');
   const ext: Record<string, unknown> = {};
   if (o.rewardPercent != null) ext.reward_percent = o.rewardPercent;
   if (o.takerFeePercent != null) ext.taker_fee_percent = o.takerFeePercent;
@@ -148,7 +230,7 @@ function optionsOf(o: AssetOptionsInput): Record<string, unknown> {
 function bitassetOf(b: BitassetOptionsInput): Record<string, unknown> {
   assetOk(b.shortBackingAsset, '背书');
   const u32 = (n: number, label: string, max = 86400 * 365) => {
-    if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`${label}无效`);
+    if (!Number.isInteger(n) || n < 0 || n > max) fail(`${label}无效`, `${label} is invalid`);
     return n;
   };
   const ext: Record<string, number> = {};
@@ -156,11 +238,11 @@ function bitassetOf(b: BitassetOptionsInput): Record<string, unknown> {
   if (b.maximumShortSqueezeRatio != null) ext.maximum_short_squeeze_ratio = b.maximumShortSqueezeRatio;
   if (b.initialCollateralRatio != null) ext.initial_collateral_ratio = b.initialCollateralRatio;
   for (const [k, n] of Object.entries(ext)) {
-    if (!Number.isInteger(n) || n < 1000 || n > 10000) throw new Error('抵押率参数须在 100.0%–1000.0% 之间');
+    if (!Number.isInteger(n) || n < 1000 || n > 10000) fail('抵押率参数须在 100.0%–1000.0% 之间', 'Collateral ratio must be between 100.0% and 1000.0%');
     void k;
   }
   if (ext.maximum_short_squeeze_ratio != null && ext.maintenance_collateral_ratio != null && ext.maximum_short_squeeze_ratio > ext.maintenance_collateral_ratio) {
-    throw new Error('强制平仓比率不能高于维持抵押率');
+    fail('强制平仓比率不能高于维持抵押率', 'Short squeeze ratio cannot be above the maintenance ratio');
   }
   return {
     feed_lifetime_sec: u32(b.feedLifetimeSec, '喂价有效期', 86400 * 3650),
@@ -217,11 +299,12 @@ export function buildAssetUpdate(input: {
   previousPermissions: number;
   options: AssetOptionsInput;
   mpa: boolean;
+  previousFlags?: number;
   skipCoreExchangeRate?: boolean;
 }): Operation {
   idOk(input.issuer, '发行');
   assetOk(input.assetId, '');
-  validatePermissions(input.options.issuerPermissions, input.options.flags, input.mpa);
+  validatePermissions(input.options.issuerPermissions, input.options.flags, input.mpa, input.previousFlags);
   assertPermissionsRemovedOnly(input.previousPermissions, input.options.issuerPermissions);
   assetOk(input.options.coreExchangeRate.base.asset_id, '兑换率');
   assetOk(input.options.coreExchangeRate.quote.asset_id, '兑换率');

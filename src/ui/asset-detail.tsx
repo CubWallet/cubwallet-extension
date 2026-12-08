@@ -72,7 +72,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
           <div className="balance-big" data-testid="asset-balance">{formatAmount(info.balance ?? '0', info.precision)} <span>{info.symbol}</span></div>
           {fiat ? <div className="fiat-total" data-testid="asset-fiat">{fiat}</div> : null}
         </div>
-        <div className="row wrap">
+        <div className="asset-actions">
           <button type="button" className="primary" data-testid="asset-send" disabled={!account || account.watchOnly || !haveBal} onClick={() => nav.go('send', info.id)}>{t('发送', 'Send')}</button>
           <button type="button" data-testid="asset-receive" disabled={!account} onClick={() => nav.go('receive', receiveRouteArg(info.id, info.symbol))}>{t('接收', 'Receive')}</button>
           <button type="button" data-testid="asset-swap" disabled={!account || account.watchOnly} onClick={() => nav.go('swap', info.id)}>{t('兑换', 'Swap')}</button>
