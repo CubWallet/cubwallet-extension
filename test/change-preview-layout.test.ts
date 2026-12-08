@@ -28,7 +28,7 @@ function measure(html: string, window: string) {
     docClientH: number; docScrollH: number;
     bodyClientH: number; bodyScrollH: number;
     footerTop: number; footerBottom: number; footerH: number;
-    viewBottom: number;
+    viewBottom: number; wallTop: number | null;
   };
 }
 
@@ -39,6 +39,7 @@ addEventListener('load',()=>setTimeout(()=>{
   const body=document.querySelector('[data-scroll]');
   const footer=document.querySelector('[data-footer]');
   const view=document.querySelector('[data-view]')||doc;
+  const wall=document.querySelector('[data-wall]');
   const fb=box(footer), vb=box(view);
   const pre=document.createElement('pre');
   pre.id='measure';
@@ -47,6 +48,7 @@ addEventListener('load',()=>setTimeout(()=>{
     bodyClientH:body.clientHeight, bodyScrollH:body.scrollHeight,
     footerTop:fb.top, footerBottom:fb.bottom, footerH:fb.height,
     viewBottom:vb.bottom,
+    wallTop:wall?box(wall).top:null,
   });
   document.body.appendChild(pre);
 },50));
@@ -101,5 +103,26 @@ describe('confirm pages pin the buttons and scroll inside', () => {
     expect(g.bodyScrollH).toBeGreaterThan(g.bodyClientH + 40);
     expect(g.footerBottom).toBeLessThanOrEqual(g.viewBottom + 1);
     expect(g.footerH).toBeGreaterThan(30);
+  });
+
+  it.each(['400,680', '1280,720', '1200,900'])('keeps the dApp risk-wall buttons inside the %s viewport', (window) => {
+    const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="file://${css}"></head>
+<body class="approval"><div id="root"><div class="approval-page" data-view>
+  <div class="risk-wall" data-wall>
+    <div class="risk-wall-body" data-scroll>
+      <h1>高风险操作 High-risk operation</h1>
+      ${TALL}
+      <p>Gives active authority to account init0. Removes key BTS72 from active.</p>
+    </div>
+    <div class="row" data-footer><button type="button">拒绝 Reject</button><button type="button" class="primary">签名并广播 Sign</button></div>
+  </div>
+</div></div>${SCRIPT}</body></html>`;
+    const g = measure(html, window);
+    expect(g.wallTop ?? 0).toBeGreaterThanOrEqual(-1);
+    expect(g.footerTop).toBeGreaterThanOrEqual(-1);
+    expect(g.footerBottom).toBeLessThanOrEqual(g.docClientH + 1);
+    expect(g.footerH).toBeGreaterThan(30);
+    expect(g.footerBottom - g.footerTop).toBeGreaterThan(30);
+    expect(g.bodyScrollH).toBeGreaterThan(g.bodyClientH + 20);
   });
 });

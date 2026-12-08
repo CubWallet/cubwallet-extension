@@ -104,7 +104,9 @@ describe('buildTxPreview balance changes', () => {
       balances: { [BTS]: 50_000_000n },
       poolQuotes: [{ poolId: '1.19.7', receiveAsset: CNY, expected: 62899n }],
     }));
-    expect(quoted.immediate.find((l) => l.kind === 'floor')!.zh).toBe('至少增加 6.2584 CNY（约 6.2899 CNY）');
+    expect(quoted.immediate.find((l) => l.kind === 'floor')!.zh).toBe('至少增加 6.2584 CNY（按当前池价预计 6.2899 CNY）');
+    expect(quoted.immediate.find((l) => l.kind === 'floor')!.en).toContain('at the current pool price');
+    expect(quoted.immediate.find((l) => l.kind === 'floor')!.zh).not.toContain('约 6.2899');
 
     const credit = buildTxPreview([
       op('credit_offer_accept', {
@@ -386,9 +388,68 @@ describe('buildTxPreview authority and risk', () => {
         amount: { amount: '1', asset_id: '1.3.99999999' },
       }),
     ], ctx({ assets: { [BTS]: { symbol: 'BTS', precision: 5 } }, balances: {} }));
-    expect(p.immediate.map((l) => l.zh).join('\n')).toContain('减少 2（资产信息未能载入，数量为链上原始值）');
-    expect(p.immediate.map((l) => l.zh).join('\n')).not.toContain('1.3.99999999 1.3.99999999');
-    expect(p.unknown.some((u) => u.zh === '资产信息未能载入，数量为链上原始值')).toBe(true);
+    expect(p.immediate.map((l) => l.zh)).toEqual(['减少 2（资产 1.3.99999999，原始值）']);
+    expect(p.immediate[0]!.en).toBe('Decrease 2 (asset 1.3.99999999, raw value)');
+    expect(p.unknown.filter((u) => u.zh === '资产信息未能载入，数量为链上原始值')).toHaveLength(1);
+    expect(p.immediate.map((l) => l.zh).join('\n')).not.toContain('资产信息未能载入');
+  });
+
+  it('names the asset and the raw amounts when balance is short, and says a missing chain asset will fail', () => {
+    const short = buildTxPreview([
+      op('transfer', {
+        fee: fee('0', '1.3.99999999'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '100000', asset_id: '1.3.99999999' },
+      }),
+    ], ctx({ assets: { [BTS]: { symbol: 'BTS', precision: 5 } }, balances: { '1.3.99999999': 1n }, balancesLoaded: true }));
+    expect(short.immediate[0]!.zh).toBe('减少 100000（资产 1.3.99999999，原始值）');
+    expect(short.insufficient[0]!.zh).toBe('余额不足，交易会失败（资产 1.3.99999999 需要 100000，当前 1，原始值）');
+    expect(short.unknown.filter((u) => u.name === 'asset')).toHaveLength(1);
+
+    const gone = buildTxPreview([
+      op('transfer', {
+        fee: fee('1', BTS), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '100000', asset_id: '1.3.99999999' },
+      }),
+    ], ctx({
+      balances: { [BTS]: 10_000_000n },
+      absentAssets: ['1.3.99999999'],
+    }));
+    expect(gone.unknown.some((u) => u.zh === '资产不存在，交易会失败（1.3.99999999）')).toBe(true);
+    expect(gone.unknown.filter((u) => u.zh === '资产信息未能载入，数量为链上原始值')).toHaveLength(0);
+    expect(gone.immediate.some((l) => l.zh.includes('100000（资产 1.3.99999999，原始值）'))).toBe(true);
+  });
+
+  it('describes a pool deposit as a cap that may be partly returned, not as a fill', () => {
+    const p = buildTxPreview([
+      op('liquidity_pool_deposit', {
+        fee: fee('1'), account: '1.2.100', pool: '1.19.1',
+        amount_a: { amount: '100000', asset_id: BTS },
+        amount_b: { amount: '10000', asset_id: CNY },
+      }),
+    ], ctx());
+    const lines = p.immediate.map((l) => l.zh);
+    expect(lines.some((z) => z === '最多减少 1 BTS（按池子比例可能退回部分）' || z.includes('最多减少 1.00001 BTS（按池子比例可能退回部分）'))).toBe(true);
+    expect(lines.join('\n')).toContain('按池子比例可能退回部分');
+    expect(lines.join('\n')).not.toContain('视成交而定');
+  });
+
+  it('keeps Chinese out of the English preview', () => {
+    const p = buildTxPreview([
+      op('account_update', {
+        fee: fee('20'), account: '1.2.100',
+        active: auth([[OTHER, 2]], 1, [['1.2.200', 1]]),
+      }),
+      op('liquidity_pool_deposit', {
+        fee: fee('1'), account: '1.2.100', pool: '1.19.1',
+        amount_a: { amount: '100000', asset_id: BTS },
+        amount_b: { amount: '10000', asset_id: CNY },
+      }),
+    ], ctx({ authorities: { '1.2.100': { active: auth([[MINE, 1]], 1, [['1.2.300', 1]]) } } }));
+    const english = [...p.immediate, ...p.later].map((l) => l.en)
+      .concat(p.risks.map((r) => r.en), p.laterRisks.map((r) => r.en), p.unknown.map((u) => u.en), p.insufficient.map((u) => u.en));
+    for (const line of english) expect(line, line).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(p.risks.some((r) => r.en.includes('Gives active authority to account bob'))).toBe(true);
+    expect(p.risks.some((r) => r.en.includes('Removes account carol from active'))).toBe(true);
   });
 
   it('says an unrecognized operation cannot be previewed', () => {

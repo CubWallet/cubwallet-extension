@@ -1224,7 +1224,15 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     });
   }
   const accounts = await resolveAccounts(n, ids.accounts);
-  const assets = await resolveAssets(n, ids.assets);
+  let assets: Record<string, { symbol: string; precision: number; issuer?: string }> = {};
+  let absentAssets: string[] = [];
+  let assetFailed = false;
+  try {
+    assets = await resolveAssets(n, ids.assets);
+    absentAssets = ids.assets.filter((id) => /^1\.3\.\d+$/.test(id) && !assets[id]);
+  } catch {
+    assetFailed = true;
+  }
   const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
   const poolQuotes = swaps.flatMap((s) => {
     if (!s.pool || s.expectedReceive == null) return [];
@@ -1233,7 +1241,7 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     if (!receiveAsset) return [];
     try { return [{ poolId: s.pool.id, receiveAsset, expected: BigInt(s.expectedReceive) }]; } catch { return []; }
   });
-  const simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes);
+  const simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes, { absentAssets, failed: assetFailed });
   let txError: string | undefined;
   try {
     await assertTxGuards(n, decoded);
@@ -1985,6 +1993,7 @@ async function buildSimulation(
   signers: { accountId: string }[],
   proposals: Record<string, { operations: Operation[] } | null>,
   poolQuotes: { poolId: string; receiveAsset: string; expected: bigint }[] = [],
+  assetNote?: { absentAssets?: string[]; failed?: boolean },
 ) {
   const meta = await store.getMeta();
   const perspective = signers[0]?.accountId ?? myAccounts[0] ?? '';
@@ -1993,7 +2002,7 @@ async function buildSimulation(
     || perspective;
   const balances: Record<string, bigint> = {};
   let balancesLoaded = false;
-  let queryFailed = false;
+  let queryFailed = !!assetNote?.failed;
   if (perspective) {
     try {
       const bals = await client(n).getAccountBalances(perspective);
@@ -2053,6 +2062,7 @@ async function buildSimulation(
     authorities,
     walletPubs,
     poolQuotes,
+    absentAssets: assetNote?.failed ? [] : (assetNote?.absentAssets ?? []),
   };
   const sim = simulateOperations(ops, ctx satisfies SimulateCtx);
   const view = simulationToView(sim);

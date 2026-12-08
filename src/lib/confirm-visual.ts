@@ -51,7 +51,7 @@ function assetAmt(r: Resolved, a: any, approx = false): ConfirmAssetAmt | undefi
   const symbol = info?.symbol ?? id;
   const display = info
     ? `${formatAmount(a.amount, info.precision)} ${info.symbol}`
-    : `${a.amount} ${id}`;
+    : `${a.amount} (${id})`;
   return { assetId: id, symbol, display, precision, raw: String(a.amount), approx };
 }
 
