@@ -279,6 +279,10 @@ export interface WalletOpsPreview {
   feeAsset: string;
   feeSymbol: string;
   feePrecision: number;
+  /** Account id → name, including ids nested inside a proposal. */
+  accounts?: Record<string, string>;
+  /** Asset id → symbol and precision, including ids nested inside a proposal. */
+  assets?: Record<string, { symbol: string; precision: number; issuer?: string }>;
 }
 
 export interface LifetimeStatus {

@@ -8,7 +8,7 @@ import type { ConfirmVisual } from '../lib/confirm-visual';
 import { AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, txErrorAside } from './confirm-card';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
-import { walletProposalView } from '../lib/proposal-wrap';
+import { formatProposalExpiration, walletProposalView } from '../lib/proposal-wrap';
 
 export function ConfirmOps({
   title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details, headline, visual, operations,
@@ -56,11 +56,16 @@ export function ConfirmOps({
   };
   const feeDisplay = `${formatAmount(preview.fee, preview.feePrecision)} ${preview.feeSymbol}`;
   const aside = txErrorAside(txError, preview.authNote);
-  const proposal = walletProposalView(operations ?? null, lang);
-  const proposalNode = proposal ? (
+  const proposal = walletProposalView(operations ?? null, lang, {
+    accounts: preview.accounts ?? {},
+    assets: preview.assets ?? {},
+    myAccounts: Object.keys(preview.accounts ?? {}),
+  });
+  const when = proposal ? formatProposalExpiration(proposal.expiration) : null;
+  const proposalNode = proposal && when ? (
     <div className="proposal-confirm" data-testid="proposal-confirm">
-      <div className="small">{t('支付手续费的账户', 'Fee-paying account')} <b>{proposal.feePayer}</b></div>
-      <div className="small">{t('过期', 'Expires')} <b>{proposal.expiration}</b></div>
+      <div className="small">{t('支付手续费的账户', 'Fee-paying account')} <b>{proposal.feePayerName}</b></div>
+      <div className="small" data-testid="proposal-expiration">{t('过期', 'Expires')} <b>{when.local}</b> <span className="muted">({t('链上', 'on chain')} {when.utc})</span></div>
       <div className="small">{t('审核期', 'Review period')} <b>{proposal.reviewSeconds == null ? t('无', 'none') : `${proposal.reviewSeconds}s`}</b></div>
       <ol className="proposal-ops" data-testid="proposal-nested">
         {proposal.nested.map((op) => <li key={op.path}><b>{op.label}</b> {lang === 'en' ? op.headline : op.summary}</li>)}

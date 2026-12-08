@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { amountFromPrice } from '../src/lib/amount';
 import { buildLimitOrderUpdate, deltaAmountToSell, humanPrice, priceToChain } from '../src/lib/order-update';
 import { assertWalletDefiOps, proposalNesting, PROPOSABLE_OPS } from '../src/lib/defi-ops';
-import { buildProposalCreate, expirationFromHead } from '../src/lib/proposal-wrap';
+import { buildProposalCreate, expirationFromHead, formatProposalExpiration, proposalReferencedIds, walletProposalView } from '../src/lib/proposal-wrap';
 import { MAX_PROPOSAL_DEPTH, normalizeOperations, OPS_BY_NAME, serializeTransaction, deserializeTransaction, type Operation } from '../src/lib/ops';
 import {
   assertPermissionsRemovedOnly, buildAssetClaimFees, buildAssetClaimPool, buildAssetCreate, buildAssetFundFeePool,
@@ -16,7 +16,6 @@ import { knownAssetPrecision } from '../src/lib/order-update';
 import { mergeAccountSlices } from '../src/lib/alerts';
 import { simulateOperations } from '../src/lib/simulate';
 import { validatePermissions, assetUpdateDiff, assetErrorText, AssetInputError } from '../src/lib/asset-ops';
-import { walletProposalView } from '../src/lib/proposal-wrap';
 
 const acct = '1.2.100';
 const FEE = { amount: 0, asset_id: '1.3.0' };
@@ -311,6 +310,35 @@ describe('proposal confirm preview', () => {
     expect(view?.feePayer).toBe(acct);
     expect(view?.reviewSeconds).toBe(3600);
     expect(view?.nested[0]?.name).toBe('transfer');
+  });
+
+  it('collects nested account and asset ids and describes them with names and precision', () => {
+    const seller = '1.2.1801649';
+    const inner = op('limit_order_update', {
+      fee: FEE, seller, order: '1.7.576754190',
+      delta_amount_to_sell: { amount: '-2268931', asset_id: '1.3.113' },
+      extensions: [],
+    });
+    const wrapped = buildProposalCreate({ feePayingAccount: acct, expirationTime: '2030-06-01T00:00:00', operations: [inner] });
+    const ids = proposalReferencedIds([wrapped]);
+    expect(ids.accounts).toEqual(expect.arrayContaining([acct, seller]));
+    expect(ids.assets).toEqual(expect.arrayContaining(['1.3.0', '1.3.113']));
+    const bare = walletProposalView([wrapped], 'zh');
+    expect(bare?.nested[0]?.summary).toContain('未能解析');
+    const named = walletProposalView([wrapped], 'zh', {
+      accounts: { [acct]: 'payer', [seller]: 'alice' },
+      assets: { '1.3.0': { symbol: 'BTS', precision: 5 }, '1.3.113': { symbol: 'CNY', precision: 4 } },
+      myAccounts: [acct],
+    });
+    expect(named?.nested[0]?.summary).toContain('alice');
+    expect(named?.nested[0]?.summary).toContain('CNY');
+    expect(named?.nested[0]?.summary).not.toContain('未能解析');
+    expect(named?.nested[0]?.summary).not.toContain('原始单位');
+    expect(named?.feePayerName).toBe('payer');
+    const when = formatProposalExpiration('2026-12-15T08:43:27', 'Asia/Shanghai');
+    expect(when.utc).toBe('2026-12-15 08:43:27 UTC');
+    expect(when.local).toContain('16:43');
+    expect(when.local).not.toContain('2026-12-15T08:43:27');
   });
 });
 

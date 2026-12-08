@@ -1801,6 +1801,8 @@ async function previewWalletOps(req: Extract<UiRequest, { type: 'previewWalletOp
     feeAsset: fee.asset_id,
     feeSymbol: feeMeta?.symbol ?? NETWORKS[n].coreSymbol,
     feePrecision: feeMeta?.precision ?? 5,
+    accounts: view.accounts,
+    assets: view.assets,
   };
 }
 
