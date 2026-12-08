@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs } from './prefs';
-import { PageHeader } from './kit';
+import { ColumnLayer, PageHeader } from './kit';
 import { formatAmount } from '../lib/amount';
 import type { WalletOpsPreview } from '../lib/messages';
 import type { ConfirmVisual } from '../lib/confirm-visual';
@@ -79,6 +79,7 @@ export function ConfirmOps({
 
   if (gate.showWall) {
     return (
+      <ColumnLayer>
       <div className="screen confirm-cover" data-testid="defi-confirm">
         <PageHeader title={pageTitle} onBack={onBack} />
         <div className="screen-body">
@@ -110,10 +111,12 @@ export function ConfirmOps({
           </div>
         </div>
       </div>
+      </ColumnLayer>
     );
   }
 
   return (
+    <ColumnLayer>
     <div className="screen confirm-cover" data-testid="defi-confirm">
         <PageHeader title={pageTitle} onBack={onBack} />
       <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
@@ -139,6 +142,7 @@ export function ConfirmOps({
         approveTestId="defi-confirm-go"
       />
     </div>
+    </ColumnLayer>
   );
 }
 

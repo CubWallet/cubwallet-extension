@@ -36,6 +36,7 @@ import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { walletCanStillApprove } from '../lib/proposal-need';
 import { alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
+import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/full-site';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMaterial, resolveKeyMaterial, type VaultKeyMaterial } from '../lib/sign-auth';
@@ -121,6 +122,12 @@ async function openHomeTab(hash: string) {
     const hit = ctxs.find((c) => c.documentUrl?.startsWith(base) && c.tabId !== undefined && c.tabId >= 0);
     if (hit) {
       await chrome.tabs.update(hit.tabId, { active: true, ...(hash ? { url: base + hash } : {}) });
+      // Same-document hash updates do not remount the page. hashchange covers the common
+      // case; cw:navigate covers a tab whose hash changed without a hashchange event.
+      // runtime.sendMessage reaches the extension page (tabs.sendMessage only hits content scripts).
+      if (hash) {
+        try { await chrome.runtime.sendMessage({ type: 'cw:navigate', hash }); } catch { /* page not listening yet, or the port closed after delivery */ }
+      }
       if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
       return;
     }
@@ -242,7 +249,31 @@ chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === alertAlarmName()) void runAlertScan();
 });
 try {
-  chrome.notifications.onClicked.addListener((nid) => { void openAlertNotification(nid).then((handled) => { if (!handled) void openTxNotification(nid); }); });
+  chrome.notifications.onClicked.addListener((nid) => { void openAlertNotification(nid, openHomeTab).then((handled) => { if (!handled) void openTxNotification(nid); }); });
+  // Full view cannot use its own tab as the connected site. Remember the last
+  // normal web tab the user activated (MetaMask tracks the active tab the same way)
+  // so a background tab in this window still counts. No `tabs` permission: own
+  // pages expose their URL, and other pages are confirmed via the content script.
+  chrome.tabs.onActivated.addListener((info) => {
+    void (async () => {
+      const base = chrome.runtime.getURL('');
+      let url: string | undefined;
+      try {
+        const tab = await chrome.tabs.get(info.tabId);
+        url = tab.url || tab.pendingUrl;
+      } catch { /* still try the content script when the URL is hidden */ }
+      if (url && (url.startsWith(base) || isInternalPage(url, base))) return;
+      if (url && shouldRememberWebTab(url, base)) {
+        try { await chrome.storage.session.set({ [LAST_WEB_TAB_KEY]: info.tabId }); } catch { /* */ }
+        return;
+      }
+      if (url) return;
+      try {
+        const r = await chrome.tabs.sendMessage(info.tabId, { type: 'bts-wallet:get-origin' });
+        if (r && typeof r.origin === 'string') await chrome.storage.session.set({ [LAST_WEB_TAB_KEY]: info.tabId });
+      } catch { /* wallet page, chrome://, or no content script */ }
+    })();
+  });
 } catch {
   /* notifications permission may be missing in older installs until reload */
 }

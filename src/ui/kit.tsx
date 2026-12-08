@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { identiconCells, identiconColor } from '../lib/identicon';
 import { assetIconUrl } from '../lib/asset-icons';
 import { useT } from './prefs';
@@ -110,6 +111,16 @@ export function MenuRow({ icon, label, onClick, testid, right, danger, sub }: { 
   );
 }
 
+/** In the expanded view, fixed layers would cover the browser window. Portal them
+ * into `.app-col` (position: relative) so confirmations and modals stay in the
+ * centred column, the way MetaMask renders confirmations inside the main container. */
+export function ColumnLayer({ children }: { children: React.ReactElement }) {
+  if (typeof document === 'undefined' || !document.body.classList.contains('full')) return children;
+  const host = document.querySelector('.app-col');
+  if (!host) return children;
+  return createPortal(children, host);
+}
+
 export function Modal({ children, onClose, testid, title }: { children: React.ReactNode; onClose: () => void; testid?: string; title?: React.ReactNode }) {
   const t = useT();
   useEffect(() => {
@@ -118,15 +129,17 @@ export function Modal({ children, onClose, testid, title }: { children: React.Re
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal" role="dialog" data-testid={testid} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <b>{title}</b>
-          <IconButton icon="close" label={t('关闭', 'Close')} onClick={onClose} testid="modal-close" />
+    <ColumnLayer>
+      <div className="overlay" onClick={onClose}>
+        <div className="modal" role="dialog" data-testid={testid} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-head">
+            <b>{title}</b>
+            <IconButton icon="close" label={t('关闭', 'Close')} onClick={onClose} testid="modal-close" />
+          </div>
+          {children}
         </div>
-        {children}
       </div>
-    </div>
+    </ColumnLayer>
   );
 }
 

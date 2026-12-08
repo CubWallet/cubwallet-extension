@@ -1,5 +1,5 @@
 import '../lib/hardening';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { send, useAsync, ErrorBox } from './common';
 import type { WalletState } from '../lib/messages';
@@ -19,22 +19,10 @@ import { AssetIssuerScreen } from './asset-issuer';
 import { HistoryScreen } from './history';
 import type { Nav } from './nav';
 import { installOverlayScroll } from './overlay-scroll';
+import { POPUP_ROUTE_KEY, TAB_ROUTES, historyMark, isHistoryMark, parseHash, reduceNav, routeAfterPopupLoad, seedFullHistory, topHash, type NavAction, type Route } from './route';
 
 /** home.html = full-page view (onboarding + expanded wallet); popup.html = toolbar popup */
 const FULL = document.body.classList.contains('full');
-
-interface Route { name: string; arg?: string }
-
-/** routes are mirrored in location.hash (#/settings/security) so the expanded view can be reloaded / linked */
-const TAB_ROUTES = new Set(['home', 'swap', 'defi', 'history']);
-
-function parseHash(): Route[] {
-  const m = /^#\/([a-z-]+)(?:\/(.+))?$/.exec(location.hash);
-  if (!m || m[1] === 'home') return [{ name: 'home' }];
-  const r: Route = { name: m[1] as string, arg: m[2] ? decodeURIComponent(m[2]) : undefined };
-  if (TAB_ROUTES.has(r.name) && !r.arg) return [r];
-  return r.name === 'settings' && r.arg ? [{ name: 'home' }, { name: 'settings' }, r] : [{ name: 'home' }, r];
-}
 
 function App() {
   const [state, setState] = useState<WalletState | null>(null);
@@ -61,20 +49,105 @@ function App() {
 }
 
 function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletState) => void }) {
-  const [stack, setStack] = useState<Route[]>(parseHash);
+  const [stack, setStack] = useState<Route[]>(() => parseHash(location.hash));
   const route = stack[stack.length - 1] as Route;
-  useEffect(() => {
-    const h = route.name === 'home' ? '' : `#/${route.name}${route.arg ? `/${encodeURIComponent(route.arg)}` : ''}`;
-    if (location.hash !== h) history.replaceState(null, '', `${location.pathname}${h}`);
+  const stackRef = useRef(stack);
+  stackRef.current = stack;
+
+  const writeUrl = useCallback((next: Route[], index: number, op: 'push' | 'replace') => {
+    const h = topHash(next);
+    const url = `${location.pathname}${h}`;
+    if (FULL) {
+      const mark = historyMark(index, next);
+      if (op === 'push') history.pushState(mark, '', url);
+      else history.replaceState(mark, '', url);
+    } else if (location.hash !== h) {
+      history.replaceState(null, '', url);
+      try { void chrome.storage.session.set({ [POPUP_ROUTE_KEY]: h }); } catch { /* popup route is best-effort */ }
+    } else {
+      try { void chrome.storage.session.set({ [POPUP_ROUTE_KEY]: h }); } catch { /* */ }
+    }
+  }, []);
+
+  const apply = useCallback((action: NavAction) => {
+    const index = FULL && isHistoryMark(history.state) ? history.state.i : 0;
+    const { next, op } = reduceNav({ stack: stackRef.current, index }, action, FULL);
+    if (op === 'back') {
+      history.back();
+      return;
+    }
+    if (op === 'push' || op === 'replace') writeUrl(next.stack, next.index, op === 'push' ? 'push' : 'replace');
+    setStack(next.stack);
     window.scrollTo(0, 0);
-  }, [route]);
+  }, [writeUrl]);
+
+  useEffect(() => {
+    if (FULL) {
+      const seeded = seedFullHistory(location.hash, history.state);
+      for (const w of seeded.writes) {
+        const url = `${location.pathname}${w.hash}`;
+        const mark = historyMark(w.index, w.stack);
+        if (w.op === 'push') history.pushState(mark, '', url);
+        else history.replaceState(mark, '', url);
+      }
+      setStack(seeded.stack);
+      return;
+    }
+    let cancel = false;
+    void (async () => {
+      let saved: string | null = null;
+      try {
+        const r = await chrome.storage.session.get(POPUP_ROUTE_KEY);
+        saved = typeof r[POPUP_ROUTE_KEY] === 'string' ? r[POPUP_ROUTE_KEY] : null;
+      } catch { /* open on the hash alone */ }
+      if (cancel) return;
+      const stack = routeAfterPopupLoad(location.hash, saved);
+      const h = topHash(stack);
+      if (location.hash !== h) history.replaceState(null, '', `${location.pathname}${h}`);
+      setStack(stack);
+    })();
+    return () => { cancel = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!FULL) return;
+    let fromPop = false;
+    const onPop = (e: PopStateEvent) => {
+      fromPop = true;
+      // hashchange often follows popstate in the same turn; don't also adopt the hash.
+      // If this browser does not emit hashchange, drop the flag on the next task.
+      window.setTimeout(() => { fromPop = false; }, 0);
+      const mark = isHistoryMark(e.state) ? e.state : null;
+      setStack(mark ? mark.stack : parseHash(location.hash));
+      window.scrollTo(0, 0);
+    };
+    const onHash = () => {
+      if (fromPop) { fromPop = false; return; }
+      apply({ type: 'hash', hash: location.hash });
+    };
+    const onMsg = (msg: unknown) => {
+      if (!msg || typeof msg !== 'object') return;
+      const m = msg as { type?: string; hash?: string };
+      if (m.type !== 'cw:navigate' || typeof m.hash !== 'string') return;
+      apply({ type: 'hash', hash: m.hash });
+    };
+    window.addEventListener('popstate', onPop);
+    window.addEventListener('hashchange', onHash);
+    chrome.runtime.onMessage.addListener(onMsg);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('hashchange', onHash);
+      chrome.runtime.onMessage.removeListener(onMsg);
+    };
+  }, [apply]);
+
   const nav: Nav = useMemo(() => ({
-    go: (name, arg) => setStack((s) => [...s, { name, arg }]),
-    back: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
-    home: () => setStack([{ name: 'home' }]),
-    tab: (name) => setStack([{ name }]),
+    go: (name, arg) => apply({ type: 'go', name, ...(arg !== undefined ? { arg } : {}) }),
+    back: () => apply({ type: 'back' }),
+    home: () => apply({ type: 'home' }),
+    tab: (name, arg) => apply({ type: 'tab', name, ...(arg !== undefined ? { arg } : {}) }),
     setState,
-  }), [setState]);
+  }), [apply, setState]);
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const isTab = TAB_ROUTES.has(route.name) && stack.length === 1;
   const needsAccount = ['send', 'receive', 'asset'].includes(route.name) && !account;
@@ -98,14 +171,26 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'history': body = <HistoryScreen state={state} nav={nav} />; break;
     default: body = <Home state={state} nav={nav} />;
   }
+  const column = (
+    <div className={`app-col${isTab ? ' has-tabs' : ''}`}>
+      {!FULL && isTab ? <Header state={state} nav={nav} full={false} /> : null}
+      <div className={isTab ? 'tab-body' : (FULL ? 'screen-scroll' : undefined)}>{body}</div>
+      {isTab ? <TabBar current={route.name} nav={nav} /> : null}
+    </div>
+  );
   return (
     <div className="app" data-route={route.name}>
-      {FULL ? <div className="full-brand"><BrandLogo size={32} /> CubWallet</div> : null}
-      <div className={`app-col${isTab ? ' has-tabs' : ''}`}>
-        {isTab ? <Header state={state} nav={nav} full={FULL} /> : null}
-        <div className={isTab ? 'tab-body' : undefined}>{body}</div>
-        {isTab ? <TabBar current={route.name} nav={nav} /> : null}
-      </div>
+      {FULL ? (
+        <>
+          <div className="full-top">
+            <div className="full-top-inner">
+              <div className="full-brand"><BrandLogo size={32} /> CubWallet</div>
+              <Header state={state} nav={nav} full />
+            </div>
+          </div>
+          <div className="full-stage">{column}</div>
+        </>
+      ) : column}
     </div>
   );
 }

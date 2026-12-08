@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
+import { ColumnLayer, PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
@@ -193,6 +193,7 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
     onSubmit(payload.confirmName, payload.ownerPassword, lose ? phrase : undefined);
   };
   return (
+    <ColumnLayer>
     <div className="screen confirm-cover" data-testid="security-confirm">
       <PageHeader title={t('确认修改账户权限', 'Confirm permission change')} onBack={onBack} />
       <div className="screen-body">
@@ -248,5 +249,6 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
         danger
       />
     </div>
+    </ColumnLayer>
   );
 }

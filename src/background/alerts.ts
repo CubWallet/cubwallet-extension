@@ -201,11 +201,18 @@ async function notifyPlan(plan: ReturnType<typeof planAlerts>, en: boolean) {
   }
 }
 
-/** Opens the wallet when the user clicks a proposal or debt alert. Returns false for other notifications. */
-export async function openAlertNotification(nid: string): Promise<boolean> {
-  if (!nid.startsWith('alert:')) return false;
-  const hash = nid.includes(':call:') ? '#/defi/smartcoin' : '#/defi/proposals';
-  await chrome.tabs.create({ url: chrome.runtime.getURL('home.html') + hash });
+/** Hash the wallet should show for a proposal or debt alert. Null for other notifications. */
+export function alertTargetHash(nid: string): string | null {
+  if (!nid.startsWith('alert:')) return null;
+  return nid.includes(':call:') ? '#/defi/smartcoin' : '#/defi/proposals';
+}
+
+/** Opens the wallet when the user clicks a proposal or debt alert. Returns false for other notifications.
+ * `openTab` is `openHomeTab`, so an existing wallet tab is focused instead of spawning another one. */
+export async function openAlertNotification(nid: string, openTab: (hash: string) => Promise<void>): Promise<boolean> {
+  const hash = alertTargetHash(nid);
+  if (!hash) return false;
+  await openTab(hash);
   try { await chrome.notifications.clear(nid); } catch { /* */ }
   return true;
 }

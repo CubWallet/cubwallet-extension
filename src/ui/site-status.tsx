@@ -4,16 +4,49 @@ import { usePrefs, useT } from './prefs';
 import { siteFollowNote } from './product-copy';
 import { siteAccess, type Permissions, type SiteAccess } from '../lib/dapp-accounts';
 import type { WalletState } from '../lib/messages';
+import { LAST_WEB_TAB_KEY, orderedWebTabIds, type TabCandidate } from './full-site';
 
-/** Origin of the site in the active browser tab, asked from that tab's content script (no `tabs` permission). */
-export async function currentSiteOrigin(): Promise<string | null> {
+async function askOrigin(tabId: number): Promise<string | null> {
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab?.id == null) return null;
-    const r = await chrome.tabs.sendMessage(tab.id, { type: 'bts-wallet:get-origin' });
+    const r = await chrome.tabs.sendMessage(tabId, { type: 'bts-wallet:get-origin' });
     return r && typeof r.origin === 'string' ? r.origin : null;
   } catch {
     return null; // wallet page, chrome:// page, or a tab without our content script
+  }
+}
+
+/** Origin of the site in the active browser tab, asked from that tab's content script (no `tabs` permission).
+ * In the expanded view the active tab is the wallet itself. MetaMask follows the active tab of the
+ * last focused normal window instead; if that is also this page, the indicator stays hidden. */
+export async function currentSiteOrigin(): Promise<string | null> {
+  try {
+    if (document.body.classList.contains('full')) {
+      const self = await chrome.tabs.getCurrent();
+      let tabs: TabCandidate[] = [];
+      try {
+        const wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+        tabs = wins.flatMap((w) => w.tabs ?? []);
+      } catch {
+        try { tabs = await chrome.tabs.query({ active: true }); } catch { tabs = []; }
+      }
+      const base = chrome.runtime.getURL('');
+      let savedId: number | undefined;
+      try {
+        const saved = await chrome.storage.session.get(LAST_WEB_TAB_KEY);
+        const id = saved[LAST_WEB_TAB_KEY];
+        if (typeof id === 'number') savedId = id;
+      } catch { /* session storage unavailable */ }
+      for (const id of orderedWebTabIds(savedId, tabs, self?.id, base)) {
+        const origin = await askOrigin(id);
+        if (origin) return origin;
+      }
+      return null;
+    }
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id == null) return null;
+    return askOrigin(tab.id);
+  } catch {
+    return null;
   }
 }
 

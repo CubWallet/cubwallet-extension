@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Icon, Modal, PageHeader, TxSuccess, VerifiedBadge } from './kit';
+import { AssetIcon, ColumnLayer, Icon, Modal, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
@@ -205,6 +205,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
       receive: { assetId: to.id, symbol: to.symbol, display: expectDisp, precision: to.precision, raw: q.receive.toString(), approx: true },
     };
     return (
+      <ColumnLayer>
       <div className="screen confirm-cover" data-testid="swap-confirm-page">
         <PageHeader title={t('确认兑换', 'Confirm swap')} onBack={() => { setStep('form'); submit.setError(null); }} />
         <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
@@ -251,6 +252,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
           approveTestId="swap-confirm-go"
         />
       </div>
+      </ColumnLayer>
     );
   }
 
