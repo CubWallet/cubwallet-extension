@@ -476,7 +476,7 @@ function Deals(props: {
           const when = d.latestRepayTime ? formatProposalExpiration(d.latestRepayTime) : null;
           return (
           <li key={d.id} data-testid="credit-deal" className={props.repayId === d.id ? 'selected' : undefined}>
-            <button type="button" className="grow left" onClick={() => { props.setRepayId(d.id); props.setRepayAmt(formatAmount(d.debtAmount, d.debtPrecision).replace(/,/g, '')); }}>
+            <button type="button" className="card-hit" onClick={() => { props.setRepayId(d.id); props.setRepayAmt(formatAmount(d.debtAmount, d.debtPrecision).replace(/,/g, '')); }}>
               <b>{formatAmount(d.debtAmount, d.debtPrecision)} {d.debtSymbol || d.debtAsset}</b>
               <span className="menu-sub">{props.role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {d.id}</span>
               <span className="menu-sub">{t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? `${when.local}` : d.latestRepayTime}</span>

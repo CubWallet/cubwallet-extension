@@ -70,10 +70,32 @@ button.wide { width: 100%; }
 /* ---------- layout ---------- */
 .app { min-height: 100%; }
 .app-col { display: flex; flex-direction: column; min-height: 600px; }
-body.full { background: var(--bg2); min-height: 100vh; }
-body.full .app { display: flex; flex-direction: column; align-items: center; padding: 12px 0 40px; }
-body.full .full-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 18px; margin: 4px 0 12px; }
-body.full .app-col { width: 100%; max-width: 460px; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; min-height: 640px; box-shadow: var(--shadow); overflow: hidden; position: relative; }
+/* Expanded view (home.html). Mirrors MetaMask's fullscreen shell:
+   ui/css/base-styles.scss --width-md: 798px and --width-max: 1200px,
+   ui/css/itcss/components/newui-sections.scss (.app centers the column; header is full width of the shell),
+   and the classic content widths 85vw / 80vw / 62vw (app-header contents, still used by the snaps footer).
+   The header bar itself spans the window; the account controls and the column share --full-col. */
+body.full {
+  background: var(--bg2); min-height: 100vh;
+  --full-col: min(100% - 24px, 85vw);
+}
+/* 85vw of 940px is already ~798px (--width-md), so the floor does not shrink the column.
+   Large screens then follow 62vw up to --width-max (1200px). */
+@media (min-width: 940px) {
+  body.full { --full-col: min(1200px, max(798px, 62vw)); }
+}
+body.full .app { display: flex; flex-direction: column; align-items: stretch; height: 100vh; min-height: 0; overflow: hidden; padding: 0; }
+body.full .full-top { flex: none; width: 100%; background: var(--bg); border-bottom: 1px solid var(--line); z-index: 7; }
+body.full .full-top-inner { width: var(--full-col); margin: 0 auto; }
+body.full .full-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 18px; margin: 0; padding: 12px 16px 2px; }
+body.full .full-top .app-header { border-bottom: none; }
+body.full .full-stage { flex: 1; min-height: 0; display: flex; justify-content: center; width: 100%; }
+body.full .app-col {
+  width: var(--full-col); max-width: var(--full-col); height: 100%; min-height: 0;
+  background: var(--bg); border: none; border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+  border-radius: 0; box-shadow: var(--shadow); overflow: hidden; position: relative;
+  display: flex; flex-direction: column;
+}
 .page { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .screen { display: flex; flex-direction: column; min-height: 600px; }
 .page-header { display: flex; align-items: center; gap: 6px; padding: 10px 10px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 5; }
@@ -106,7 +128,7 @@ body.popup .net-pill { padding: 3px 4px; font-size: 11px; }
 .net-dot.testnet { background: #e2a400; }
 /* drawer */
 .drawer-overlay { justify-content: flex-end; align-items: stretch; padding: 0; }
-body.full .drawer-overlay { position: absolute; border-radius: 16px; }
+body.full .drawer { max-height: 100%; }
 .drawer { width: min(300px, 86%); background: var(--bg); display: flex; flex-direction: column; overflow: auto; box-shadow: var(--shadow); }
 .drawer-head { padding: 8px; }
 .drawer-group { font-size: 12px; color: var(--fg3); padding: 12px 16px 4px; }
@@ -206,7 +228,7 @@ details summary { cursor: pointer; color: var(--fg2); font-size: 13px; }
 .probe { min-width: 48px; text-align: right; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* unlock */
 .unlock-wrap { min-height: 600px; display: flex; flex-direction: column; }
-body.full .unlock-wrap { max-width: 460px; margin: 40px auto; background: var(--bg); border-radius: 16px; box-shadow: var(--shadow); }
+body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px auto; background: var(--bg); border-radius: 16px; box-shadow: var(--shadow); }
 .unlock-lang { display: flex; justify-content: flex-end; padding: 10px; }
 .unlock { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 24px; text-align: center; }
 .unlock input { width: 100%; }
@@ -448,6 +470,10 @@ select option { background: var(--bg); color: var(--fg); }
 .full-brand { display: flex; align-items: center; gap: 8px; }
 .app-col.has-tabs { min-height: 600px; }
 .tab-body { flex: 1; min-height: 0; overflow: auto; }
+body.full .tab-body,
+body.full .screen-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+body.full .page-header { position: sticky; top: 0; }
+body.full .tabbar { position: sticky; bottom: 0; }
 .has-tabs .screen { min-height: 0; }
 .tabbar { display: flex; border-top: 1px solid var(--line); background: var(--bg); position: sticky; bottom: 0; z-index: 8; flex: none; }
 .tabbar button { flex: 1; flex-direction: column; gap: 2px; border: none; background: none; border-radius: 0; padding: 6px 2px 8px; font-size: 10px; line-height: 1.2; color: var(--fg3); font-weight: 500; }
@@ -485,6 +511,7 @@ button.position-card.level-nofeed { background: var(--bg3); border-color: var(--
 .seg-pills.scroll { overflow-x: auto; border-radius: 12px; }
 .seg-pills.scroll .pill { flex: 0 0 auto; }
 .perm-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.perm-name { font-weight: 600; }
 .perm-row label { display: flex; align-items: flex-start; gap: 8px; }
 .warn-inline { display: block; font-size: 12px; margin-top: 4px; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
@@ -514,6 +541,12 @@ button.position-card.level-nofeed { background: var(--bg3); border-color: var(--
 .empty-card { background: var(--bg2); border: 1px dashed var(--line); border-radius: 12px; padding: 14px; text-align: center; }
 .card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .card-list li { display: flex; align-items: center; gap: 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+button.card-hit {
+  border: none; background: transparent; border-radius: 0; box-shadow: none; padding: 0;
+  width: 100%; font-weight: 400; justify-content: flex-start; text-align: left;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0;
+}
+button.card-hit:hover:not(:disabled) { filter: none; background: transparent; }
 .card-list li.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .card-list li.order-li { flex-wrap: wrap; align-items: flex-start; }
 .order-edit { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
@@ -654,6 +687,9 @@ button.danger-btn { background: var(--bad); border-color: var(--bad); color: #ff
 
 .confirm-cover { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; min-height: 100%; overflow: auto; }
 .has-tabs .confirm-cover { /* cover header + tab bar while confirming */ }
+/* Full view: overlays and confirm screens are portaled into .app-col, so they cover the column rather than the browser window. */
+body.full .overlay,
+body.full .confirm-cover { position: absolute; inset: 0; border-radius: 0; }
 
 /* popup: no classic scrollbar (it takes 15px and made the fixed-width body overflow sideways); a thin indicator shows only while scrolling */
 html.overlay-scroll { scrollbar-width: none; overflow-x: hidden; }

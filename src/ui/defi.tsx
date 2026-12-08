@@ -8,6 +8,7 @@ import { TICKET_TYPES, buildFlashLoanPair, feeRatePercent, fundFeeAmount } from 
 import type { BalanceView, LifetimeStatus, WalletState } from '../lib/messages';
 import type { FundChoice, TicketChoice } from '../lib/pickers';
 import type { Nav } from './nav';
+import { defiSection, type DefiSection } from './route';
 import { SmartcoinScreen } from './smartcoin';
 import { PoolLpScreen } from './pool-lp';
 import { OrdersScreen } from './orders';
@@ -22,15 +23,17 @@ import { ObjectPicker } from './id-picker';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import { usePropose } from './propose';
 
-type Section = 'menu' | 'lock' | 'flash' | 'ltm' | 'smartcoin' | 'pool' | 'orders' | 'voting' | 'witness' | 'proposals' | 'security' | 'credit' | 'vesting' | 'htlc';
+type Section = DefiSection;
 type FlashKind = 'borrow' | 'create' | 'update' | 'delete';
-
-const SECTIONS: Section[] = ['menu', 'lock', 'flash', 'ltm', 'smartcoin', 'pool', 'orders', 'voting', 'witness', 'proposals', 'security', 'credit', 'vesting', 'htlc'];
 
 export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: Nav; initial?: string }) {
   const t = useT();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
-  const [section, setSection] = useState<Section>(SECTIONS.includes(initial as Section) ? initial as Section : 'menu');
+  const section = defiSection(initial);
+  const open = (name: Section) => {
+    if (name === 'menu') nav.back();
+    else nav.tab('defi', name);
+  };
   if (!account) {
     return (
       <div className="home empty-home" data-testid="defi-empty">
@@ -42,31 +45,31 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
       </div>
     );
   }
-  if (section === 'lock') return <LockForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'flash') return <FlashForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'ltm') return <LtmForm state={state} account={account} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => setSection('menu')} />;
-  if (section === 'voting') return <VotingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'witness') return <WitnessScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'credit') return <CreditScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'vesting') return <VestingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
-  if (section === 'htlc') return <HtlcScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setSection('menu')} />;
+  if (section === 'lock') return <LockForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'flash') return <FlashForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'ltm') return <LtmForm state={state} account={account} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => open('menu')} />;
+  if (section === 'voting') return <VotingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'witness') return <WitnessScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'credit') return <CreditScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'vesting') return <VestingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'htlc') return <HtlcScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   return (
     <div className="defi" data-testid="defi">
       <div className="screen-body">
         <h2 className="defi-title">{t('去中心化金融', 'DeFi')}</h2>
         <section className="defi-group" data-testid="defi-group-trade">
           <h3 className="defi-group-title">{t('交易', 'Trading')}</h3>
-          <button type="button" className="defi-card" data-testid="defi-smartcoin" onClick={() => setSection('smartcoin')}>
+          <button type="button" className="defi-card" data-testid="defi-smartcoin" onClick={() => open('smartcoin')}>
             <span className="action-icon"><Icon name="shield" /></span>
             <span className="grow left"><b>{t('智能币', 'Smartcoins')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-pool" onClick={() => setSection('pool')}>
+          <button type="button" className="defi-card" data-testid="defi-pool" onClick={() => open('pool')}>
             <span className="action-icon"><Icon name="swap" /></span>
             <span className="grow left"><b>{t('流动池注资 / 撤资', 'Pool deposit / withdraw')}</b></span>
             <Icon name="right" size={16} />
@@ -76,17 +79,17 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
             <span className="grow left"><b>{t('创建资产', 'Create asset')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-orders" onClick={() => setSection('orders')}>
+          <button type="button" className="defi-card" data-testid="defi-orders" onClick={() => open('orders')}>
             <span className="action-icon"><Icon name="list" /></span>
             <span className="grow left"><b>{t('限价挂单', 'Limit orders')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-credit" onClick={() => setSection('credit')}>
+          <button type="button" className="defi-card" data-testid="defi-credit" onClick={() => open('credit')}>
             <span className="action-icon"><Icon name="handshake" /></span>
             <span className="grow left"><b>{t('借贷', 'Credit')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-htlc" onClick={() => setSection('htlc')}>
+          <button type="button" className="defi-card" data-testid="defi-htlc" onClick={() => open('htlc')}>
             <span className="action-icon"><Icon name="hourglass" /></span>
             <span className="grow left"><b>{t('哈希时间锁', 'Hash time lock')}</b></span>
             <Icon name="right" size={16} />
@@ -94,22 +97,22 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
         </section>
         <section className="defi-group" data-testid="defi-group-gov">
           <h3 className="defi-group-title">{t('治理', 'Governance')}</h3>
-          <button type="button" className="defi-card" data-testid="defi-lock" onClick={() => setSection('lock')}>
+          <button type="button" className="defi-card" data-testid="defi-lock" onClick={() => open('lock')}>
             <span className="action-icon"><Icon name="lock" /></span>
             <span className="grow left"><b>{t('锁仓 (投票票)', 'Lock (voting ticket)')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-voting" onClick={() => setSection('voting')}>
+          <button type="button" className="defi-card" data-testid="defi-voting" onClick={() => open('voting')}>
             <span className="action-icon"><Icon name="check" /></span>
             <span className="grow left"><b>{t('投票', 'Voting')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-witness" onClick={() => setSection('witness')}>
+          <button type="button" className="defi-card" data-testid="defi-witness" onClick={() => open('witness')}>
             <span className="action-icon"><Icon name="badge" /></span>
             <span className="grow left"><b>{t('见证人', 'Witness')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-proposals" onClick={() => setSection('proposals')}>
+          <button type="button" className="defi-card" data-testid="defi-proposals" onClick={() => open('proposals')}>
             <span className="action-icon"><Icon name="contacts" /></span>
             <span className="grow left"><b>{t('提案 / 多签', 'Proposals / multi-sig')}</b></span>
             <Icon name="right" size={16} />
@@ -117,22 +120,22 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
         </section>
         <section className="defi-group" data-testid="defi-group-advanced">
           <h3 className="defi-group-title">{t('账户与高级', 'Account and advanced')}</h3>
-          <button type="button" className="defi-card" data-testid="defi-security" onClick={() => setSection('security')}>
+          <button type="button" className="defi-card" data-testid="defi-security" onClick={() => open('security')}>
             <span className="action-icon"><Icon name="key" /></span>
             <span className="grow left"><b>{t('账户权限', 'Account permissions')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => setSection('ltm')}>
+          <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => open('ltm')}>
             <span className="action-icon"><Icon name="shield" /></span>
             <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-vesting" onClick={() => setSection('vesting')}>
+          <button type="button" className="defi-card" data-testid="defi-vesting" onClick={() => open('vesting')}>
             <span className="action-icon"><Icon name="hourglass" /></span>
             <span className="grow left"><b>{t('锁仓余额', 'Vesting balances')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => setSection('flash')}>
+          <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => open('flash')}>
             <span className="action-icon"><Icon name="defi" /></span>
             <span className="grow left"><b>{t('闪电贷', 'Flash loan')}</b></span>
             <Icon name="right" size={16} />

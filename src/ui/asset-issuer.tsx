@@ -180,17 +180,29 @@ function label(t: (zh: string, en: string) => string, k: string) {
   return t(pair[0], pair[1]);
 }
 
+/** The flag checkbox is the "enabled now" control. Hide it while the permission is off and the flag is off, so create-asset rows are not a repeated disabled "flag" box. */
+export function showAssetFlagControl(perms: number, flags: number, bit: number): boolean {
+  return (perms & bit) !== 0 || (flags & bit) !== 0;
+}
+
 function BitBoxes({ bits, perms, flags, onPerm, onFlag, locked }: { bits: { bit: number; zh: string; en: string }[]; perms: number; flags: number; onPerm: (bit: number, on: boolean) => void; onFlag: (bit: number, on: boolean) => void; locked: Set<number> }) {
   const t = useT();
   return (
     <div data-testid="asset-bits">
       <p className="small warn-text">{t('发行人权限一旦取消就不能再打开。下面未勾选且已锁定的权限不能重新开启。', 'Issuer permissions can only be removed, never turned back on. Locked permissions below cannot be enabled again.')}</p>
-      {bits.map((b) => (
-        <div key={b.bit} className="perm-row">
-          <label><input type="checkbox" data-testid={`perm-${b.bit}`} checked={(perms & b.bit) !== 0} disabled={locked.has(b.bit)} onChange={(e) => onPerm(b.bit, e.target.checked)} /> {t(b.zh, b.en)} {t('权限', 'permission')}</label>
-          <label><input type="checkbox" data-testid={`flag-${b.bit}`} checked={(flags & b.bit) !== 0} disabled={(perms & b.bit) === 0 && (flags & b.bit) === 0} onChange={(e) => onFlag(b.bit, e.target.checked)} /> {t('标志', 'flag')}</label>
-        </div>
-      ))}
+      {bits.map((b) => {
+        const permOn = (perms & b.bit) !== 0;
+        const flagOn = (flags & b.bit) !== 0;
+        return (
+          <div key={b.bit} className="perm-row" data-testid={`asset-bit-${b.bit}`}>
+            <span className="perm-name">{t(b.zh, b.en)}</span>
+            <label><input type="checkbox" data-testid={`perm-${b.bit}`} checked={permOn} disabled={locked.has(b.bit)} onChange={(e) => onPerm(b.bit, e.target.checked)} /> {t('允许以后修改', 'Can change later')}</label>
+            {showAssetFlagControl(perms, flags, b.bit) ? (
+              <label><input type="checkbox" data-testid={`flag-${b.bit}`} checked={flagOn} onChange={(e) => onFlag(b.bit, e.target.checked)} /> {t('当前开启', 'Enabled now')}</label>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

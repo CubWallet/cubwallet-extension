@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useWhitelist } from './whitelist-store';
 import { useT, usePrefs } from './prefs';
-import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge } from './kit';
+import { AssetIcon, Avatar, ColumnLayer, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
 import { isVestingDust } from '../lib/vesting';
 import { formatFiatFixed } from '../lib/prices';
@@ -82,6 +82,7 @@ function Drawer({ state, nav, full, onClose }: { state: WalletState; nav: Nav; f
   const t = useT();
   const go = (r: string) => { onClose(); nav.go(r); };
   return (
+    <ColumnLayer>
     <div className="overlay drawer-overlay" onClick={onClose}>
       <aside className="drawer" data-testid="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head"><IconButton icon="back" label={t('关闭', 'Close')} onClick={onClose} testid="drawer-close" /></div>
@@ -99,6 +100,7 @@ function Drawer({ state, nav, full, onClose }: { state: WalletState; nav: Nav; f
         <div className="drawer-foot small muted">CubWallet v{chrome.runtime.getManifest().version} · {state.network}</div>
       </aside>
     </div>
+    </ColumnLayer>
   );
 }
 

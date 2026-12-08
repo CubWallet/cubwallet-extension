@@ -57,7 +57,7 @@ export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: 
             const open = pick === r.id;
             return (
               <li key={r.id} data-testid="vesting-row" className={open ? 'order-li selected' : undefined}>
-                <button type="button" className="grow left" onClick={() => { setPick(r.id); setAmount(formatAmount(r.withdrawable, r.precision).replace(/,/g, '')); }}>
+                <button type="button" className="card-hit" onClick={() => { setPick(r.id); setAmount(formatAmount(r.withdrawable, r.precision).replace(/,/g, '')); }}>
                   <b>{lab ? t(lab.zh, lab.en) : r.kind} · {r.symbol}</b>
                   <span className="menu-sub">{r.id}</span>
                   <span className="menu-sub">{t('总额', 'Total')} {formatAmount(r.total, r.precision)} · {t('现在可取', 'Withdrawable now')} {formatAmount(r.withdrawable, r.precision)}</span>

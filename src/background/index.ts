@@ -116,6 +116,12 @@ async function openHomeTab(hash: string) {
     const hit = ctxs.find((c) => c.documentUrl?.startsWith(base) && c.tabId !== undefined && c.tabId >= 0);
     if (hit) {
       await chrome.tabs.update(hit.tabId, { active: true, ...(hash ? { url: base + hash } : {}) });
+      // Same-document hash updates do not remount the page. hashchange covers the common
+      // case; cw:navigate covers a tab whose hash changed without a hashchange event.
+      // runtime.sendMessage reaches the extension page (tabs.sendMessage only hits content scripts).
+      if (hash) {
+        try { await chrome.runtime.sendMessage({ type: 'cw:navigate', hash }); } catch { /* page not listening yet, or the port closed after delivery */ }
+      }
       if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
       return;
     }
