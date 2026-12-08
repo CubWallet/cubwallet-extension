@@ -293,25 +293,36 @@ function BorrowForm(props: {
   const { offer } = props;
   const col = offer?.collateral[props.colIdx];
   const bal = props.balances.find((b) => b.asset_id === col?.assetId);
+  const [unpaid, setUnpaid] = useState<{ known: boolean; amount: bigint; error?: string }>({ known: false, amount: 0n });
+  useEffect(() => {
+    if (!offer) return;
+    let stop = false;
+    setUnpaid({ known: false, amount: 0n });
+    void send<{ unpaid: string; known: boolean; note: { error?: string } }>({ type: 'getCreditUnpaid', offerId: offer.id, accountId: props.accountId }).then((r) => {
+      if (stop) return;
+      setUnpaid({ known: r.known, amount: BigInt(r.unpaid || '0'), error: r.known ? undefined : (r.note.error || t('无法读取已借未还', 'Could not load unpaid debt')) });
+    }, (e) => { if (!stop) setUnpaid({ known: false, amount: 0n, error: (e as Error).message }); });
+    return () => { stop = true; };
+  }, [offer?.id, props.accountId]);
   const plan = useMemo(() => {
     if (!offer || !col) return null;
     try {
       const collateral = props.colAmt ? parseAmount(props.colAmt, col.precision) : 0n;
       const borrow = props.borrowAmt ? parseAmount(props.borrowAmt, offer.precision) : 0n;
-      const cap = offer.borrowers.length
-        ? (offer.borrowers.find((b) => b.accountId === props.accountId)?.max ?? null)
-        : null;
       const minSec = props.minHours.trim() === '' ? offer.maxDurationSeconds : Math.round(Number(props.minHours) * 3600);
       return creditAcceptPlan({
         collateral, priceBase: BigInt(col.baseAmount), priceQuote: BigInt(col.quoteAmount),
         offerBalance: BigInt(offer.currentBalance), minDeal: BigInt(offer.minDealAmount),
-        borrowerRemaining: cap == null ? null : BigInt(cap),
+        whitelist: offer.borrowers.length ? offer.borrowers.map((b) => ({ accountId: b.accountId, limit: BigInt(b.max) })) : null,
+        borrower: props.accountId,
+        alreadyBorrowed: unpaid.amount,
+        unpaidKnown: unpaid.known || offer.borrowers.length === 0,
         borrow, feeRate: offer.feeRate, minDurationSeconds: minSec, maxDurationSeconds: offer.maxDurationSeconds,
       });
     } catch (e) {
       return { error: (e as Error).message } as const;
     }
-  }, [offer, col, props.colAmt, props.borrowAmt, props.minHours, props.accountId]);
+  }, [offer, col, props.colAmt, props.borrowAmt, props.minHours, props.accountId, unpaid]);
 
   const submit = async () => {
     if (!offer || !col || !plan || 'error' in plan) return;
@@ -349,7 +360,17 @@ function BorrowForm(props: {
             </div></label>
           {plan && !('error' in plan) ? (
             <dl className="kv-list" data-testid="credit-plan">
-              <dt>{t('最多可借', 'Max borrow')}</dt><dd>{formatAmount(plan.maxBorrow.toString(), offer.precision)} {offer.symbol}</dd>
+              <dt>{t('已借未还', 'Unpaid on this offer')}</dt>
+              <dd data-testid="credit-unpaid">{unpaid.known ? `${formatAmount(plan.alreadyBorrowed.toString(), offer.precision)} ${offer.symbol}` : (unpaid.error || t('读取中…', 'Loading…'))}</dd>
+              <dt>{t('名单剩余额度', 'Remaining allowance')}</dt>
+              <dd data-testid="credit-allowance">{offer.borrowers.length && !unpaid.known
+                ? (unpaid.error || t('读取中…', 'Loading…'))
+                : plan.remainingAllowance == null
+                  ? t('不限制借款人', 'No borrower cap')
+                  : `${formatAmount(plan.remainingAllowance.toString(), offer.precision)} ${offer.symbol}`}</dd>
+              <dt>{t('报价余额', 'Offer balance')}</dt><dd>{formatAmount(offer.currentBalance, offer.precision)} {offer.symbol}</dd>
+              <dt>{t('最小成交', 'Minimum deal')}</dt><dd>{formatAmount(offer.minDealAmount, offer.precision)} {offer.symbol}</dd>
+              <dt>{t('最多可借', 'Max borrow')}</dt><dd data-testid="credit-max">{formatAmount(plan.maxBorrow.toString(), offer.precision)} {offer.symbol}</dd>
               <dt>{t('借款费用(一次)', 'Fee (one time)')}</dt><dd>{props.borrowAmt ? formatAmount(plan.fee.toString(), offer.precision) : '—'} {offer.symbol}</dd>
               <dt>{t('合约期限', 'Deal length')}</dt><dd>{fmtDur(plan.loanSeconds, props.langZh)}</dd>
             </dl>

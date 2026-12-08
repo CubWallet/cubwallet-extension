@@ -3,7 +3,7 @@ import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '../src/lib/bytes';
 import {
-  collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, maxBorrowForCollateral, requiredCollateral,
+  borrowRoom, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, maxBorrowForCollateral, requiredCollateral, sumUnpaidOnOffer,
 } from '../src/lib/credit';
 import { classifyVesting, vestingWithdrawable } from '../src/lib/vesting';
 import { generatePreimage, hashPreimage, prepareHtlcHash } from '../src/lib/htlc';
@@ -37,7 +37,8 @@ describe('credit accept math', () => {
     expect(requiredCollateral(6n, 100n, 200n)).toBe(12n);
     const plan = creditAcceptPlan({
       collateral: 10n, priceBase: 100n, priceQuote: 200n,
-      offerBalance: 4n, minDeal: 1n, borrowerRemaining: 3n,
+      offerBalance: 4n, minDeal: 1n,
+      whitelist: [{ accountId: acct, limit: 3n }], borrower: acct, alreadyBorrowed: 0n, unpaidKnown: true,
       borrow: 3n, feeRate: 10_000, minDurationSeconds: 3600, maxDurationSeconds: 86400,
     });
     expect(plan.maxBorrow).toBe(3n);
@@ -46,7 +47,8 @@ describe('credit accept math', () => {
     expect(plan.problems).toEqual([]);
     const tooLong = creditAcceptPlan({
       collateral: 10n, priceBase: 100n, priceQuote: 200n,
-      offerBalance: 100n, minDeal: 1n, borrowerRemaining: null,
+      offerBalance: 100n, minDeal: 1n,
+      whitelist: null, borrower: acct, alreadyBorrowed: 0n, unpaidKnown: true,
       borrow: 1n, feeRate: 0, minDurationSeconds: 100, maxDurationSeconds: 50,
     });
     expect(tooLong.problems.some((p) => /期限/.test(p))).toBe(true);
@@ -55,6 +57,55 @@ describe('credit accept math', () => {
     const price = collateralPriceFromPerUnit('1.3.0', 5, '1.3.113', 4, 25_000n);
     expect(price.base).toEqual({ amount: '100000', asset_id: '1.3.0' });
     expect(price.quote.asset_id).toBe('1.3.113');
+  });
+
+  it('subtracts unpaid deals on this offer from the whitelist cap, then applies balance and min deal', () => {
+    // credit_offer_accept_evaluator: already_borrowed + borrow <= acceptable_borrowers[borrower]
+    // already_borrowed is the sum of unpaid debt_amount for this (offer, borrower).
+    // borrow <= current_balance, and borrow >= min_deal_amount. Empty whitelist skips the personal cap.
+    const offer = '1.21.9';
+    const unpaid = sumUnpaidOnOffer([
+      { offerId: offer, borrower: acct, debt: 300n },
+      { offerId: offer, borrower: acct, debt: 100n },
+      { offerId: offer, borrower: '1.2.8', debt: 999n },
+      { offerId: '1.21.1', borrower: acct, debt: 50n },
+    ], offer, acct);
+    expect(unpaid).toBe(400n);
+    const capped = borrowRoom({
+      currentBalance: 10_000n, minDeal: 100n, collateralMax: 9_000n,
+      whitelist: [{ accountId: acct, limit: 1_000n }],
+      borrower: acct, alreadyBorrowed: unpaid,
+    });
+    expect(capped.remainingAllowance).toBe(600n);
+    expect(capped.maxBorrow).toBe(600n);
+    const byBalance = borrowRoom({
+      currentBalance: 250n, minDeal: 1n, collateralMax: 10_000n,
+      whitelist: [{ accountId: acct, limit: 1_000n }],
+      borrower: acct, alreadyBorrowed: unpaid,
+    });
+    expect(byBalance.remainingAllowance).toBe(600n);
+    expect(byBalance.maxBorrow).toBe(250n);
+    const tooSmall = borrowRoom({
+      currentBalance: 10_000n, minDeal: 80n, collateralMax: 10_000n,
+      whitelist: [{ accountId: acct, limit: 450n }],
+      borrower: acct, alreadyBorrowed: unpaid,
+    });
+    expect(tooSmall.remainingAllowance).toBe(50n);
+    expect(tooSmall.headroom).toBe(50n);
+    expect(tooSmall.maxBorrow).toBe(0n);
+    const open = borrowRoom({
+      currentBalance: 1_000n, minDeal: 1n, collateralMax: 1_000n,
+      whitelist: [], borrower: acct, alreadyBorrowed: unpaid,
+    });
+    expect(open.remainingAllowance).toBeNull();
+    expect(open.maxBorrow).toBe(1_000n);
+    const absent = borrowRoom({
+      currentBalance: 1_000n, minDeal: 1n, collateralMax: 1_000n,
+      whitelist: [{ accountId: '1.2.8', limit: 5_000n }],
+      borrower: acct, alreadyBorrowed: 0n,
+    });
+    expect(absent.remainingAllowance).toBe(0n);
+    expect(absent.maxBorrow).toBe(0n);
   });
 
   it('accepts a wallet credit op and the same op inside a proposal', () => {

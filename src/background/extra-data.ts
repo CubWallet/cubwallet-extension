@@ -6,7 +6,7 @@ import type { ChainClient } from '../lib/chain';
 import { mapPoolChoices, mapSametFunds, mapTickets, type FundChoice, type PoolChoice, type TicketChoice } from '../lib/pickers';
 import { classifyVesting, vestingWithdrawable, type VestingKind } from '../lib/vesting';
 import { markWorkerFunding, type WorkerPhase } from '../lib/workers';
-import { parseChainTime } from '../lib/credit';
+import { parseChainTime, sumUnpaidOnOffer } from '../lib/credit';
 
 export interface ApiNote { unsupported: boolean; error?: string }
 
@@ -179,6 +179,43 @@ export async function loadCreditOffers(c: ChainClient, opts: { assetId?: string;
   const accountIds = list.flatMap((o) => [o.owner_account, ...(Array.isArray(o.acceptable_borrowers) ? o.acceptable_borrowers.map((p: any) => (Array.isArray(p) ? p[0] : '')) : [])]);
   const [assets, names] = await Promise.all([assetMeta(c, assetIds), namesOf(c, accountIds)]);
   return { offers: list.map((o) => mapOffer(o, assets, names)).filter((x): x is CreditOfferView => !!x), note: raw.note };
+}
+
+async function pageDeals(c: ChainClient, method: string, head: unknown[]): Promise<{ rows: any[] | null; note: ApiNote }> {
+  const rows: any[] = [];
+  let start: string | null = null;
+  let note: ApiNote = { unsupported: false };
+  for (let page = 0; page < 5; page++) {
+    const params = start == null
+      ? [[...head, 100], [...head, 100, null], head]
+      : [[...head, 100, start]];
+    const raw = await firstOk<any[]>(c, method, params);
+    note = raw.note;
+    if (raw.value == null) return { rows: page === 0 ? null : rows, note };
+    const batch = asList(raw.value);
+    const fresh = batch.filter((o) => o && !rows.some((x) => x?.id === o.id));
+    rows.push(...fresh);
+    if (batch.length < 100 || !fresh.length) return { rows, note: { unsupported: false } };
+    const last = String(batch[batch.length - 1]?.id ?? '');
+    const m = /^1\.22\.(\d+)$/.exec(last);
+    if (!m) return { rows, note: { unsupported: false } };
+    start = `1.22.${Number(m[1]) + 1}`;
+  }
+  return { rows, note: { unsupported: false } };
+}
+
+/** Unpaid principal for this borrower on this offer. Prefer deals-by-offer, then deals-by-borrower. */
+export async function loadUnpaidOnOffer(c: ChainClient, offerId: string, accountId: string): Promise<{ unpaid: string; known: boolean; note: ApiNote }> {
+  if (!/^1\.21\.\d+$/.test(offerId) || !/^1\.2\.\d+$/.test(accountId)) throw new Error('账户或报价 ID 无效');
+  let page = await pageDeals(c, 'get_credit_deals_by_offer_id', [offerId]);
+  if (page.rows == null) page = await pageDeals(c, 'get_credit_deals_by_borrower', [accountId]);
+  if (page.rows == null) return { unpaid: '0', known: false, note: page.note };
+  const unpaid = sumUnpaidOnOffer(page.rows.map((o) => {
+    let debt = 0n;
+    try { debt = BigInt(String(o.debt_amount ?? 0)); } catch { debt = 0n; }
+    return { offerId: String(o.offer_id ?? ''), borrower: String(o.borrower ?? ''), debt };
+  }), offerId, accountId);
+  return { unpaid: unpaid.toString(), known: true, note: { unsupported: false } };
 }
 
 export async function loadCreditDeals(c: ChainClient, accountId: string, role: 'borrower' | 'lender'): Promise<{ deals: CreditDealView[]; note: ApiNote }> {

@@ -163,6 +163,7 @@ export type UiRequest =
   | { type: 'getVotingInfo'; accountId: string }
   | { type: 'getCreditOffers'; assetId?: string; ownerId?: string }
   | { type: 'getCreditDeals'; accountId: string; role: 'borrower' | 'lender' }
+  | { type: 'getCreditUnpaid'; offerId: string; accountId: string }
   | { type: 'getVestingBalances'; accountId: string }
   | { type: 'getHtlcs'; accountId: string }
   | { type: 'getPoolChoices'; accountId: string; assetId?: string }

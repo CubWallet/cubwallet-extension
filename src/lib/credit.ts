@@ -55,14 +55,101 @@ export function collateralReleased(repay: bigint, debt: bigint, collateral: bigi
   return (repay * collateral) / debt;
 }
 
+export interface UnpaidDeal {
+  offerId: string;
+  borrower: string;
+  /** Remaining debt_amount on the deal (unpaid principal). */
+  debt: bigint;
+}
+
+/**
+ * Sum of unpaid debt_amount for one borrower on one offer.
+ * That is credit_deal_summary.total_debt_amount: the evaluator reads it as already_borrowed.
+ * Deals for other offers or other borrowers are ignored.
+ */
+export function sumUnpaidOnOffer(deals: readonly UnpaidDeal[], offerId: string, borrower: string): bigint {
+  let sum = 0n;
+  for (const d of deals) {
+    if (d.offerId !== offerId || d.borrower !== borrower) continue;
+    if (d.debt < 0n) throw new Error('未还数量无效');
+    sum += d.debt;
+  }
+  return sum;
+}
+
+export interface BorrowRoom {
+  /**
+   * acceptable_borrowers[borrower] - already_borrowed, floored at 0.
+   * null when acceptable_borrowers is empty: the evaluator skips the whitelist check.
+   */
+  remainingAllowance: bigint | null;
+  alreadyBorrowed: bigint;
+  /** Min of the caps before the min_deal_amount gate. */
+  headroom: bigint;
+  /**
+   * Largest new borrow that is >= min_deal_amount and still within current_balance,
+   * collateral capacity, and the whitelist remainder. 0 when no such amount exists.
+   */
+  maxBorrow: bigint;
+}
+
+/**
+ * Caps from credit_offer_accept_evaluator::do_evaluate (bitshares-core):
+ *   borrow_amount <= offer.current_balance
+ *   borrow_amount >= offer.min_deal_amount
+ *   if (!offer.acceptable_borrowers.empty()):
+ *     borrower must be in that map
+ *     already_borrowed + borrow_amount <= acceptable_borrowers[borrower]
+ *   already_borrowed = credit_deal_summary(offer, borrower).total_debt_amount
+ *     (sum of still-unpaid deal.debt_amount for that pair; 0 when no summary)
+ * current_balance is already net of outstanding deals, so unpaid is not subtracted from it again.
+ * Collateral capacity is the caller's multiply_and_round_up limit.
+ */
+export function borrowRoom(p: {
+  currentBalance: bigint;
+  minDeal: bigint;
+  collateralMax: bigint;
+  /** null or empty: acceptable_borrowers is empty. */
+  whitelist: readonly { accountId: string; limit: bigint }[] | null;
+  borrower: string;
+  alreadyBorrowed: bigint;
+}): BorrowRoom {
+  if (p.currentBalance < 0n || p.minDeal < 0n || p.collateralMax < 0n || p.alreadyBorrowed < 0n) {
+    throw new Error('数量无效');
+  }
+  const restricted = p.whitelist != null && p.whitelist.length > 0;
+  let remainingAllowance: bigint | null = null;
+  if (restricted) {
+    const row = p.whitelist!.find((w) => w.accountId === p.borrower);
+    if (!row || row.limit < 0n) remainingAllowance = 0n;
+    else {
+      const left = row.limit - p.alreadyBorrowed;
+      remainingAllowance = left > 0n ? left : 0n;
+    }
+  }
+  let room = p.collateralMax < p.currentBalance ? p.collateralMax : p.currentBalance;
+  if (remainingAllowance != null && remainingAllowance < room) room = remainingAllowance;
+  return {
+    remainingAllowance,
+    alreadyBorrowed: p.alreadyBorrowed,
+    headroom: room,
+    maxBorrow: room >= p.minDeal ? room : 0n,
+  };
+}
+
 export interface CreditAcceptInput {
   collateral: bigint;
   priceBase: bigint;
   priceQuote: bigint;
   offerBalance: bigint;
   minDeal: bigint;
-  /** null when the offer has no borrower list. */
-  borrowerRemaining: bigint | null;
+  /** null or empty: the offer does not restrict borrowers. */
+  whitelist: readonly { accountId: string; limit: bigint }[] | null;
+  borrower: string;
+  /** Sum of this borrower's unpaid debt on this offer. Ignored by the chain when the whitelist is empty. */
+  alreadyBorrowed: bigint;
+  /** False while that sum has not been loaded and the offer has a whitelist. */
+  unpaidKnown: boolean;
   borrow: bigint;
   feeRate: number;
   minDurationSeconds: number;
@@ -70,8 +157,10 @@ export interface CreditAcceptInput {
 }
 
 export interface CreditAcceptPlan {
-  /** Min of collateral capacity, offer balance and any borrower cap. */
+  /** Min of collateral capacity, offer balance, whitelist remainder, then dropped to 0 when below min_deal. */
   maxBorrow: bigint;
+  remainingAllowance: bigint | null;
+  alreadyBorrowed: bigint;
   requiredCollateral: bigint;
   /** Fee if `borrow` is later repaid in one payment. */
   fee: bigint;
@@ -85,20 +174,41 @@ export function creditAcceptPlan(p: CreditAcceptInput): CreditAcceptPlan {
   if (!Number.isInteger(p.minDurationSeconds) || p.minDurationSeconds < 0) throw new Error('最短期限无效');
   if (!Number.isInteger(p.maxDurationSeconds) || p.maxDurationSeconds < 0) throw new Error('最长期限无效');
   const byCollateral = maxBorrowForCollateral(p.collateral, p.priceBase, p.priceQuote);
-  let maxBorrow = byCollateral < p.offerBalance ? byCollateral : p.offerBalance;
-  if (p.borrowerRemaining != null) {
-    const left = p.borrowerRemaining < 0n ? 0n : p.borrowerRemaining;
-    if (left < maxBorrow) maxBorrow = left;
-  }
+  const restricted = p.whitelist != null && p.whitelist.length > 0;
   const problems: string[] = [];
-  if (p.borrowerRemaining != null && p.borrowerRemaining <= 0n) problems.push('不在允许的借款人名单中或额度已用完');
-  if (p.borrow > maxBorrow) problems.push('借款超过可借上限');
+  if (restricted && !p.unpaidKnown) {
+    problems.push('还没读到该报价上的未还,不能计算剩余额度');
+    return {
+      maxBorrow: 0n,
+      remainingAllowance: null,
+      alreadyBorrowed: p.alreadyBorrowed,
+      requiredCollateral: 0n,
+      fee: creditFee(p.borrow < 0n ? 0n : p.borrow, p.feeRate),
+      loanSeconds: p.maxDurationSeconds,
+      problems,
+    };
+  }
+  const room = borrowRoom({
+    currentBalance: p.offerBalance,
+    minDeal: p.minDeal,
+    collateralMax: byCollateral,
+    whitelist: p.whitelist,
+    borrower: p.borrower,
+    alreadyBorrowed: p.alreadyBorrowed,
+  });
+  const listed = !restricted || p.whitelist!.some((w) => w.accountId === p.borrower);
+  if (restricted && !listed) problems.push('不在允许的借款人名单中');
+  else if (room.remainingAllowance === 0n) problems.push('名单额度已被未还借款用完');
+  else if (room.headroom > 0n && room.headroom < p.minDeal) problems.push('剩余可借低于最小成交额');
+  if (p.borrow > room.maxBorrow) problems.push('借款超过可借上限');
   if (p.borrow > 0n && p.borrow < p.minDeal) problems.push('低于该报价的最小成交额');
   if (p.minDurationSeconds > p.maxDurationSeconds) problems.push('最短期限长于报价允许的最长期限');
   const required = p.borrow > 0n ? requiredCollateral(p.borrow, p.priceBase, p.priceQuote) : 0n;
   if (p.borrow > 0n && required > p.collateral) problems.push('抵押不足');
   return {
-    maxBorrow,
+    maxBorrow: room.maxBorrow,
+    remainingAllowance: room.remainingAllowance,
+    alreadyBorrowed: room.alreadyBorrowed,
     requiredCollateral: required,
     fee: creditFee(p.borrow < 0n ? 0n : p.borrow, p.feeRate),
     loanSeconds: p.maxDurationSeconds,

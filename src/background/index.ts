@@ -37,7 +37,7 @@ import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMateria
 import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
 import { humanPrice } from '../lib/order-update';
 import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
-import { loadAccountTickets, loadCreditDeals, loadCreditOffers, loadHtlcs, loadPoolChoices, loadSametFunds, loadVestingBalances, loadWorkers } from './extra-data';
+import { loadAccountTickets, loadCreditDeals, loadCreditOffers, loadHtlcs, loadPoolChoices, loadSametFunds, loadUnpaidOnOffer, loadVestingBalances, loadWorkers } from './extra-data';
 import { parseChainTime } from '../lib/credit';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
@@ -2850,6 +2850,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return loadCreditOffers(client((await store.getMeta()).network), { assetId: req.assetId, ownerId: req.ownerId });
     case 'getCreditDeals':
       return loadCreditDeals(client((await store.getMeta()).network), req.accountId, req.role);
+    case 'getCreditUnpaid':
+      return loadUnpaidOnOffer(client((await store.getMeta()).network), req.offerId, req.accountId);
     case 'getVestingBalances':
       return loadVestingBalances(client((await store.getMeta()).network), req.accountId);
     case 'getHtlcs':
