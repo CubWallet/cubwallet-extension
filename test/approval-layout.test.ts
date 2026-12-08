@@ -14,10 +14,11 @@ const css = join(root, 'static/styles.css');
 const chrome = process.env.CHROME ?? '/usr/bin/google-chrome';
 
 const REASON = 'This wallet does not have the current memo private key for alice, so it cannot sign the message';
-const OVERLAP = 'This memo public key is also in the active or owner authority. The wallet will not broadcast this signature as a transaction. Sign only text you can read. Content that starts with a chain id and looks like a transaction is rejected.';
-const NOTICE = 'This is not a transaction and will not be broadcast. The signature only proves you control the key below. The site can use it to log you in or authorize an action. Sign only if you trust this request.';
+const OVERLAP = 'This memo public key is also in the active or owner authority. This only signs the message above and is not broadcast. Content that starts with a chain id is rejected.';
+const NOTICE = 'This is not a transaction and will not be broadcast. Signing proves you control this key. The site can use it to log you in or authorize an action.';
 
-function page(message: string): string {
+function page(message: string, expand: boolean): string {
+  const expandBtn = expand ? '<button type="button" class="link" data-testid="msg-expand">Show less</button>' : '';
   return `<!doctype html>
 <html><head><meta charset="utf-8"><link rel="stylesheet" href="file://${css}">
 <style>html, body.approval { width: 380px !important; height: 620px !important; max-height: 620px !important; }</style>
@@ -29,18 +30,18 @@ function page(message: string): string {
   <div class="error" data-testid="msg-block">${REASON}</div>
 </header>
 <div class="approval-body">
-  <div class="warn">${NOTICE}</div>
   <div class="msg-card"><table><tbody>
     <tr><th>Account</th><td>alice (1.2.17)</td></tr>
     <tr><th>Key</th><td>Memo public key (memo)</td></tr>
     <tr><th>Public key</th><td><code>BTS1111111111111111111111111111111114T1Anm</code></td></tr>
   </tbody></table></div>
-  <div class="warn" data-testid="msg-key-overlap">${OVERLAP}</div>
   <div><div class="muted small">Message · ${message.length} bytes</div>
   <pre class="raw msg-body" data-testid="msg-body">${message}</pre>
-  <button type="button" class="link" data-testid="msg-expand">Show less</button></div>
+  ${expandBtn}</div>
+  <div class="warn">${NOTICE}</div>
+  <div class="warn" data-testid="msg-key-overlap">${OVERLAP}</div>
 </div>
-<div class="approval-footer" data-testid="confirm-footer"><button type="button">Close</button><button type="button" class="primary">Sign</button></div>
+<div class="approval-footer" data-testid="confirm-footer"><button type="button">Close</button><button type="button" class="primary" disabled>Sign</button></div>
 </div></div>
 <script>
 function box(el){const r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height,width:r.width};}
@@ -51,28 +52,30 @@ function measure(){
   const footer=document.querySelector('[data-testid=confirm-footer]');
   const less=document.querySelector('[data-testid=msg-expand]');
   const preStyle=getComputedStyle(pre);
-  const before=box(less);
-  body.scrollTop=body.scrollHeight;
-  const after=box(less);
+  const bodyStyle=getComputedStyle(body);
+  const msgBefore=box(pre);
+  let lessAfter=null;
+  if (less) {
+    less.scrollIntoView({block:'nearest'});
+    lessAfter=box(less);
+  }
   const out={
-    innerHeight:window.innerHeight,
-    innerWidth:window.innerWidth,
     page:box(document.querySelector('.approval-page')),
-    docScroll:document.documentElement.scrollHeight,
     pageClient:document.querySelector('.approval-page').clientHeight,
     pageScroll:document.querySelector('.approval-page').scrollHeight,
     bodyOverflow:getComputedStyle(document.body).overflowY,
     pageOverflow:getComputedStyle(document.querySelector('.approval-page')).overflowY,
+    bodyOverflowY:bodyStyle.overflowY,
     bodyClient:body.clientHeight,
     bodyScroll:body.scrollHeight,
+    scrollbar:body.offsetWidth-body.clientWidth,
     preClient:pre.clientHeight,
     preScroll:pre.scrollHeight,
     preMax:preStyle.maxHeight,
-    preOverflow:preStyle.overflowY,
     reason:box(reason),
     footer:box(footer),
-    lessBefore:before,
-    lessAfter:after,
+    msgBefore,
+    lessAfter,
   };
   const preEl=document.createElement('pre');
   preEl.id='measure';
@@ -84,10 +87,10 @@ addEventListener('load',()=>setTimeout(measure,50));
 </body></html>`;
 }
 
-function measure(message: string) {
+function measure(message: string, expand = true) {
   const dir = mkdtempSync(join(tmpdir(), 'cub-layout-'));
   const file = join(dir, 'index.html');
-  writeFileSync(file, page(message));
+  writeFileSync(file, page(message, expand));
   const html = execFileSync(chrome, [
     '--headless=new', '--disable-gpu', '--no-sandbox',
     // 380×707 yields a layout viewport of about 380×620 after headless UI.
@@ -96,24 +99,21 @@ function measure(message: string) {
   const m = html.match(/<pre id="measure">([\s\S]*?)<\/pre>/);
   if (!m) throw new Error('chrome did not emit measurements:\n' + html.slice(0, 500));
   return JSON.parse(m[1]!.replace(/&quot;/g, '"').replace(/&amp;/g, '&')) as {
-    innerHeight: number; innerWidth: number; docScroll: number;
     pageClient: number; pageScroll: number; bodyOverflow: string; pageOverflow: string;
+    bodyOverflowY: string; scrollbar: number;
     page: { top: number; bottom: number; height: number; width?: number };
     bodyClient: number; bodyScroll: number; preClient: number; preScroll: number;
-    preMax: string; preOverflow: string;
+    preMax: string;
     reason: { top: number; bottom: number; height: number };
     footer: { top: number; bottom: number; height: number };
-    lessBefore: { top: number; bottom: number };
-    lessAfter: { top: number; bottom: number };
+    msgBefore: { top: number; bottom: number; height: number };
+    lessAfter: { top: number; bottom: number } | null;
   };
 }
 
 describe('confirm window geometry at 380×620', () => {
   it('shows the blocked reason and the buttons without scrolling, and Show less is not under the footer', () => {
-    const message = 'M'.repeat(982);
-    const g = measure(message);
-    // Headless --window-size includes browser UI, so the layout viewport is a bit
-    // shorter than 620. The contract is about that viewport, not the OS window.
+    const g = measure('M'.repeat(982), true);
     expect(g.page.width).toBeGreaterThanOrEqual(370);
     expect(g.page.width).toBeLessThanOrEqual(390);
     expect(g.page.height).toBeGreaterThanOrEqual(600);
@@ -126,12 +126,30 @@ describe('confirm window geometry at 380×620', () => {
     expect(g.reason.bottom).toBeLessThanOrEqual(g.footer.top + 0.5);
     expect(g.footer.bottom).toBeLessThanOrEqual(g.page.bottom + 1);
     expect(g.footer.top).toBeGreaterThan(g.page.height - 90);
-    expect(g.footer.top).toBeGreaterThan(g.reason.bottom - 1);
     expect(g.preMax).toBe('none');
     expect(g.preScroll).toBeLessThanOrEqual(g.preClient + 2);
     expect(g.bodyScroll).toBeGreaterThan(g.bodyClient + 40);
-    expect(g.lessAfter.top).toBeGreaterThanOrEqual(0);
-    expect(g.lessAfter.bottom).toBeLessThanOrEqual(g.footer.top + 0.5);
-    expect(g.lessAfter.bottom).toBeLessThanOrEqual(g.innerHeight + 1);
+    expect(g.bodyOverflowY === 'auto' || g.bodyOverflowY === 'scroll').toBe(true);
+    expect(g.scrollbar).toBeGreaterThanOrEqual(8);
+    expect(g.lessAfter).toBeTruthy();
+    expect(g.lessAfter!.top).toBeGreaterThanOrEqual(g.reason.bottom);
+    expect(g.lessAfter!.bottom).toBeLessThanOrEqual(g.footer.top + 0.5);
+  });
+
+  it('keeps a short message above the footer when the reason and the overlap warning are both shown', () => {
+    const g = measure('Hello from the test dApp', false);
+    expect(g.page.height).toBeGreaterThanOrEqual(600);
+    expect(g.pageScroll).toBeLessThanOrEqual(g.pageClient + 2);
+    expect(g.reason.top).toBeGreaterThanOrEqual(0);
+    expect(g.reason.bottom).toBeLessThanOrEqual(g.footer.top + 0.5);
+    expect(g.reason.bottom - g.reason.top).toBeGreaterThan(20);
+    expect(g.msgBefore.top).toBeGreaterThanOrEqual(g.reason.bottom - 1);
+    expect(g.msgBefore.bottom).toBeLessThanOrEqual(g.footer.top + 0.5);
+    expect(g.msgBefore.height).toBeGreaterThan(12);
+    expect(g.footer.bottom).toBeLessThanOrEqual(g.page.bottom + 1);
+    if (g.bodyScroll > g.bodyClient + 2) {
+      expect(g.bodyOverflowY === 'auto' || g.bodyOverflowY === 'scroll').toBe(true);
+      expect(g.scrollbar).toBeGreaterThanOrEqual(8);
+    }
   });
 });
