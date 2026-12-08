@@ -26,8 +26,8 @@ description: CubWallet 提供者没有数字错误码，失败时只返回 Error
 | `该站点已有待处理的请求` | 同一 origin 已有一个未结束的连接或签名请求 |
 | `待处理请求过多` | 全钱包未处理请求已有 5 个 |
 | `请求超时` | 确认窗口打开后 5 分钟内没有结果 |
-| `用户拒绝了请求` | 用户在确认窗口点了拒绝 |
-| `用户关闭了确认窗口` | 用户直接关掉了确认窗口 |
+| `用户拒绝了请求` / `The user rejected the request` | 用户点了拒绝。钱包语言是中文时用中文，是 English 时用英文。连接、交易签名和消息签名用同一句 |
+| `用户关闭了确认窗口` / `The user closed the confirmation window` | 用户关掉了确认窗口。语言规则与拒绝相同 |
 | `请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。` | 待确认记录已不在内存中（例如 service worker 被回收） |
 
 ## 授权与账户
@@ -42,26 +42,28 @@ description: CubWallet 提供者没有数字错误码，失败时只返回 Error
 
 ## 消息签名
 
-`bts_signMessage` 在未授权，或确认窗口被拒绝、关闭、超时时，使用上面已有的消息。它还会返回下面这些消息。钱包仍然只给出 `error.message`。
+`bts_signMessage` 的 `error.message` 跟随**钱包语言**。下表先写中文，再写英文。拒绝和关闭窗口用上面的共用句子。钱包如果锁着，同一个窗口会先要求解锁，解锁成功后再继续。如果窗口已经在显示下面的某个失败，关闭窗口会返回那个失败（按钱包语言），而不是通用的关闭句子。
 
-| 消息 | 何时出现 |
+| 消息（中文 / English） | 何时出现 |
 | --- | --- |
-| `params 必须是对象` | 没有 `params`，或 `params` 不是普通对象 |
-| `消息必须是字符串` | 缺少 `message`，或它不是字符串 |
-| `消息不能为空` | `message` 是空字符串，或十六进制解码后没有字节 |
-| `encoding 只能是 utf8 或 hex` | 传了 `encoding`，但不是 `utf8` 或 `hex` |
-| `消息不是有效的十六进制` | `encoding` 为 `hex`，但 `message` 不是偶数长度的十六进制（带 `0x` 前缀也会被拒绝） |
-| `消息过长(最多 8192 字节)` | 编码后的消息超过 8192 字节 |
-| `该内容以 chain_id 开头,看起来是一笔交易,消息签名已拒绝。请改用 bts_signTransaction` | 字节以主网或测试网 chain id 开头，属于交易签名原文 |
-| `account 必须是账户 id(1.2.x)` | 传了 `account`，但不是账户 id |
-| `账户 <id> 是观察账户,没有私钥,不能签名消息` | 该账户是观察账户 |
-| `本钱包没有账户 <name> 当前的备注(memo)私钥,无法签名消息` | 钱包没有该账户当前链上备注公钥对应的私钥 |
-| `链上没有该账户` | 节点上没有这个账户 id |
-| `链上账户没有备注公钥,无法签名消息` | 账户对象上没有备注公钥 |
-| `链上备注公钥已变化,请重新发起签名` | 确认窗口打开之后，链上备注公钥变了 |
-| `无法连接节点以核对备注公钥` | 钱包连不上节点，读不到备注公钥 |
-
-如果用户在最终确认时钱包又锁上了，仍然会得到 `请先解锁`。一般情况下，锁定的钱包会在同一个窗口里先要求解锁，解锁成功后再继续这次签名。如果窗口已经在显示本表中的某个失败原因，关闭窗口会返回那个原因，而不是 `用户关闭了确认窗口`。
+| `params 必须是对象` / `params must be an object` | 没有 `params`，或 `params` 不是普通对象 |
+| `消息必须是字符串` / `message must be a string` | 缺少 `message`，或它不是字符串 |
+| `消息不能为空` / `The message is empty` | `message` 是空字符串，或十六进制解码后没有字节 |
+| `encoding 只能是 utf8 或 hex` / `encoding must be utf8 or hex` | 传了 `encoding`，但不是 `utf8` 或 `hex` |
+| `消息不是有效的十六进制` / `The message is not valid hex` | `encoding` 为 `hex`，但 `message` 不是偶数长度的十六进制（带 `0x` 前缀也会被拒绝） |
+| `消息过长(最多 8192 字节)` / `The message is too long (at most 8192 bytes)` | 编码后的消息超过 8192 字节 |
+| `该内容以 chain_id 开头,看起来是一笔交易,消息签名已拒绝。请改用 bts_signTransaction` / `This content starts with a chain id and looks like a transaction. Message signing was refused. Use bts_signTransaction` | 字节以主网或测试网 chain id 开头，属于交易签名原文 |
+| `account 必须是账户 id(1.2.x)` / `account must be an account id (1.2.x)` | 传了 `account`，但不是账户 id |
+| `未授权:请先调用 bts_requestAccounts` / `Not authorized: call bts_requestAccounts first` | 尚未对本站授权 |
+| `账户 <id> 未授权给此站点` / `Account <id> is not authorized for this site` | `account` 不在本站已授权账户里 |
+| `账户 <id> 是观察账户,没有私钥,不能签名消息` / `Account <id> is watch-only and has no private key, so it cannot sign a message` | 该账户是观察账户 |
+| `账户 <id> 在钱包中没有私钥` / `Account <id> has no private key in this wallet` | 钱包里没有这个账户 |
+| `本钱包没有账户 <name> 当前的备注(memo)私钥,无法签名消息` / `This wallet does not have the current memo private key for <name>, so it cannot sign the message` | 钱包没有该账户当前链上备注公钥对应的私钥 |
+| `链上没有该账户` / `This account does not exist on chain` | 节点上没有这个账户 id |
+| `链上账户没有备注公钥,无法签名消息` / `This account has no memo public key on chain, so a message cannot be signed` | 账户对象上没有备注公钥 |
+| `链上备注公钥已变化,请重新发起签名` / `The on-chain memo public key changed. Start the signature request again` | 确认窗口打开之后，链上备注公钥变了 |
+| `无法连接节点以核对备注公钥` / `Could not reach a node to check the memo key` | 钱包连不上节点，读不到备注公钥 |
+| `请先解锁` / `Unlock the wallet first` | 最终确认时钱包又锁上了 |
 
 ## 操作格式
 

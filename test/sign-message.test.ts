@@ -8,10 +8,13 @@ import { isCanonical } from '../src/lib/tx';
 import { normalizeOperations, serializeTransaction } from '../src/lib/ops';
 import { NETWORKS } from '../src/lib/networks';
 import {
-  beginSignMessageRequest, findMemoPrivateKey, formatHex, looksLikeTransactionPreimage, memoKeyAlsoAuthority,
-  messageSignBlock, missingMemoKey, MSG_ERR, NODE_MEMO_BLOCK, signMessageBytes, verifyMessageSignature,
-  watchOnlyMessage, MAX_MESSAGE_BYTES, TEXT_PREVIEW_CHARS, type MessageKeyCheck, type PreparedSignMessage,
+  accountNotPermittedPhrase, beginSignMessageRequest, dappText, findMemoPrivateKey, formatHex, looksLikeTransactionPreimage,
+  memoKeyAlsoAuthority, messageSignBlock, missingMemoKey, missingMemoPhrase, MSG, MSG_ERR, NODE_MEMO_BLOCK,
+  signMessageBytes, verifyMessageSignature, watchOnlyMessage, watchOnlyPhrase, MAX_MESSAGE_BYTES, TEXT_PREVIEW_CHARS,
+  type MessageKeyCheck, type PreparedSignMessage,
 } from '../src/lib/sign-message';
+import { networkTitle } from '../src/lib/networks';
+import { shownError } from '../src/lib/amount';
 
 const { PrivateKey, PublicKey, Signature } = bjs;
 const CHAIN_IDS = [NETWORKS.mainnet.chainId, NETWORKS.testnet.chainId];
@@ -257,5 +260,64 @@ describe('message confirm copy', () => {
     expect(bg).toContain('beginSignMessageRequest');
     expect(bg).toContain('signMessageBytes');
     expect(bg).toContain('findMemoPrivateKey');
+    expect(bg).toContain('dappText(lang, MSG.rejected)');
+    expect(bg).toContain('dappText(lang, MSG.closed)');
+  });
+});
+
+describe('message errors follow the wallet language', () => {
+  const en = (params: unknown, extra?: { permitted?: typeof permitted; walletAccounts?: typeof wallets }) => beginSignMessageRequest({
+    params,
+    permitted: extra?.permitted ?? permitted,
+    walletAccounts: extra?.walletAccounts ?? wallets,
+    chainIds: CHAIN_IDS,
+    lang: 'en',
+  });
+
+  it('uses English for reject, close, and every new message-sign failure', () => {
+    for (const p of Object.values(MSG)) expect(p.en, p.en).not.toMatch(CJK);
+    expect(dappText('zh', MSG.rejected)).toBe('用户拒绝了请求');
+    expect(dappText('en', MSG.rejected)).toBe('The user rejected the request');
+    expect(dappText('zh', MSG.closed)).toBe('用户关闭了确认窗口');
+    expect(dappText('en', MSG.closed)).toBe('The user closed the confirmation window');
+    expect(() => en(undefined, { permitted: [] })).toThrow(MSG.unauthorized.en);
+    expect(() => en(null)).toThrow(MSG.params.en);
+    expect(() => en({ message: '' })).toThrow(MSG.messageEmpty.en);
+    expect(() => en({ message: '0x61', encoding: 'hex' })).toThrow(MSG.hex.en);
+    expect(() => en({ message: 'abc', encoding: 'hex' })).toThrow(MSG.hex.en);
+    expect(() => en({ message: 'a'.repeat(MAX_MESSAGE_BYTES + 1) })).toThrow(MSG.tooLong.en);
+    expect(() => en({ message: 'hi', account: '1.2.99' })).toThrow(accountNotPermittedPhrase('1.2.99').en);
+    expect(() => en({ message: 'hi' }, { walletAccounts: [{ id: alice.id, name: alice.name, watchOnly: true }] })).toThrow(watchOnlyPhrase(alice.id).en);
+    const preimage = concatBytes(hexToBytes(MAINNET), new Uint8Array([1]));
+    expect(() => en({ message: bytesToHex(preimage), encoding: 'hex' })).toThrow(MSG.looksLikeTx.en);
+    expect(dappText('en', missingMemoPhrase('alice'))).toBe(missingMemoPhrase('alice').en);
+    expect(missingMemoPhrase('alice').en).not.toMatch(CJK);
+    expect(dappText('zh', MSG.hex)).toBe(MSG_ERR.hex);
+  });
+});
+
+describe('confirm window layout and labels', () => {
+  it('keeps the last line above the sticky footer at the approval window size', () => {
+    const css = readFileSync(join(root, 'static/styles.css'), 'utf8');
+    expect(css).toMatch(/body\.approval\s*\{[^}]*height:\s*100vh/);
+    expect(css).toMatch(/body\.approval\s*\{[^}]*overflow:\s*hidden/);
+    expect(css).toMatch(/\.approval-page\s*\{[^}]*height:\s*100vh/);
+    expect(css).toMatch(/\.approval-page\s*\{[^}]*overflow:\s*hidden/);
+    expect(css).toMatch(/\.approval-page \.send-footer\s*\{[^}]*position:\s*static/);
+    const body = css.match(/\.approval-body\s*\{[^}]*\}/)?.[0] ?? '';
+    const pad = body.match(/padding:\s*14px\s+16px\s+(\d+)px/);
+    // Footer is about 77px (12+16 padding, ~48px button, 1px border). Padding must clear it.
+    expect(Number(pad?.[1] ?? 0)).toBeGreaterThanOrEqual(80);
+  });
+
+  it('translates the network title and the unlock password error', () => {
+    expect(networkTitle('mainnet', 'en')).toBe('BitShares Mainnet');
+    expect(networkTitle('mainnet', 'zh')).toBe('BitShares 主网');
+    expect(networkTitle('testnet', 'en')).toBe('BitShares Testnet');
+    expect(networkTitle('testnet', 'en')).not.toMatch(CJK);
+    const en = (zh: string, english: string) => english;
+    const zh = (chinese: string) => chinese;
+    expect(shownError(new Error('密码错误'), en)).toBe('Incorrect password');
+    expect(shownError(new Error('密码错误'), zh)).toBe('密码错误');
   });
 });

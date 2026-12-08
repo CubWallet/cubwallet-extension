@@ -27,42 +27,92 @@ export const TEXT_PREVIEW_CHARS = 240;
 export const HEX_PREVIEW_BYTES = 32;
 
 export type MessageEncoding = 'utf8' | 'hex';
+export type DappLang = 'zh' | 'en';
 
+/** One error the dApp sees. `error.message` is the sentence for the wallet language. */
+export interface DappPhrase {
+  zh: string;
+  en: string;
+}
+
+export function dappText(lang: DappLang | undefined, p: DappPhrase): string {
+  return lang === 'en' ? p.en : p.zh;
+}
+
+export const MSG = {
+  params: { zh: 'params 必须是对象', en: 'params must be an object' },
+  messageType: { zh: '消息必须是字符串', en: 'message must be a string' },
+  messageEmpty: { zh: '消息不能为空', en: 'The message is empty' },
+  encoding: { zh: 'encoding 只能是 utf8 或 hex', en: 'encoding must be utf8 or hex' },
+  hex: { zh: '消息不是有效的十六进制', en: 'The message is not valid hex' },
+  tooLong: { zh: `消息过长(最多 ${MAX_MESSAGE_BYTES} 字节)`, en: `The message is too long (at most ${MAX_MESSAGE_BYTES} bytes)` },
+  looksLikeTx: {
+    zh: '该内容以 chain_id 开头,看起来是一笔交易,消息签名已拒绝。请改用 bts_signTransaction',
+    en: 'This content starts with a chain id and looks like a transaction. Message signing was refused. Use bts_signTransaction',
+  },
+  unauthorized: { zh: '未授权:请先调用 bts_requestAccounts', en: 'Not authorized: call bts_requestAccounts first' },
+  accountId: { zh: 'account 必须是账户 id(1.2.x)', en: 'account must be an account id (1.2.x)' },
+  unlock: { zh: '请先解锁', en: 'Unlock the wallet first' },
+  chainAccount: { zh: '链上没有该账户', en: 'This account does not exist on chain' },
+  chainMemo: { zh: '链上账户没有备注公钥,无法签名消息', en: 'This account has no memo public key on chain, so a message cannot be signed' },
+  memoChanged: { zh: '链上备注公钥已变化,请重新发起签名', en: 'The on-chain memo public key changed. Start the signature request again' },
+  node: { zh: '无法连接节点以核对备注公钥', en: 'Could not reach a node to check the memo key' },
+  /** Shared by every approval window, not only message signing. */
+  rejected: { zh: '用户拒绝了请求', en: 'The user rejected the request' },
+  closed: { zh: '用户关闭了确认窗口', en: 'The user closed the confirmation window' },
+} as const;
+
+/** Chinese sentences. Kept so callers and tests can match the zh form. */
 export const MSG_ERR = {
-  params: 'params 必须是对象',
-  messageType: '消息必须是字符串',
-  messageEmpty: '消息不能为空',
-  encoding: 'encoding 只能是 utf8 或 hex',
-  hex: '消息不是有效的十六进制',
-  tooLong: `消息过长(最多 ${MAX_MESSAGE_BYTES} 字节)`,
-  looksLikeTx: '该内容以 chain_id 开头,看起来是一笔交易,消息签名已拒绝。请改用 bts_signTransaction',
-  unauthorized: '未授权:请先调用 bts_requestAccounts',
-  accountId: 'account 必须是账户 id(1.2.x)',
-  unlock: '请先解锁',
-  chainAccount: '链上没有该账户',
-  chainMemo: '链上账户没有备注公钥,无法签名消息',
-  memoChanged: '链上备注公钥已变化,请重新发起签名',
-  node: '无法连接节点以核对备注公钥',
+  params: MSG.params.zh,
+  messageType: MSG.messageType.zh,
+  messageEmpty: MSG.messageEmpty.zh,
+  encoding: MSG.encoding.zh,
+  hex: MSG.hex.zh,
+  tooLong: MSG.tooLong.zh,
+  looksLikeTx: MSG.looksLikeTx.zh,
+  unauthorized: MSG.unauthorized.zh,
+  accountId: MSG.accountId.zh,
+  unlock: MSG.unlock.zh,
+  chainAccount: MSG.chainAccount.zh,
+  chainMemo: MSG.chainMemo.zh,
+  memoChanged: MSG.memoChanged.zh,
+  node: MSG.node.zh,
 } as const;
 
-export const NODE_MEMO_BLOCK = {
-  zh: MSG_ERR.node,
-  en: 'Could not reach a node to check the memo key',
-} as const;
+export const NODE_MEMO_BLOCK: DappPhrase = MSG.node;
 
 const ACCOUNT_ID = /^1\.2\.\d+$/;
 
+export function accountNotPermittedPhrase(id: string): DappPhrase {
+  return { zh: `账户 ${id} 未授权给此站点`, en: `Account ${id} is not authorized for this site` };
+}
+export function accountNoKeyPhrase(id: string): DappPhrase {
+  return { zh: `账户 ${id} 在钱包中没有私钥`, en: `Account ${id} has no private key in this wallet` };
+}
+export function watchOnlyPhrase(id: string): DappPhrase {
+  return {
+    zh: `账户 ${id} 是观察账户,没有私钥,不能签名消息`,
+    en: `Account ${id} is watch-only and has no private key, so it cannot sign a message`,
+  };
+}
+export function missingMemoPhrase(name: string): DappPhrase {
+  return {
+    zh: `本钱包没有账户 ${name} 当前的备注(memo)私钥,无法签名消息`,
+    en: `This wallet does not have the current memo private key for ${name}, so it cannot sign the message`,
+  };
+}
 export function accountNotPermitted(id: string): string {
-  return `账户 ${id} 未授权给此站点`;
+  return accountNotPermittedPhrase(id).zh;
 }
 export function accountNoKey(id: string): string {
-  return `账户 ${id} 在钱包中没有私钥`;
+  return accountNoKeyPhrase(id).zh;
 }
 export function watchOnlyMessage(id: string): string {
-  return `账户 ${id} 是观察账户,没有私钥,不能签名消息`;
+  return watchOnlyPhrase(id).zh;
 }
 export function missingMemoKey(name: string): string {
-  return `本钱包没有账户 ${name} 当前的备注(memo)私钥,无法签名消息`;
+  return missingMemoPhrase(name).zh;
 }
 
 export interface PreparedSignMessage {
@@ -91,36 +141,15 @@ export interface MessageKeyCheck {
   hasMemoPrivateKey: boolean;
 }
 
-export function messageSignBlock(c: MessageKeyCheck): { zh: string; en: string } | null {
-  if (!c.unlocked) return { zh: MSG_ERR.unlock, en: 'Unlock the wallet first' };
-  if (!c.stillPermitted) return {
-    zh: accountNotPermitted(c.accountId),
-    en: `Account ${c.accountId} is not authorized for this site`,
-  };
-  if (c.missingWalletAccount) return {
-    zh: accountNoKey(c.accountId),
-    en: `Account ${c.accountId} has no private key in this wallet`,
-  };
-  if (c.watchOnly) return {
-    zh: watchOnlyMessage(c.accountId),
-    en: `Account ${c.accountId} is watch-only and has no private key, so it cannot sign a message`,
-  };
-  if (!c.chainAccountFound) return {
-    zh: MSG_ERR.chainAccount,
-    en: 'This account does not exist on chain',
-  };
-  if (!c.chainMemoPub) return {
-    zh: MSG_ERR.chainMemo,
-    en: 'This account has no memo public key on chain, so a message cannot be signed',
-  };
-  if (c.chainMemoPub !== c.expectedPub) return {
-    zh: MSG_ERR.memoChanged,
-    en: 'The on-chain memo public key changed. Start the signature request again',
-  };
-  if (!c.hasMemoPrivateKey) return {
-    zh: missingMemoKey(c.accountName),
-    en: `This wallet does not have the current memo private key for ${c.accountName}, so it cannot sign the message`,
-  };
+export function messageSignBlock(c: MessageKeyCheck): DappPhrase | null {
+  if (!c.unlocked) return MSG.unlock;
+  if (!c.stillPermitted) return accountNotPermittedPhrase(c.accountId);
+  if (c.missingWalletAccount) return accountNoKeyPhrase(c.accountId);
+  if (c.watchOnly) return watchOnlyPhrase(c.accountId);
+  if (!c.chainAccountFound) return MSG.chainAccount;
+  if (!c.chainMemoPub) return MSG.chainMemo;
+  if (c.chainMemoPub !== c.expectedPub) return MSG.memoChanged;
+  if (!c.hasMemoPrivateKey) return missingMemoPhrase(c.accountName);
   return null;
 }
 
@@ -156,33 +185,38 @@ export function describeMessage(bytes: Uint8Array, encoding: MessageEncoding): {
   }
 }
 
-function parseMessageFields(params: Record<string, unknown>, chainIds: readonly string[]): { encoding: MessageEncoding; raw: string; bytes: Uint8Array } {
-  if (typeof params.message !== 'string') throw new Error(MSG_ERR.messageType);
-  if (params.message.length === 0) throw new Error(MSG_ERR.messageEmpty);
+function fail(lang: DappLang, p: DappPhrase): never {
+  throw new Error(dappText(lang, p));
+}
+
+function parseMessageFields(params: Record<string, unknown>, chainIds: readonly string[], lang: DappLang): { encoding: MessageEncoding; raw: string; bytes: Uint8Array } {
+  if (typeof params.message !== 'string') fail(lang, MSG.messageType);
+  if (params.message.length === 0) fail(lang, MSG.messageEmpty);
   const encoding = params.encoding === undefined ? 'utf8' : params.encoding;
-  if (encoding !== 'utf8' && encoding !== 'hex') throw new Error(MSG_ERR.encoding);
+  if (encoding !== 'utf8' && encoding !== 'hex') fail(lang, MSG.encoding);
   let bytes: Uint8Array;
   if (encoding === 'utf8') {
     bytes = utf8(params.message);
   } else {
-    if (!/^[0-9a-fA-F]+$/.test(params.message) || params.message.length % 2 !== 0) throw new Error(MSG_ERR.hex);
+    if (!/^[0-9a-fA-F]+$/.test(params.message) || params.message.length % 2 !== 0) fail(lang, MSG.hex);
     bytes = hexToBytes(params.message);
   }
-  if (bytes.length === 0) throw new Error(MSG_ERR.messageEmpty);
-  if (bytes.length > MAX_MESSAGE_BYTES) throw new Error(MSG_ERR.tooLong);
-  if (looksLikeTransactionPreimage(bytes, chainIds)) throw new Error(MSG_ERR.looksLikeTx);
+  if (bytes.length === 0) fail(lang, MSG.messageEmpty);
+  if (bytes.length > MAX_MESSAGE_BYTES) fail(lang, MSG.tooLong);
+  if (looksLikeTransactionPreimage(bytes, chainIds)) fail(lang, MSG.looksLikeTx);
   return { encoding, raw: params.message, bytes };
 }
 
 export function selectMessageAccount(
   permitted: readonly { id: string; name: string }[],
   account: unknown,
+  lang: DappLang = 'zh',
 ): { id: string; name: string } {
-  if (!permitted.length) throw new Error(MSG_ERR.unauthorized);
+  if (!permitted.length) fail(lang, MSG.unauthorized);
   if (account === undefined || account === null || account === '') return { id: permitted[0]!.id, name: permitted[0]!.name };
-  if (typeof account !== 'string' || !ACCOUNT_ID.test(account)) throw new Error(MSG_ERR.accountId);
+  if (typeof account !== 'string' || !ACCOUNT_ID.test(account)) fail(lang, MSG.accountId);
   const hit = permitted.find((a) => a.id === account);
-  if (!hit) throw new Error(accountNotPermitted(account));
+  if (!hit) fail(lang, accountNotPermittedPhrase(account));
   return { id: hit.id, name: hit.name };
 }
 
@@ -196,17 +230,20 @@ export function beginSignMessageRequest(input: {
   permitted: readonly { id: string; name: string }[];
   walletAccounts: readonly { id: string; name: string; watchOnly: boolean }[];
   chainIds: readonly string[];
+  /** Wallet UI language. Defaults to Chinese so existing callers keep the zh sentence. */
+  lang?: DappLang;
 }): PreparedSignMessage {
-  if (!input.permitted.length) throw new Error(MSG_ERR.unauthorized);
+  const lang: DappLang = input.lang === 'en' ? 'en' : 'zh';
+  if (!input.permitted.length) fail(lang, MSG.unauthorized);
   if (input.params == null || typeof input.params !== 'object' || Array.isArray(input.params)) {
-    throw new Error(MSG_ERR.params);
+    fail(lang, MSG.params);
   }
   const params = input.params as Record<string, unknown>;
-  const parsed = parseMessageFields(params, input.chainIds);
-  const account = selectMessageAccount(input.permitted, params.account);
+  const parsed = parseMessageFields(params, input.chainIds, lang);
+  const account = selectMessageAccount(input.permitted, params.account, lang);
   const wallet = input.walletAccounts.find((a) => a.id === account.id);
-  if (!wallet) throw new Error(accountNoKey(account.id));
-  if (wallet.watchOnly) throw new Error(watchOnlyMessage(account.id));
+  if (!wallet) fail(lang, accountNoKeyPhrase(account.id));
+  if (wallet.watchOnly) fail(lang, watchOnlyPhrase(account.id));
   const preview = describeMessage(parsed.bytes, parsed.encoding);
   return {
     account: { id: account.id, name: wallet.name || account.name },

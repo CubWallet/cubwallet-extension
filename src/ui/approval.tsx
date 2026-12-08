@@ -10,7 +10,7 @@ import { formatProposalExpiration } from '../lib/proposal-wrap';
 import { isDangerWarning, txFeeSummary } from '../lib/confirm-visual';
 import { hexToBytes } from '../lib/bytes';
 import { formatHex, HEX_PREVIEW_BYTES, TEXT_PREVIEW_CHARS } from '../lib/sign-message';
-import { NETWORKS } from '../lib/networks';
+import { networkTitle } from '../lib/networks';
 import { PrefsProvider, usePrefs, useT } from './prefs';
 import { useWhitelist } from './whitelist-store';
 import {
@@ -92,12 +92,13 @@ function UnlockInline({ onDone, origin }: { onDone: () => void; origin: string }
 
 function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: (ids: string[]) => void; onReject: () => void }) {
   const t = useT();
+  const { lang } = usePrefs();
   const cands = view.candidates ?? [];
   const [sel, setSel] = useState<string[]>(cands.slice(0, 1).map((c) => c.id));
   return (
     <>
       <div className="approval-body">
-        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('连接请求', 'Connection request')}</h1>
         <p>{t('该站点请求查看以下账户的账户名和 ID，并可向你', 'This site wants to see the account names and IDs below, and may ')}<b>{t('请求', 'request')}</b>{t('签名（每次签名仍需你确认）。', ' signatures (each one still needs your confirmation).')}</p>
         {cands.length === 0 ? <div className="error">{t('当前网络没有账户', 'No accounts on this network')}</div> : null}
@@ -147,7 +148,7 @@ function SignMessage({ view, busy, onApprove, onReject }: { view: ApprovalView; 
   return (
     <>
       <div className="approval-body">
-        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('签名消息', 'Sign message')}</h1>
         <div className="warn" data-testid="msg-warning">
           {t(
@@ -303,7 +304,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   if (gate.showWall) {
     return (
       <div className="risk-wall" data-testid="risk-wall">
-        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('高风险操作', 'High-risk operation')}</h1>
         <div className={`risk risk-high`} data-testid="risk">{t('风险等级', 'Risk')}:{riskWord}</div>
         <ul className="risk-reasons">
@@ -364,7 +365,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   return (
     <>
       <div className="approval-body">
-        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
         {desc.ops.length === 1 ? (
           <ConfirmSummaryCard

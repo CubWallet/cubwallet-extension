@@ -24,8 +24,9 @@ import { collectIds, collectMemos, compactOpLine, describeOperation, opTypeName 
 import { historyFacts } from '../lib/history-export';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import {
-  beginSignMessageRequest, findMemoPrivateKey, keyAuthPubs, looksLikeTransactionPreimage, memoKeyAlsoAuthority,
-  messageSignBlock, missingMemoKey, MSG_ERR, NODE_MEMO_BLOCK, signMessageBytes, type MessageKeyCheck, type SignedMessage,
+  beginSignMessageRequest, dappText, findMemoPrivateKey, keyAuthPubs, looksLikeTransactionPreimage, memoKeyAlsoAuthority,
+  messageSignBlock, missingMemoPhrase, MSG, MSG_ERR, NODE_MEMO_BLOCK, signMessageBytes,
+  type DappLang, type MessageKeyCheck, type SignedMessage,
 } from '../lib/sign-message';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
 import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn } from '../lib/phrase-vault';
@@ -978,11 +979,23 @@ function finish(id: string, result: Error | { value: unknown }) {
 }
 
 chrome.windows.onRemoved.addListener((windowId) => {
-  for (const [id, p] of pending) if (p.windowId === windowId) {
-    const block = p.view.kind === 'message' ? p.view.message?.blockReason : undefined;
-    finish(id, new Error(block?.zh || '用户关闭了确认窗口'));
-  }
+  for (const [id, p] of pending) if (p.windowId === windowId) void closeApproval(id, p);
 });
+
+async function dappLanguage(): Promise<DappLang> {
+  try {
+    const s = await ensureSettings();
+    return s.preferences.language === 'en' ? 'en' : 'zh';
+  } catch {
+    return 'zh';
+  }
+}
+
+async function closeApproval(id: string, p: Pending) {
+  const lang = await dappLanguage();
+  const block = p.view.kind === 'message' ? p.view.message?.blockReason : undefined;
+  finish(id, new Error(block ? dappText(lang, block) : dappText(lang, MSG.closed)));
+}
 
 
 async function assertTxGuards(n: NetworkId, tx: { expiration: string }) {
@@ -1611,12 +1624,13 @@ async function signStored(p: Pending, ownerPassword?: string): Promise<{ signed:
 async function resolveApproval(id: string, approved: boolean, accountIds?: string[], ownerPassword?: string, confirmName?: string) {
   const p = pending.get(id);
   if (!p) throw new Error('请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。');
+  const lang = await dappLanguage();
   if (!approved) {
     const block = p.view.kind === 'message' ? p.view.message?.blockReason : undefined;
-    finish(id, new Error(block?.zh || '用户拒绝了请求'));
+    finish(id, new Error(block ? dappText(lang, block) : dappText(lang, MSG.rejected)));
     return { rejected: true };
   }
-  if (!(await isUnlocked())) throw new Error('请先解锁');
+  if (!(await isUnlocked())) throw new Error(p.view.kind === 'message' ? dappText(lang, MSG.unlock) : '请先解锁');
   if (p.view.kind === 'sign' && p.view.txError) throw new Error(p.view.txError);
   if (p.view.kind === 'sign' && p.view.requiresOwner) {
     const expected = p.view.ownerAccounts?.[0] ? (p.view.accounts?.[p.view.ownerAccounts[0]] || p.view.ownerAccounts[0]) : (p.view.signers?.[0] && (p.view.accounts?.[p.view.signers[0].accountId] || p.view.signers[0].accountId)) || '';
@@ -3090,18 +3104,19 @@ async function signStoredMessage(p: Pending): Promise<SignedMessage> {
   const messageBytes = p.messageBytes;
   if (v.kind !== 'message' || !msg || !messageBytes) throw new Error('internal: message missing');
   if (bytesToHex(messageBytes) !== msg.hex) throw new Error('internal: message mismatch');
-  if (looksLikeTransactionPreimage(messageBytes, KNOWN_CHAIN_IDS)) throw new Error(MSG_ERR.looksLikeTx);
+  const lang = await dappLanguage();
+  if (looksLikeTransactionPreimage(messageBytes, KNOWN_CHAIN_IDS)) throw new Error(dappText(lang, MSG.looksLikeTx));
   const block = await messageBlock(p);
-  if (block) throw new Error(block.zh);
+  if (block) throw new Error(dappText(lang, block));
   const chain = await readChainMemo(v.network, msg.accountId);
-  if (chain.memoPub !== msg.pubkey) throw new Error(MSG_ERR.memoChanged);
+  if (chain.memoPub !== msg.pubkey) throw new Error(dappText(lang, MSG.memoChanged));
   return withVault((data) => {
     const acc = data.accounts.find((a) => a.id === msg.accountId && a.chainId === NETWORKS[v.network].chainId);
     const priv = findMemoPrivateKey((acc?.keys ?? []).map((k) => ({ role: k.role, privHex: k.priv })), chain.memoPub, v.prefix);
-    if (!priv) throw new Error(missingMemoKey(msg.accountName));
+    if (!priv) throw new Error(dappText(lang, missingMemoPhrase(msg.accountName)));
     try {
       const derived = publicKeyToString(publicKeyFromPrivate(priv), v.prefix);
-      if (derived !== chain.memoPub) throw new Error(MSG_ERR.memoChanged);
+      if (derived !== chain.memoPub) throw new Error(dappText(lang, MSG.memoChanged));
       return {
         account: { id: msg.accountId, name: msg.accountName },
         role: 'memo' as const,
@@ -3118,16 +3133,23 @@ async function signStoredMessage(p: Pending): Promise<SignedMessage> {
 }
 
 async function openMessageApproval(origin: string, n: NetworkId, meta: Awaited<ReturnType<typeof store.getMeta>>, params: unknown): Promise<unknown> {
+  const lang = await dappLanguage();
   const prepared = beginSignMessageRequest({
     params,
     permitted: await permittedAccounts(origin, n),
     walletAccounts: meta.accounts.filter((a) => a.network === n).map((a) => ({ id: a.id, name: a.name, watchOnly: a.watchOnly })),
     chainIds: KNOWN_CHAIN_IDS,
+    lang,
   });
-  const chain = await readChainMemo(n, prepared.account.id);
+  let chain: { memoPub: string; activePubs: string[]; ownerPubs: string[] };
+  try {
+    chain = await readChainMemo(n, prepared.account.id);
+  } catch (e) {
+    throw new Error(dappText(lang, blockFromChainError(e)));
+  }
   if (await isUnlocked()) {
     const has = await vaultHasMemoKey(n, prepared.account.id, chain.memoPub);
-    if (!has) throw new Error(missingMemoKey(prepared.account.name));
+    if (!has) throw new Error(dappText(lang, missingMemoPhrase(prepared.account.name)));
   }
   const net = NETWORKS[n];
   const view: ApprovalView = {

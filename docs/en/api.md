@@ -151,7 +151,7 @@ The digest is `sha256` of the message bytes. The signature is the same 65-byte g
 
 **Why the memo key.** A transaction signature is `sign(sha256(chainId || serializedTransaction))` from a key in the active or owner authority. If the wallet signed arbitrary bytes with the active key, a site could pass `chainId || transaction` as the message and receive a signature it can broadcast. The memo key cannot authorize a transfer. Beet's account check accepts a memo key as well as active and owner, so a verifier that follows that rule will accept this signature when `pubkey` equals the account's `options.memo_key`.
 
-The confirm window always opens. Nothing is signed until the user clicks approve. There is no silent or cached approval. If the wallet is locked, the same window asks for the password first and then shows the message. Rejecting returns `用户拒绝了请求`. Closing the window returns `用户关闭了确认窗口`. If the window has already found that it cannot sign (for example the memo key is missing), closing it returns that error instead.
+The confirm window always opens. Nothing is signed until the user clicks approve. There is no silent or cached approval. If the wallet is locked, the same window asks for the password first and then shows the message. Every `error.message` from this method follows the wallet language. Rejecting returns `用户拒绝了请求` or `The user rejected the request`. Closing the window returns `用户关闭了确认窗口` or `The user closed the confirmation window`. If the window has already found that it cannot sign (for example the memo key is missing), closing it returns that error instead, in the same language. The full list is on the [errors](errors.html) page.
 
 **Parameters:**
 
