@@ -7,6 +7,8 @@ import type { AssetRef, BalanceView, OpenOrderView, WalletState } from '../lib/m
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import type { ConfirmVisual } from '../lib/confirm-visual';
 import { displayPrice, formatOrderPrice, MarketMid } from '../lib/market-mid';
+import { buildLimitOrderUpdate, humanPrice, previewLimitOrderUpdate } from '../lib/order-update';
+import { usePropose } from './propose';
 
 function utcPlusDays(days: number): string {
   return new Date(Date.now() + days * 86400000).toISOString().slice(0, 19);
@@ -16,6 +18,10 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
+  const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editPrice, setEditPrice] = useState('');
+  const [editAmt, setEditAmt] = useState('');
   const load = useAsync();
   const [orders, setOrders] = useState<OpenOrderView[]>([]);
   const [sellQ, setSellQ] = useState('BTS');
@@ -62,7 +68,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
     return <ConfirmOps title={t('确认挂单', 'Confirm order')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} headline={confirmHead} visual={confirmVisual} />;
   }
 
-  const place = () => {
+  const place = async () => {
     if (!sellAst || !recvAst || !amount || !price) return;
     const sellAmt = parseAmount(amount, sellAst.precision);
     const recvAmt = amountFromPrice(sellAmt, sellAst.precision, recvAst.precision, price);
@@ -77,18 +83,56 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
       send: { assetId: sellAst.id, symbol: sellAst.symbol, display: sellDisp, precision: sellAst.precision, raw: sellAmt.toString() },
       receive: { assetId: recvAst.id, symbol: recvAst.symbol, display: recvDisp, precision: recvAst.precision, raw: recvAmt.toString() },
     });
-    void flow.runPreview([['limit_order_create', {
+    const raw = [['limit_order_create', {
       fee: { amount: 0, asset_id: '1.3.0' }, seller: accountId,
       amount_to_sell: { amount: sellAmt.toString(), asset_id: sellAst.id },
       min_to_receive: { amount: recvAmt.toString(), asset_id: recvAst.id },
       expiration: utcPlusDays(d),
       fill_or_kill: fok,
       extensions: [],
-    }]]);
+    }]];
+    const packed = await propose.wrap(raw);
+    void flow.runPreview(packed.operations, packed.signer);
   };
-  const cancel = (id: string) => { setConfirmHead(t('撤单', 'Cancel order')); setConfirmVisual({ headlineZh: '撤单', headlineEn: 'Cancel order' }); void flow.runPreview([['limit_order_cancel', {
-    fee: { amount: 0, asset_id: '1.3.0' }, fee_paying_account: accountId, order: id, extensions: [],
-  }]]); };
+  const cancel = async (id: string) => {
+    setConfirmHead(t('撤单', 'Cancel order'));
+    setConfirmVisual({ headlineZh: '撤单', headlineEn: 'Cancel order' });
+    const packed = await propose.wrap([['limit_order_cancel', {
+      fee: { amount: 0, asset_id: '1.3.0' }, fee_paying_account: accountId, order: id, extensions: [],
+    }]]);
+    void flow.runPreview(packed.operations, packed.signer);
+  };
+  const beginEdit = (o: OpenOrderView) => {
+    setEditId(o.id);
+    setEditAmt(formatAmount(o.forSale, o.sellAsset.precision).replace(/,/g, ''));
+    try { setEditPrice(humanPrice(BigInt(o.priceBase), BigInt(o.priceQuote), o.sellAsset.precision, o.receiveAsset.precision)); }
+    catch { setEditPrice(''); }
+    setFormError(null);
+  };
+  const updateOrder = async (o: OpenOrderView) => {
+    const nextForSale = parseAmount(editAmt, o.sellAsset.precision);
+    const [name, data] = buildLimitOrderUpdate({
+      seller: accountId, orderId: o.id,
+      sellAssetId: o.sellAsset.id, receiveAssetId: o.receiveAsset.id,
+      sellPrecision: o.sellAsset.precision, receivePrecision: o.receiveAsset.precision,
+      forSale: BigInt(o.forSale), priceBase: BigInt(o.priceBase), priceQuote: BigInt(o.priceQuote),
+      nextForSale, nextPrice: editPrice === humanPrice(BigInt(o.priceBase), BigInt(o.priceQuote), o.sellAsset.precision, o.receiveAsset.precision) ? null : editPrice,
+    });
+    const preview = previewLimitOrderUpdate({
+      seller: accountId, orderId: o.id,
+      sellAssetId: o.sellAsset.id, receiveAssetId: o.receiveAsset.id,
+      sellPrecision: o.sellAsset.precision, receivePrecision: o.receiveAsset.precision,
+      forSale: BigInt(o.forSale), priceBase: BigInt(o.priceBase), priceQuote: BigInt(o.priceQuote),
+      nextForSale, nextPrice: editPrice,
+    });
+    setConfirmHead(t(`改单 ${o.id} · ${preview.humanPrice} ${o.receiveAsset.symbol}`, `Update ${o.id} · ${preview.humanPrice} ${o.receiveAsset.symbol}`));
+    setConfirmVisual({
+      headlineZh: `改单 ${o.id}`,
+      headlineEn: `Update order ${o.id}`,
+    });
+    const packed = await propose.wrap([[name, data]]);
+    void flow.runPreview(packed.operations, packed.signer);
+  };
 
 
   const sellBal = sellAst ? balances.find((b) => b.asset_id === sellAst.id) : undefined;
@@ -96,7 +140,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
   try {
     if (sellAst && recvAst && amount && price) recvEst = formatAmount(amountFromPrice(parseAmount(amount, sellAst.precision), sellAst.precision, recvAst.precision, price).toString(), recvAst.precision);
   } catch { recvEst = ''; }
-  const go = () => { setFormError(null); try { place(); } catch (e) { setFormError((e as Error).message); } };
+  const go = () => { setFormError(null); void place().catch((e) => setFormError((e as Error).message)); };
   return (
     <div className="screen" data-testid="defi-orders">
       {embedded ? null : <PageHeader title={t('限价挂单', 'Limit orders')} onBack={onBack} />}
@@ -149,6 +193,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
           </div>
         </div>
         <label className="check-line"><input type="checkbox" data-testid="order-fok" checked={fok} onChange={(e) => setFok(e.target.checked)} /> {t('全部成交或取消 (fill_or_kill)', 'Fill or kill')}</label>
+        {propose.bar}
         {watchOnly ? <div className="warn">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
         <ErrorBox error={formError || flow.previewRun.error} />
         <div className="row">
@@ -160,13 +205,26 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
         {orders.length === 0 ? <div className="empty-card small muted" data-testid="orders-empty">{t('没有未成交的挂单。', 'No open orders.')}</div> : (
           <ul className="card-list" data-testid="orders-list">
             {orders.map((o) => (
-              <li key={o.id} data-testid="order-row">
+              <li key={o.id} data-testid="order-row" className={editId === o.id ? 'order-li' : undefined}>
                 <div className="grow left">
                   <b>{t('卖出', 'Sell')} {formatAmount(o.forSale, o.sellAsset.precision)} {o.sellAsset.symbol}</b>
                   <span className="menu-sub">{t('至少买入', 'Min receive')} {formatAmount(o.minReceive, o.receiveAsset.precision)} {o.receiveAsset.symbol} · {o.priceText}</span>
                   <span className="menu-sub">{t('过期', 'Expires')} {o.expiration} · {o.id}</span>
                 </div>
-                <button type="button" className="small-btn" data-testid="order-cancel" disabled={watchOnly} onClick={() => cancel(o.id)}>{t('撤单', 'Cancel')}</button>
+                <div className="row">
+                  <button type="button" className="small-btn" data-testid="order-edit" disabled={watchOnly} onClick={() => beginEdit(o)}>{t('改单', 'Update')}</button>
+                  <button type="button" className="small-btn" data-testid="order-cancel" disabled={watchOnly} onClick={() => void cancel(o.id).catch((e) => setFormError((e as Error).message))}>{t('撤单', 'Cancel')}</button>
+                </div>
+                {editId === o.id ? (
+                  <div className="order-edit" data-testid="order-edit-form">
+                    <label className="field grow"><span className="field-label">{t('新价格', 'New price')} ({o.receiveAsset.symbol}/{o.sellAsset.symbol})</span>
+                      <input data-testid="order-edit-price" value={editPrice} onChange={(e) => setEditPrice(e.target.value.trim())} inputMode="decimal" /></label>
+                    <label className="field grow"><span className="field-label">{t('卖出数量', 'Amount for sale')}</span>
+                      <input data-testid="order-edit-amount" value={editAmt} onChange={(e) => setEditAmt(e.target.value.trim())} inputMode="decimal" /></label>
+                    <OrderEditPreview o={o} price={editPrice} amount={editAmt} />
+                    <button type="button" className="primary small-btn" data-testid="order-edit-go" onClick={() => { setFormError(null); void updateOrder(o).catch((e) => setFormError((e as Error).message)); }}>{t('预览改单', 'Preview update')}</button>
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -174,6 +232,27 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
       </div>
     </div>
   );
+}
+
+function OrderEditPreview({ o, price, amount }: { o: OpenOrderView; price: string; amount: string }) {
+  const t = useT();
+  let text = '';
+  try {
+    const next = parseAmount(amount, o.sellAsset.precision);
+    const preview = previewLimitOrderUpdate({
+      seller: '1.2.0', orderId: o.id, sellAssetId: o.sellAsset.id, receiveAssetId: o.receiveAsset.id,
+      sellPrecision: o.sellAsset.precision, receivePrecision: o.receiveAsset.precision,
+      forSale: BigInt(o.forSale), priceBase: BigInt(o.priceBase), priceQuote: BigInt(o.priceQuote),
+      nextForSale: next, nextPrice: price,
+    });
+    const delta = preview.delta === 0n
+      ? t('数量不变', 'Amount unchanged')
+      : `${preview.delta > 0n ? '+' : ''}${formatAmount(preview.delta.toString(), o.sellAsset.precision)} ${o.sellAsset.symbol}`;
+    text = `${t('价格', 'Price')} ${preview.humanPrice} ${o.receiveAsset.symbol}/${o.sellAsset.symbol} · ${t('数量变化', 'Amount change')} ${delta}`;
+  } catch (e) {
+    text = (e as Error).message;
+  }
+  return <p className="small muted" data-testid="order-edit-preview">{text}</p>;
 }
 
 function AssetInput({ value, onChange, onCommit, ast, testid }: { value: string; onChange: (v: string) => void; onCommit: () => void; ast: AssetRef | null; testid: string }) {

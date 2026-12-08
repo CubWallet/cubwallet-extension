@@ -420,6 +420,9 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   .modal-veil { padding: 6vh 12px 16px; }
 }
 
+.order-edit { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 140px; }
+.order-edit input { width: 100%; }
+
 @media (max-width: 400px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

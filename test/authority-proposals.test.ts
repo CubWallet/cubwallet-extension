@@ -66,8 +66,10 @@ describe('wallet proposal ops', () => {
     expect(() => assertWalletDefiOps([create(upd, { review_period_seconds: 3600 })], acct)).not.toThrow();
     const withOpts = op('account_update', { fee: FEE, account: '1.2.200', new_options: {}, extensions: [] });
     expect(() => assertWalletDefiOps([create(withOpts)], acct)).toThrow();
-    const issue = op('asset_reserve', { fee: FEE, payer: acct, amount_to_reserve: { amount: '1', asset_id: '1.3.0' }, extensions: [] });
-    expect(() => assertWalletDefiOps([create(issue)], acct)).toThrow(/不支持/);
+    const burn = op('asset_reserve', { fee: FEE, payer: acct, amount_to_reserve: { amount: '1', asset_id: '1.3.0' }, extensions: [] });
+    expect(() => assertWalletDefiOps([create(burn)], acct)).not.toThrow();
+    const virtualOp = op('fill_order', { account_id: acct, order_id: '1.7.1', pays: { amount: '1', asset_id: '1.3.0' }, receives: { amount: '1', asset_id: '1.3.113' }, fill_price: { base: { amount: '1', asset_id: '1.3.0' }, quote: { amount: '1', asset_id: '1.3.113' } }, is_maker: false });
+    expect(() => assertWalletDefiOps([create(virtualOp)], acct)).toThrow(/虚拟|不支持/);
     expect(() => assertWalletDefiOps([op('proposal_create', { fee: FEE, fee_paying_account: '1.2.999', expiration_time: '2030-01-01T00:00:00', proposed_ops: [{ op: transfer }], extensions: [] })], acct)).toThrow(/当前钱包账户/);
   });
   it('wallet-built proposals allow 2100 inner ops per level, reject 2101', () => {

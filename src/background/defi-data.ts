@@ -243,6 +243,8 @@ export async function loadOpenOrders(c: ChainClient, accountId: string): Promise
       forSale: forSale.toString(),
       minReceive: minRecv.toString(),
       priceText: formatQuotePerBase(price, sell.symbol, recv.symbol, sell.precision, recv.precision),
+      priceBase: baseAmt.toString(),
+      priceQuote: quoteAmt.toString(),
       expiration: String(o.expiration ?? ''),
     };
   }).filter((x): x is OpenOrderView => !!x);

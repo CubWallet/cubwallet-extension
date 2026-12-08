@@ -499,6 +499,11 @@ select option { background: var(--bg); color: var(--fg); }
 .empty-card { background: var(--bg2); border: 1px dashed var(--line); border-radius: 12px; padding: 14px; text-align: center; }
 .card-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .card-list li { display: flex; align-items: center; gap: 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+.card-list li.order-li { flex-wrap: wrap; align-items: flex-start; }
+.order-edit { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.home-alert { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; }
+.home-alert.level-danger { border-color: var(--bad); }
+.home-alert.level-near { border-color: var(--warn); }
 .card-list li .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pool-load-row { display: flex; gap: 8px; align-items: center; }
 .pool-load-row .search { display: flex; }

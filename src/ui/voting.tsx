@@ -6,11 +6,13 @@ import { formatAmount } from '../lib/amount';
 import { buildVotingOptions, isSelfVoting, PROXY_TO_SELF } from '../lib/voting';
 import type { VoteCandidate, VotingInfo, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { usePropose } from './propose';
 
 export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
+  const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const load = useAsync();
   const [info, setInfo] = useState<VotingInfo | null>(null);
   const [proxy, setProxy] = useState('');
@@ -52,12 +54,13 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
       votingAccount = acc.id;
     }
     const opts = buildVotingOptions(info.options, { votingAccount, votes });
-    void flow.runPreview([['account_update', {
+    const packed = await propose.wrap([['account_update', {
       fee: { amount: 0, asset_id: '1.3.0' },
       account: accountId,
       new_options: opts,
       extensions: [],
     }]]);
+    void flow.runPreview(packed.operations, packed.signer);
   };
   const prec = 5;
   const list = (items: VoteCandidate[], extra: VoteCandidate[], kind: 'witness' | 'committee') => {
@@ -114,6 +117,7 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
         ) : load.busy ? <p className="small muted">{t('正在读取投票数据…', 'Loading voting data…')}</p> : null}
         {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
         <ErrorBox error={flow.previewRun.error} />
+        {propose.bar}
         <button className="primary big" data-testid="vote-continue" disabled={watchOnly || flow.previewRun.busy || !info} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>

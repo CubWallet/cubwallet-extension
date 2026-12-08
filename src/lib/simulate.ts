@@ -199,6 +199,10 @@ export function assessOpRisk(op: Operation, ctx: SimulateCtx): { high: boolean; 
     reasons.push({ zh: '此操作会更换资产发行人', en: 'This operation changes the asset issuer' });
     confirmName = acctName(payload.new_issuer ?? payload.issuer, ctx);
   }
+  if (name === 'asset_reserve') {
+    reasons.push({ zh: '此操作会永久销毁资产,无法撤回', en: 'This operation permanently burns the asset and cannot be undone' });
+    confirmName = acctName(payload.payer, ctx);
+  }
   if (name === 'asset_update' && assetUpdatePermissionChange(payload, ctx)) {
     reasons.push({ zh: '此操作可能修改资产权限或标志', en: 'This operation may change asset permissions or flags' });
     confirmName = acctName(payload.issuer, ctx);
@@ -276,6 +280,15 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
     case 'limit_order_cancel': {
       takeFee(acc, payload, ctx, payload.fee_paying_account);
       acc.unknown.push({ name, labelZh: '取消限价单（退回余额取决于未成交数量）', labelEn: 'Cancel limit order (refund depends on the unfilled amount)' });
+      return;
+    }
+    case 'limit_order_update': {
+      takeFee(acc, payload, ctx, payload.seller);
+      const delta = amtOf(payload.delta_amount_to_sell);
+      if (delta && isMine(payload.seller, ctx)) addDelta(acc.deltas, delta.assetId, -delta.amount, ctx);
+      if (payload.new_price) {
+        acc.unknown.push({ name, labelZh: '修改限价单价格（成交数量取决于新价格）', labelEn: 'Update limit order price (fill amount depends on the new price)' });
+      }
       return;
     }
     case 'call_order_update': {

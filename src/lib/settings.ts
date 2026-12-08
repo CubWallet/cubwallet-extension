@@ -30,6 +30,15 @@ export interface Preferences {
   defaultNetwork: NetworkId;
   /** Fetch the latest swap asset whitelist from the project repo (once a day; bundled copy otherwise). */
   remoteWhitelist: boolean;
+  /** Badge, home banner, and notification when a proposal still needs this wallet's approval. */
+  proposalAlerts: boolean;
+  /** Badge, home card, and notification when a debt position approaches liquidation. */
+  callOrderAlerts: boolean;
+  /**
+   * Warn when collateral ratio is within this many thousandths of MCR.
+   * 300 means MCR + 0.3 (e.g. 175% MCR warns at 205%).
+   */
+  callOrderWarnExtra: number;
 }
 export interface Settings {
   version: 1;
@@ -50,7 +59,11 @@ export const DEFAULT_EXPLORER: Record<NetworkId, string> = {
   mainnet: 'https://bitsharescan.deed.page/',
   testnet: 'https://bitsharescan.deed.page/?network=testnet',
 };
-export const DEFAULT_PREFERENCES: Preferences = { currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet', remoteWhitelist: true };
+export const DEFAULT_CALL_WARN_EXTRA = 300;
+export const DEFAULT_PREFERENCES: Preferences = {
+  currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet', remoteWhitelist: true,
+  proposalAlerts: true, callOrderAlerts: true, callOrderWarnExtra: DEFAULT_CALL_WARN_EXTRA,
+};
 
 /** First-install language: browser locale if English, otherwise zh. */
 export function detectBrowserLanguage(): Language {
@@ -174,7 +187,17 @@ export function normalizePreferences(p: Partial<Preferences>): Preferences {
     theme: pick(p.theme, ['light', 'dark', 'system'] as const, DEFAULT_PREFERENCES.theme),
     defaultNetwork: pick(p.defaultNetwork, Object.keys(NETWORKS) as NetworkId[], DEFAULT_PREFERENCES.defaultNetwork),
     remoteWhitelist: typeof p.remoteWhitelist === 'boolean' ? p.remoteWhitelist : DEFAULT_PREFERENCES.remoteWhitelist,
+    proposalAlerts: typeof p.proposalAlerts === 'boolean' ? p.proposalAlerts : DEFAULT_PREFERENCES.proposalAlerts,
+    callOrderAlerts: typeof p.callOrderAlerts === 'boolean' ? p.callOrderAlerts : DEFAULT_PREFERENCES.callOrderAlerts,
+    callOrderWarnExtra: normalizeWarnExtra(p.callOrderWarnExtra),
   };
+}
+
+/** 0–5000 thousandths above MCR (0 to +5.0). Invalid values fall back to the default. */
+export function normalizeWarnExtra(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+$/.test(v) ? Number(v) : NaN;
+  if (!Number.isInteger(n) || n < 0 || n > 5000) return DEFAULT_CALL_WARN_EXTRA;
+  return n;
 }
 
 /** Validate a partial preference update strictly (reject unknown keys / bad values instead of silently fixing). */

@@ -6,7 +6,7 @@ import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge }
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
-import type { BalanceView, WalletState } from '../lib/messages';
+import type { BalanceView, HomeAlerts, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { SiteConnectPanel, WithConnDot, useSite } from './site-status';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
@@ -106,6 +106,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
+  const [alerts, setAlerts] = useState<HomeAlerts | null>(null);
   const whitelist = useWhitelist(state.network); // logos + verified badge for the asset list
   const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
@@ -114,6 +115,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     setBalances(null);
     setPrices(null);
     if (account) void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
+    if (account) void send<HomeAlerts>({ type: 'getHomeAlerts' }).then(setAlerts, () => setAlerts(null));
   }, [account?.id, state.network]);
   // refresh after any wallet transaction is included (swap, order, transfer…), and when the popup regains focus
   const refresh = () => { if (account) void send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then(setBalances, () => {}); };
@@ -180,6 +182,23 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         <ActionButton icon="send" label={t('发送', 'Send')} testid="act-send" disabled={account.watchOnly} onClick={() => nav.go('send')} />
         <ActionButton icon="receive" label={t('接收', 'Receive')} testid="act-receive" onClick={() => nav.go('receive')} />
       </div>
+      {alerts?.proposalAlerts && alerts.proposalCount > 0 ? (
+        <button type="button" className="home-alert" data-testid="proposal-banner" onClick={() => nav.go('defi', 'proposals')}>
+          <b>{t(`${alerts.proposalCount} 笔提案待批准`, `${alerts.proposalCount} proposal${alerts.proposalCount === 1 ? '' : 's'} need approval`)}</b>
+          <span className="small">{t('打开提案 / 多签', 'Open proposals')}</span>
+        </button>
+      ) : null}
+      {alerts?.callOrderAlerts && alerts.positions.some((p) => p.accountId === account.id) ? (
+        <div className="defi-section" data-testid="home-call-orders">
+          {alerts.positions.filter((p) => p.accountId === account.id).map((p) => (
+            <button type="button" key={p.id} className={`position-card level-${p.level}`} data-testid="home-call-order" onClick={() => nav.go('defi', 'smartcoin')}>
+              <b>{p.debtAsset.symbol} · {p.accountName}</b>
+              <span className={`ratio ${p.level}`} data-testid="home-call-ratio">{t('抵押率', 'Ratio')} {p.crText} · MCR {(p.mcr / 10).toFixed(1)}%</span>
+              <span className="small muted">{t('爆仓价', 'Liquidation')} {p.callPriceText}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="assets">
         <ErrorBox error={error} />
         {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}

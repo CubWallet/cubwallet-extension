@@ -4,6 +4,7 @@
  * fills them, and the wallet shows its own confirmation screen for every transaction.
  */
 import { MAINNET_CHAIN_ID } from './chain';
+import { buildLimitOrderUpdate, humanPrice, previewLimitOrderUpdate, type LimitOrderUpdatePreview } from '../../../../src/lib/order-update';
 
 export interface Provider {
   isBtsWallet?: boolean;
@@ -53,3 +54,23 @@ export const limitOrderOp = (seller: string, sell: { amount: bigint; asset_id: s
 ];
 
 export const cancelOrderOp = (account: string, order: string): Operation => ['limit_order_cancel', { fee_paying_account: account, order, extensions: [] }];
+
+export function updateOrderOp(input: {
+  seller: string;
+  orderId: string;
+  sellAssetId: string;
+  receiveAssetId: string;
+  sellPrecision: number;
+  receivePrecision: number;
+  forSale: bigint;
+  priceBase: bigint;
+  priceQuote: bigint;
+  nextForSale: bigint;
+  nextPrice: string | null;
+}): Operation {
+  const [name, data] = buildLimitOrderUpdate({ ...input });
+  return [name, data];
+}
+
+export { humanPrice, previewLimitOrderUpdate };
+export type { LimitOrderUpdatePreview };

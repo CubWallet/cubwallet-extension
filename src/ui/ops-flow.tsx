@@ -122,18 +122,20 @@ export function useOpsFlow(accountId: string) {
   const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
   const [preview, setPreview] = useState<WalletOpsPreview | null>(null);
   const [ops, setOps] = useState<unknown[] | null>(null);
+  const [signer, setSigner] = useState(accountId);
   const [txid, setTxid] = useState<string | null>(null);
   const previewRun = useAsync();
   const submit = useAsync();
-  const runPreview = (operations: unknown[]) => previewRun.run(async () => {
-    const p = await send<WalletOpsPreview>({ type: 'previewWalletOps', accountId, operations });
+  const runPreview = (operations: unknown[], signerId = accountId) => previewRun.run(async () => {
+    const p = await send<WalletOpsPreview>({ type: 'previewWalletOps', accountId: signerId, operations });
     setOps(operations);
+    setSigner(signerId);
     setPreview(p);
     setStep('confirm');
   });
   const runExecute = (ownerPassword?: string, confirmName?: string) => submit.run(async () => {
     if (!ops) return;
-    const r = await send<{ txid: string }>({ type: 'executeWalletOps', accountId, operations: ops, ownerPassword, confirmName });
+    const r = await send<{ txid: string }>({ type: 'executeWalletOps', accountId: signer, operations: ops, ownerPassword, confirmName });
     setTxid(r.txid);
     setStep('success');
   });

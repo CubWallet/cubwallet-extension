@@ -6,6 +6,7 @@ import { usePortfolio } from '../lib/portfolio';
 import { fmtPrice, fmtUsd, fromChainTime } from '../lib/market';
 import { href } from '../lib/router';
 import { cancelOrderOp } from '../lib/wallet';
+import { EditOrder } from '../components/EditOrder';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { formatAmount } from '../../../../src/lib/amount';
@@ -22,6 +23,7 @@ export function PortfolioPage() {
   const [showSmall, setShowSmall] = useState(false);
   const [transfer, setTransfer] = useState<{ assetId?: string } | null>(null);
   const [receive, setReceive] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const orderAssets = w.orders.flatMap((o) => [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]).join(',');
   useEffect(() => { if (orderAssets) void m.loadAssets(orderAssets.split(',')); /* eslint-disable-next-line */ }, [orderAssets]);
 
@@ -95,7 +97,12 @@ export function PortfolioPage() {
                   <td>{formatAmount(o.for_sale, prec(b.asset_id))} {sym(b.asset_id)} → {sym(q.asset_id)}</td>
                   <td>{fmtPrice(price)} {sym(q.asset_id)}/{sym(b.asset_id)}</td>
                   <td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleString()}</td>
-                  <td className="r"><a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a> <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="pf-cancel">{t('取消', 'Cancel')}</button></td>
+                  <td className="r">
+                    <a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a>
+                    <button className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="pf-edit">{t('改单', 'Update')}</button>
+                    <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="pf-cancel">{t('取消', 'Cancel')}</button>
+                    {editing === o.id ? <EditOrder order={o} accountId={w.account!.id} precision={prec} onSubmit={async (op) => { const r = await w.sign([op]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
+                  </td>
                 </tr>
               );
             })}</tbody>

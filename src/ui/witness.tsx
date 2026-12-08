@@ -7,6 +7,7 @@ import { buildWitnessCreate, buildWitnessUpdate } from '../lib/witness-ops';
 import type { WalletState, WitnessAccountView } from '../lib/messages';
 import type { ConfirmVisual } from '../lib/confirm-visual';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { usePropose } from './propose';
 
 export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
   const t = useT();
@@ -14,6 +15,7 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
   const prefix = NETWORKS[state.network].prefix;
   const accountName = state.accounts.find((a) => a.id === accountId)?.name ?? '';
   const flow = useOpsFlow(accountId);
+  const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const load = useAsync();
   const [view, setView] = useState<WitnessAccountView | null>(null);
   const [url, setUrl] = useState('');
@@ -73,7 +75,7 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
     );
   }
 
-  const submit = () => {
+  const submit = async () => {
     if (!view) return;
     try {
       flow.previewRun.setError(null);
@@ -97,7 +99,8 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
           <dd className="mono break">{witness ? (data.new_signing_key ?? t('保持不变', 'Unchanged')) : data.block_signing_key}</dd>
         </dl>,
       );
-      void flow.runPreview([op]);
+      const packed = await propose.wrap([op]);
+      void flow.runPreview(packed.operations, packed.signer);
     } catch (e) {
       flow.previewRun.setError((e as Error).message);
     }
@@ -141,7 +144,8 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
             <p className="small muted">{t('手续费由该账户的 active 权限支付,确认页会显示链上费用。', "The fee is paid with this account's active authority. The confirmation page shows the chain fee.")}</p>
             {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
             <ErrorBox error={flow.previewRun.error} />
-            <button className="primary big" data-testid="witness-continue" disabled={!canSubmit || flow.previewRun.busy || load.busy} onClick={submit}>
+            {propose.bar}
+            <button className="primary big" data-testid="witness-continue" disabled={!canSubmit || flow.previewRun.busy || load.busy} onClick={() => void submit()}>
               {flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}
             </button>
           </>

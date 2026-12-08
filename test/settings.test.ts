@@ -94,7 +94,10 @@ describe('node settings', () => {
 describe('preferences', () => {
   it('strict partial update', () => {
     const p = applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet' });
-    expect(p).toEqual({ theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet', remoteWhitelist: true });
+    expect(p).toEqual({
+      theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet', remoteWhitelist: true,
+      proposalAlerts: true, callOrderAlerts: true, callOrderWarnExtra: 300,
+    });
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'neon' })).toThrow(/无效/);
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { evil: 1 })).toThrow(/未知/);
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { hideZeroBalances: 'yes' })).toThrow(/无效/);

@@ -77,6 +77,8 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
           <button type="button" data-testid="asset-receive" disabled={!account} onClick={() => nav.go('receive', receiveRouteArg(info.id, info.symbol))}>{t('接收', 'Receive')}</button>
           <button type="button" data-testid="asset-swap" disabled={!account || account.watchOnly} onClick={() => nav.go('swap', info.id)}>{t('兑换', 'Swap')}</button>
           {tradeAvailable(state.network) ? <button type="button" data-testid="asset-trade" title={t('在 CubWallet Trade 打开该币的行情和交易页(新标签页)', 'Open this token on CubWallet Trade (new tab)')} onClick={() => openTrade(info.symbol)}><Icon name="candles" size={14} /> {t('交易', 'Trade')}</button> : null}
+          {account && info.issuer === account.id ? <button type="button" data-testid="asset-manage" onClick={() => nav.go('asset-tools', info.id)}>{t('管理资产', 'Manage asset')}</button> : null}
+          <button type="button" data-testid="asset-create" onClick={() => nav.go('asset-tools', 'create')}>{t('创建资产', 'Create asset')}</button>
         </div>
         <dl className="kv-list" data-testid="asset-meta">
           <dt>{t('资产 ID', 'Asset ID')}</dt><dd className="mono">{info.id}</dd>

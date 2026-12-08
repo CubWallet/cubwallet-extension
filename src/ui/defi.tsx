@@ -15,14 +15,17 @@ import { WitnessScreen } from './witness';
 import { ProposalsScreen } from './proposals';
 import { SecurityScreen } from './security';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { usePropose } from './propose';
 
 type Section = 'menu' | 'lock' | 'flash' | 'ltm' | 'smartcoin' | 'pool' | 'orders' | 'voting' | 'witness' | 'proposals' | 'security';
 type FlashKind = 'borrow' | 'create' | 'update' | 'delete';
 
-export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+const SECTIONS: Section[] = ['menu', 'lock', 'flash', 'ltm', 'smartcoin', 'pool', 'orders', 'voting', 'witness', 'proposals', 'security'];
+
+export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: Nav; initial?: string }) {
   const t = useT();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
-  const [section, setSection] = useState<Section>('menu');
+  const [section, setSection] = useState<Section>(SECTIONS.includes(initial as Section) ? initial as Section : 'menu');
   if (!account) {
     return (
       <div className="home empty-home" data-testid="defi-empty">
@@ -58,6 +61,11 @@ export function DefiScreen({ state, nav }: { state: WalletState; nav: Nav }) {
           <button type="button" className="defi-card" data-testid="defi-pool" onClick={() => setSection('pool')}>
             <span className="action-icon"><Icon name="swap" /></span>
             <span className="grow left"><b>{t('流动池注资 / 撤资', 'Pool deposit / withdraw')}</b></span>
+            <Icon name="right" size={16} />
+          </button>
+          <button type="button" className="defi-card" data-testid="defi-assets" onClick={() => nav.go('asset-tools', 'create')}>
+            <span className="action-icon"><Icon name="plus" /></span>
+            <span className="grow left"><b>{t('创建资产', 'Create asset')}</b></span>
             <Icon name="right" size={16} />
           </button>
           <button type="button" className="defi-card" data-testid="defi-orders" onClick={() => setSection('orders')}>
@@ -120,6 +128,7 @@ function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState;
   const explorer = useExplorer(state.network);
   const net = NETWORKS[state.network];
   const flow = useOpsFlow(accountId);
+  const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const [mode, setMode] = useState<'create' | 'update'>('create');
   const [balances, setBalances] = useState<BalanceView[]>([]);
   const [assetId, setAssetId] = useState('1.3.0');
@@ -134,20 +143,19 @@ function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState;
   if (flow.step === 'confirm' && flow.preview) {
     return <ConfirmOps title={t('确认锁仓', 'Confirm lock')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
   }
-  const submit = () => {
-    if (mode === 'create') {
-      const raw = parseAmount(amount, asset.precision);
-      void flow.runPreview([['ticket_create', {
+  const submit = async () => {
+    const ops = mode === 'create'
+      ? [['ticket_create', {
         fee: { amount: 0, asset_id: '1.3.0' }, account: accountId, target_type: target,
-        amount: { amount: raw.toString(), asset_id: asset.asset_id }, extensions: [],
-      }]]);
-    } else {
-      void flow.runPreview([['ticket_update', {
+        amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.asset_id }, extensions: [],
+      }]]
+      : [['ticket_update', {
         fee: { amount: 0, asset_id: '1.3.0' }, ticket: ticketId.trim(), account: accountId, target_type: target,
         amount_for_new_target: amount.trim() ? { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.asset_id } : undefined,
         extensions: [],
-      }]]);
-    }
+      }]];
+    const packed = await propose.wrap(ops);
+    void flow.runPreview(packed.operations, packed.signer);
   };
   return (
     <div className="screen" data-testid="defi-lock-form">
@@ -177,8 +185,9 @@ function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState;
           <span className="hint">{t('可用', 'Available')} {formatAmount(asset.amount, asset.precision)} {asset.symbol}</span>
         </label>
         <p className="small muted">{t('提前将锁仓改为活期需要等待解锁期。永久锁定无法再解锁。', 'Changing a lock back to liquid requires a waiting period. A forever lock cannot be unlocked.')}</p>
+        {propose.bar}
         <ErrorBox error={flow.previewRun.error} />
-        <button className="primary big" data-testid="lock-continue" disabled={watchOnly || flow.previewRun.busy || (mode === 'create' && !amount) || (mode === 'update' && !ticketId.trim())} onClick={submit}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <button className="primary big" data-testid="lock-continue" disabled={watchOnly || flow.previewRun.busy || (mode === 'create' && !amount) || (mode === 'update' && !ticketId.trim())} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );
@@ -189,6 +198,7 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
   const explorer = useExplorer(state.network);
   const net = NETWORKS[state.network];
   const flow = useOpsFlow(accountId);
+  const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const [kind, setKind] = useState<FlashKind>('borrow');
   const [fundId, setFundId] = useState('');
   const [amount, setAmount] = useState('');
@@ -224,29 +234,32 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
     return <ConfirmOps title={t('确认闪电贷', 'Confirm flash loan')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
   }
   const rate = Number(feeRate || '0');
-  const submit = () => {
+  const submit = async () => {
+    let ops: unknown[];
     if (kind === 'borrow') {
       const raw = parseAmount(amount, precision);
       const pair = buildFlashLoanPair({ accountId, fundId: fundId.trim(), assetId, amount: raw, feeRate: Number.isFinite(rate) ? rate : 0 });
-      void flow.runPreview([['samet_fund_borrow', pair[0][1]], ['samet_fund_repay', pair[1][1]]]);
+      ops = [['samet_fund_borrow', pair[0][1]], ['samet_fund_repay', pair[1][1]]];
     } else if (kind === 'create') {
       const raw = parseAmount(amount, precision);
-      void flow.runPreview([['samet_fund_create', {
+      ops = [['samet_fund_create', {
         fee: { amount: 0, asset_id: '1.3.0' }, owner_account: accountId,
         balance: raw.toString(), asset_type: assetId, fee_rate: rate, extensions: [],
-      }]]);
+      }]];
     } else if (kind === 'delete') {
-      void flow.runPreview([['samet_fund_delete', {
+      ops = [['samet_fund_delete', {
         fee: { amount: 0, asset_id: '1.3.0' }, owner_account: accountId, fund_id: fundId.trim(), extensions: [],
-      }]]);
+      }]];
     } else {
-      void flow.runPreview([['samet_fund_update', {
+      ops = [['samet_fund_update', {
         fee: { amount: 0, asset_id: '1.3.0' }, owner_account: accountId, fund_id: fundId.trim(),
         delta_amount: amount.trim() ? { amount: parseAmount(amount, precision).toString(), asset_id: assetId } : undefined,
         new_fee_rate: feeRate.trim() ? rate : undefined,
         extensions: [],
-      }]]);
+      }]];
     }
+    const packed = await propose.wrap(ops);
+    void flow.runPreview(packed.operations, packed.signer);
   };
   const borrowFee = (() => {
     try {
@@ -284,8 +297,9 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
           </label>
         ) : null}
         {borrowFee != null ? <div className="small" data-testid="flash-fee-preview">{t('预计资金池费用', 'Estimated fund fee')} {formatAmount(borrowFee.toString(), precision)} {symbol}</div> : null}
+        {propose.bar}
         <ErrorBox error={flow.previewRun.error} />
-        <button className="primary big" data-testid="flash-continue" disabled={watchOnly || flow.previewRun.busy || (kind !== 'create' && !fundId.trim()) || ((kind === 'borrow' || kind === 'create') && !amount)} onClick={submit}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        <button className="primary big" data-testid="flash-continue" disabled={watchOnly || flow.previewRun.busy || (kind !== 'create' && !fundId.trim()) || ((kind === 'borrow' || kind === 'create') && !amount)} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );
@@ -295,6 +309,7 @@ function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; ac
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(account.id);
+  const propose = usePropose(account.id, state.accounts.filter((a) => a.network === state.network));
   const [status, setStatus] = useState<LifetimeStatus | null>(null);
   const load = useAsync();
   useEffect(() => { void load.run(async () => setStatus(await send({ type: 'getLifetimeStatus', accountId: account.id }))); }, [account.id]);
@@ -322,10 +337,11 @@ function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; ac
             </dl>
           </>
         ) : null}
+        {propose.bar}
         <ErrorBox error={flow.previewRun.error} />
-        <button className="primary big" data-testid="ltm-continue" disabled={watchOnly || flow.previewRun.busy || !status || status.isLifetime} onClick={() => void flow.runPreview([['account_upgrade', {
+        <button className="primary big" data-testid="ltm-continue" disabled={watchOnly || flow.previewRun.busy || !status || status.isLifetime} onClick={() => void propose.wrap([['account_upgrade', {
           fee: { amount: 0, asset_id: '1.3.0' }, account_to_upgrade: account.id, upgrade_to_lifetime_member: true, extensions: [],
-        }]])}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+        }]]).then((packed) => flow.runPreview(packed.operations, packed.signer)).catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>
   );
