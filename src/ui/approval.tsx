@@ -17,6 +17,7 @@ import {
   AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, OpLine, OriginBar, RiskBanner, txErrorAside,
   fiatOfAsset, type PriceMap,
 } from './confirm-card';
+import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 
@@ -306,8 +307,10 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   if (gate.showWall) {
     return (
       <div className="risk-wall" data-testid="risk-wall">
+        <div className="risk-wall-body">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('高风险操作', 'High-risk operation')}</h1>
+        <ChangePreview preview={sim?.preview ?? null} lang={lang} />
         <div className={`risk risk-high`} data-testid="risk">{t('风险等级', 'Risk')}:{riskWord}</div>
         <ul className="risk-reasons">
           {(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}
@@ -340,6 +343,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         ) : null}
         <AuthNote note={view.authNote} txError={view.txError} />
         {txErrorAside(view.txError, view.authNote) ? <div className="error" data-testid="tx-error">{txErrorAside(view.txError, view.authNote)}</div> : null}
+        </div>
         <div className="row">
           <button onClick={onReject} data-testid="reject">{rejectLabel}</button>
           <button className="primary" data-testid="approve" disabled={!gate.approveEnabled} onClick={approve}>{approveLabel}</button>
@@ -369,6 +373,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       <div className="approval-body">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+        <ChangePreview preview={sim?.preview ?? null} lang={lang} />
         {desc.ops.length === 1 ? (
           <ConfirmSummaryCard
             visual={desc.ops[0]!.visual}

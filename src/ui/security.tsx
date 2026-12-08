@@ -3,6 +3,7 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { ColumnLayer, PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
+import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatAmount } from '../lib/amount';
@@ -197,6 +198,7 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
     <div className="screen confirm-cover" data-testid="security-confirm">
       <PageHeader title={t('确认修改账户权限', 'Confirm permission change')} onBack={onBack} />
       <div className="screen-body">
+        <ChangePreview preview={preview.simulation.preview ?? null} lang={lang} />
         <div className="confirm-headline" data-testid="headline">{t('修改账户权限', 'Update account permissions')}</div>
         <DiffList title={t('Active 权限变化', 'Active changes')} lines={preview.activeDiff} names={preview.names} walletPubs={wp} testid="diff-active" />
         <DiffList title={t('Owner 权限变化', 'Owner changes')} lines={preview.ownerDiff} names={preview.names} walletPubs={wp} testid="diff-owner" />

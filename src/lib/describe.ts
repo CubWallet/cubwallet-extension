@@ -121,7 +121,7 @@ export class Fmt {
   };
   amt = (a: any): string => {
     const asset = this.r.assets[a?.asset_id];
-    if (!asset) return this.en ? `${a?.amount} raw [${a?.asset_id}] (unresolved asset)` : `${a?.amount} (原始单位) 资产 [${a?.asset_id}] (未能解析)`;
+    if (!asset) return this.en ? `${a?.amount} (asset ${a?.asset_id}, raw value, unresolved)` : `${a?.amount}（资产 ${a?.asset_id}，原始值）(未能解析)`;
     return `${formatAmount(a.amount, asset.precision)} ${asset.symbol} [${a.asset_id}]`;
   };
   price = (p: any): string => `${this.amt(p?.base)} / ${this.amt(p?.quote)}`;

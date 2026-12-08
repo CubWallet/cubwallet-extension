@@ -3,6 +3,7 @@ import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { AssetIcon, ColumnLayer, Icon, Modal, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
+import { ChangePreview } from './change-preview';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
@@ -66,6 +67,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [txid, setTxid] = useState<string | null>(null);
   const [updated, setUpdated] = useState<number>(0);
   const [sim, setSim] = useState<SimulationView | null>(null);
+  const [simFailed, setSimFailed] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [rateInverted, setRateInverted] = useState(false);
@@ -136,8 +138,9 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const rate = q && from && to && q.amountToSell > 0n ? Number(q.receive) / 10 ** to.precision / (Number(q.amountToSell) / 10 ** from.precision) : null;
 
   useEffect(() => {
-    if (step !== 'confirm' || !sell || !min || !chosen) { setSim(null); return; }
-    void send<SimulationView>({ type: 'previewSwap', account: account.id, pool: chosen.pool.id, sellAsset: fromId, amountToSell: sell.toString(), minToReceive: min.toString() }).then(setSim, () => setSim(null));
+    if (step !== 'confirm' || !sell || !min || !chosen) { setSim(null); setSimFailed(false); return; }
+    setSimFailed(false);
+    void send<SimulationView>({ type: 'previewSwap', account: account.id, pool: chosen.pool.id, sellAsset: fromId, amountToSell: sell.toString(), minToReceive: min.toString() }).then((v) => setSim(v), () => { setSim(null); setSimFailed(true); });
   }, [step, sell?.toString(), min?.toString(), chosen?.pool.id, fromId, account.id]);
 
   const doSwap = () => submit.run(async () => {
@@ -210,6 +213,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         <PageHeader title={t('确认兑换', 'Confirm swap')} onBack={() => { setStep('form'); submit.setError(null); }} />
         <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
           <div className="swap-confirm" data-testid="swap-confirm" style={{ border: 0, background: 'transparent', padding: 0, margin: 0 }}>
+            <ChangePreview preview={simFailed ? null : sim ? (sim.preview ?? null) : undefined} lang={lang} />
             <ConfirmSummaryCard
               visual={visual}
               lang={lang}
@@ -231,7 +235,6 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
             <ErrorBox error={submit.error} />
             <DetailsFold>
-              {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
               <dl className="kv-list">
                 <dt>{t('最低接收', 'Minimum received')}</dt><dd>{minDisp} <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
                 <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.pool.id}</dd>

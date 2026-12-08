@@ -16,6 +16,17 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--fg); background: var(--bg); }
 body.popup { width: 360px; min-height: 600px; }
+/* Popup is a fixed window. The document must not grow when a confirm preview loads;
+   the screen body scrolls and the footer stays on screen. */
+html:has(body.popup) { height: 100%; overflow: hidden; }
+body.popup { height: 100%; max-height: 100%; overflow: hidden; display: flex; flex-direction: column; }
+body.popup #root,
+body.popup .app,
+body.popup .app-col { flex: 1 1 auto; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+body.popup .app-col > div { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+body.popup .app-col > .tab-body { display: block; overflow: auto; }
+body.popup .screen { flex: 1 1 auto; min-height: 0; max-height: 100%; overflow: hidden; }
+body.popup .screen > .screen-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 /*
  * Confirm window column (measured at 380×620 on 8a0560b):
  * content was 688px, footer top at y=543, so the English "can't sign" box
@@ -77,7 +88,13 @@ body.approval #root {
   background: var(--fg3); border-radius: 8px;
 }
 .approval-page > .approval-body::-webkit-scrollbar-track { background: transparent; }
-.approval-page > .risk-wall { grid-row: 1 / -1; min-height: 0; overflow-y: auto; padding: 14px 16px 16px; }
+.approval-page > .risk-wall {
+  grid-row: 1 / -1; min-height: 0; max-height: 100%; height: 100%;
+  margin: 0; padding: 0; overflow: hidden;
+  display: flex; flex-direction: column; box-sizing: border-box;
+}
+.approval-page > .risk-wall > .risk-wall-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 14px 16px 16px; }
+.approval-page > .risk-wall > .row { flex: none; padding: 8px 16px 12px; }
 .approval-footer {
   position: relative; bottom: auto; margin-top: 0;
   background: var(--bg); border-top: 1px solid var(--line);
@@ -393,9 +410,40 @@ body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px au
 .amt { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .fiat-value { display: block; font-size: 11px; font-weight: 400; color: var(--fg2); }
 .sim-preview { background: var(--card-2, rgba(0,0,0,0.04)); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.change-preview {
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 8px;
+  background: var(--bg2); color: var(--fg);
+}
+.change-preview-title { margin: 0; font-size: 15px; font-weight: 800; }
+.change-kicker { font-size: 12px; font-weight: 700; color: var(--fg2); margin-bottom: 2px; }
+.change-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.change-line { font-weight: 700; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; word-break: break-word; }
+.change-line.out { color: var(--bad); }
+.change-line.in { color: var(--good); }
+.change-lock {
+  background: #9f1239; color: #fff; font-weight: 800; font-size: 14px; line-height: 1.4;
+  border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere; word-break: break-word;
+}
+.change-short {
+  background: var(--bad-bg); color: var(--bad); font-weight: 800; font-size: 14px; line-height: 1.4;
+  border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; word-break: break-word;
+}
+.change-risk, .change-party, .change-unknown { font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; word-break: break-word; }
+.change-risk.danger { color: var(--bad); font-weight: 700; }
+.change-risk.info { color: var(--fg); }
+.change-unknown { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 8px 10px; font-weight: 700; }
+.risk-wall .change-preview { background: #fff; color: #1b1b1b; }
+.risk-wall .change-preview .change-kicker { color: #5f6670; }
+.risk-wall .change-preview .change-line.out { color: #c62828; }
+.risk-wall .change-preview .change-line.in { color: #1a7f37; }
+.risk-wall .change-preview .change-risk.danger { color: #c62828; }
+.risk-wall .change-preview .change-risk.info,
+.risk-wall .change-preview .change-party { color: #1b1b1b; }
 .sim-title { font-size: 12px; color: var(--fg2); margin-bottom: 4px; }
 .sim-body { font-size: 14px; line-height: 1.45; }
-.risk-wall { background: #7a1010; color: #fff; min-height: 100%; margin: -16px; padding: 20px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
+.risk-wall { background: #7a1010; color: #fff; min-height: 0; margin: -16px; padding: 20px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
 .risk-wall h1 { color: #fff; margin: 0 0 4px; }
 .risk-wall .risk { background: #4a0000; color: #fff; padding: 6px 10px; border-radius: 8px; }
 .risk-reasons { margin: 0; padding-left: 18px; }
@@ -469,7 +517,7 @@ select option { background: var(--bg); color: var(--fg); }
 .send-flow { min-height: 600px; }
 .send-body { flex: 1; overflow: auto; min-height: 0; }
 .send-footer {
-  position: sticky; bottom: 0; margin-top: auto;
+  position: relative; bottom: auto; flex: none; margin-top: auto;
   background: var(--bg); border-top: 1px solid var(--line);
   padding: 12px 16px 16px; display: flex; gap: 10px;
 }
@@ -545,8 +593,9 @@ body.full .screen-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 /* Sub-pages (send, settings, …) live in .screen-scroll. It has to be a flex column
    so a short .screen grows to the column and margin-top:auto footers (.send-footer)
    sit on the bottom, the same way .confirm-cover fills the column. */
-body.full .screen-scroll { display: flex; flex-direction: column; }
-body.full .screen-scroll > .screen { flex: 1 0 auto; display: flex; flex-direction: column; width: 100%; }
+body.full .screen-scroll { display: flex; flex-direction: column; overflow: hidden; }
+body.full .screen-scroll > .screen { flex: 1 1 auto; min-height: 0; max-height: 100%; overflow: hidden; display: flex; flex-direction: column; width: 100%; }
+body.full .screen > .screen-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 body.full .drawer { height: 100%; min-height: 0; }
 body.full .page-header { position: sticky; top: 0; }
 body.full .tabbar { position: sticky; bottom: 0; }
@@ -761,11 +810,14 @@ button.danger-btn { background: var(--bad); border-color: var(--bad); color: #ff
 .risk-nested { margin: 6px 0 0; padding-left: 18px; }
 .risk-banner-inputs { display: flex; flex-direction: column; gap: 8px; }
 
-.confirm-cover { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; min-height: 100%; overflow: auto; }
+.confirm-cover { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; min-height: 0; max-height: 100%; overflow: hidden; }
+.confirm-cover > .page-header,
+.confirm-cover > .approval-footer { flex: none; }
+.confirm-cover > .screen-body { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; }
 .has-tabs .confirm-cover { /* cover header + tab bar while confirming */ }
 /* Full view: overlays and confirm screens are portaled into .app-col, so they cover the column rather than the browser window. */
 body.full .overlay,
-body.full .confirm-cover { position: absolute; inset: 0; border-radius: 0; }
+body.full .confirm-cover { position: absolute; inset: 0; border-radius: 0; max-height: 100%; overflow: hidden; }
 
 /* popup: no classic scrollbar (it takes 15px and made the fixed-width body overflow sideways); a thin indicator shows only while scrolling */
 html.overlay-scroll { scrollbar-width: none; overflow-x: hidden; }

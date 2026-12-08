@@ -162,8 +162,8 @@ describe('full-view layout containment', () => {
     expect(read('src/ui/security.tsx')).toContain('<ColumnLayer>');
     expect(read('src/ui/popup.tsx')).toContain('seedFullHistory');
     expect(read('src/ui/popup.tsx')).toContain('<Header state={state} nav={nav} full />');
-    expect(css).toContain('body.full .screen-scroll { display: flex; flex-direction: column; }');
-    expect(css).toContain('body.full .screen-scroll > .screen { flex: 1 0 auto;');
+    expect(css).toContain('body.full .screen-scroll { display: flex; flex-direction: column; overflow: hidden; }');
+    expect(css).toContain('body.full .screen-scroll > .screen { flex: 1 1 auto;');
     expect(read('src/ui/popup.tsx')).toContain("addEventListener('popstate'");
     expect(read('src/ui/popup.tsx')).toContain("addEventListener('hashchange'");
     expect(read('src/ui/popup.tsx')).toContain('history.pushState');

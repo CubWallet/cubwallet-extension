@@ -5,7 +5,8 @@ import { ColumnLayer, PageHeader } from './kit';
 import { formatAmount } from '../lib/amount';
 import type { WalletOpsPreview } from '../lib/messages';
 import type { ConfirmVisual } from '../lib/confirm-visual';
-import { AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, txErrorAside } from './confirm-card';
+import { AuthNote, ConfirmFooter, ConfirmSummaryCard, FeeLine, txErrorAside } from './confirm-card';
+import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatProposalExpiration, walletProposalView } from '../lib/proposal-wrap';
@@ -85,6 +86,7 @@ export function ConfirmOps({
         <div className="screen-body">
           <div className="risk-wall" data-testid="risk-wall">
             <h1>{t('高风险操作', 'High-risk operation')}</h1>
+            <ChangePreview preview={sim?.preview ?? null} lang={lang} />
             {cardVisual ? <div className="summary" data-testid="headline">{lang === 'en' ? cardVisual.headlineEn : cardVisual.headlineZh}</div> : null}
             {proposalNode}
             {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
@@ -104,12 +106,19 @@ export function ConfirmOps({
             ) : null}
             <AuthNote note={preview.authNote} txError={txError} />
             {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
-            <div className="row">
-              <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
-              <button type="button" className="primary" data-testid="defi-confirm-go" disabled={!gate.approveEnabled} onClick={submitAck}>{busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}</button>
-            </div>
           </div>
         </div>
+        <ConfirmFooter
+          onReject={onBack}
+          onApprove={submitAck}
+          rejectLabel={t('取消', 'Cancel')}
+          approveLabel={busy ? t('提交中…', 'Submitting…') : t('签名并广播', 'Sign and broadcast')}
+          disabled={!gate.approveEnabled}
+          busy={busy}
+          rejectTestId="defi-confirm-back"
+          approveTestId="defi-confirm-go"
+          danger
+        />
       </div>
       </ColumnLayer>
     );
@@ -120,6 +129,7 @@ export function ConfirmOps({
     <div className="screen confirm-cover" data-testid="defi-confirm">
         <PageHeader title={pageTitle} onBack={onBack} />
       <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
+        <ChangePreview preview={sim?.preview ?? null} lang={lang} />
         {cardVisual ? <ConfirmSummaryCard visual={cardVisual} lang={lang} /> : null}
         {proposalNode}
         {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
@@ -127,9 +137,6 @@ export function ConfirmOps({
         <AuthNote note={preview.authNote} txError={txError} />
         {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
         <ErrorBox error={error} />
-        <DetailsFold>
-          {sim ? <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div> : null}
-        </DetailsFold>
       </div>
       <ConfirmFooter
         onReject={onBack}
