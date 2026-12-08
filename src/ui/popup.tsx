@@ -15,6 +15,7 @@ import { NetworksScreen } from './networks';
 import { SettingsScreen, SettingsPage } from './settings';
 import { HelpScreen } from './help';
 import { DefiScreen } from './defi';
+import { AssetIssuerScreen } from './asset-issuer';
 import { HistoryScreen } from './history';
 import type { Nav } from './nav';
 import { installOverlayScroll } from './overlay-scroll';
@@ -92,7 +93,8 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'networks': body = <NetworksScreen state={state} onState={setState} onBack={nav.back} initialManage={route.arg === 'manage'} />; break;
     case 'settings': body = <SettingsScreen state={state} nav={nav} page={route.arg as SettingsPage | undefined} />; break;
     case 'help': body = <HelpScreen nav={nav} />; break;
-    case 'defi': body = <DefiScreen state={state} nav={nav} />; break;
+    case 'defi': body = <DefiScreen state={state} nav={nav} initial={route.arg} />; break;
+    case 'asset-tools': body = <AssetIssuerScreen state={state} nav={nav} assetId={route.arg} />; break;
     case 'history': body = <HistoryScreen state={state} nav={nav} />; break;
     default: body = <Home state={state} nav={nav} />;
   }

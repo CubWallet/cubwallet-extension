@@ -9,6 +9,7 @@ import { PriceChart } from '../components/Chart';
 import { TradePanel } from '../components/TradePanel';
 import { Icon, Panel, Pct, Tabs, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { cancelOrderOp } from '../lib/wallet';
+import { EditOrder } from '../components/EditOrder';
 import { formatAmount } from '../../../../src/lib/amount';
 import { deepestPool, poolSwaps, swapsToCandles } from '../lib/poolhist';
 import type { PoolObject } from '../../../../src/lib/swap';
@@ -58,6 +59,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const [bottom, setBottom] = useState<'orders' | 'pools' | 'about'>('orders');
   const [mode, setMode] = useState<'swap' | 'limit'>('swap');
   const [picked, setPicked] = useState<{ v: number; n: number } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -186,7 +188,11 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
                     const op = orderPrice(o, tid, { [tid]: token.precision, [qid]: quote.precision });
                     const forSale = Number(o.for_sale) / 10 ** (o.sell_price.base.asset_id === tid ? token.precision : quote.precision);
                     const amt = op.side === 'sell' ? forSale : forSale / op.price;
-                    return <tr key={o.id}><td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td><button className="small-btn" onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button></td></tr>;
+                    return <tr key={o.id}><td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td>
+                      <button className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="edit-order">{t('改单', 'Update')}</button>
+                      <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button>
+                      {editing === o.id && w.account ? <EditOrder order={o} accountId={w.account.id} precision={(id) => (id === tid ? token.precision : quote.precision)} onSubmit={async (opn) => { const r = await w.sign([opn]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
+                    </td></tr>;
                   })}</tbody>
                 </table>
               )

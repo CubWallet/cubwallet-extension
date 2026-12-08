@@ -6,6 +6,7 @@ import { usePortfolio } from '../lib/portfolio';
 import { fmtPrice, fmtUsd, fromChainTime } from '../lib/market';
 import { href } from '../lib/router';
 import { cancelOrderOp } from '../lib/wallet';
+import { EditOrder } from '../components/EditOrder';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { formatAmount } from '../../../../src/lib/amount';
@@ -22,6 +23,7 @@ export function PortfolioPage() {
   const [showSmall, setShowSmall] = useState(false);
   const [transfer, setTransfer] = useState<{ assetId?: string } | null>(null);
   const [receive, setReceive] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
   const orderAssets = w.orders.flatMap((o) => [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]).join(',');
   useEffect(() => { if (orderAssets) void m.loadAssets(orderAssets.split(',')); /* eslint-disable-next-line */ }, [orderAssets]);
 
@@ -45,7 +47,7 @@ export function PortfolioPage() {
   const small = pf.holdings.filter(isSmall);
   const shown = showSmall ? pf.holdings : pf.holdings.filter((h) => !isSmall(h));
   const sym = (id: string) => m.assets.get(id)?.symbol ?? id;
-  const prec = (id: string) => m.assets.get(id)?.precision ?? 0;
+  const prec = (id: string): number | null => (m.assets.has(id) ? m.assets.get(id)!.precision : null);
   return (
     <div className="page" data-testid="portfolio-page">
       <div className="pf-head">
@@ -70,7 +72,7 @@ export function PortfolioPage() {
           <tbody>{shown.map((h) => (
             <tr key={h.id} data-testid="holding-row">
               <td><div className="tok"><TokenIcon id={h.id} symbol={h.symbol} size={26} /><div><b>{h.symbol}</b> {h.whitelisted ? <Verified title={t('已验证', 'Verified')} /> : null}<div className="muted small">{h.id}</div></div></div></td>
-              <td className="r">{formatAmount(h.amount, h.precision)}</td>
+              <td className="r">{h.precisionKnown ? formatAmount(h.amount, h.precision) : '…'}</td>
               <td className="r">{h.priceBts != null && m.btsUsd ? fmtUsd(h.priceBts * m.btsUsd) : '—'}<div className="muted small">{h.id === '1.3.0' ? '' : h.priceBts != null ? `${fmtPrice(h.priceBts)} BTS` : ''}</div></td>
               <td className="r"><Pct v={h.change24h} /></td>
               <td className="r"><b>{fmtUsd(h.usd)}</b></td>
@@ -88,14 +90,20 @@ export function PortfolioPage() {
             <thead><tr><th>{t('订单', 'Order')}</th><th>{t('卖出', 'Selling')}</th><th>{t('价格', 'Price')}</th><th>{t('过期', 'Expires')}</th><th /></tr></thead>
             <tbody>{w.orders.map((o) => {
               const b = o.sell_price.base, q = o.sell_price.quote;
-              const price = (Number(q.amount) / 10 ** prec(q.asset_id)) / (Number(b.amount) / 10 ** prec(b.asset_id));
+              const bp = prec(b.asset_id), qp = prec(q.asset_id);
+              const price = bp == null || qp == null ? NaN : (Number(q.amount) / 10 ** qp) / (Number(b.amount) / 10 ** bp);
               return (
                 <tr key={o.id}>
                   <td className="muted">{o.id}</td>
-                  <td>{formatAmount(o.for_sale, prec(b.asset_id))} {sym(b.asset_id)} → {sym(q.asset_id)}</td>
+                  <td>{prec(b.asset_id) == null ? '…' : formatAmount(o.for_sale, prec(b.asset_id)!)} {sym(b.asset_id)} → {sym(q.asset_id)}</td>
                   <td>{fmtPrice(price)} {sym(q.asset_id)}/{sym(b.asset_id)}</td>
                   <td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleString()}</td>
-                  <td className="r"><a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a> <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="pf-cancel">{t('取消', 'Cancel')}</button></td>
+                  <td className="r">
+                    <a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a>
+                    <button className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="pf-edit">{t('改单', 'Update')}</button>
+                    <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="pf-cancel">{t('取消', 'Cancel')}</button>
+                    {editing === o.id ? <EditOrder order={o} accountId={w.account!.id} precision={prec} onSubmit={async (op) => { const r = await w.sign([op]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
+                  </td>
                 </tr>
               );
             })}</tbody>

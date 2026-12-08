@@ -4,9 +4,10 @@
  * service worker and tests share the same rules. Flash-loan borrow must be paired
  * with repay in the same tx.
  */
-import { OPS_BY_ID, OPS_BY_NAME, MAX_OPS_PER_LEVEL } from './ops';
+import { OPS_BY_ID, OPS_BY_NAME, MAX_OPS_PER_LEVEL, MAX_PROPOSAL_DEPTH } from './ops';
 import type { Operation } from './ops';
 import { assertWitnessPayload, isWitnessOpName } from './witness-ops';
+import { ASSET_OP_NAMES, assertAssetOpShape } from './asset-ops';
 
 export const WALLET_DEFI_OPS = [
   'ticket_create', 'ticket_update',
@@ -15,14 +16,32 @@ export const WALLET_DEFI_OPS = [
   'account_upgrade',
   'call_order_update', 'bid_collateral',
   'liquidity_pool_deposit', 'liquidity_pool_withdraw',
-  'limit_order_create', 'limit_order_cancel',
+  'liquidity_pool_create', 'liquidity_pool_delete', 'liquidity_pool_exchange', 'liquidity_pool_update',
+  'limit_order_create', 'limit_order_cancel', 'limit_order_update',
   'account_update',
   'proposal_create', 'proposal_update', 'proposal_delete',
   'witness_create', 'witness_update',
+  'vesting_balance_create', 'vesting_balance_withdraw',
+  ...ASSET_OP_NAMES,
 ] as const;
 
-/** Operations a wallet-built proposal may wrap. */
-export const PROPOSABLE_OPS = ['transfer', 'account_update'] as const;
+/**
+ * Operations a wallet-built proposal may wrap. Virtual operations stay out.
+ * Nested proposal_create is not in this list; depth is still capped at MAX_PROPOSAL_DEPTH.
+ */
+export const PROPOSABLE_OPS = [
+  'transfer', 'account_update',
+  'limit_order_create', 'limit_order_cancel', 'limit_order_update',
+  'call_order_update', 'bid_collateral',
+  'liquidity_pool_create', 'liquidity_pool_delete', 'liquidity_pool_deposit', 'liquidity_pool_withdraw',
+  'liquidity_pool_exchange', 'liquidity_pool_update',
+  'account_upgrade',
+  'ticket_create', 'ticket_update',
+  'witness_create', 'witness_update',
+  'vesting_balance_create', 'vesting_balance_withdraw',
+  'samet_fund_create', 'samet_fund_delete', 'samet_fund_update', 'samet_fund_borrow', 'samet_fund_repay',
+  ...ASSET_OP_NAMES,
+] as const;
 export type WalletDefiOp = typeof WALLET_DEFI_OPS[number];
 
 export const TICKET_TYPES: { id: number; zh: string; en: string }[] = [
@@ -71,7 +90,25 @@ function accountField(name: string, data: Record<string, unknown>): string | und
     liquidity_pool_withdraw: 'account',
     limit_order_create: 'seller',
     limit_order_cancel: 'fee_paying_account',
+    limit_order_update: 'seller',
     account_update: 'account',
+    vesting_balance_create: 'creator',
+    vesting_balance_withdraw: 'owner',
+    liquidity_pool_create: 'account',
+    liquidity_pool_delete: 'account',
+    liquidity_pool_exchange: 'account',
+    liquidity_pool_update: 'account',
+    asset_create: 'issuer',
+    asset_update: 'issuer',
+    asset_update_bitasset: 'issuer',
+    asset_update_feed_producers: 'issuer',
+    asset_issue: 'issuer',
+    asset_reserve: 'payer',
+    asset_fund_fee_pool: 'from_account',
+    asset_claim_fees: 'issuer',
+    asset_claim_pool: 'issuer',
+    asset_publish_feed: 'publisher',
+    asset_update_issuer: 'issuer',
     proposal_create: 'fee_paying_account',
     proposal_update: 'fee_paying_account',
     proposal_delete: 'fee_paying_account',
@@ -109,11 +146,14 @@ export function assertWalletDefiOps(ops: Operation[], accountId: string, prefix?
     if (opName(op) === 'call_order_update') assertCallOrderShape(op[1] as Record<string, unknown>);
     if (opName(op) === 'bid_collateral') assertBidShape(op[1] as Record<string, unknown>);
     if (opName(op) === 'limit_order_create') assertLimitCreateShape(op[1] as Record<string, unknown>);
-    if (opName(op) === 'limit_order_cancel') {
-      const order = String((op[1] as { order?: string }).order ?? '');
-      if (!/^1\.7\.\d+$/.test(order)) throw new Error('订单 ID 格式不正确');
+    if (opName(op) === 'limit_order_cancel') assertLimitCancelShape(op[1] as Record<string, unknown>);
+    if (opName(op) === 'limit_order_update') assertLimitUpdateShape(op[1] as Record<string, unknown>);
+    if ((ASSET_OP_NAMES as readonly string[]).includes(opName(op))) assertAssetOpShape(opName(op), op[1] as Record<string, unknown>);
+    if (opName(op) === 'vesting_balance_withdraw') {
+      const id = String((op[1] as { vesting_balance?: string }).vesting_balance ?? '');
+      if (!/^1\.13\.\d+$/.test(id)) throw new Error('锁仓余额 ID 格式不正确');
     }
-    if (opName(op) === 'proposal_create') assertProposalCreateShape(op[1] as Record<string, unknown>);
+    if (opName(op) === 'proposal_create') assertProposalCreateShape(op[1] as Record<string, unknown>, prefix);
     if (opName(op) === 'proposal_update') assertProposalUpdateShape(op[1] as Record<string, unknown>, accountId);
     if (opName(op) === 'proposal_delete') {
       const d = op[1] as { proposal?: string; using_owner_authority?: unknown };
@@ -172,32 +212,115 @@ function assertLimitCreateShape(d: Record<string, unknown>): void {
   if (!d.expiration) throw new Error('挂单须指定过期时间');
 }
 
-function assertProposalCreateShape(d: Record<string, unknown>): void {
+function assertLimitCancelShape(d: Record<string, unknown>): void {
+  const order = String(d.order ?? '');
+  if (!/^1\.7\.\d+$/.test(order)) throw new Error('订单 ID 格式不正确');
+}
+
+function assertLimitUpdateShape(d: Record<string, unknown>): void {
+  assertLimitCancelShape(d);
+  if (!/^1\.2\.\d+$/.test(String(d.seller ?? ''))) throw new Error('改单账户无效');
+  const price = d.new_price as { base?: unknown; quote?: unknown } | undefined;
+  const delta = d.delta_amount_to_sell;
+  if (!price && delta == null && !d.new_expiration) throw new Error('改单至少要修改价格、数量或过期时间');
+  if (price) {
+    if (signedInt(price.base, '价格') <= 0n || signedInt(price.quote, '价格') <= 0n) throw new Error('新价格必须大于 0');
+    assetIdOf(price.base, '价格');
+    assetIdOf(price.quote, '价格');
+  }
+  if (delta != null) {
+    signedInt(delta, '数量变化');
+    assetIdOf(delta, '数量变化');
+  }
+}
+
+function assertAccountId(id: unknown, label: string): void {
+  if (!/^1\.2\.\d+$/.test(String(id ?? ''))) throw new Error(`${label}账户无效`);
+}
+
+function assertVotingOptions(opts: unknown): void {
+  if (!opts || typeof opts !== 'object') throw new Error('投票选项无效');
+  const o = opts as Record<string, unknown>;
+  if (typeof o.memo_key !== 'string' || !o.memo_key) throw new Error('投票选项缺少备注公钥');
+  if (!/^1\.2\.\d+$/.test(String(o.voting_account ?? ''))) throw new Error('投票代理账户无效');
+  if (!Array.isArray(o.votes)) throw new Error('投票列表无效');
+  if (!Number.isInteger(Number(o.num_witness)) || !Number.isInteger(Number(o.num_committee))) throw new Error('投票数量无效');
+}
+
+/** How many proposal_create wrappers sit above `depth` (0 = the op itself). */
+export function proposalNesting(op: Operation, depth = 0): number {
+  if (depth > MAX_PROPOSAL_DEPTH) return depth;
+  if (opName(op) !== 'proposal_create') return depth;
+  const inner = ((op[1] as { proposed_ops?: { op: Operation }[] }).proposed_ops ?? []);
+  let max = depth + 1;
+  for (const w of inner) {
+    if (w?.op) max = Math.max(max, proposalNesting(w.op, depth + 1));
+  }
+  return max;
+}
+
+function assertProposableOp(op: Operation, prefix: string | undefined, depth: number): void {
+  if (depth > MAX_PROPOSAL_DEPTH) throw new Error('提案嵌套过深');
+  const def = OPS_BY_ID.get(op[0]);
+  const name = opName(op);
+  if (def?.virtual) throw new Error(`${name} 是链上自动生成的虚拟操作,不能放进提案`);
+  if (!PROPOSABLE_OPS.includes(name as typeof PROPOSABLE_OPS[number])) throw new Error(`钱包内提案不支持操作 ${name}`);
+  const x = op[1] as Record<string, any>;
+  if (name === 'transfer') {
+    assertAccountId(x.from, '提案转账付款');
+    assertAccountId(x.to, '提案转账收款');
+    if (x.from === x.to) throw new Error('提案转账的付款方与收款方不能相同');
+    if (signedInt(x.amount, '转账') <= 0n) throw new Error('提案转账数量必须大于 0');
+    assetIdOf(x.amount, '转账');
+  } else if (name === 'account_update') {
+    assertAccountId(x.account, '提案修改的');
+    const ext = x.extensions;
+    if (ext && !Array.isArray(ext) && (ext.owner_special_authority || ext.active_special_authority)) throw new Error('钱包内提案不得设置特殊权限');
+    if (x.owner || x.active) {
+      if (x.new_options) throw new Error('钱包内权限提案不修改账户选项');
+    } else if (x.new_options) {
+      assertVotingOptions(x.new_options);
+    } else throw new Error('提案修改权限须包含 owner 或 active,或包含投票选项');
+  } else if (name === 'limit_order_create') assertLimitCreateShape(x);
+  else if (name === 'limit_order_cancel') assertLimitCancelShape(x);
+  else if (name === 'limit_order_update') assertLimitUpdateShape(x);
+  else if (name === 'call_order_update') assertCallOrderShape(x);
+  else if (name === 'bid_collateral') assertBidShape(x);
+  else if (name === 'account_upgrade' && x.upgrade_to_lifetime_member !== true) throw new Error('账户升级必须选择终身会员');
+  else if (name === 'ticket_create' || name === 'ticket_update') {
+    const t = Number(x.target_type);
+    if (!Number.isInteger(t) || t < 0 || t > 4) throw new Error('锁仓类型无效');
+  } else if (name === 'liquidity_pool_deposit' || name === 'liquidity_pool_withdraw' || name === 'liquidity_pool_exchange' || name === 'liquidity_pool_update' || name === 'liquidity_pool_delete') {
+    if (!/^1\.19\.\d+$/.test(String(x.pool ?? ''))) throw new Error('流动池 ID 格式不正确');
+  } else if (isWitnessOpName(name)) {
+    if (!prefix) throw new Error('见证人操作需要网络前缀');
+    assertWitnessPayload(name, x, prefix);
+  } else if ((ASSET_OP_NAMES as readonly string[]).includes(name)) assertAssetOpShape(name, x);
+  else if (name === 'vesting_balance_withdraw' && !/^1\.13\.\d+$/.test(String(x.vesting_balance ?? ''))) throw new Error('锁仓余额 ID 格式不正确');
+  else if (name === 'vesting_balance_create') {
+    assertAccountId(x.creator, '锁仓创建');
+    assertAccountId(x.owner, '锁仓接收');
+  }
+}
+
+function assertProposalCreateShape(d: Record<string, unknown>, prefix?: string, depth = 1): void {
   const inner = d.proposed_ops as { op: Operation }[] | undefined;
   if (!Array.isArray(inner) || !inner.length) throw new Error('提案至少包含一个操作');
   if (inner.length > MAX_OPS_PER_LEVEL) throw new Error(`提案最多 ${MAX_OPS_PER_LEVEL} 个操作`);
+  if (depth > MAX_PROPOSAL_DEPTH) throw new Error('提案嵌套过深');
   if (!d.expiration_time) throw new Error('提案须指定过期时间');
   const r = d.review_period_seconds;
   if (r != null && (!Number.isInteger(Number(r)) || Number(r) < 0)) throw new Error('审核期必须是非负整数(秒)');
+  const ops: Operation[] = [];
   for (const w of inner) {
     const op = (w && (w as { op?: Operation }).op) as Operation;
+    if (!op || !Array.isArray(op)) throw new Error('提案中的操作格式不正确');
     const name = opName(op);
-    if (!PROPOSABLE_OPS.includes(name as typeof PROPOSABLE_OPS[number])) throw new Error(`钱包内提案不支持操作 ${name}`);
-    const x = op[1] as Record<string, any>;
-    if (name === 'transfer') {
-      if (!/^1\.2\.\d+$/.test(String(x.from ?? '')) || !/^1\.2\.\d+$/.test(String(x.to ?? ''))) throw new Error('提案转账账户无效');
-      if (x.from === x.to) throw new Error('提案转账的付款方与收款方不能相同');
-      if (signedInt(x.amount, '转账') <= 0n) throw new Error('提案转账数量必须大于 0');
-      assetIdOf(x.amount, '转账');
-    }
-    if (name === 'account_update') {
-      if (!/^1\.2\.\d+$/.test(String(x.account ?? ''))) throw new Error('提案修改的账户无效');
-      if (!x.owner && !x.active) throw new Error('提案修改权限须包含 owner 或 active');
-      if (x.new_options) throw new Error('钱包内权限提案不修改账户选项');
-      const ext = x.extensions;
-      if (ext && !Array.isArray(ext) && (ext.owner_special_authority || ext.active_special_authority)) throw new Error('钱包内提案不得设置特殊权限');
-    }
+    if (name === 'proposal_create') throw new Error('钱包内提案不能再嵌套提案');
+    assertProposableOp(op, prefix, depth);
+    ops.push(op);
   }
+  if (ops.some((o) => opName(o) === 'samet_fund_borrow' || opName(o) === 'samet_fund_repay')) assertFlashLoanPaired(ops);
 }
 
 function assertProposalUpdateShape(d: Record<string, unknown>, accountId: string): void {

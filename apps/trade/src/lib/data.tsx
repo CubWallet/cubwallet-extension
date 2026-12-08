@@ -55,6 +55,7 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
       ];
       for (const a of res) if (a) cache.set(a.id, a);
     }
+    if (missing.length) setState((x) => ({ ...x, assets: new Map(cache) }));
     return keys.map((k) => (isId(k) ? cache.get(k) : [...cache.values()].find((a) => a.symbol === k))).filter(Boolean) as ChainAsset[];
   }, []);
 

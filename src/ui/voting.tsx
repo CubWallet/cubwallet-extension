@@ -6,11 +6,13 @@ import { formatAmount } from '../lib/amount';
 import { buildVotingOptions, isSelfVoting, PROXY_TO_SELF } from '../lib/voting';
 import type { VoteCandidate, VotingInfo, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { usePropose } from './propose';
 
 export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
+  const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const load = useAsync();
   const [info, setInfo] = useState<VotingInfo | null>(null);
   const [proxy, setProxy] = useState('');
@@ -35,7 +37,7 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
     return <TxSuccess title={t('投票已提交', 'Vote submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认投票', 'Confirm vote')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+    return <ConfirmOps title={t('确认投票', 'Confirm vote')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
   }
 
   const toggle = (id: string) => setVotes((v) => v.includes(id) ? v.filter((x) => x !== id) : [...v, id]);
@@ -52,12 +54,13 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
       votingAccount = acc.id;
     }
     const opts = buildVotingOptions(info.options, { votingAccount, votes });
-    void flow.runPreview([['account_update', {
+    const packed = await propose.wrap([['account_update', {
       fee: { amount: 0, asset_id: '1.3.0' },
       account: accountId,
       new_options: opts,
       extensions: [],
     }]]);
+    void flow.runPreview(packed.operations, packed.signer);
   };
   const prec = 5;
   const list = (items: VoteCandidate[], extra: VoteCandidate[], kind: 'witness' | 'committee') => {
@@ -114,6 +117,7 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
         ) : load.busy ? <p className="small muted">{t('正在读取投票数据…', 'Loading voting data…')}</p> : null}
         {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
         <ErrorBox error={flow.previewRun.error} />
+        {propose.bar}
         <button className="primary big" data-testid="vote-continue" disabled={watchOnly || flow.previewRun.busy || !info} onClick={() => void submit().catch((e) => flow.previewRun.setError((e as Error).message))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
       </div>
     </div>

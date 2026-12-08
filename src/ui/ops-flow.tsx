@@ -8,15 +8,18 @@ import type { ConfirmVisual } from '../lib/confirm-visual';
 import { AuthNote, ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, txErrorAside } from './confirm-card';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
+import { formatProposalExpiration, walletProposalView } from '../lib/proposal-wrap';
 
 export function ConfirmOps({
-  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details, headline, visual,
+  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details, headline, visual, operations,
 }: {
   /** optional plain-language summary of what is being signed (shown above the risk wall / fee) */
   details?: React.ReactNode;
   /** short headline shown in the summary card, e.g. 升级终身会员 */
   headline?: string;
   visual?: ConfirmVisual;
+  /** Raw operations being confirmed. A proposal_create wrapper replaces the form headline. */
+  operations?: unknown[] | null;
   title: string;
   preview: WalletOpsPreview;
   busy: boolean;
@@ -53,16 +56,36 @@ export function ConfirmOps({
   };
   const feeDisplay = `${formatAmount(preview.fee, preview.feePrecision)} ${preview.feeSymbol}`;
   const aside = txErrorAside(txError, preview.authNote);
-  const cardVisual: ConfirmVisual | null = visual ?? (headline ? { headlineZh: headline, headlineEn: headline } : null);
+  const proposal = walletProposalView(operations ?? null, lang, {
+    accounts: preview.accounts ?? {},
+    assets: preview.assets ?? {},
+    myAccounts: Object.keys(preview.accounts ?? {}),
+  });
+  const when = proposal ? formatProposalExpiration(proposal.expiration) : null;
+  const proposalNode = proposal && when ? (
+    <div className="proposal-confirm" data-testid="proposal-confirm">
+      <div className="small">{t('支付手续费的账户', 'Fee-paying account')} <b>{proposal.feePayerName}</b></div>
+      <div className="small" data-testid="proposal-expiration">{t('过期', 'Expires')} <b>{when.local}</b> <span className="muted">({t('链上', 'on chain')} {when.utc})</span></div>
+      <div className="small">{t('审核期', 'Review period')} <b>{proposal.reviewSeconds == null ? t('无', 'none') : `${proposal.reviewSeconds}s`}</b></div>
+      <ol className="proposal-ops" data-testid="proposal-nested">
+        {proposal.nested.map((op) => <li key={op.path}><b>{op.label}</b> {lang === 'en' ? op.headline : op.summary}</li>)}
+      </ol>
+    </div>
+  ) : null;
+  const cardVisual: ConfirmVisual | null = proposal
+    ? { headlineZh: '创建提案', headlineEn: 'Create proposal' }
+    : (visual ?? (headline ? { headlineZh: headline, headlineEn: headline } : null));
+  const pageTitle = proposal ? t('创建提案', 'Create proposal') : title;
 
   if (gate.showWall) {
     return (
       <div className="screen confirm-cover" data-testid="defi-confirm">
-        <PageHeader title={title} onBack={onBack} />
+        <PageHeader title={pageTitle} onBack={onBack} />
         <div className="screen-body">
           <div className="risk-wall" data-testid="risk-wall">
             <h1>{t('高风险操作', 'High-risk operation')}</h1>
             {cardVisual ? <div className="summary" data-testid="headline">{lang === 'en' ? cardVisual.headlineEn : cardVisual.headlineZh}</div> : null}
+            {proposalNode}
             {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
             {requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。请输入账户名并重新输入钱包密码。', 'This transaction needs the owner key. Type the account name and re-enter the wallet password.')}</p> : null}
             <ul className="risk-reasons">{(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
@@ -92,9 +115,10 @@ export function ConfirmOps({
 
   return (
     <div className="screen confirm-cover" data-testid="defi-confirm">
-      <PageHeader title={title} onBack={onBack} />
+        <PageHeader title={pageTitle} onBack={onBack} />
       <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
         {cardVisual ? <ConfirmSummaryCard visual={cardVisual} lang={lang} /> : null}
+        {proposalNode}
         {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
         <FeeLine display={feeDisplay} />
         <AuthNote note={preview.authNote} txError={txError} />
@@ -122,21 +146,23 @@ export function useOpsFlow(accountId: string) {
   const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
   const [preview, setPreview] = useState<WalletOpsPreview | null>(null);
   const [ops, setOps] = useState<unknown[] | null>(null);
+  const [signer, setSigner] = useState(accountId);
   const [txid, setTxid] = useState<string | null>(null);
   const previewRun = useAsync();
   const submit = useAsync();
-  const runPreview = (operations: unknown[]) => previewRun.run(async () => {
-    const p = await send<WalletOpsPreview>({ type: 'previewWalletOps', accountId, operations });
+  const runPreview = (operations: unknown[], signerId = accountId) => previewRun.run(async () => {
+    const p = await send<WalletOpsPreview>({ type: 'previewWalletOps', accountId: signerId, operations });
     setOps(operations);
+    setSigner(signerId);
     setPreview(p);
     setStep('confirm');
   });
   const runExecute = (ownerPassword?: string, confirmName?: string) => submit.run(async () => {
     if (!ops) return;
-    const r = await send<{ txid: string }>({ type: 'executeWalletOps', accountId, operations: ops, ownerPassword, confirmName });
+    const r = await send<{ txid: string }>({ type: 'executeWalletOps', accountId: signer, operations: ops, ownerPassword, confirmName });
     setTxid(r.txid);
     setStep('success');
   });
   const backToForm = () => { setStep('form'); setPreview(null); };
-  return { step, preview, txid, previewRun, submit, runPreview, runExecute, backToForm, setStep };
+  return { step, preview, txid, ops, previewRun, submit, runPreview, runExecute, backToForm, setStep };
 }

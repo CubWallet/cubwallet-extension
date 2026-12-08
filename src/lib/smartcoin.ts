@@ -107,7 +107,7 @@ export function formatQuotePerBase(
   return `1 ${baseSymbol} ≈ ${v.toFixed(digits)} ${quoteSymbol}`;
 }
 
-export type RatioLevel = 'ok' | 'near' | 'danger';
+export type RatioLevel = 'ok' | 'near' | 'danger' | 'nofeed';
 
 export function ratioLevel(crX1000: bigint | null, mcr: number): RatioLevel {
   if (crX1000 == null) return 'danger';
@@ -118,7 +118,29 @@ export function ratioLevel(crX1000: bigint | null, mcr: number): RatioLevel {
   return 'ok';
 }
 
+/**
+ * Home / notification level. `extraX1000` is added to MCR (300 = MCR + 0.3).
+ * At or below MCR is danger; within the extra band is near.
+ * A missing feed is `nofeed` (not a liquidation warning).
+ */
+export function callOrderAlertLevel(crX1000: bigint | null, mcr: number, extraX1000 = 300): RatioLevel {
+  if (crX1000 == null) return 'nofeed';
+  if (!Number.isInteger(mcr) || mcr < MIN_COLLATERAL_RATIO) return 'nofeed';
+  const extra = Number.isInteger(extraX1000) && extraX1000 > 0 ? extraX1000 : 0;
+  const m = BigInt(mcr);
+  if (crX1000 <= m) return 'danger';
+  if (crX1000 <= m + BigInt(extra)) return 'near';
+  return 'ok';
+}
+
 export function ratioWarning(crX1000: bigint | null, mcr: number, tcr?: number | null): { level: RatioLevel; zh: string; en: string } | null {
+  if (crX1000 == null) {
+    return {
+      level: 'nofeed',
+      zh: '没有有效喂价,无法计算抵押率,这不是爆仓预警。',
+      en: 'There is no price feed, so the collateral ratio cannot be calculated. This is not a liquidation warning.',
+    };
+  }
   const lvl = ratioLevel(crX1000, mcr);
   const mcrTxt = formatRatioPct(mcr);
   const crTxt = formatRatioPct(crX1000);

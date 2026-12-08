@@ -71,6 +71,16 @@ function General({ nav }: { nav: Nav }) {
           </select>
         </Row>
         <Row title={t('自动更新资产白名单', 'Update asset whitelist')} desc={t('每天从项目仓库读取一次最新的兑换资产白名单,失败时用安装包自带的版本', 'Once a day, fetch the latest swap asset whitelist from the project repo; the bundled list is used otherwise')}><Toggle label="remote whitelist" testid="pref-remote-whitelist" checked={p.remoteWhitelist} onChange={(v) => upd({ remoteWhitelist: v })} /></Row>
+        <Row title={t('待批准提案提醒', 'Proposal approval alerts')} desc={t('在图标上显示数量,并在首页和系统通知里提醒新提案', 'Show a count on the icon, plus a home banner and a notification for new proposals')}><Toggle label="proposal alerts" testid="pref-proposal-alerts" checked={p.proposalAlerts} onChange={(v) => upd({ proposalAlerts: v })} /></Row>
+        <Row title={t('债仓爆仓提醒', 'Debt liquidation alerts')} desc={t('抵押率进入预警区间时在首页高亮,并在级别变化时通知', 'Highlight positions on the home screen and notify when the risk level changes')}>
+          <Toggle label="call order alerts" testid="pref-call-alerts" checked={p.callOrderAlerts} onChange={(v) => upd({ callOrderAlerts: v })} />
+        </Row>
+        <Row title={t('债仓预警高出维持抵押率', 'Warn above maintenance ratio')} desc={t('例如 0.3 表示维持抵押率 + 0.3 就开始预警', 'For example 0.3 warns at the maintenance ratio plus 0.3')}>
+          <input data-testid="pref-call-threshold" type="number" min={0} max={5} step={0.1} value={(p.callOrderWarnExtra / 1000).toString()} onChange={(e) => {
+            const n = Math.round(Number(e.target.value) * 1000);
+            if (Number.isInteger(n)) upd({ callOrderWarnExtra: n });
+          }} />
+        </Row>
         <Row title={t('默认网络', 'Default network')} desc={t('浏览器启动时切换到此网络', 'Selected when the browser starts')}>
           <select data-testid="pref-network" value={p.defaultNetwork} onChange={(e) => upd({ defaultNetwork: e.target.value })}>
             {Object.values(NETWORKS).map((n) => <option key={n.id} value={n.id}>{n.id === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}</option>)}

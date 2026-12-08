@@ -33,10 +33,13 @@ export interface HighRiskReason {
 }
 
 export interface Simulation {
-  /** net asset movements excluding fees (negative = spend) */
+  /** net asset movements excluding fees (negative = spend). Proposal inners are not included. */
   deltas: SimAmount[];
   fees: SimAmount[];
   unknown: { name: string; labelZh: string; labelEn: string }[];
+  /** Balance effects of operations nested in a proposal. They happen only if the proposal executes. */
+  laterDeltas?: SimAmount[];
+  laterUnknown?: { name: string; labelZh: string; labelEn: string }[];
   highRisk: boolean;
   /** overall risk after escalation (high / caution / normal) */
   risk: Risk;
@@ -199,6 +202,10 @@ export function assessOpRisk(op: Operation, ctx: SimulateCtx): { high: boolean; 
     reasons.push({ zh: '此操作会更换资产发行人', en: 'This operation changes the asset issuer' });
     confirmName = acctName(payload.new_issuer ?? payload.issuer, ctx);
   }
+  if (name === 'asset_reserve') {
+    reasons.push({ zh: '此操作会永久销毁资产,无法撤回', en: 'This operation permanently burns the asset and cannot be undone' });
+    confirmName = acctName(payload.payer, ctx);
+  }
   if (name === 'asset_update' && assetUpdatePermissionChange(payload, ctx)) {
     reasons.push({ zh: '此操作可能修改资产权限或标志', en: 'This operation may change asset permissions or flags' });
     confirmName = acctName(payload.issuer, ctx);
@@ -229,8 +236,17 @@ interface Acc {
   deltas: Map<string, SimAmount>;
   fees: Map<string, SimAmount>;
   unknown: Simulation['unknown'];
+  laterDeltas: Map<string, SimAmount>;
+  laterUnknown: Simulation['unknown'];
   /** true while applying ops nested in a proposal: their fees are charged only if the proposal executes */
   nested?: boolean;
+}
+
+function deltaMap(acc: Acc): Map<string, SimAmount> {
+  return acc.nested ? acc.laterDeltas : acc.deltas;
+}
+function pushUnknown(acc: Acc, item: Simulation['unknown'][number]) {
+  (acc.nested ? acc.laterUnknown : acc.unknown).push(item);
 }
 
 function takeFee(acc: Acc, payload: Record<string, unknown>, ctx: SimulateCtx, payer?: unknown) {
@@ -251,8 +267,8 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       const amount = amtOf(payload.amount);
       takeFee(acc, payload, ctx, payload.from);
       if (amount) {
-        if (isMine(payload.from, ctx)) addDelta(acc.deltas, amount.assetId, -amount.amount, ctx);
-        if (isMine(payload.to, ctx)) addDelta(acc.deltas, amount.assetId, amount.amount, ctx);
+        if (isMine(payload.from, ctx)) addDelta(deltaMap(acc), amount.assetId, -amount.amount, ctx);
+        if (isMine(payload.to, ctx)) addDelta(deltaMap(acc), amount.assetId, amount.amount, ctx);
       }
       return;
     }
@@ -260,8 +276,8 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       const amount = amtOf(payload.amount);
       takeFee(acc, payload, ctx, payload.issuer);
       if (amount) {
-        if (isMine(payload.from, ctx)) addDelta(acc.deltas, amount.assetId, -amount.amount, ctx);
-        if (isMine(payload.to, ctx)) addDelta(acc.deltas, amount.assetId, amount.amount, ctx);
+        if (isMine(payload.from, ctx)) addDelta(deltaMap(acc), amount.assetId, -amount.amount, ctx);
+        if (isMine(payload.to, ctx)) addDelta(deltaMap(acc), amount.assetId, amount.amount, ctx);
       }
       return;
     }
@@ -269,13 +285,22 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       takeFee(acc, payload, ctx, payload.seller);
       const sell = amtOf(payload.amount_to_sell);
       const recv = amtOf(payload.min_to_receive);
-      if (sell && isMine(payload.seller, ctx)) addDelta(acc.deltas, sell.assetId, -sell.amount, ctx, { max: true });
-      if (recv && isMine(payload.seller, ctx)) addDelta(acc.deltas, recv.assetId, recv.amount, ctx, { estimated: true });
+      if (sell && isMine(payload.seller, ctx)) addDelta(deltaMap(acc), sell.assetId, -sell.amount, ctx, { max: true });
+      if (recv && isMine(payload.seller, ctx)) addDelta(deltaMap(acc), recv.assetId, recv.amount, ctx, { estimated: true });
       return;
     }
     case 'limit_order_cancel': {
       takeFee(acc, payload, ctx, payload.fee_paying_account);
-      acc.unknown.push({ name, labelZh: '取消限价单（退回余额取决于未成交数量）', labelEn: 'Cancel limit order (refund depends on the unfilled amount)' });
+      pushUnknown(acc, { name, labelZh: '取消限价单（退回余额取决于未成交数量）', labelEn: 'Cancel limit order (refund depends on the unfilled amount)' });
+      return;
+    }
+    case 'limit_order_update': {
+      takeFee(acc, payload, ctx, payload.seller);
+      const delta = amtOf(payload.delta_amount_to_sell);
+      if (delta && isMine(payload.seller, ctx)) addDelta(deltaMap(acc), delta.assetId, -delta.amount, ctx);
+      if (payload.new_price) {
+        pushUnknown(acc, { name, labelZh: '修改限价单价格（成交数量取决于新价格）', labelEn: 'Update limit order price (fill amount depends on the new price)' });
+      }
       return;
     }
     case 'call_order_update': {
@@ -283,16 +308,16 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       const col = amtOf(payload.delta_collateral);
       const debt = amtOf(payload.delta_debt);
       if (isMine(payload.funding_account, ctx)) {
-        if (col) addDelta(acc.deltas, col.assetId, -col.amount, ctx); // positive delta_collateral = lock more
-        if (debt) addDelta(acc.deltas, debt.assetId, debt.amount, ctx);
+        if (col) addDelta(deltaMap(acc), col.assetId, -col.amount, ctx); // positive delta_collateral = lock more
+        if (debt) addDelta(deltaMap(acc), debt.assetId, debt.amount, ctx);
       }
       return;
     }
     case 'bid_collateral': {
       takeFee(acc, payload, ctx, payload.bidder);
       const col = amtOf(payload.additional_collateral);
-      if (col && isMine(payload.bidder, ctx)) addDelta(acc.deltas, col.assetId, -col.amount, ctx);
-      acc.unknown.push({ name, labelZh: '竞价抵押（成交后获得的结算份额取决于清算结果）', labelEn: 'Collateral bid (settlement proceeds depend on the auction outcome)' });
+      if (col && isMine(payload.bidder, ctx)) addDelta(deltaMap(acc), col.assetId, -col.amount, ctx);
+      pushUnknown(acc, { name, labelZh: '竞价抵押（成交后获得的结算份额取决于清算结果）', labelEn: 'Collateral bid (settlement proceeds depend on the auction outcome)' });
       return;
     }
         case 'account_create': {
@@ -308,13 +333,13 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
     case 'asset_issue': {
       takeFee(acc, payload, ctx, payload.issuer);
       const amount = amtOf(payload.asset_to_issue);
-      if (amount && isMine(payload.issue_to_account, ctx)) addDelta(acc.deltas, amount.assetId, amount.amount, ctx);
+      if (amount && isMine(payload.issue_to_account, ctx)) addDelta(deltaMap(acc), amount.assetId, amount.amount, ctx);
       return;
     }
     case 'asset_reserve': {
       takeFee(acc, payload, ctx, payload.payer);
       const amount = amtOf(payload.amount_to_reserve);
-      if (amount && isMine(payload.payer, ctx)) addDelta(acc.deltas, amount.assetId, -amount.amount, ctx);
+      if (amount && isMine(payload.payer, ctx)) addDelta(deltaMap(acc), amount.assetId, -amount.amount, ctx);
       return;
     }
     case 'asset_fund_fee_pool': {
@@ -322,7 +347,7 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       const amount = amtOf({ amount: payload.amount, asset_id: '1.3.0' });
       // amount is in CORE (BTS)
       if (isMine(payload.from_account, ctx) && payload.amount != null) {
-        addDelta(acc.deltas, '1.3.0', -asBig(payload.amount), ctx);
+        addDelta(deltaMap(acc), '1.3.0', -asBig(payload.amount), ctx);
       }
       return;
     }
@@ -331,8 +356,8 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       const sell = amtOf(payload.amount_to_sell);
       const recv = amtOf(payload.min_to_receive);
       if (isMine(payload.account, ctx)) {
-        if (sell) addDelta(acc.deltas, sell.assetId, -sell.amount, ctx, { max: true });
-        if (recv) addDelta(acc.deltas, recv.assetId, recv.amount, ctx, { estimated: true });
+        if (sell) addDelta(deltaMap(acc), sell.assetId, -sell.amount, ctx, { max: true });
+        if (recv) addDelta(deltaMap(acc), recv.assetId, recv.amount, ctx, { estimated: true });
       }
       return;
     }
@@ -341,18 +366,18 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       const a = amtOf(payload.amount_a);
       const b = amtOf(payload.amount_b);
       if (isMine(payload.account, ctx)) {
-        if (a) addDelta(acc.deltas, a.assetId, -a.amount, ctx, { max: true });
-        if (b) addDelta(acc.deltas, b.assetId, -b.amount, ctx, { max: true });
+        if (a) addDelta(deltaMap(acc), a.assetId, -a.amount, ctx, { max: true });
+        if (b) addDelta(deltaMap(acc), b.assetId, -b.amount, ctx, { max: true });
       }
       // LP share received is not known exactly without the pool state
-      acc.unknown.push({ name, labelZh: '注入流动性池（获得的份额取决于池状态）', labelEn: 'Pool deposit (shares received depend on pool state)' });
+      pushUnknown(acc, { name, labelZh: '注入流动性池（获得的份额取决于池状态）', labelEn: 'Pool deposit (shares received depend on pool state)' });
       return;
     }
     case 'liquidity_pool_withdraw': {
       takeFee(acc, payload, ctx, payload.account);
       const share = amtOf(payload.share_amount);
-      if (share && isMine(payload.account, ctx)) addDelta(acc.deltas, share.assetId, -share.amount, ctx, { max: true });
-      acc.unknown.push({ name, labelZh: '从流动性池取出（返还的资产取决于池状态）', labelEn: 'Pool withdraw (assets returned depend on pool state)' });
+      if (share && isMine(payload.account, ctx)) addDelta(deltaMap(acc), share.assetId, -share.amount, ctx, { max: true });
+      pushUnknown(acc, { name, labelZh: '从流动性池取出（返还的资产取决于池状态）', labelEn: 'Pool withdraw (assets returned depend on pool state)' });
       return;
     }
     case 'liquidity_pool_create': {
@@ -360,15 +385,15 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
       const a = amtOf(payload.amount_a);
       const b = amtOf(payload.amount_b);
       if (isMine(payload.account, ctx)) {
-        if (a) addDelta(acc.deltas, a.assetId, -a.amount, ctx);
-        if (b) addDelta(acc.deltas, b.assetId, -b.amount, ctx);
+        if (a) addDelta(deltaMap(acc), a.assetId, -a.amount, ctx);
+        if (b) addDelta(deltaMap(acc), b.assetId, -b.amount, ctx);
       }
       return;
     }
     case 'ticket_create': {
       takeFee(acc, payload, ctx, payload.account);
       const amount = amtOf(payload.amount);
-      if (amount && isMine(payload.account, ctx)) addDelta(acc.deltas, amount.assetId, -amount.amount, ctx);
+      if (amount && isMine(payload.account, ctx)) addDelta(deltaMap(acc), amount.assetId, -amount.amount, ctx);
       return;
     }
     case 'proposal_create':
@@ -377,7 +402,7 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
     case 'proposal_update':
       takeFee(acc, payload, ctx, payload.fee_paying_account);
       if (!ctx.proposalOps?.[String(payload.proposal ?? '')]) {
-        acc.unknown.push({ name, labelZh: '更新提案（未载入提案内容，无法预估内部操作）', labelEn: 'Update proposal (proposal body not loaded; inner ops cannot be estimated)' });
+        pushUnknown(acc, { name, labelZh: '更新提案（未载入提案内容，无法预估内部操作）', labelEn: 'Update proposal (proposal body not loaded; inner ops cannot be estimated)' });
       }
       return;
     case 'proposal_delete':
@@ -406,7 +431,7 @@ function applyOp(op: Operation, ctx: SimulateCtx, acc: Acc) {
     default: {
       const payer = payload.fee_paying_account ?? payload.account ?? payload.payer ?? payload.issuer ?? payload.from;
       takeFee(acc, payload, ctx, payer);
-      acc.unknown.push({
+      pushUnknown(acc, {
         name,
         labelZh: `${labelZhOf(def, name)}（余额变化无法准确预估）`,
         labelEn: `${labelEnOf(def, name)} (balance effect cannot be determined)`,
@@ -468,6 +493,12 @@ export function formatSimulationLines(sim: Omit<Simulation, 'summaryZh' | 'summa
       partsEn.push(extraEn);
     }
   }
+  const laterZh = effectLine(sim.laterDeltas ?? [], sim.laterUnknown ?? [], 'zh');
+  const laterEn = effectLine(sim.laterDeltas ?? [], sim.laterUnknown ?? [], 'en');
+  if (laterZh) {
+    partsZh.push(`提案执行后：${laterZh}`);
+    partsEn.push(`After the proposal executes: ${laterEn}`);
+  }
   if (!partsZh.length) {
     partsZh.push('未检测到余额变化');
     partsEn.push('No balance change detected');
@@ -475,10 +506,29 @@ export function formatSimulationLines(sim: Omit<Simulation, 'summaryZh' | 'summa
   return { zh: partsZh.join('。'), en: partsEn.join('. ') };
 }
 
+/** One sentence of balance effects, without the "proposal executes later" prefix. */
+function effectLine(deltas: SimAmount[], unknown: Simulation['unknown'], lang: 'zh' | 'en'): string {
+  const spends = deltas.filter((d) => d.amount < 0n);
+  const recvs = deltas.filter((d) => d.amount > 0n);
+  const spend = spends.map((d) => `${d.max ? (lang === 'zh' ? '最多 ' : 'up to ') : ''}${fmtAmt({ ...d, amount: -d.amount })}`).join(' + ');
+  const recv = recvs.map((d) => `${d.estimated ? (lang === 'zh' ? '约 ' : 'about ') : ''}${fmtAmt(d)}`).join(' + ');
+  const bits: string[] = [];
+  if (lang === 'zh') {
+    if (spend) bits.push(`支出 ${spend}`);
+    if (recv) bits.push(`收到${recv.startsWith('约') ? '' : ' '}${recv}`);
+    if (unknown.length) bits.push(`余额变化无法确定：${unknown.map((u) => u.labelZh).join('；')}`);
+  } else {
+    if (spend) bits.push(`spend ${spend}`);
+    if (recv) bits.push(`receive ${recv}`);
+    if (unknown.length) bits.push(`balance effect cannot be determined: ${unknown.map((u) => u.labelEn).join('; ')}`);
+  }
+  return bits.join(lang === 'zh' ? '，' : ', ');
+}
+
 export function simulateOperations(ops: Operation[], ctx: SimulateCtx): Simulation {
   const top = ops;
   const flat = flattenOps(top, ctx);
-  const acc: Acc = { deltas: new Map(), fees: new Map(), unknown: [] };
+  const acc: Acc = { deltas: new Map(), fees: new Map(), unknown: [], laterDeltas: new Map(), laterUnknown: [] };
   // Apply top-level ops (flatten already includes nested; skip applying proposal inners twice
   // by applying every unique op in `flat`, but proposal_create itself only takes the fee).
   const applied = new Set<Operation>();
@@ -523,7 +573,8 @@ export function simulateOperations(ops: Operation[], ctx: SimulateCtx): Simulati
 
   const deltas = [...acc.deltas.values()].filter((d) => d.amount !== 0n);
   const fees = [...acc.fees.values()].filter((d) => d.amount !== 0n);
-  const base = { deltas, fees, unknown: acc.unknown, highRisk: anyHigh, risk, highRiskReasons: uniqueReasons(reasons), confirmName, entireBalance };
+  const laterDeltas = [...acc.laterDeltas.values()].filter((d) => d.amount !== 0n);
+  const base = { deltas, fees, unknown: acc.unknown, laterDeltas, laterUnknown: acc.laterUnknown, highRisk: anyHigh, risk, highRiskReasons: uniqueReasons(reasons), confirmName, entireBalance };
   const lines = formatSimulationLines(base);
   return { ...base, summaryZh: lines.zh, summaryEn: lines.en };
 }

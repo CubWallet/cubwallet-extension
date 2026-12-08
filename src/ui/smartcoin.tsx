@@ -6,6 +6,7 @@ import { formatAmount, parseAmount } from '../lib/amount';
 import { applyDeltas, asBig, collateralRatioX1000, formatRatioPct, percentToRatio, ratioWarning } from '../lib/smartcoin';
 import type { AssetRef, CallPositionView, SmartcoinState, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
+import { usePropose } from './propose';
 
 type Mode = 'borrow' | 'repay' | 'add' | 'remove' | 'bid';
 
@@ -13,6 +14,7 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
+  const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const load = useAsync();
   const [data, setData] = useState<SmartcoinState | null>(null);
   const [query, setQuery] = useState('');
@@ -75,30 +77,33 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
     return <TxSuccess title={t('智能币交易已提交', 'Smartcoin transaction submitted')} message={t('交易已提交。可在区块浏览器查看。', 'Submitted. View it in the explorer.')} txid={flow.txid} txUrl={explorer('tx', flow.txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onBack} onDone={onBack} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (flow.step === 'confirm' && flow.preview) {
-    return <ConfirmOps title={t('确认智能币操作', 'Confirm smartcoin')} preview={flow.preview} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
+    return <ConfirmOps title={t('确认智能币操作', 'Confirm smartcoin')} preview={flow.preview} operations={flow.ops} busy={flow.submit.busy} error={flow.submit.error} txError={flow.preview.txError} accountName={state.accounts.find((a) => a.id === accountId)?.name ?? ''} requiresOwner={flow.preview.requiresOwner} onBack={flow.backToForm} onSubmit={flow.runExecute} />;
   }
 
   const search = () => void send<(AssetRef & { bitasset?: string })[]>({ type: 'searchBitassets', query }).then(setHits);
-  const submit = () => {
+  const submit = async () => {
     if (!market || !preview || 'error' in preview) return;
+    let raw: unknown[];
     if (mode === 'bid') {
       if (preview.dCol <= 0n || preview.dDebt <= 0n) return;
-      void flow.runPreview([['bid_collateral', {
+      raw = [['bid_collateral', {
         fee: { amount: 0, asset_id: '1.3.0' }, bidder: accountId,
         additional_collateral: { amount: preview.dCol.toString(), asset_id: market.backing.id },
         debt_covered: { amount: preview.dDebt.toString(), asset_id: market.asset.id },
         extensions: [],
-      }]]);
-      return;
+      }]];
+    } else {
+      if (preview.dCol === 0n && preview.dDebt === 0n && preview.tcr == null) return;
+      const extensions = preview.tcr != null ? { target_collateral_ratio: preview.tcr } : [];
+      raw = [['call_order_update', {
+        fee: { amount: 0, asset_id: '1.3.0' }, funding_account: accountId,
+        delta_collateral: { amount: preview.dCol.toString(), asset_id: market.backing.id },
+        delta_debt: { amount: preview.dDebt.toString(), asset_id: market.asset.id },
+        extensions,
+      }]];
     }
-    if (preview.dCol === 0n && preview.dDebt === 0n && preview.tcr == null) return;
-    const extensions = preview.tcr != null ? { target_collateral_ratio: preview.tcr } : [];
-    void flow.runPreview([['call_order_update', {
-      fee: { amount: 0, asset_id: '1.3.0' }, funding_account: accountId,
-      delta_collateral: { amount: preview.dCol.toString(), asset_id: market.backing.id },
-      delta_debt: { amount: preview.dDebt.toString(), asset_id: market.asset.id },
-      extensions,
-    }]]);
+    const packed = await propose.wrap(raw);
+    void flow.runPreview(packed.operations, packed.signer);
   };
 
   const bal = (id: string) => data?.balances.find((b) => b.asset_id === id);
@@ -200,7 +205,8 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
 
             {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
             <ErrorBox error={flow.previewRun.error} />
-            <button className="primary big" data-testid="smartcoin-continue" disabled={watchOnly || flow.previewRun.busy || !preview || 'error' in preview} onClick={submit}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+            {propose.bar}
+            <button className="primary big" data-testid="smartcoin-continue" disabled={watchOnly || flow.previewRun.busy || !preview || 'error' in preview} onClick={() => void submit()}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
           </>
         ) : load.busy ? <p className="small muted">{t('正在读取智能币数据…', 'Loading smartcoin data…')}</p> : null}
       </div>

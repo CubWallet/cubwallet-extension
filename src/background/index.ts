@@ -28,10 +28,13 @@ import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
+import { walletCanStillApprove } from '../lib/proposal-need';
+import { alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMaterial, resolveKeyMaterial, type VaultKeyMaterial } from '../lib/sign-auth';
-import { applyDeltas, asBig, collateralRatioX1000, ratioWarning } from '../lib/smartcoin';
+import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
+import { humanPrice } from '../lib/order-update';
 import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
 import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
@@ -192,15 +195,19 @@ const PENDING_ALARM = 'bts-pending';
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === ALARM) void enforceAutoLock(true);
   if (a.name === PENDING_ALARM) void pollPending();
+  if (a.name === alertAlarmName()) void runAlertScan();
 });
 try {
-  chrome.notifications.onClicked.addListener((nid) => { void openTxNotification(nid); });
+  chrome.notifications.onClicked.addListener((nid) => { void openAlertNotification(nid).then((handled) => { if (!handled) void openTxNotification(nid); }); });
 } catch {
   /* notifications permission may be missing in older installs until reload */
 }
 // every worker start (browser launch, or revived by an event after being recycled): honour a deadline that
 // passed while we were asleep, and re-create the alarm if it went missing
 void enforceAutoLock();
+configureAlerts({ client, getProposals });
+void chrome.alarms.create(alertAlarmName(), { periodInMinutes: 5 });
+void runAlertScan();
 chrome.idle.setDetectionInterval(60);
 chrome.idle.onStateChanged.addListener((s) => {
   if (s === 'locked') void lock();
@@ -997,6 +1004,87 @@ async function getAssetDetails(assetId: string, accountId?: string): Promise<Ass
   };
 }
 
+async function getIssuerAsset(assetId: string, accountId?: string): Promise<import('../lib/messages').IssuerAssetView> {
+  const details = await getAssetDetails(assetId, accountId);
+  const meta = await store.getMeta();
+  const [asset] = await client(meta.network).getObjects([details.id]);
+  const dynId = asset?.dynamic_asset_data_id as string | undefined;
+  const baId = asset?.bitasset_data_id as string | undefined;
+  const extra = await client(meta.network).getObjects([dynId, baId].filter(Boolean) as string[]);
+  const byId = new Map(extra.filter(Boolean).map((o: any) => [o.id, o]));
+  const dyn = dynId ? byId.get(dynId) : undefined;
+  const ba = baId ? byId.get(baId) : undefined;
+  const cer = asset?.options?.core_exchange_rate ?? {};
+  const feeds: string[] = [];
+  if (Array.isArray(ba?.feeds)) {
+    for (const row of ba.feeds) {
+      const id = Array.isArray(row) ? String(row[0]) : '';
+      if (/^1\.2\.\d+$/.test(id)) feeds.push(id);
+    }
+  }
+  if (Array.isArray(ba?.feed_producers)) {
+    for (const id of ba.feed_producers) if (/^1\.2\.\d+$/.test(String(id))) feeds.push(String(id));
+  }
+  const producers = [...new Set(feeds)];
+  const names = producers.length ? await resolveAccounts(meta.network, producers) : {};
+  const ext = ba?.options?.extensions;
+  const extObj = ext && !Array.isArray(ext) ? ext : {};
+  const mcr = Number(extObj.maintenance_collateral_ratio ?? ba?.current_feed?.maintenance_collateral_ratio ?? 0) || undefined;
+  const mssr = Number(extObj.maximum_short_squeeze_ratio ?? ba?.current_feed?.maximum_short_squeeze_ratio ?? 0) || undefined;
+  return {
+    id: details.id,
+    symbol: details.symbol,
+    precision: details.precision,
+    issuer: details.issuer,
+    issuerName: details.issuerName,
+    description: details.description,
+    shortName: details.shortName,
+    currentSupply: details.currentSupply,
+    accumulatedFees: String(dyn?.accumulated_fees ?? '0'),
+    feePool: String(dyn?.fee_pool ?? '0'),
+    maxSupply: details.maxSupply,
+    marketFeePercent: details.marketFeePercent,
+    marketFeeRaw: Number(asset?.options?.market_fee_percent ?? 0),
+    maxMarketFee: details.maxMarketFee,
+    flags: details.flags,
+    issuerPermissions: details.issuerPermissions,
+    coreExchangeBase: String(cer.base?.amount ?? '0'),
+    coreExchangeQuote: String(cer.quote?.amount ?? '0'),
+    coreExchangeBaseAsset: String(cer.base?.asset_id ?? details.id),
+    coreExchangeQuoteAsset: String(cer.quote?.asset_id ?? '1.3.0'),
+    isBitasset: !!baId,
+    backingAsset: ba?.options?.short_backing_asset ? String(ba.options.short_backing_asset) : undefined,
+    feedLifetimeSec: ba?.options?.feed_lifetime_sec != null ? Number(ba.options.feed_lifetime_sec) : undefined,
+    minimumFeeds: ba?.options?.minimum_feeds != null ? Number(ba.options.minimum_feeds) : undefined,
+    forceSettlementDelaySec: ba?.options?.force_settlement_delay_sec != null ? Number(ba.options.force_settlement_delay_sec) : undefined,
+    forceSettlementOffsetPercent: ba?.options?.force_settlement_offset_percent != null ? Number(ba.options.force_settlement_offset_percent) : undefined,
+    maximumForceSettlementVolume: ba?.options?.maximum_force_settlement_volume != null ? Number(ba.options.maximum_force_settlement_volume) : undefined,
+    maintenanceCollateralRatio: mcr,
+    maximumShortSqueezeRatio: mssr,
+    feedProducers: producers,
+    feedProducerNames: names,
+    youAreIssuer: !!accountId && accountId === details.issuer,
+    youCanPublishFeed: !!accountId && producers.includes(accountId),
+    currentFeedInput: await currentFeedInputOf(meta.network, details.id, details.precision, ba),
+  };
+}
+
+async function currentFeedInputOf(n: NetworkId, debtAssetId: string, debtPrecision: number, ba: any): Promise<string | undefined> {
+  const settlement = ba?.current_feed?.settlement_price;
+  if (!settlement?.base?.amount) return undefined;
+  try {
+    const oriented = feedAsDebtPerCollateral(settlement, debtAssetId);
+    let backingPrec = 5;
+    if (oriented.backing !== '1.3.0') {
+      const [asset] = await client(n).getObjects([oriented.backing]);
+      if (asset?.precision != null) backingPrec = Number(asset.precision);
+    }
+    return humanPrice(oriented.base, oriented.quote, debtPrecision, backingPrec);
+  } catch {
+    return undefined;
+  }
+}
+
 async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean): Promise<ApprovalView> {
   const net = NETWORKS[n];
   // everything shown is derived from the bytes, not from caller-supplied JSON
@@ -1713,6 +1801,8 @@ async function previewWalletOps(req: Extract<UiRequest, { type: 'previewWalletOp
     feeAsset: fee.asset_id,
     feeSymbol: feeMeta?.symbol ?? NETWORKS[n].coreSymbol,
     feePrecision: feeMeta?.precision ?? 5,
+    accounts: view.accounts,
+    assets: view.assets,
   };
 }
 
@@ -2429,6 +2519,18 @@ async function getProposals(accountId: string): Promise<{ items: ProposalView[];
       approvedKeys: approvable.filter((k) => aK.includes(k)),
       ownerKeyMissing: directOwner && !acct.hasOwnerKey,
       canDelete: !acct.watchOnly && directActive,
+      needsApproval: walletCanStillApprove({
+        inReview: reviewMs != null && head >= reviewMs,
+        requiredActive: rA,
+        requiredOwner: rO,
+        availableActive: aA,
+        availableOwner: aO,
+        availableKeys: aK,
+        authorities: Object.fromEntries([...reqMap.entries()].map(([id, obj]) => [id, {
+          active: obj?.active ? { weight_threshold: Number(obj.active.weight_threshold ?? 1), account_auths: (obj.active.account_auths ?? []).map(([k, w]: [string, number]) => [String(k), Number(w)] as [string, number]), key_auths: (obj.active.key_auths ?? []).map(([k, w]: [string, number]) => [String(k), Number(w)] as [string, number]) } : undefined,
+          owner: obj?.owner ? { weight_threshold: Number(obj.owner.weight_threshold ?? 1), account_auths: (obj.owner.account_auths ?? []).map(([k, w]: [string, number]) => [String(k), Number(w)] as [string, number]), key_auths: (obj.owner.key_auths ?? []).map(([k, w]: [string, number]) => [String(k), Number(w)] as [string, number]) } : undefined,
+        }])),
+      }, { id: acct.id, watchOnly: acct.watchOnly, hasOwnerKey: !!acct.hasOwnerKey, activePubs: [...activePubsMine] }) != null,
       status: [...rA.map((R) => ({ accountId: R, role: 'active' as const, satisfied: satisfied(R, 'active') })), ...rO.map((R) => ({ accountId: R, role: 'owner' as const, satisfied: satisfied(R, 'owner') }))],
     };
   });
@@ -2553,6 +2655,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       await unlockWithMigration(req.password);
       await armAutoLock();
       broadcastToDapps({ event: 'unlock' });
+      void runAlertScan();
       return getState();
     }
     case 'lock':
@@ -2565,6 +2668,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       await store.setMeta(meta);
       broadcastToDapps({ event: 'chainChanged', data: { chainId: NETWORKS[req.network].chainId, network: req.network } });
       void pokeDapps(); // permissions are per network, so the visible accounts change too
+      void runAlertScan();
       return getState();
     }
     case 'setAutoLock': {
@@ -2587,6 +2691,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       const perms1 = promoteAccount(perms0, meta.network, req.id);
       if (perms1 !== perms0) await store.setPermissions(perms1);
       void pokeDapps(); // sites granted this account now see it first
+      void runAlertScan();
       return getState();
     }
     case 'importAccountPassword':
@@ -2687,6 +2792,10 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getProposals(req.accountId);
     case 'getProposalParams':
       return getProposalParams();
+    case 'getHomeAlerts':
+      return runAlertScan();
+    case 'getIssuerAsset':
+      return getIssuerAsset(req.assetId, req.accountId);
     case 'estimateSwapFee':
       return estimateSwapFee(req.account);
     case 'previewWalletOps':

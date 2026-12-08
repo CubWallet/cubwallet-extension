@@ -6,7 +6,8 @@ import { AssetIcon, Avatar, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge }
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS } from '../lib/networks';
-import type { BalanceView, WalletState } from '../lib/messages';
+import type { BalanceView, HomeAlerts, WalletState } from '../lib/messages';
+import type { RatioLevel } from '../lib/smartcoin';
 import type { Nav } from './nav';
 import { SiteConnectPanel, WithConnDot, useSite } from './site-status';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
@@ -106,6 +107,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
+  const [alerts, setAlerts] = useState<HomeAlerts | null>(null);
   const whitelist = useWhitelist(state.network); // logos + verified badge for the asset list
   const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
@@ -114,6 +116,26 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     setBalances(null);
     setPrices(null);
     if (account) void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
+    if (!account) return;
+    let stop = false;
+    const apply = (v: HomeAlerts | undefined) => { if (!stop && v) setAlerts(v); };
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      void chrome.storage.local.get('homeAlertsCache').then((r) => {
+        const c = r.homeAlertsCache as { network?: string; view?: HomeAlerts } | undefined;
+        if (c?.network === state.network) apply(c.view);
+      });
+      const onStore = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+        if (area === 'local' && changes.homeAlertsCache) {
+          const c = changes.homeAlertsCache.newValue as { network?: string; view?: HomeAlerts } | undefined;
+          if (c?.network === state.network) apply(c.view);
+        }
+      };
+      chrome.storage.onChanged.addListener(onStore);
+      void send<HomeAlerts>({ type: 'getHomeAlerts' }).then(apply, () => {});
+      return () => { stop = true; chrome.storage.onChanged.removeListener(onStore); };
+    }
+    void send<HomeAlerts>({ type: 'getHomeAlerts' }).then(apply, () => {});
+    return () => { stop = true; };
   }, [account?.id, state.network]);
   // refresh after any wallet transaction is included (swap, order, transfer…), and when the popup regains focus
   const refresh = () => { if (account) void send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then(setBalances, () => {}); };
@@ -128,6 +150,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     if (currency === 'none') { setPrices(null); return; }
     void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> }>({ type: 'getPrices', assetIds: balances.map((b) => b.asset_id) }).then(setPrices, () => setPrices(null));
   }, [balances, currency, state.network]);
+  const [showAllCalls, setShowAllCalls] = useState(false);
   const net = NETWORKS[state.network];
   if (!account) {
     return (
@@ -180,6 +203,15 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         <ActionButton icon="send" label={t('发送', 'Send')} testid="act-send" disabled={account.watchOnly} onClick={() => nav.go('send')} />
         <ActionButton icon="receive" label={t('接收', 'Receive')} testid="act-receive" onClick={() => nav.go('receive')} />
       </div>
+      {alerts?.proposalAlerts && !account.watchOnly && alerts.proposals.some((p) => p.accountId === account.id) ? (
+        <button type="button" className="home-alert" data-testid="proposal-banner" onClick={() => nav.go('defi', 'proposals')}>
+          <b>{t(`${alerts.proposals.filter((p) => p.accountId === account.id).length} 笔提案待批准`, `${alerts.proposals.filter((p) => p.accountId === account.id).length} proposals need your approval`)}</b>
+          <span className="small">{t('打开提案 / 多签', 'Open proposals')}</span>
+        </button>
+      ) : null}
+      {alerts?.callOrderAlerts && alerts.positions.some((p) => p.accountId === account.id) ? (
+        <HomeCalls positions={alerts.positions.filter((p) => p.accountId === account.id)} expanded={showAllCalls} onExpand={() => setShowAllCalls(true)} onOpen={() => nav.go('defi', 'smartcoin')} />
+      ) : null}
       <div className="assets">
         <ErrorBox error={error} />
         {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
@@ -197,6 +229,30 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         </ul>
         {balances && hideZero && shown.length < balances.length ? <div className="small muted center-text">{t(`已隐藏 ${balances.length - shown.length} 个零余额资产`, `${balances.length - shown.length} zero balances hidden`)}</div> : null}
       </div>
+    </div>
+  );
+}
+
+const RISK_RANK: Record<RatioLevel, number> = { danger: 0, near: 1, nofeed: 2, ok: 3 };
+
+function HomeCalls({ positions, expanded, onExpand, onOpen }: { positions: HomeAlerts['positions']; expanded: boolean; onExpand: () => void; onOpen: () => void }) {
+  const t = useT();
+  const sorted = [...positions].sort((a, b) => RISK_RANK[a.level] - RISK_RANK[b.level] || Number(a.crX1000 ?? '999999') - Number(b.crX1000 ?? '999999'));
+  const shown = expanded ? sorted : sorted.slice(0, 3);
+  return (
+    <div className="defi-section" data-testid="home-call-orders">
+      {shown.map((p) => (
+        <button type="button" key={p.id} className={`position-card level-${p.level}`} data-testid="home-call-order" onClick={onOpen}>
+          <b>{p.debtAsset.symbol}</b>
+          <span className={`ratio ${p.level}`} data-testid="home-call-ratio">
+            {p.level === 'nofeed' ? t('无喂价', 'No feed') : `${t('抵押率', 'Ratio')} ${p.crText} · MCR ${(p.mcr / 10).toFixed(1)}%`}
+          </span>
+          <span className="small muted">{p.level === 'nofeed' ? t('没有有效喂价,无法判断爆仓价。', 'No price feed, so the liquidation price is unknown.') : `${t('爆仓价', 'Liquidation')} ${p.callPriceText}`}</span>
+        </button>
+      ))}
+      {!expanded && sorted.length > 3 ? (
+        <button type="button" className="small-btn" data-testid="home-calls-more" onClick={onExpand}>{t(`查看全部 ${sorted.length} 个`, `Show all ${sorted.length}`)}</button>
+      ) : null}
     </div>
   );
 }

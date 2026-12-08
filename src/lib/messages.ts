@@ -174,6 +174,8 @@ export type UiRequest =
   | ({ type: 'executeSecurityUpdate'; confirmName?: string; ownerPassword?: string; losePhrase?: string } & SecurityUpdateRequest)
   | { type: 'getProposals'; accountId: string }
   | { type: 'getProposalParams' }
+  | { type: 'getHomeAlerts' }
+  | { type: 'getIssuerAsset'; assetId: string; accountId?: string }
   | { type: 'estimateSwapFee'; account: string };
 
 export interface AccountSecurityView {
@@ -240,6 +242,8 @@ export interface ProposalView {
   canDelete: boolean;
   /** required authorities with the approvals already given, per required account */
   status: { accountId: string; role: 'active' | 'owner'; satisfied: boolean }[];
+  /** This wallet can still add an approval (direct, via account_auths, or by key). */
+  needsApproval: boolean;
 }
 
 export interface ProposalParams { maxLifetime: number; committeeReview: number; headTime: string }
@@ -275,6 +279,10 @@ export interface WalletOpsPreview {
   feeAsset: string;
   feeSymbol: string;
   feePrecision: number;
+  /** Account id → name, including ids nested inside a proposal. */
+  accounts?: Record<string, string>;
+  /** Asset id → symbol and precision, including ids nested inside a proposal. */
+  assets?: Record<string, { symbol: string; precision: number; issuer?: string }>;
 }
 
 export interface LifetimeStatus {
@@ -385,7 +393,7 @@ export interface CallPositionView {
   feedText: string;
   callPriceText: string;
   targetRatio?: number;
-  level: 'ok' | 'near' | 'danger';
+  level: 'ok' | 'near' | 'danger' | 'nofeed';
   warningZh?: string;
   warningEn?: string;
 }
@@ -440,7 +448,59 @@ export interface OpenOrderView {
   forSale: string;
   minReceive: string;
   priceText: string;
+  /** On-chain sell_price.base.amount (sell asset). */
+  priceBase: string;
+  /** On-chain sell_price.quote.amount (receive asset). */
+  priceQuote: string;
   expiration: string;
+}
+
+export interface HomeAlerts {
+  proposalCount: number;
+  proposals: { id: string; accountId: string; accountName: string }[];
+  positions: (CallPositionView & { accountId: string; accountName: string })[];
+  dangerCount: number;
+  nearCount: number;
+  proposalAlerts: boolean;
+  callOrderAlerts: boolean;
+}
+
+export interface IssuerAssetView {
+  id: string;
+  symbol: string;
+  precision: number;
+  issuer: string;
+  issuerName?: string;
+  description: string;
+  shortName?: string;
+  currentSupply: string;
+  accumulatedFees: string;
+  feePool: string;
+  maxSupply: string;
+  marketFeePercent: number;
+  marketFeeRaw: number;
+  maxMarketFee: string;
+  flags: number;
+  issuerPermissions: number;
+  coreExchangeBase: string;
+  coreExchangeQuote: string;
+  coreExchangeBaseAsset: string;
+  coreExchangeQuoteAsset: string;
+  isBitasset: boolean;
+  backingAsset?: string;
+  feedLifetimeSec?: number;
+  minimumFeeds?: number;
+  forceSettlementDelaySec?: number;
+  forceSettlementOffsetPercent?: number;
+  maximumForceSettlementVolume?: number;
+  maintenanceCollateralRatio?: number;
+  maximumShortSqueezeRatio?: number;
+  feedProducers: string[];
+  feedProducerNames: Record<string, string>;
+  youAreIssuer: boolean;
+  youCanPublishFeed: boolean;
+  /** Backing units per 1 debt unit, when a feed exists. Empty means the form must not invent a price. */
+  currentFeedInput?: string;
 }
 
 export interface WitnessRecordView {
