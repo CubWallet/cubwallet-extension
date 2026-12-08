@@ -9,7 +9,8 @@ import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
 import { isDangerWarning, txFeeSummary } from '../lib/confirm-visual';
 import { hexToBytes } from '../lib/bytes';
-import { NETWORKS } from '../lib/networks';
+import { formatHex, HEX_PREVIEW_BYTES, TEXT_PREVIEW_CHARS } from '../lib/sign-message';
+import { networkTitle } from '../lib/networks';
 import { PrefsProvider, usePrefs, useT } from './prefs';
 import { useWhitelist } from './whitelist-store';
 import {
@@ -56,6 +57,11 @@ function App() {
           setDone(t('已授权连接', 'Connected'));
           setTimeout(() => window.close(), 1200);
         })} onReject={reject} />
+      ) : view.kind === 'message' ? (
+        <SignMessage view={view} busy={busy} onApprove={() => run(async () => {
+          await send({ type: 'resolveApproval', id, approved: true });
+          setDone(t('消息已签名', 'Message signed'));
+        })} onReject={reject} />
       ) : (
         <Sign view={view} busy={busy} onApprove={(extra) => run(async () => {
           const r = await send<{ txid: string; broadcasted: boolean }>({ type: 'resolveApproval', id, approved: true, ownerPassword: extra?.ownerPassword, confirmName: extra?.confirmName });
@@ -86,12 +92,13 @@ function UnlockInline({ onDone, origin }: { onDone: () => void; origin: string }
 
 function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: (ids: string[]) => void; onReject: () => void }) {
   const t = useT();
+  const { lang } = usePrefs();
   const cands = view.candidates ?? [];
   const [sel, setSel] = useState<string[]>(cands.slice(0, 1).map((c) => c.id));
   return (
     <>
       <div className="approval-body">
-        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('连接请求', 'Connection request')}</h1>
         <p>{t('该站点请求查看以下账户的账户名和 ID，并可向你', 'This site wants to see the account names and IDs below, and may ')}<b>{t('请求', 'request')}</b>{t('签名（每次签名仍需你确认）。', ' signatures (each one still needs your confirmation).')}</p>
         {cands.length === 0 ? <div className="error">{t('当前网络没有账户', 'No accounts on this network')}</div> : null}
@@ -112,6 +119,101 @@ function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy
         rejectLabel={t('拒绝', 'Reject')}
         approveLabel={t('连接', 'Connect')}
         disabled={busy || sel.length === 0}
+        busy={busy}
+      />
+    </>
+  );
+}
+
+function SignMessage({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: () => void; onReject: () => void }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const [expanded, setExpanded] = useState(false);
+  const msg = view.message;
+  if (!msg) {
+    return (
+      <div className="page">
+        <p className="error">{t('无法显示这条消息,已拒绝。', 'This message cannot be shown and was rejected.')}</p>
+        <button type="button" onClick={onReject} data-testid="reject">{t('拒绝', 'Reject')}</button>
+      </div>
+    );
+  }
+  const asHex = msg.showHex || msg.text == null;
+  const full = asHex ? formatHex(msg.hex) : (msg.text ?? '');
+  const truncated = asHex ? msg.byteLength > HEX_PREVIEW_BYTES : (msg.text ?? '').length > TEXT_PREVIEW_CHARS;
+  const shown = !truncated || expanded
+    ? full
+    : (asHex ? formatHex(msg.hex.slice(0, HEX_PREVIEW_BYTES * 2)) : (msg.text ?? '').slice(0, TEXT_PREVIEW_CHARS));
+  const block = msg.blockReason ? (lang === 'en' ? msg.blockReason.en : msg.blockReason.zh) : '';
+  return (
+    <>
+      <header className="approval-head">
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
+        <h1>{t('签名消息', 'Sign message')}</h1>
+        {block ? <div className="error" data-testid="msg-block">{block}</div> : null}
+      </header>
+      <div className="approval-body">
+        <div className="msg-card">
+          <table>
+            <tbody>
+              <tr>
+                <th>{t('账户', 'Account')}</th>
+                <td data-testid="msg-account">{msg.accountName} ({msg.accountId})</td>
+              </tr>
+              <tr>
+                <th>{t('密钥', 'Key')}</th>
+                <td data-testid="msg-role">{t('备注公钥 (memo)', 'Memo public key (memo)')}</td>
+              </tr>
+              <tr>
+                <th>{t('公钥', 'Public key')}</th>
+                <td data-testid="msg-pubkey"><code>{msg.pubkey}</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <div className="muted small">{t('消息', 'Message')} · {t(`${msg.byteLength} 字节`, `${msg.byteLength} bytes`)}</div>
+          {asHex ? (
+            <p className="muted small" data-testid="msg-encoding">
+              {msg.encoding === 'hex'
+                ? t(
+                  '这是十六进制字节,不是一段可以直接阅读的文字。下面是字节预览。',
+                  'These are hex bytes, not plain text. The preview below is those bytes.',
+                )
+                : t(
+                  '这条消息含有不可打印字符,因此用十六进制显示,避免乱码。',
+                  'This message contains non-printable characters, so it is shown in hex.',
+                )}
+            </p>
+          ) : null}
+          <pre className="raw msg-body" data-testid="msg-body">{shown}{truncated && !expanded ? '…' : ''}</pre>
+          {truncated ? (
+            <button type="button" className="link" data-testid="msg-expand" onClick={() => setExpanded((v) => !v)}>
+              {expanded ? t('收起', 'Show less') : t('展开全部', 'Show all')}
+            </button>
+          ) : null}
+        </div>
+        <div className="warn" data-testid="msg-warning">
+          {t(
+            '这不是一笔交易,不会被广播。签名只证明你持有下面的密钥,网站可以用它登录或授权。',
+            'This is not a transaction and will not be broadcast. Signing proves you control this key. The site can use it to log you in or authorize an action.',
+          )}
+        </div>
+        {msg.alsoAuthority ? (
+          <div className="warn" data-testid="msg-key-overlap">
+            {t(
+              '这条备注公钥同时也在 active 或 owner 权限里。本次只签上面的消息,不会广播。以 chain id 开头的内容会被拒绝。',
+              'This memo public key is also in the active or owner authority. This only signs the message above and is not broadcast. Content that starts with a chain id is rejected.',
+            )}
+          </div>
+        ) : null}
+      </div>
+      <ConfirmFooter
+        onReject={onReject}
+        onApprove={onApprove}
+        rejectLabel={block ? t('关闭', 'Close') : t('拒绝', 'Reject')}
+        approveLabel={t('签名', 'Sign')}
+        disabled={busy || !!block}
         busy={busy}
       />
     </>
@@ -204,7 +306,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   if (gate.showWall) {
     return (
       <div className="risk-wall" data-testid="risk-wall">
-        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('高风险操作', 'High-risk operation')}</h1>
         <div className={`risk risk-high`} data-testid="risk">{t('风险等级', 'Risk')}:{riskWord}</div>
         <ul className="risk-reasons">
@@ -265,7 +367,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   return (
     <>
       <div className="approval-body">
-        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
         {desc.ops.length === 1 ? (
           <ConfirmSummaryCard

@@ -61,9 +61,31 @@ export interface AssetDetails {
 }
 
 
+/** What the message-sign confirm window shows. Bytes live on the pending record, not here. */
+export interface ApprovalMessage {
+  accountId: string;
+  accountName: string;
+  role: 'memo';
+  pubkey: string;
+  encoding: 'utf8' | 'hex';
+  /** Original message string from the dApp. */
+  raw: string;
+  /** Lowercase hex of the bytes that will be hashed. */
+  hex: string;
+  byteLength: number;
+  /** Printable UTF-8, or null when the UI must show hex. */
+  text: string | null;
+  showHex: boolean;
+  binary: boolean;
+  /** Memo public key is also in the active or owner authority. */
+  alsoAuthority: boolean;
+  /** Set when the request can be shown but must not be approved. */
+  blockReason?: { zh: string; en: string };
+}
+
 export interface ApprovalView {
   id: string;
-  kind: 'connect' | 'sign';
+  kind: 'connect' | 'sign' | 'message';
   origin: string;
   network: NetworkId;
   chainId: string;
@@ -92,6 +114,8 @@ export interface ApprovalView {
   authNote?: { zh: string; en: string };
   // connect
   candidates?: { id: string; name: string; watchOnly: boolean }[];
+  // message (bts_signMessage) — not a transaction
+  message?: ApprovalMessage;
 }
 
 /** UI -> background request (extension pages only). */

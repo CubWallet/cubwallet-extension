@@ -31,7 +31,7 @@ CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：�
 - **私钥不离开扩展：** 签名在扩展后台完成（Chrome 为 service worker，Firefox 为后台脚本），网页和 dApp 拿不到私钥。用户主动导出私钥时，必须再次输入钱包密码，密钥仅显示在扩展页面中。
 - **owner 密钥隔离：** owner 私钥单独加密保存（独立的盐和 IV，同样是 PBKDF2 600,000 次 + AES-GCM）。普通解锁只解密日常使用的 active / memo 密钥。dApp 不能在未明确同意的情况下使用 owner；需要 owner 时会额外警告，并要求再次输入钱包密码，签名后立即从内存清除。
 - **签名前检查：** 交易的 `chain_id` 必须与当前网络一致。过期时间必须在未来，且相对区块头时间不得超过 **1 小时**（比对链上常见的 1 天上限更严）。钱包自己构造的交易过期时间约为区块头时间加 10 分钟。
-- **每笔 dApp 请求都要确认：** 连接授权、签名、签名并广播都会弹出确认窗，并显示请求来源。没有静默签名。`bts_chainId` 和已授权账户查询不会弹窗。确认页先展示白话摘要，原始操作、过期时间和 `chain_id` 放在可展开的详情里。待签名字节会在扩展内反序列化后再展示，不以 dApp 传来的 JSON 为准。
+- **每笔 dApp 请求都要确认：** 连接授权、交易签名、签名并广播、消息签名都会弹出确认窗，并显示请求来源。没有静默签名。`bts_chainId` 和已授权账户查询不会弹窗。确认页先展示白话摘要，原始操作、过期时间和 `chain_id` 放在可展开的详情里。待签名字节会在扩展内反序列化后再展示，不以 dApp 传来的 JSON 为准。消息签名使用备注密钥，不是交易，也不会广播。
 - **高风险操作：** 修改权限等操作会显示警告和权限变更对比，必须输入账户名才能确认；需要 owner 时还要再输入钱包密码。
 - **自动锁定：** 默认距最后一次操作 15 分钟后锁定（可设为 1 / 5 / 15 / 30 / 60 / 240 分钟），在钱包里操作或网页发来请求都会重新计时；只是开着弹窗不算操作。系统锁屏时立即锁定。
 - **运行环境：** Manifest V3；特权上下文使用 LavaMoat 与 SES lockdown。扩展页 CSP 为 `default-src 'none'`、`script-src 'self'`、`style-src 'self'`、`img-src 'self' data:`、`object-src 'none'`，不加载远程脚本，也不向 dApp 来源请求 favicon。
@@ -48,7 +48,7 @@ CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：�
 | 网络 | BitShares **主网**和**测试网**，可切换；连接节点前会校验 `chain_id`。 |
 | 钱包功能 | 创建 / 导入钱包（账户名 + 密码、WIF）、观察账户、转账（含加密备注）、流动池兑换、限价挂单、终身会员、提案与多签、账户权限、兑换资产白名单、交易历史（Elasticsearch，失败时回退节点）、收款二维码。钱包内还可进行流动池注资 / 撤资、智能币、投票、见证人创建与更新等。 |
 | 交易网页 | [CubWallet Trade](https://cubwallet.github.io/trade/)：行情、兑换、挂单；签名仍在扩展中完成。 |
-| dApp | 注入 `window.bitshares`，方法为 `bts_chainId`、`bts_accounts`、`bts_requestAccounts`、`bts_signTransaction`、`bts_signAndBroadcast`。文档：[cubwallet.github.io/docs](https://cubwallet.github.io/docs/)；测试页：[cubwallet.github.io/test-dapp](https://cubwallet.github.io/test-dapp/)。 |
+| dApp | 注入 `window.bitshares`，方法为 `bts_chainId`、`bts_accounts`、`bts_requestAccounts`、`bts_signTransaction`、`bts_signAndBroadcast`、`bts_signMessage`（用备注密钥签消息，不是交易）。文档：[cubwallet.github.io/docs](https://cubwallet.github.io/docs/)；测试页：[cubwallet.github.io/test-dapp](https://cubwallet.github.io/test-dapp/)。 |
 
 **尚未支持：** 硬件钱包（Ledger、Trezor 等）、移动端（含 Firefox 安卓版）、Beet 兼容层，以及钓鱼网站拦截名单。
 

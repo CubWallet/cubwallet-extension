@@ -11,6 +11,12 @@ export interface Network {
   faucet: string;
 }
 
+/** Label shown in the wallet UI. `Network.label` stays the Chinese chain name used in stored data. */
+export function networkTitle(id: NetworkId, lang: 'zh' | 'en'): string {
+  if (lang === 'en') return id === 'testnet' ? 'BitShares Testnet' : 'BitShares Mainnet';
+  return id === 'testnet' ? 'BitShares 测试网' : 'BitShares 主网';
+}
+
 export const NETWORKS: Record<NetworkId, Network> = {
   mainnet: {
     id: 'mainnet',

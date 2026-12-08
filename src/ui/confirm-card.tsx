@@ -144,7 +144,7 @@ export function ConfirmFooter({
   danger?: boolean;
 }) {
   return (
-    <div className="approval-footer send-footer" data-testid="confirm-footer">
+    <div className="approval-footer" data-testid="confirm-footer">
       <button type="button" onClick={onReject} data-testid={rejectTestId}>{rejectLabel}</button>
       <button type="button" className={danger ? 'primary danger-btn' : 'primary'} data-testid={approveTestId} disabled={disabled || busy} onClick={onApprove}>{approveLabel}</button>
     </div>

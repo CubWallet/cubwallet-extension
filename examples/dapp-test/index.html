@@ -41,7 +41,7 @@
 
 <section class="card" id="sec-methods">
   <h2>2. 方法 <a class="doc-link" href="https://cubwallet.github.io/docs/api.html" target="_blank" rel="noreferrer noopener">文档</a></h2>
-  <p class="sub">每个已实现的 RPC 方法一栏。签名类方法请用下面的操作表单调用,这里只做读取和连接。</p>
+  <p class="sub">每个已实现的 RPC 方法一栏。交易签名请用下面的操作表单;消息签名在本栏,不会广播。</p>
   <div class="method" id="method-chainId">
     <h3><code>bts_chainId</code> <a class="doc-link" href="https://cubwallet.github.io/docs/api.html#bts_chainId" target="_blank" rel="noreferrer noopener">文档</a></h3>
     <p class="hint">读取钱包当前网络。不弹确认窗,也不需要先连接。</p>
@@ -59,6 +59,18 @@
     <h3><code>bts_accounts</code> <a class="doc-link" href="https://cubwallet.github.io/docs/api.html#bts_accounts" target="_blank" rel="noreferrer noopener">文档</a></h3>
     <p class="hint">查看已授权账户,不弹窗。钱包锁定时返回空数组。</p>
     <div class="row"><button id="btn-accounts">查看已授权账户 (bts_accounts)</button></div>
+  </div>
+  <div class="method" id="method-signMessage">
+    <h3><code>bts_signMessage</code> <a class="doc-link" href="https://cubwallet.github.io/docs/api.html#bts_signMessage" target="_blank" rel="noreferrer noopener">文档</a></h3>
+    <p class="hint">用上面选择的账户(省略时钱包用当前已授权账户)的<b>备注(memo)私钥</b>签名。这不是交易,不会广播。每次都会打开确认窗口。十六进制不要加 <code>0x</code>。验证方法见文档。</p>
+    <label class="field">消息
+      <textarea id="msg-text" data-testid="msg-text" rows="3" spellcheck="false">Hello from the CubWallet test dApp</textarea>
+    </label>
+    <label class="radio inline"><input type="checkbox" id="msg-hex" data-testid="msg-hex"> 按十六进制字节签名 (encoding: hex)</label>
+    <div class="row">
+      <button type="button" id="btn-sign-message" class="primary" data-testid="sign-message">签名消息 (bts_signMessage)</button>
+    </div>
+    <pre id="msg-result" data-testid="msg-result" class="ok-pre">(尚未签名)</pre>
   </div>
   <div class="method" id="method-sign">
     <h3><code>bts_signTransaction</code> / <code>bts_signAndBroadcast</code>
