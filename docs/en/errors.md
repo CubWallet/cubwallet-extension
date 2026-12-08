@@ -17,7 +17,7 @@ Only that string is copied across the content-script boundary, so match on the *
 | --- | --- |
 | `method required` | `request` was called without a string `method` |
 | `扩展连接失败` | The content script could not reach the extension background (disabled or reloading) |
-| `不支持的方法: <method>` | The method name is not one of the four implemented methods |
+| `不支持的方法: <method>` | The method name is not one of the implemented methods |
 
 ## Approval window
 
@@ -39,6 +39,29 @@ Only that string is copied across the content-script boundary, so match on the *
 | `账户 <id> 在钱包中没有私钥` | The account is watch-only, or the wallet has no private key for it |
 | `公钥 <pub> 不属于已授权给此站点的账户` | The operation names a public key that does not belong to an authorized account |
 | `盲输入所需的密钥不属于已授权给此站点的账户(钱包不支持盲转账一次性密钥)` | A blinded input key does not belong to an authorized account |
+
+## Message signing
+
+`bts_signMessage` uses the messages above when the origin is not authorized or the approval window is rejected, closed or timed out. It also uses the messages below. The wallet still returns only `error.message`.
+
+| Message | When |
+| --- | --- |
+| `params 必须是对象` | `params` is missing, or is not a plain object |
+| `消息必须是字符串` | `message` is missing or is not a string |
+| `消息不能为空` | `message` is an empty string, or hex that decodes to zero bytes |
+| `encoding 只能是 utf8 或 hex` | `encoding` is present and is not `utf8` or `hex` |
+| `消息不是有效的十六进制` | `encoding` is `hex` but `message` is not even-length hex (a `0x` prefix is rejected) |
+| `消息过长(最多 8192 字节)` | The encoded message is longer than 8192 bytes |
+| `该内容以 chain_id 开头,看起来是一笔交易,消息签名已拒绝。请改用 bts_signTransaction` | The bytes start with the mainnet or testnet chain id, so they are a transaction preimage |
+| `account 必须是账户 id(1.2.x)` | `account` was sent and is not an account id |
+| `账户 <id> 是观察账户,没有私钥,不能签名消息` | The account is watch-only |
+| `本钱包没有账户 <name> 当前的备注(memo)私钥,无法签名消息` | The wallet does not hold the private key for the account's current on-chain memo public key |
+| `链上没有该账户` | The node has no account with that id |
+| `链上账户没有备注公钥,无法签名消息` | The account object has no memo public key |
+| `链上备注公钥已变化,请重新发起签名` | The on-chain memo key changed after the confirm window was opened |
+| `无法连接节点以核对备注公钥` | The wallet could not reach a node to read the memo key |
+
+`请先解锁` still applies if the wallet is locked again at the moment of approval. A locked wallet normally shows the unlock form in the same window and continues after a successful unlock. If the window is already showing one of the failures in this table, closing it returns that failure instead of `用户关闭了确认窗口`.
 
 ## Operation format
 

@@ -17,6 +17,7 @@ These pages document **the API the extension actually implements**, as read from
 - Read the current network's `chainId`.
 - Ask the user to authorize this origin to use their accounts.
 - Submit 1 to 10 BitShares operations. The wallet fills in fees, the reference block and the transaction expiration, then opens an approval window. You can sign only, or sign and broadcast.
+- Ask the user to sign a message with the account's memo key. The signature is not a transaction and is not broadcast.
 - Listen for lock, unlock and network changes.
 
 ## What you cannot do

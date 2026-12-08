@@ -9,7 +9,9 @@ description: Recommended patterns for connect, sign and broadcast, so you do not
 
 ## Request only after a user click
 
-`bts_requestAccounts`, `bts_signTransaction` and `bts_signAndBroadcast` can all open an approval window. Bind them to a button or another explicit user action. Do not call them on page load, on navigation or from a timer.
+`bts_requestAccounts`, `bts_signTransaction`, `bts_signAndBroadcast` and `bts_signMessage` can all open an approval window. Bind them to a button or another explicit user action. Do not call them on page load, on navigation or from a timer.
+
+`bts_signMessage` does not broadcast anything. Still treat it as consent: the signature proves control of the account's memo key. After it returns, verify `signature` over `bytes` and check that `pubkey` is that account's current `options.memo_key`. Do not send the result to your server until the user has clicked the action that asked for the signature.
 
 `bts_signAndBroadcast` sends the transaction to the chain. Label the button clearly as “broadcast” or “submit to the chain”, and keep it separate from “sign only”.
 

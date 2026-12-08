@@ -23,6 +23,10 @@ import {
 import { collectIds, collectMemos, compactOpLine, describeOperation, opTypeName } from '../lib/describe';
 import { historyFacts } from '../lib/history-export';
 import { signTransactionBytes, transactionId } from '../lib/tx';
+import {
+  beginSignMessageRequest, findMemoPrivateKey, keyAuthPubs, looksLikeTransactionPreimage, memoKeyAlsoAuthority,
+  messageSignBlock, missingMemoKey, MSG_ERR, NODE_MEMO_BLOCK, signMessageBytes, type MessageKeyCheck, type SignedMessage,
+} from '../lib/sign-message';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
 import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn } from '../lib/phrase-vault';
 import type { PhraseData } from '../lib/phrase-vault';
@@ -930,6 +934,8 @@ async function encryptPlainMemos(n: NetworkId, ops: Operation[]) {
 interface Pending {
   view: ApprovalView;
   bytes?: Uint8Array;
+  /** Exact bytes for a message signature. Not a transaction. */
+  messageBytes?: Uint8Array;
   windowId?: number;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
@@ -972,7 +978,10 @@ function finish(id: string, result: Error | { value: unknown }) {
 }
 
 chrome.windows.onRemoved.addListener((windowId) => {
-  for (const [id, p] of pending) if (p.windowId === windowId) finish(id, new Error('用户关闭了确认窗口'));
+  for (const [id, p] of pending) if (p.windowId === windowId) {
+    const block = p.view.kind === 'message' ? p.view.message?.blockReason : undefined;
+    finish(id, new Error(block?.zh || '用户关闭了确认窗口'));
+  }
 });
 
 
@@ -1603,7 +1612,8 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
   const p = pending.get(id);
   if (!p) throw new Error('请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。');
   if (!approved) {
-    finish(id, new Error('用户拒绝了请求'));
+    const block = p.view.kind === 'message' ? p.view.message?.blockReason : undefined;
+    finish(id, new Error(block?.zh || '用户拒绝了请求'));
     return { rejected: true };
   }
   if (!(await isUnlocked())) throw new Error('请先解锁');
@@ -1627,6 +1637,11 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
     finish(id, { value: ordered });
     void pokeDapps();
     return { accounts: ordered };
+  }
+  if (p.view.kind === 'message') {
+    const result = await signStoredMessage(p);
+    finish(id, { value: result });
+    return result;
   }
   const { signed, txid } = await signStored(p, ownerPassword);
   let broadcasted = false;
@@ -2902,6 +2917,13 @@ async function handleUi(req: UiRequest): Promise<unknown> {
         const meta = await store.getMeta();
         p.view.candidates = connectCandidates(meta.accounts.filter((a) => a.network === p.view.network).map((a) => ({ id: a.id, name: a.name, watchOnly: a.watchOnly })), activeAccountId(meta, p.view.network));
       }
+      if (p.view.kind === 'message' && p.view.message && (await isUnlocked())) {
+        try {
+          p.view.message.blockReason = (await messageBlock(p)) ?? undefined;
+        } catch (e) {
+          p.view.message.blockReason = blockFromChainError(e);
+        }
+      }
       return p.view;
     }
     case 'resolveApproval':
@@ -2999,6 +3021,144 @@ async function pokeDapps() {
   } catch { /* ignore */ }
 }
 
+const KNOWN_CHAIN_IDS = [NETWORKS.mainnet.chainId, NETWORKS.testnet.chainId];
+
+async function readChainMemo(n: NetworkId, accountId: string): Promise<{ memoPub: string; activePubs: string[]; ownerPubs: string[] }> {
+  let obj: any;
+  try {
+    [obj] = await client(n).getObjects([accountId]);
+  } catch {
+    throw new Error(NODE_MEMO_BLOCK.zh);
+  }
+  if (!obj) throw new Error(MSG_ERR.chainAccount);
+  const memoPub = typeof obj.options?.memo_key === 'string' ? obj.options.memo_key : '';
+  if (!memoPub) throw new Error(MSG_ERR.chainMemo);
+  return { memoPub, activePubs: keyAuthPubs(obj.active?.key_auths), ownerPubs: keyAuthPubs(obj.owner?.key_auths) };
+}
+
+async function vaultHasMemoKey(n: NetworkId, accountId: string, memoPub: string): Promise<boolean> {
+  return withVault((data) => {
+    const acc = data.accounts.find((a) => a.id === accountId && a.chainId === NETWORKS[n].chainId);
+    const priv = findMemoPrivateKey((acc?.keys ?? []).map((k) => ({ role: k.role, privHex: k.priv })), memoPub, NETWORKS[n].prefix);
+    if (!priv) return false;
+    wipe(priv);
+    return true;
+  });
+}
+
+function blockFromChainError(e: unknown): { zh: string; en: string } {
+  const zh = (e as Error).message || NODE_MEMO_BLOCK.zh;
+  if (zh === NODE_MEMO_BLOCK.zh) return NODE_MEMO_BLOCK;
+  if (zh === MSG_ERR.chainAccount) return { zh, en: 'This account does not exist on chain' };
+  if (zh === MSG_ERR.chainMemo) return { zh, en: 'This account has no memo public key on chain, so a message cannot be signed' };
+  return { zh, en: 'Could not check the memo key. Start the request again.' };
+}
+
+/** Why a message confirm must stay disabled, or null when the memo key can sign. */
+async function messageBlock(p: Pending): Promise<{ zh: string; en: string } | null> {
+  const msg = p.view.message;
+  if (!msg) return { zh: '无法显示这条消息', en: 'This message cannot be shown' };
+  const meta = await store.getMeta();
+  const acct = meta.accounts.find((a) => a.id === msg.accountId && a.network === p.view.network);
+  const permitted = await permittedAccounts(p.view.origin, p.view.network);
+  let chain: { memoPub: string; activePubs: string[]; ownerPubs: string[] };
+  try {
+    chain = await readChainMemo(p.view.network, msg.accountId);
+  } catch (e) {
+    return blockFromChainError(e);
+  }
+  msg.alsoAuthority = memoKeyAlsoAuthority(chain.memoPub, chain.activePubs, chain.ownerPubs);
+  const has = acct && !acct.watchOnly ? await vaultHasMemoKey(p.view.network, msg.accountId, chain.memoPub) : false;
+  const check: MessageKeyCheck = {
+    unlocked: true,
+    stillPermitted: permitted.some((a) => a.id === msg.accountId),
+    accountId: msg.accountId,
+    accountName: msg.accountName,
+    missingWalletAccount: !acct,
+    watchOnly: !!acct?.watchOnly,
+    chainAccountFound: true,
+    chainMemoPub: chain.memoPub,
+    expectedPub: msg.pubkey,
+    hasMemoPrivateKey: has,
+  };
+  return messageSignBlock(check);
+}
+
+async function signStoredMessage(p: Pending): Promise<SignedMessage> {
+  const v = p.view;
+  const msg = v.message;
+  const messageBytes = p.messageBytes;
+  if (v.kind !== 'message' || !msg || !messageBytes) throw new Error('internal: message missing');
+  if (bytesToHex(messageBytes) !== msg.hex) throw new Error('internal: message mismatch');
+  if (looksLikeTransactionPreimage(messageBytes, KNOWN_CHAIN_IDS)) throw new Error(MSG_ERR.looksLikeTx);
+  const block = await messageBlock(p);
+  if (block) throw new Error(block.zh);
+  const chain = await readChainMemo(v.network, msg.accountId);
+  if (chain.memoPub !== msg.pubkey) throw new Error(MSG_ERR.memoChanged);
+  return withVault((data) => {
+    const acc = data.accounts.find((a) => a.id === msg.accountId && a.chainId === NETWORKS[v.network].chainId);
+    const priv = findMemoPrivateKey((acc?.keys ?? []).map((k) => ({ role: k.role, privHex: k.priv })), chain.memoPub, v.prefix);
+    if (!priv) throw new Error(missingMemoKey(msg.accountName));
+    try {
+      const derived = publicKeyToString(publicKeyFromPrivate(priv), v.prefix);
+      if (derived !== chain.memoPub) throw new Error(MSG_ERR.memoChanged);
+      return {
+        account: { id: msg.accountId, name: msg.accountName },
+        role: 'memo' as const,
+        pubkey: derived,
+        encoding: msg.encoding,
+        message: msg.raw,
+        bytes: msg.hex,
+        signature: signMessageBytes(messageBytes, priv),
+      };
+    } finally {
+      wipe(priv);
+    }
+  });
+}
+
+async function openMessageApproval(origin: string, n: NetworkId, meta: Awaited<ReturnType<typeof store.getMeta>>, params: unknown): Promise<unknown> {
+  const prepared = beginSignMessageRequest({
+    params,
+    permitted: await permittedAccounts(origin, n),
+    walletAccounts: meta.accounts.filter((a) => a.network === n).map((a) => ({ id: a.id, name: a.name, watchOnly: a.watchOnly })),
+    chainIds: KNOWN_CHAIN_IDS,
+  });
+  const chain = await readChainMemo(n, prepared.account.id);
+  if (await isUnlocked()) {
+    const has = await vaultHasMemoKey(n, prepared.account.id, chain.memoPub);
+    if (!has) throw new Error(missingMemoKey(prepared.account.name));
+  }
+  const net = NETWORKS[n];
+  const view: ApprovalView = {
+    id: crypto.randomUUID(),
+    kind: 'message',
+    origin,
+    network: n,
+    chainId: net.chainId,
+    prefix: net.prefix,
+    createdAt: Date.now(),
+    message: {
+      accountId: prepared.account.id,
+      accountName: prepared.account.name,
+      role: 'memo',
+      pubkey: chain.memoPub,
+      encoding: prepared.encoding,
+      raw: prepared.raw,
+      hex: bytesToHex(prepared.bytes),
+      byteLength: prepared.bytes.length,
+      text: prepared.text,
+      showHex: prepared.showHex,
+      binary: prepared.binary,
+      alsoAuthority: memoKeyAlsoAuthority(chain.memoPub, chain.activePubs, chain.ownerPubs),
+    },
+  };
+  const pr = openApproval(view);
+  const row = pending.get(view.id);
+  if (row) row.messageBytes = prepared.bytes;
+  return pr;
+}
+
 async function handleDapp(origin: string, method: string, params: any): Promise<unknown> {
   const meta = await store.getMeta();
   const n = meta.network;
@@ -3040,6 +3200,8 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       if (p) p.bytes = bytes;
       return pr;
     }
+    case 'bts_signMessage':
+      return openMessageApproval(origin, n, meta, params);
     default:
       throw new Error(`不支持的方法: ${method}`);
   }

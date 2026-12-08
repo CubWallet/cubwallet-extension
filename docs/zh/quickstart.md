@@ -97,4 +97,25 @@ bts.on('unlock', async () => {
 });
 ```
 
+## 5. 给一条消息签名
+
+这不会产生交易。钱包用该账户的备注密钥签名，并返回一条可以验证的签名。用户仍然必须在确认窗口里点同意。
+
+```js
+async function signLogin(bts, accountId) {
+  const result = await bts.request({
+    method: 'bts_signMessage',
+    params: {
+      account: accountId,          // 可选；省略则用当前已授权账户
+      message: 'login challenge',  // UTF-8 文本。原始字节用 encoding: 'hex'
+    },
+  });
+  // result.role === 'memo'
+  // result.pubkey、result.signature、result.bytes
+  return result;
+}
+```
+
+返回值和 bitsharesjs 验证示例见 [bts_signMessage](api.html#bts_signMessage)。
+
 完整的参数、返回值和错误说明见 [API 参考](api.html)。也可以在 [dApp 测试页](/test-dapp/) 逐步点一遍。

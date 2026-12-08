@@ -22,4 +22,4 @@ async function connect(): Promise<{ bts: CubWalletProvider; accounts: CubAccount
 }
 ```
 
-类型里只包含已经实现的方法和事件。`request` 对四个方法名做了重载，返回值与源码一致。若传入其它方法名，返回类型是 `Promise<unknown>`，运行时会得到 `不支持的方法: …`。
+类型里只包含已经实现的方法和事件。`request` 对已实现的方法名做了重载，包括 `bts_signMessage`，返回值与源码一致。若传入其它方法名，返回类型是 `Promise<unknown>`，运行时会得到 `不支持的方法: …`。

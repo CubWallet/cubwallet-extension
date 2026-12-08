@@ -9,6 +9,7 @@ import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
 import { isDangerWarning, txFeeSummary } from '../lib/confirm-visual';
 import { hexToBytes } from '../lib/bytes';
+import { formatHex, HEX_PREVIEW_BYTES, TEXT_PREVIEW_CHARS } from '../lib/sign-message';
 import { NETWORKS } from '../lib/networks';
 import { PrefsProvider, usePrefs, useT } from './prefs';
 import { useWhitelist } from './whitelist-store';
@@ -55,6 +56,11 @@ function App() {
           await send({ type: 'resolveApproval', id, approved: true, accountIds: ids });
           setDone(t('已授权连接', 'Connected'));
           setTimeout(() => window.close(), 1200);
+        })} onReject={reject} />
+      ) : view.kind === 'message' ? (
+        <SignMessage view={view} busy={busy} onApprove={() => run(async () => {
+          await send({ type: 'resolveApproval', id, approved: true });
+          setDone(t('消息已签名', 'Message signed'));
         })} onReject={reject} />
       ) : (
         <Sign view={view} busy={busy} onApprove={(extra) => run(async () => {
@@ -112,6 +118,99 @@ function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy
         rejectLabel={t('拒绝', 'Reject')}
         approveLabel={t('连接', 'Connect')}
         disabled={busy || sel.length === 0}
+        busy={busy}
+      />
+    </>
+  );
+}
+
+function SignMessage({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: () => void; onReject: () => void }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const [expanded, setExpanded] = useState(false);
+  const msg = view.message;
+  if (!msg) {
+    return (
+      <div className="page">
+        <p className="error">{t('无法显示这条消息,已拒绝。', 'This message cannot be shown and was rejected.')}</p>
+        <button type="button" onClick={onReject} data-testid="reject">{t('拒绝', 'Reject')}</button>
+      </div>
+    );
+  }
+  const asHex = msg.showHex || msg.text == null;
+  const full = asHex ? formatHex(msg.hex) : (msg.text ?? '');
+  const truncated = asHex ? msg.byteLength > HEX_PREVIEW_BYTES : (msg.text ?? '').length > TEXT_PREVIEW_CHARS;
+  const shown = !truncated || expanded
+    ? full
+    : (asHex ? formatHex(msg.hex.slice(0, HEX_PREVIEW_BYTES * 2)) : (msg.text ?? '').slice(0, TEXT_PREVIEW_CHARS));
+  const block = msg.blockReason ? (lang === 'en' ? msg.blockReason.en : msg.blockReason.zh) : '';
+  return (
+    <>
+      <div className="approval-body">
+        <OriginBar origin={view.origin} networkLabel={NETWORKS[view.network].label} />
+        <h1>{t('签名消息', 'Sign message')}</h1>
+        <div className="warn" data-testid="msg-warning">
+          {t(
+            '这不是一笔交易,不会被广播。签名只证明你持有下面的密钥,网站可以用它登录或授权。请确认消息内容来自你信任的操作。',
+            'This is not a transaction and will not be broadcast. The signature only proves you control the key below. The site can use it to log you in or authorize an action. Sign only if you trust this request.',
+          )}
+        </div>
+        <div className="msg-card">
+          <table>
+            <tbody>
+              <tr>
+                <th>{t('账户', 'Account')}</th>
+                <td data-testid="msg-account">{msg.accountName} ({msg.accountId})</td>
+              </tr>
+              <tr>
+                <th>{t('密钥', 'Key')}</th>
+                <td data-testid="msg-role">{t('备注公钥 (memo)', 'Memo public key (memo)')}</td>
+              </tr>
+              <tr>
+                <th>{t('公钥', 'Public key')}</th>
+                <td data-testid="msg-pubkey"><code>{msg.pubkey}</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        {msg.alsoAuthority ? (
+          <div className="warn" data-testid="msg-key-overlap">
+            {t(
+              '这条备注公钥同时也在 active 或 owner 权限里。钱包不会把这次签名当成交易去广播。请只签署你能读懂的内容。以 chain id 开头、形如交易的内容会被直接拒绝。',
+              'This memo public key is also in the active or owner authority. The wallet will not broadcast this signature as a transaction. Sign only text you can read. Content that starts with a chain id and looks like a transaction is rejected.',
+            )}
+          </div>
+        ) : null}
+        <div>
+          <div className="muted small">{t('消息', 'Message')} · {t(`${msg.byteLength} 字节`, `${msg.byteLength} bytes`)}</div>
+          {asHex ? (
+            <p className="muted small" data-testid="msg-encoding">
+              {msg.encoding === 'hex'
+                ? t(
+                  '这是十六进制字节,不是一段可以直接阅读的文字。下面是字节预览。',
+                  'These are hex bytes, not plain text. The preview below is those bytes.',
+                )
+                : t(
+                  '这条消息含有不可打印字符,因此用十六进制显示,避免乱码。',
+                  'This message contains non-printable characters, so it is shown in hex.',
+                )}
+            </p>
+          ) : null}
+          <pre className="raw msg-body" data-testid="msg-body">{shown}{truncated && !expanded ? '…' : ''}</pre>
+          {truncated ? (
+            <button type="button" className="link" data-testid="msg-expand" onClick={() => setExpanded((v) => !v)}>
+              {expanded ? t('收起', 'Show less') : t('展开全部', 'Show all')}
+            </button>
+          ) : null}
+        </div>
+        {block ? <div className="error" data-testid="msg-block">{block}</div> : null}
+      </div>
+      <ConfirmFooter
+        onReject={onReject}
+        onApprove={onApprove}
+        rejectLabel={block ? t('关闭', 'Close') : t('拒绝', 'Reject')}
+        approveLabel={t('签名', 'Sign')}
+        disabled={busy || !!block}
         busy={busy}
       />
     </>

@@ -17,6 +17,12 @@ For a signing request, the window is filled from a **decode of the transaction b
 
 The user can reject or close the window. Without that confirmation, nothing is signed and nothing is broadcast.
 
+## Message signatures are not transactions
+
+`bts_signMessage` opens the same kind of approval window. The window shows the site origin, the account, the memo key, and the message (plain text, or a hex preview when the bytes are not safe to show as text). It states that the request is not a transaction and will not be broadcast, and that the signature proves control of the key and can be used to log in or authorize an action.
+
+The wallet signs with the account's current memo private key. It does not use the active key, and it does not decrypt the owner key. A message whose bytes start with a chain id is rejected, because that byte string is what a transaction signature covers. Every request needs a click; a previous approval is not reused.
+
 An origin may have only one pending request at a time; a request times out after 5 minutes. Pending records live in the service worker's memory: the approval window pings the worker while it is open, so it is normally not recycled; if the browser does discard the worker anyway, the request is gone and the dApp must start again. The unlocked state is not affected by the worker being recycled; it lasts until the auto-lock time.
 
 ## chain_id and expiration

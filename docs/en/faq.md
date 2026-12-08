@@ -37,6 +37,10 @@ Subscribe to [`accountsChanged`](events.html#accountsChanged). When the user swi
 
 Clear the account state you stored on the page. That does not remove the site permission in the wallet; the user can revoke a site from the wallet settings. There is currently no dApp method to revoke a permission.
 
+## Which key signs a message, and how do I check it?
+
+`bts_signMessage` uses the account's current memo key, not the active or owner key. The confirm window shows that role. The return value includes `pubkey`, `signature` and `bytes`. Verify with `Signature.fromHex(signature).verifyBuffer(Buffer.from(bytes, 'hex'), publicKey)`, and check that `pubkey` equals the account's `options.memo_key` on chain. See [bts_signMessage](api.html#bts_signMessage). A watch-only account, or an account whose memo private key is not in the wallet, cannot sign; the error names that reason.
+
 ## Which method should I use while testing?
 
 Prefer `bts_signTransaction` (sign only, no broadcast) during development, and reject or sign-only in the approval window. Do not call `bts_signAndBroadcast` on mainnet without a deliberate confirmation. The official [test dApp](/test-dapp/) marks broadcast buttons separately and calls the method only after another click.

@@ -38,6 +38,15 @@ describe('inpage provider: accountsChanged', () => {
     expect(seen[1]).toEqual([]);
   });
 
+  it('forwards bts_signMessage and rejects with the wallet error string', async () => {
+    const p = bts.request({ method: 'bts_signMessage', params: { message: 'hi', encoding: 'utf8' } });
+    const sentMsg = sent.at(-1);
+    expect(sentMsg.payload.method).toBe('bts_signMessage');
+    expect(sentMsg.payload.params).toEqual({ message: 'hi', encoding: 'utf8' });
+    deliver({ type: 'response', id: sentMsg.payload.id, error: '用户拒绝了请求' });
+    await expect(p).rejects.toThrow('用户拒绝了请求');
+  });
+
   it('does not touch other events', () => {
     const got: unknown[] = [];
     bts.on('chainChanged', (d: unknown) => got.push(d));

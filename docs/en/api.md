@@ -2,7 +2,7 @@
 title: API reference
 nav: API reference
 order: 4
-description: Parameters, return values and errors for bts_chainId, bts_accounts, bts_requestAccounts, bts_signTransaction and bts_signAndBroadcast.
+description: Parameters, return values and errors for bts_chainId, bts_accounts, bts_requestAccounts, bts_signTransaction, bts_signAndBroadcast and bts_signMessage.
 ---
 
 # API reference
@@ -14,11 +14,11 @@ const result = await window.bitshares.request({ method, params });
 ```
 
 - `method` must be a string, otherwise the promise rejects with `method required`.
-- `params` is optional. Of the four methods below, only the signing methods read `params.operations`.
+- `params` is optional. `bts_signTransaction` and `bts_signAndBroadcast` read `params.operations`. `bts_signMessage` reads `params.message`, and optionally `encoding` and `account`.
 - On success the promise resolves to that method's return value. On failure it rejects an `Error` that has **only a `message` string, and no numeric error code**. See [Errors](errors.html) for the full list.
 - An unknown method returns `不支持的方法: <method>`.
 
-Only the four methods below are implemented.
+Only the methods below are implemented.
 
 ## `bts_chainId` {#bts_chainId}
 
@@ -142,3 +142,86 @@ Uses the **same parameters and the same checks** as `bts_signTransaction`. The o
 This is a write that changes chain state. Call it only after the user clearly clicks “submit / broadcast / send to the chain”, never on load, navigation or a timer. On the test dApp these buttons are marked as broadcast actions and require a click.
 
 If the user rejects the approval window, the transaction is neither signed nor broadcast.
+
+## `bts_signMessage` {#bts_signMessage}
+
+Asks the wallet to sign an arbitrary message with the **current memo key** of an account this origin is allowed to use. This is not a transaction. The wallet does not build, sign or broadcast a BitShares transaction, and it will not use the active or owner key.
+
+The digest is `sha256` of the message bytes. The signature is the same 65-byte graphene compact form bitsharesjs uses for `Signature.signBuffer` / `Signature.sign` (130 hex characters, no `0x` prefix).
+
+**Why the memo key.** A transaction signature is `sign(sha256(chainId || serializedTransaction))` from a key in the active or owner authority. If the wallet signed arbitrary bytes with the active key, a site could pass `chainId || transaction` as the message and receive a signature it can broadcast. The memo key cannot authorize a transfer. Beet's account check accepts a memo key as well as active and owner, so a verifier that follows that rule will accept this signature when `pubkey` equals the account's `options.memo_key`.
+
+The confirm window always opens. Nothing is signed until the user clicks approve. There is no silent or cached approval. If the wallet is locked, the same window asks for the password first and then shows the message. Rejecting returns `用户拒绝了请求`. Closing the window returns `用户关闭了确认窗口`. If the window has already found that it cannot sign (for example the memo key is missing), closing it returns that error instead.
+
+**Parameters:**
+
+```json
+{
+  "message": "login challenge",
+  "encoding": "utf8",
+  "account": "1.2.17"
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `message` | string, required | The bytes to sign. With `utf8` (the default) this is the text itself. With `hex` it is an even-length hex string and **no** `0x` prefix; the hex is decoded and those bytes are hashed, not the hex characters |
+| `encoding` | `"utf8"` \| `"hex"` | Default `"utf8"`. `"hex"` is for raw bytes. The confirm window shows a hex preview, truncated until the user expands it |
+| `account` | string | Optional account id (`1.2.x`) that this origin is already allowed to use. When omitted, the wallet signs with the account `bts_accounts` would return first (the wallet's current account when that account is authorized for this site) |
+
+Limits: the message must be non-empty and at most **8192 bytes** after encoding. A message whose bytes start with the mainnet or testnet chain id is rejected (`该内容以 chain_id 开头,看起来是一笔交易,消息签名已拒绝。请改用 bts_signTransaction`), because those bytes are a transaction signing preimage. Non-printable UTF-8 is accepted and shown as hex, not as garbled text.
+
+**Return value:**
+
+```json
+{
+  "account": { "id": "1.2.17", "name": "alice" },
+  "role": "memo",
+  "pubkey": "BTS...",
+  "encoding": "utf8",
+  "message": "login challenge",
+  "bytes": "6c6f67696e206368616c6c656e6765",
+  "signature": "…130 hex characters…"
+}
+```
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `account` | `{ id, name }` | The account that signed |
+| `role` | `"memo"` | Always the memo key. Owner keys are never used for this method |
+| `pubkey` | string | Memo public key that produced the signature (`BTS…` on mainnet, `TEST…` on testnet) |
+| `encoding` | `"utf8"` \| `"hex"` | The encoding of `message` |
+| `message` | string | The `message` argument, unchanged |
+| `bytes` | string | Lowercase hex of the exact bytes that were hashed, no `0x` prefix. Verify against this, not against a re-encoding you are unsure of |
+| `signature` | string | 130 hex characters, graphene compact signature, no `0x` prefix |
+
+**Verify** with bitsharesjs (the same check `Signature.verifyBuffer` performs). Also require `pubkey` to equal the account's current `options.memo_key` on the chain you got from `bts_chainId`. A signature from some other key does not prove control of this account.
+
+```js
+import { Signature, PublicKey } from 'bitsharesjs';
+import { ChainConfig } from 'bitsharesjs-ws';
+
+function verifyCubMessage(result) {
+  ChainConfig.setPrefix(result.pubkey.startsWith('TEST') ? 'TEST' : 'BTS');
+  const bytes = Buffer.from(result.bytes, 'hex');
+  const sig = Signature.fromHex(result.signature);
+  const pub = PublicKey.fromPublicKeyString(result.pubkey);
+  return !!pub
+    && sig.verifyBuffer(bytes, pub)
+    && sig.recoverPublicKeyFromBuffer(bytes).toString() === result.pubkey
+    && result.role === 'memo';
+}
+```
+
+For `encoding: "utf8"`, `Buffer.from(result.message, 'utf8')` is the same as `Buffer.from(result.bytes, 'hex')`. For `encoding: "hex"`, hash the decoded bytes (`result.bytes`), not the hex text.
+
+Beet's own `signMessage` wraps the text in a JSON list (`from`, account name, `key`, public key, `time`, text, and sometimes `chain`) and then calls `Signature.signBuffer` on that string. CubWallet signs the bytes you pass. If you need that Beet envelope, build the JSON string yourself and pass it as `message`. This method does not return Beet's `{ signed, payload, signature }` object; it returns the fields above.
+
+**Preconditions:**
+
+- This origin must already be authorized, otherwise `未授权:请先调用 bts_requestAccounts`.
+- A watch-only account fails with `账户 <id> 是观察账户,没有私钥,不能签名消息`.
+- The wallet must hold the private key for the account's **current on-chain memo public key**. A stored key with a different public key is not enough: `本钱包没有账户 <name> 当前的备注(memo)私钥,无法签名消息`.
+- If that memo public key is also listed in the active or owner authority, the window says so. The signature is still over the message only.
+
+The owner key is never decrypted for this method.

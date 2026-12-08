@@ -22,4 +22,4 @@ async function connect(): Promise<{ bts: CubWalletProvider; accounts: CubAccount
 }
 ```
 
-The typings only include methods and events that exist. `request` is overloaded for the four method names, and the return types match the source. Any other method name is typed as `Promise<unknown>` and fails at runtime with `不支持的方法: …`.
+The typings only include methods and events that exist. `request` is overloaded for the implemented method names, including `bts_signMessage`, and the return types match the source. Any other method name is typed as `Promise<unknown>` and fails at runtime with `不支持的方法: …`.

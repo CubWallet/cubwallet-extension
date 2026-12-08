@@ -37,6 +37,10 @@ description: 检测不到钱包、账户为空、观察账户不能签名、备�
 
 把本页保存的账户状态清掉即可。钱包里的站点授权不会因此消失，用户可以在钱包设置中撤销某个站点的授权。目前没有供 dApp 调用的撤销方法。
 
+## 消息签名用的是哪把密钥，怎么验证？
+
+`bts_signMessage` 用的是账户当前的备注密钥，不是 active 或 owner。确认窗口会标出这个角色。返回值里有 `pubkey`、`signature` 和 `bytes`。用 `Signature.fromHex(signature).verifyBuffer(Buffer.from(bytes, 'hex'), publicKey)` 验证，并核对 `pubkey` 等于链上该账户的 `options.memo_key`。详见 [bts_signMessage](api.html#bts_signMessage)。观察账户，或钱包里没有当前备注私钥的账户，不能签名；错误信息会写明原因。
+
 ## 测试应该用哪个方法？
 
 开发时优先用 `bts_signTransaction`（只签名，不广播），并在确认窗口点拒绝或仅签名。不要在未确认的情况下对主网调用 `bts_signAndBroadcast`。官方 [dApp 测试页](/test-dapp/) 把广播按钮单独标了出来，并且需要再点一次才会调用。

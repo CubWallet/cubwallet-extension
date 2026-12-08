@@ -54,6 +54,37 @@ export interface CubSignResult {
   signed_transaction: CubSignedTransaction;
 }
 
+export interface CubSignMessageParams {
+  /**
+   * UTF-8 text, or (when `encoding` is `"hex"`) an even-length hex string
+   * with no `0x` prefix. At most 8192 bytes after encoding. Bytes that start
+   * with a BitShares chain id are rejected.
+   */
+  message: string;
+  /** Default `"utf8"`. `"hex"` hashes the decoded bytes, not the hex characters. */
+  encoding?: 'utf8' | 'hex';
+  /**
+   * Account id (`1.2.x`) already authorized for this origin.
+   * When omitted, the wallet uses the account `bts_accounts` would return first.
+   */
+  account?: string;
+}
+
+export interface CubSignMessageResult {
+  account: CubAccount;
+  /** Always the memo key. This method does not sign with active or owner. */
+  role: 'memo';
+  /** Memo public key that produced `signature` (`BTS…` or `TEST…`). */
+  pubkey: string;
+  encoding: 'utf8' | 'hex';
+  /** The `message` argument, unchanged. */
+  message: string;
+  /** Lowercase hex of the bytes that were hashed. No `0x` prefix. */
+  bytes: string;
+  /** 130 hex chars, graphene compact signature. No `0x` prefix. Not a transaction. */
+  signature: string;
+}
+
 export interface CubChainChangedData {
   chainId: string;
   network: CubNetworkId;
@@ -69,6 +100,7 @@ export interface CubWalletProvider {
   request(args: { method: 'bts_requestAccounts'; params?: unknown }): Promise<CubAccount[]>;
   request(args: { method: 'bts_signTransaction'; params: CubSignParams }): Promise<CubSignResult>;
   request(args: { method: 'bts_signAndBroadcast'; params: CubSignParams }): Promise<CubSignResult>;
+  request(args: { method: 'bts_signMessage'; params: CubSignMessageParams }): Promise<CubSignMessageResult>;
   request(args: { method: string; params?: unknown }): Promise<unknown>;
 
   /** `lock` and `unlock` are fired with no payload. */

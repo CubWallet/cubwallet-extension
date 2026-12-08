@@ -9,7 +9,9 @@ description: 连接、签名和广播时建议遵守的用法，避免在用户�
 
 ## 只在用户点击后请求
 
-`bts_requestAccounts`、`bts_signTransaction` 和 `bts_signAndBroadcast` 都可能打开确认窗口。请把它们绑在按钮或明确的用户操作上，不要在页面加载、路由变化或定时器里自动调用。
+`bts_requestAccounts`、`bts_signTransaction`、`bts_signAndBroadcast` 和 `bts_signMessage` 都可能打开确认窗口。请把它们绑在按钮或明确的用户操作上，不要在页面加载、路由变化或定时器里自动调用。
+
+`bts_signMessage` 不会广播任何东西。它仍然是一次授权：签名证明用户持有该账户的备注私钥。拿到结果后，请对 `bytes` 验证 `signature`，并确认 `pubkey` 就是该账户当前的 `options.memo_key`。在用户点下“要签名”的那个操作之前，不要把结果发到你的服务器。
 
 `bts_signAndBroadcast` 会把交易送到链上。按钮文案应写清“广播”或“提交到链上”，并和“只签名”区分开。
 

@@ -261,6 +261,10 @@ body.full .unlock-wrap { max-width: 460px; margin: 40px auto; background: var(--
 .op th { text-align: left; color: var(--fg2); font-weight: 500; width: 92px; vertical-align: top; padding: 2px 4px 2px 0; }
 .op td { word-break: break-all; padding: 2px 0; }
 .raw { max-height: 240px; overflow: auto; background: #111; color: #cfe; font-size: 11px; padding: 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
+.msg-card table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.msg-card th { text-align: left; color: var(--fg3); font-weight: 600; padding: 3px 8px 3px 0; white-space: nowrap; vertical-align: top; }
+.msg-card td { padding: 3px 0; word-break: break-all; }
+.msg-body { margin: 6px 0 0; }
 .ack { background: var(--bad-bg); padding: 8px; border-radius: 8px; }
 .badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; font-weight: 500; margin-left: 4px; }
 .summary { margin: 2px 0 6px; font-size: 13px; }
