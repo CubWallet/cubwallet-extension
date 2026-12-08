@@ -10,7 +10,9 @@ import { diffVotes } from '../src/lib/voting';
 import { opTypeName } from '../src/lib/describe';
 import { generatePreimage, hashPreimage, prepareHtlcHash } from '../src/lib/htlc';
 import { filterPoolChoices, mapPoolChoices, mapSametFunds, mapTickets } from '../src/lib/pickers';
-import { csvEscape, filterHistory, historyExportRecords, historyFacts, historyToCsv, historyToJson } from '../src/lib/history-export';
+import { csvEscape, filterHistory, historyExportRecords, historyFacts, historySummary, historyToCsv, historyToJson, priceRatio } from '../src/lib/history-export';
+import { chainTimePlus } from '../src/lib/credit';
+import { formatProposalExpiration } from '../src/lib/proposal-wrap';
 import { feeRatePercent } from '../src/lib/defi-ops';
 import { buildLimitOrderUpdate } from '../src/lib/order-update';
 import { describeOperation } from '../src/lib/describe';
@@ -253,6 +255,7 @@ describe('history filter and csv', () => {
   });
 
   it('puts the fee on the first fill leg and tags buy and sell', () => {
+    const fillAssets = { ...assets, '1.3.113': { symbol: 'CNY', precision: 4 } };
     const facts = historyFacts(
       [4, {
         fee: { amount: '1000', asset_id: '1.3.0' },
@@ -260,19 +263,27 @@ describe('history filter and csv', () => {
         account_id: acct,
         pays: { amount: '500000', asset_id: '1.3.0' },
         receives: { amount: '20000', asset_id: '1.3.113' },
+        fill_price: {
+          base: { amount: '100000', asset_id: '1.3.0' },
+          quote: { amount: '4000', asset_id: '1.3.113' },
+        },
       }],
-      { accounts, assets: { ...assets, '1.3.113': { symbol: 'CNY', precision: 4 } } },
+      { accounts, assets: fillAssets },
       acct,
       'in',
     );
     expect(facts.legs.map((l) => l.side)).toEqual(['pays', 'receives']);
+    expect(facts.legs.map((l) => l.symbol)).toEqual(['BTS', 'CNY']);
+    expect(facts.price).toBe('0.4');
+    expect(priceRatio({ base: { amount: '100000', asset_id: '1.3.0' }, quote: { amount: '4000', asset_id: '1.3.113' } }, fillAssets)).toBe('0.4');
     const exported = historyExportRecords([{
-      ...row, name: 'fill_order', legs: facts.legs, feeAmount: facts.feeAmount, feeSymbol: facts.feeSymbol,
+      ...row, name: 'fill_order', legs: facts.legs, feeAmount: facts.feeAmount, feeSymbol: facts.feeSymbol, price: facts.price,
     }]);
     expect(exported).toHaveLength(2);
     expect(exported[0]!.leg_index).toBe('0');
     expect(exported[0]!.direction).toBe('pays');
     expect(exported[0]!.side).toBe('sell');
+    expect(exported[0]!.price).toBe('0.4');
     expect(exported[0]!.fee).toBe(facts.feeAmount);
     expect(exported[1]!.leg_index).toBe('1');
     expect(exported[1]!.direction).toBe('receives');
@@ -280,6 +291,56 @@ describe('history filter and csv', () => {
     expect(exported[1]!.fee).toBe('');
     expect(exported[1]!.fee_symbol).toBe('');
     expect(exported[1]!.asset_symbol).toBe('CNY');
+    expect(exported.every((r) => r.asset_symbol === 'BTS' || r.asset_symbol === 'CNY')).toBe(true);
+  });
+
+  it('exports only real movements, not prices or exchange rates', () => {
+    const updated = historyFacts(
+      [11, {
+        fee: { amount: '50000', asset_id: '1.3.0' },
+        issuer: acct,
+        asset_to_update: '1.3.113',
+        new_options: {
+          max_supply: '10000000000',
+          core_exchange_rate: {
+            base: { amount: '10000', asset_id: '1.3.113' },
+            quote: { amount: '100000', asset_id: '1.3.0' },
+          },
+        },
+      }],
+      { accounts, assets: { ...assets, '1.3.113': { symbol: 'CNY', precision: 4 } } },
+      acct,
+    );
+    expect(updated.legs).toEqual([]);
+    expect(updated.amountsText).toBe('');
+    expect(updated.feeSymbol).toBe('BTS');
+    const order = historyFacts(
+      [1, {
+        fee: { amount: '100', asset_id: '1.3.0' },
+        seller: acct,
+        amount_to_sell: { amount: '500000', asset_id: '1.3.0' },
+        min_to_receive: { amount: '20000', asset_id: '1.3.113' },
+      }],
+      { accounts, assets: { ...assets, '1.3.113': { symbol: 'CNY', precision: 4 } } },
+      acct,
+    );
+    expect(order.legs.map((l) => l.symbol)).toEqual(['BTS']);
+    const pool = historyFacts(
+      [16, { fee: { amount: '100', asset_id: '1.3.0' }, from_account: acct, asset_id: '1.3.113', amount: '250000' }],
+      { accounts, assets },
+      acct,
+    );
+    expect(pool.legs).toEqual([{ assetId: '1.3.0', symbol: 'BTS', amount: '2.5', side: undefined }]);
+  });
+
+  it('picks the history summary for the locale and formats the HTLC hint time', () => {
+    expect(historySummary({ summary: '向 bob 转账 1 BTS', summaryEn: 'alice transfers 1 BTS to bob' }, 'en')).toBe('alice transfers 1 BTS to bob');
+    expect(historySummary({ summary: '向 bob 转账 1 BTS', summaryEn: 'alice transfers 1 BTS to bob' }, 'zh')).toBe('向 bob 转账 1 BTS');
+    const raw = chainTimePlus(3600, Date.parse('2026-12-09T04:02:40Z'));
+    expect(raw).toBe('2026-12-09T05:02:40');
+    const shown = formatProposalExpiration(raw, 'Asia/Bangkok');
+    expect(shown.local).toBe('2026-12-09 12:02 (GMT+7)');
+    expect(shown.local).not.toContain('T05:02:40');
   });
 });
 

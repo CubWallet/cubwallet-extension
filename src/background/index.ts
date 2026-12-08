@@ -168,15 +168,21 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
   let items: HistoryEntry[] = page.items.map((it) => {
     const def = OPS_BY_ID.get(it.op[0]);
     let summary = def?.label ?? `操作 #${it.op[0]}`;
+    let summaryEn = opTypeName(def?.name ?? '', def?.label ?? '', 'en');
     let risk = def?.baseRisk ?? 'normal';
     try {
-      const v = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts });
+      const v = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts, lang: 'zh' });
       summary = v.summary;
       risk = v.risk;
       // History shows executed ops: the "virtual op, can't be signed" warning is a signing concern, not a risk.
       if (def?.virtual && risk === 'high' && !v.warnings.some((w) => w.startsWith('⚠️') && !w.includes('虚拟操作'))) risk = def.baseRisk;
     } catch {
       /* unknown/unexpected shape: keep label */
+    }
+    try {
+      summaryEn = describeOperation(it.op as Operation, 0, { accounts, assets, myAccounts, lang: 'en' }).summary;
+    } catch {
+      /* keep the English type name */
     }
     const d = it.op[1] ?? {};
     const from = d.from ?? d.from_account ?? d.issuer, to = d.to ?? d.issue_to_account ?? d.to_account;
@@ -187,7 +193,7 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     try { brief = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId, 'zh'); } catch { /* keep label */ }
     try { briefEn = compactOpLine(it.op as Operation, { accounts, assets, myAccounts }, accountId, 'en'); } catch { /* keep english type */ }
     const facts = historyFacts(it.op as Operation, { accounts, assets }, accountId, direction);
-    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: zhLabel, labelEn: opTypeName(def?.name ?? '', zhLabel, 'en'), summary, brief, briefEn, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result, ...facts };
+    return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: zhLabel, labelEn: opTypeName(def?.name ?? '', zhLabel, 'en'), summary, summaryEn, brief, briefEn, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result, ...facts };
   });
   if (await isUnlocked()) await attachHistoryMemos(items, s.preferences.language === 'en' ? '(could not decrypt memo)' : '(备注解密失败)');
   if (before == null) {

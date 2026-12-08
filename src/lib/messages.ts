@@ -358,6 +358,8 @@ export interface HistoryEntry {
   /** English operation name, for the English UI. */
   labelEn?: string;
   summary: string;
+  /** English one-line summary. The detail view picks this when the UI is English. */
+  summaryEn?: string;
   /** compact one-line activity text */
   brief: string;
   briefEn?: string;
@@ -373,6 +375,11 @@ export interface HistoryEntry {
   amountsText?: string;
   counterparty?: string;
   feeText?: string;
+  feeAmount?: string;
+  feeSymbol?: string;
+  /** Plain quote-per-1-base ratio for fills. Empty when the operation has no price. */
+  price?: string;
+  legs?: { assetId: string; symbol: string; amount: string; side?: string }[];
   assetIds?: string[];
   group?: string;
   /**

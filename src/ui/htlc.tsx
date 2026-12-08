@@ -221,7 +221,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
             )}
             <label className="field"><span className="field-label">{t('超时(小时)', 'Timeout (hours)')}</span>
               <input data-testid="htlc-hours" value={hours} onChange={(e) => setHours(e.target.value.trim())} inputMode="decimal" />
-              <span className="hint">{t('到期时间约', 'Expires about')} {chainTimePlus(Math.round((Number(hours) || 0) * 3600))} UTC</span>
+              <span className="hint" data-testid="htlc-expiry">{t('到期时间约', 'Expires about')} {formatProposalExpiration(chainTimePlus(Math.round((Number(hours) || 0) * 3600))).local}</span>
             </label>
             {propose.bar}
             <ErrorBox error={flow.previewRun.error} />

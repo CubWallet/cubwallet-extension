@@ -30,6 +30,7 @@ export function pendingToHistory(p: PendingTx, lang: 'zh' | 'en' = 'zh'): Histor
     name: 'broadcast',
     label,
     summary: p.error ? `${p.brief} — ${p.error}` : p.brief,
+    summaryEn: p.error ? `${p.brief} — ${p.error}` : p.brief,
     brief: p.brief,
     risk: 'normal',
     status: p.status,

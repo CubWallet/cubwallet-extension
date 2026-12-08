@@ -6,6 +6,7 @@ import type { ApprovalView, SwapCheck, WalletState } from '../lib/messages';
 import { formatAmount } from '../lib/amount';
 import { deserializeTransaction } from '../lib/ops';
 import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
+import { formatProposalExpiration } from '../lib/proposal-wrap';
 import { isDangerWarning, txFeeSummary } from '../lib/confirm-visual';
 import { hexToBytes } from '../lib/bytes';
 import { NETWORKS } from '../lib/networks';
@@ -253,7 +254,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
           {(view.swaps ?? []).filter((w) => w.path === op.path).map((w) => <SwapBox key={w.path} check={w} view={view} />)}
         </React.Fragment>
       ))}
-      <div className="muted small" data-testid="tx-meta">{t('过期时间(UTC):', 'Expiration (UTC):')}{tx.expiration} · ref_block {tx.ref_block_num}/{tx.ref_block_prefix} · chain_id {view.chainId}</div>
+      <div className="muted small" data-testid="tx-meta">{t('过期', 'Expires')} {formatProposalExpiration(String(tx.expiration ?? '')).local} <span className="muted">({t('链上', 'on chain')} {formatProposalExpiration(String(tx.expiration ?? '')).utc})</span> · ref_block {tx.ref_block_num}/{tx.ref_block_prefix} · chain_id {view.chainId}</div>
       <button className="link" type="button" data-testid="raw-toggle" onClick={() => setShowRaw(!showRaw)}>{showRaw ? t('隐藏原始数据', 'Hide raw data') : t('查看原始数据', 'View raw data')}</button>
       {showRaw ? <pre className="raw" data-testid="raw-json">{JSON.stringify(tx, null, 2)}{'\n\nhex: '}{view.txHex}</pre> : null}
     </>

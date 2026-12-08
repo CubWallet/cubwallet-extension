@@ -37,6 +37,11 @@ export interface HistoryFacts {
   feeAmount: string;
   feeSymbol: string;
   legs: HistoryLeg[];
+  /**
+   * Plain quote-per-1-base ratio for a fill (or other explicit price).
+   * Not an amount row: prices are not transfers.
+   */
+  price: string;
   assetIds: string[];
   group: string;
 }
@@ -50,21 +55,165 @@ function amtText(a: any, assets: Record<string, AssetMeta>): string {
   return `${formatAmount(a.amount, meta.precision)} ${meta.symbol}`;
 }
 
-function walkAssets(v: unknown, into: { amount: string; assetId: string; side?: string }[], skipFee: boolean): void {
-  if (!v || typeof v !== 'object') return;
-  if (Array.isArray(v)) {
-    v.forEach((x) => walkAssets(x, into, skipFee));
-    return;
+interface RawMove { amount: string; assetId: string; side?: string }
+
+/** An asset object that actually moves. Prices, fees, and raw integers are not this shape. */
+function assetMove(v: any, side?: string): RawMove | null {
+  if (!v || v.amount == null || typeof v.asset_id !== 'string' || !/^1\.3\.\d+$/.test(v.asset_id)) return null;
+  let n: bigint;
+  try { n = BigInt(String(v.amount)); } catch { return null; }
+  if (n === 0n) return null;
+  return { amount: String(v.amount), assetId: v.asset_id, side };
+}
+
+/** Integer amount stored beside an asset id (fee-pool funding, fund balance, FBA). */
+function intMove(amount: unknown, assetId: unknown, side?: string): RawMove | null {
+  if (amount == null || typeof amount === 'object') return null;
+  if (typeof assetId !== 'string' || !/^1\.3\.\d+$/.test(assetId)) return null;
+  let n: bigint;
+  try { n = BigInt(String(amount)); } catch { return null; }
+  if (n === 0n) return null;
+  return { amount: String(amount), assetId, side };
+}
+
+/**
+ * Asset quantities this operation actually moves.
+ * Fees stay in the fee columns. Prices (fill_price, core exchange rate, settlement
+ * price, collateral ratios) are not movements. Neither are caps such as a withdrawal
+ * limit or an order's minimum receive.
+ */
+export function historyMovements(name: string, d: Record<string, any>): RawMove[] {
+  const out: RawMove[] = [];
+  const add = (m: RawMove | null) => { if (m) out.push(m); };
+  switch (name) {
+    case 'transfer':
+    case 'override_transfer':
+    case 'asset_settle':
+    case 'asset_settle_cancel':
+    case 'htlc_create':
+    case 'vesting_balance_create':
+    case 'vesting_balance_withdraw':
+    case 'ticket_create':
+      add(assetMove(d.amount));
+      break;
+    case 'htlc_redeemed':
+      add(assetMove(d.amount));
+      break;
+    case 'htlc_refund':
+      add(assetMove(d.htlc_amount));
+      break;
+    case 'limit_order_create':
+    case 'liquidity_pool_exchange':
+      add(assetMove(d.amount_to_sell, 'sell'));
+      break;
+    case 'limit_order_update':
+      add(assetMove(d.delta_amount_to_sell, 'sell'));
+      break;
+    case 'fill_order':
+      add(assetMove(d.pays, 'pays'));
+      add(assetMove(d.receives, 'receives'));
+      break;
+    case 'call_order_update':
+      add(assetMove(d.delta_collateral, 'collateral'));
+      add(assetMove(d.delta_debt, 'debt'));
+      break;
+    case 'asset_issue':
+      add(assetMove(d.asset_to_issue));
+      break;
+    case 'asset_reserve':
+      add(assetMove(d.amount_to_reserve));
+      break;
+    case 'asset_fund_fee_pool':
+    case 'fba_distribute':
+      add(intMove(d.amount, '1.3.0'));
+      break;
+    case 'asset_claim_fees':
+    case 'asset_claim_pool':
+      add(assetMove(d.amount_to_claim));
+      break;
+    case 'balance_claim':
+      add(assetMove(d.total_claimed));
+      break;
+    case 'withdraw_permission_claim':
+      add(assetMove(d.amount_to_withdraw));
+      break;
+    case 'bid_collateral':
+      add(assetMove(d.additional_collateral, 'collateral'));
+      add(assetMove(d.debt_covered, 'debt'));
+      break;
+    case 'execute_bid':
+      add(assetMove(d.debt, 'debt'));
+      add(assetMove(d.collateral, 'collateral'));
+      break;
+    case 'transfer_to_blind':
+    case 'transfer_from_blind':
+      add(assetMove(d.amount));
+      break;
+    case 'ticket_update':
+      add(assetMove(d.amount_for_new_target));
+      break;
+    case 'liquidity_pool_deposit':
+      add(assetMove(d.amount_a, 'a'));
+      add(assetMove(d.amount_b, 'b'));
+      break;
+    case 'liquidity_pool_withdraw':
+      add(assetMove(d.share_amount, 'share'));
+      break;
+    case 'samet_fund_create':
+    case 'credit_offer_create':
+      add(intMove(d.balance, d.asset_type));
+      break;
+    case 'samet_fund_update':
+    case 'credit_offer_update':
+      add(assetMove(d.delta_amount));
+      break;
+    case 'samet_fund_borrow':
+      add(assetMove(d.borrow_amount));
+      break;
+    case 'samet_fund_repay':
+      add(assetMove(d.repay_amount, 'repay'));
+      add(assetMove(d.fund_fee, 'fund_fee'));
+      break;
+    case 'credit_offer_accept':
+      add(assetMove(d.borrow_amount, 'borrow'));
+      add(assetMove(d.collateral, 'collateral'));
+      break;
+    case 'credit_deal_repay':
+      add(assetMove(d.repay_amount, 'repay'));
+      add(assetMove(d.credit_fee, 'credit_fee'));
+      break;
+    case 'credit_deal_expired':
+      add(assetMove(d.unpaid_amount, 'unpaid'));
+      add(assetMove(d.collateral, 'collateral'));
+      break;
+    default:
+      break;
   }
-  const o = v as Record<string, unknown>;
-  if (o.amount != null && typeof o.asset_id === 'string' && /^1\.3\.\d+$/.test(o.asset_id)) {
-    into.push({ amount: String(o.amount), assetId: o.asset_id });
-  }
-  for (const [k, x] of Object.entries(o)) {
-    if (skipFee && k === 'fee') continue;
-    if ((k === 'amount' || k === 'asset_id') && (x == null || typeof x !== 'object')) continue;
-    walkAssets(x, into, false);
-  }
+  return out;
+}
+
+/** Quote units per 1 base unit, plain decimal, no thousands separators. */
+export function priceRatio(price: any, assets: Record<string, AssetMeta>): string {
+  const base = price?.base;
+  const quote = price?.quote;
+  if (!base || !quote || base.amount == null || quote.amount == null) return '';
+  let baseAmt: bigint;
+  let quoteAmt: bigint;
+  try {
+    baseAmt = BigInt(String(base.amount));
+    quoteAmt = BigInt(String(quote.amount));
+  } catch { return ''; }
+  if (baseAmt <= 0n || quoteAmt <= 0n) return '';
+  const basePrec = assets[String(base.asset_id)]?.precision ?? 0;
+  const quotePrec = assets[String(quote.asset_id)]?.precision ?? 0;
+  const scale = 8;
+  const num = quoteAmt * (10n ** BigInt(basePrec)) * (10n ** BigInt(scale));
+  const den = baseAmt * (10n ** BigInt(quotePrec));
+  const v = num / den;
+  const s = v.toString().padStart(scale + 1, '0');
+  const int = s.slice(0, s.length - scale);
+  const frac = s.slice(s.length - scale).replace(/0+$/, '');
+  return frac ? `${int}.${frac}` : int;
 }
 
 export function historyFacts(
@@ -80,22 +229,16 @@ export function historyFacts(
   const feeMeta = d.fee?.asset_id ? resolved.assets[String(d.fee.asset_id)] : undefined;
   const feeAmount = d.fee?.amount != null ? plainAmount(d.fee.amount, feeMeta?.precision ?? 0) : '';
   const feeSymbol = feeMeta?.symbol || (d.fee?.asset_id ? String(d.fee.asset_id) : '');
-  const parts: { amount: string; assetId: string; side?: string }[] = [];
-  if (name === 'fill_order') {
-    const tag = (a: any, side: string) => {
-      if (a?.amount == null || typeof a.asset_id !== 'string') return;
-      parts.push({ amount: String(a.amount), assetId: a.asset_id, side });
-    };
-    tag(d.pays, 'pays');
-    tag(d.receives, 'receives');
-  }
-  if (op) walkAssets(d, parts, true);
+  const parts = historyMovements(name, d);
+  const price = name === 'fill_order' ? priceRatio(d.fill_price, resolved.assets)
+    : name === 'limit_order_update' && d.new_price ? priceRatio(d.new_price, resolved.assets)
+    : '';
   const seen = new Set<string>();
   const amounts: string[] = [];
   const assetIds: string[] = [];
   const legs: HistoryLeg[] = [];
   for (const p of parts) {
-    const key = `${p.amount}:${p.assetId}`;
+    const key = `${p.side ?? ''}:${p.amount}:${p.assetId}`;
     if (seen.has(key)) continue;
     seen.add(key);
     assetIds.push(p.assetId);
@@ -131,6 +274,7 @@ export function historyFacts(
     feeAmount,
     feeSymbol,
     legs,
+    price,
     assetIds: [...new Set(assetIds)],
     group: historyGroupId(name, direction, op),
   };
@@ -150,6 +294,8 @@ export interface HistoryFilterInput {
   legs?: HistoryLeg[];
   feeAmount?: string;
   feeSymbol?: string;
+  /** Plain quote-per-1-base ratio. Empty when the op has no explicit price. */
+  price?: string;
   group?: string;
   id?: string;
   trx_id?: string;
@@ -213,9 +359,17 @@ export interface HistoryExportRecord {
   leg_index: string;
   /** Fill orders: pays (sell this asset) or receives (buy this asset). */
   side: string;
+  /** Fill price as quote units per 1 base unit. Not an amount. */
+  price: string;
   fee: string;
   fee_symbol: string;
   memo: string;
+}
+
+/** Detail-modal summary in the UI language. English prefers the English describe line. */
+export function historySummary(it: { summary?: string; summaryEn?: string; briefEn?: string }, lang: 'zh' | 'en'): string {
+  if (lang === 'en') return it.summaryEn || it.briefEn || it.summary || '';
+  return it.summary || '';
 }
 
 /** Chain timestamps without a zone are UTC. */
@@ -248,6 +402,7 @@ export function historyExportRecords(rows: HistoryFilterInput[]): HistoryExportR
         amount: leg.amount,
         leg_index: String(i),
         side: fillSide,
+        price: r.price ?? '',
         fee: i === 0 ? (r.feeAmount ?? '') : '',
         fee_symbol: i === 0 ? (r.feeSymbol ?? '') : '',
         memo: r.memo ?? '',
@@ -257,7 +412,7 @@ export function historyExportRecords(rows: HistoryFilterInput[]): HistoryExportR
   return out;
 }
 
-const CSV_KEYS = ['time', 'txid', 'block_num', 'op_id', 'op_type', 'direction', 'counterparty', 'asset_symbol', 'amount', 'leg_index', 'side', 'fee', 'fee_symbol', 'memo'] as const;
+const CSV_KEYS = ['time', 'txid', 'block_num', 'op_id', 'op_type', 'direction', 'counterparty', 'asset_symbol', 'amount', 'leg_index', 'side', 'price', 'fee', 'fee_symbol', 'memo'] as const;
 
 /** RFC 4180. A field that contains a comma, quote or newline is quoted, and quotes are doubled. */
 export function csvEscape(value: string): string {

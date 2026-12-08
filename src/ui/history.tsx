@@ -8,7 +8,7 @@ import type { WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import type { HistoryEntry, HistoryResult } from '../lib/messages';
 import { historyIcon } from '../lib/history-icons';
-import { filterHistory, HISTORY_GROUPS, historyToCsv, historyToJson, type HistoryFilter } from '../lib/history-export';
+import { filterHistory, HISTORY_GROUPS, historySummary, historyToCsv, historyToJson, type HistoryFilter } from '../lib/history-export';
 
 /** Round tinted badge with the operation's icon (shared by the list and the detail header). */
 export function TxIcon({ it, size = 16 }: { it: HistoryEntry; size?: number }) {
@@ -100,7 +100,7 @@ function TxDetail({ it, network, onClose }: { it: HistoryEntry; network: Network
   return (
     <Modal onClose={onClose} testid="tx-detail" title={<span className="tx-detail-title"><TxIcon it={it} /><span>{lang === 'en' ? (it.labelEn || it.briefEn || it.name) : it.label}</span></span>}>
       <div className="tx-detail">
-        <div className="tx-sum big">{it.summary}</div>
+        <div className="tx-sum big" data-testid="tx-summary">{historySummary(it, lang)}</div>
         <dl className="kv-list">
           <dt>{t('时间', 'Time')}</dt><dd>{it.time ? fmtTime(it.time, lang) : '-'}</dd>
           <dt>{t('区块', 'Block')}</dt><dd>{blockUrl ? <a href={blockUrl} target="_blank" rel="noreferrer noopener" data-testid="tx-block-link">{it.block_num}</a> : it.block_num}</dd>
