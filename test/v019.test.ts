@@ -7,11 +7,11 @@ import { FIAT_SYMBOLS } from '../src/lib/prices';
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
 describe('v0.19.0: drop XBTSX and GDEX from the swap whitelist', () => {
-  it('manifest and package version are 0.31.0; extension key unchanged', () => {
+  it('manifest and package version are 0.32.0; extension key unchanged', () => {
     const m = JSON.parse(read('static/manifest.json'));
     const pkg = JSON.parse(read('package.json'));
-    expect(m.version).toBe('0.31.0');
-    expect(pkg.version).toBe('0.31.0');
+    expect(m.version).toBe('0.32.0');
+    expect(pkg.version).toBe('0.32.0');
     expect(m.name).toBe('CubWallet · 小熊钱包');
     expect(m.key).toMatch(/^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuKqNqsA9xLZgjkR4/);
   });
