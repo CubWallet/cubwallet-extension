@@ -16,14 +16,61 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--fg); background: var(--bg); }
 body.popup { width: 360px; min-height: 600px; }
-body.approval { height: 100vh; min-height: 100vh; width: 100%; overflow: hidden; }
-.approval-page { display: flex; flex-direction: column; height: 100vh; max-height: 100vh; overflow: hidden; }
-/* Bottom padding clears the confirm footer (~77px: 12+16 padding, ~48px button, 1px border)
-   so the last line — a long English refusal, or Show less under an expanded message —
-   stays fully visible inside the scroll area at the 380×620 window. */
-.approval-body { flex: 1; overflow: auto; padding: 14px 16px 96px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-.approval-footer { flex: none; }
-.approval-page .send-footer { position: static; }
+/*
+ * Confirm window column (measured at 380×620 on 8a0560b):
+ * content was 688px, footer top at y=543, so the English "can't sign" box
+ * (y=538–592) and Show less sat under the footer. Document scroll plus
+ * bottom padding does not keep a tall screen (memo-key warning included)
+ * clear of that footer.
+ *
+ * Contract: html/body/#root/.approval-page are a fixed-height column.
+ * Header (origin, title, blocked reason) does not scroll. The body is the
+ * only scrollport (flex 1, min-height 0, overflow-y auto) and shows a
+ * classic scrollbar in Chromium when it overflows. The footer is a normal
+ * flex item at the bottom of the viewport, not position:sticky, and does
+ * not use .send-footer. The blocked reason lives in the header so it and
+ * Sign/Close are on screen at 380×620 without scrolling. Message text does
+ * not use the 240px .raw inner scroller.
+ */
+html:has(body.approval) { height: 100%; overflow: hidden; }
+body.approval {
+  width: 100%; height: 100%; height: 100dvh; max-height: 100dvh;
+  margin: 0; overflow: hidden; display: flex; flex-direction: column;
+}
+body.approval #root {
+  flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+}
+.approval-page {
+  flex: 1 1 auto; min-height: 0; width: 100%;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.approval-head {
+  flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px;
+  padding: 14px 16px 8px;
+}
+.approval-body { flex: 1; overflow: auto; padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.approval-page > .approval-body {
+  flex: 1 1 auto; min-height: 0;
+  overflow-x: hidden; overflow-y: auto;
+  padding: 8px 12px 16px 16px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.approval-page > .approval-body::-webkit-scrollbar { width: 10px; }
+.approval-page > .approval-body::-webkit-scrollbar-thumb {
+  background: var(--fg3); border-radius: 8px;
+}
+.approval-page > .approval-body::-webkit-scrollbar-track { background: transparent; }
+.approval-page > .risk-wall { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 16px 16px; }
+.approval-footer {
+  flex: 0 0 auto; position: relative; bottom: auto; margin-top: 0;
+  background: var(--bg); border-top: 1px solid var(--line);
+  padding: 12px 16px 16px; display: flex; gap: 10px; z-index: 2;
+}
+.approval-footer button { flex: 1; border-radius: 24px; padding: 12px 16px; font-size: 15px; }
+/* Message text scrolls with the body only. .raw's 240px cap is for transaction hex. */
+.approval-body pre.msg-body { max-height: none; overflow: visible; }
 a { color: var(--accent); }
 h1 { font-size: 18px; margin: 4px 0; }
 h2 { font-size: 14px; margin: 14px 0 4px; color: var(--fg2); font-weight: 600; }

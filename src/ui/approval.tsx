@@ -147,9 +147,12 @@ function SignMessage({ view, busy, onApprove, onReject }: { view: ApprovalView; 
   const block = msg.blockReason ? (lang === 'en' ? msg.blockReason.en : msg.blockReason.zh) : '';
   return (
     <>
-      <div className="approval-body">
+      <header className="approval-head">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('签名消息', 'Sign message')}</h1>
+        {block ? <div className="error" data-testid="msg-block">{block}</div> : null}
+      </header>
+      <div className="approval-body">
         <div className="warn" data-testid="msg-warning">
           {t(
             '这不是一笔交易,不会被广播。签名只证明你持有下面的密钥,网站可以用它登录或授权。请确认消息内容来自你信任的操作。',
@@ -204,7 +207,6 @@ function SignMessage({ view, busy, onApprove, onReject }: { view: ApprovalView; 
             </button>
           ) : null}
         </div>
-        {block ? <div className="error" data-testid="msg-block">{block}</div> : null}
       </div>
       <ConfirmFooter
         onReject={onReject}

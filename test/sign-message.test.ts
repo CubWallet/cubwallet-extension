@@ -297,17 +297,23 @@ describe('message errors follow the wallet language', () => {
 });
 
 describe('confirm window layout and labels', () => {
-  it('keeps the last line above the sticky footer at the approval window size', () => {
+  it('uses a fixed header, a scrolling body, and a non-sticky footer', () => {
     const css = readFileSync(join(root, 'static/styles.css'), 'utf8');
-    expect(css).toMatch(/body\.approval\s*\{[^}]*height:\s*100vh/);
-    expect(css).toMatch(/body\.approval\s*\{[^}]*overflow:\s*hidden/);
-    expect(css).toMatch(/\.approval-page\s*\{[^}]*height:\s*100vh/);
-    expect(css).toMatch(/\.approval-page\s*\{[^}]*overflow:\s*hidden/);
-    expect(css).toMatch(/\.approval-page \.send-footer\s*\{[^}]*position:\s*static/);
-    const body = css.match(/\.approval-body\s*\{[^}]*\}/)?.[0] ?? '';
-    const pad = body.match(/padding:\s*14px\s+16px\s+(\d+)px/);
-    // Footer is about 77px (12+16 padding, ~48px button, 1px border). Padding must clear it.
-    expect(Number(pad?.[1] ?? 0)).toBeGreaterThanOrEqual(80);
+    const ui = readFileSync(join(root, 'src/ui/approval.tsx'), 'utf8');
+    const sign = ui.slice(ui.indexOf('function SignMessage'), ui.indexOf('\nfunction Sign('));
+    const head = sign.indexOf('className="approval-head"');
+    const block = sign.indexOf('data-testid="msg-block"');
+    const body = sign.indexOf('className="approval-body"');
+    expect(head).toBeGreaterThan(-1);
+    expect(block).toBeGreaterThan(head);
+    expect(body).toBeGreaterThan(block);
+    expect(sign).toContain('className="raw msg-body"');
+    expect(css).toMatch(/\.approval-page > \.approval-body\s*\{[^}]*overflow-y:\s*auto/);
+    expect(css).toMatch(/\.approval-page > \.approval-body\s*\{[^}]*min-height:\s*0/);
+    expect(css).toMatch(/\.approval-footer\s*\{[^}]*position:\s*relative/);
+    expect(css).toMatch(/pre\.msg-body\s*\{[^}]*max-height:\s*none/);
+    expect(css).toMatch(/::-webkit-scrollbar\s*\{[^}]*width:\s*10px/);
+    expect(readFileSync(join(root, 'src/ui/confirm-card.tsx'), 'utf8')).not.toMatch(/approval-footer send-footer/);
   });
 
   it('translates the network title and the unlock password error', () => {
