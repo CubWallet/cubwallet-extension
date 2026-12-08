@@ -701,4 +701,6 @@ export interface SimulationView {
   entireBalance: boolean;
   summaryZh: string;
   summaryEn: string;
+  /** Structured pre-sign preview. Absent only if the view was built before this field existed. */
+  preview?: import('./tx-preview').TxPreview;
 }

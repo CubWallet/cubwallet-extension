@@ -3,7 +3,8 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { useWhitelist } from './whitelist-store';
 import { AssetIcon, Avatar, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
-import { AuthNote, DetailsFold, txErrorAside } from './confirm-card';
+import { AuthNote, txErrorAside } from './confirm-card';
+import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatAmount } from '../lib/amount';
@@ -208,6 +209,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
           {gate.showWall ? (
             <div className="risk-wall" data-testid="risk-wall">
               <h1>{t('高风险操作', 'High-risk operation')}</h1>
+              <ChangePreview preview={sim.preview ?? null} lang={lang} />
               {preview.requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。owner 密钥单独加密存储,不会在普通解锁时解密。请输入账户名并重新输入钱包密码;签名后密钥会立即从内存清除。', 'This transaction needs the owner private key. Owner keys are stored in a separate encrypted blob and are not decrypted on a normal unlock. Type the account name and re-enter the wallet password; the key is wiped after signing.')}</p> : null}
               <ul className="risk-reasons">{(sim.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
               <p className="risk-type-hint">{t(`请输入账户名「${expectedName}」以确认你了解后果。`, `Type the account name “${expectedName}” to confirm you understand the consequences.`)}</p>
@@ -232,6 +234,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
             </div>
           ) : (
             <div className="send-confirm" data-testid="send-confirm">
+              <ChangePreview preview={sim.preview ?? null} lang={lang} />
               <div className="confirm-headline" data-testid="headline">{t(`转账 ${formatAmount(preview.amount, preview.precision)} ${preview.symbol} 给 ${preview.to.name}`, `Send ${formatAmount(preview.amount, preview.precision)} ${preview.symbol} to ${preview.to.name}`)}</div>
               <div className="send-confirm-party">
                 <div className="send-party" data-testid="send-confirm-from">
@@ -257,11 +260,6 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               <AuthNote note={preview.authNote} txError={preview.txError} />
               {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
               <ErrorBox error={submit.error} />
-              {sim ? (
-                <DetailsFold>
-                  <div className="sim-preview" data-testid="sim-preview"><div className="sim-title">{t('余额变化预览', 'Balance-change preview')}</div><div className="sim-body">{lang === 'en' ? sim.summaryEn : sim.summaryZh}</div></div>
-                </DetailsFold>
-              ) : null}
             </div>
           )}
         </div>

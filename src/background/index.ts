@@ -55,7 +55,8 @@ import { lookalikeOf, MAX_LOGO_BYTES, MAX_WHITELIST_BYTES, mergeWhitelist, pngDa
 import { AssetLiquidity, poolLiquidity, PoolLite } from '../lib/asset-rank';
 import { marketMid, MarketMid } from '../lib/market-mid';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
-import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk } from '../lib/simulate';
+import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk, type SimulateCtx } from '../lib/simulate';
+import { accountUpdateIds, buildTxPreview, unavailablePreview, type PreviewCtx } from '../lib/tx-preview';
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalDisplayValue } from '../lib/prices';
 import { mergePendingHistory, sortHistoryNewestFirst, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
@@ -1977,16 +1978,20 @@ async function buildSimulation(
   signers: { accountId: string }[],
   proposals: Record<string, { operations: Operation[] } | null>,
 ) {
+  const meta = await store.getMeta();
   const perspective = signers[0]?.accountId ?? myAccounts[0] ?? '';
   const accountName = (perspective && accounts[perspective])
-    || (await store.getMeta()).accounts.find((a) => a.id === perspective)?.name
+    || meta.accounts.find((a) => a.id === perspective)?.name
     || perspective;
   const balances: Record<string, bigint> = {};
+  let balancesLoaded = false;
+  let queryFailed = false;
   if (perspective) {
     try {
       const bals = await client(n).getAccountBalances(perspective);
       for (const b of bals) balances[b.asset_id] = BigInt(String(b.amount));
-    } catch { /* preview still works without balances */ }
+      balancesLoaded = true;
+    } catch { queryFailed = true; }
   }
   const assetState: Record<string, { flags?: number; issuer_permissions?: number }> = {};
   const updateIds = ops
@@ -2000,21 +2005,52 @@ async function buildSimulation(
         const id = updateIds[i]!;
         if (o?.options) assetState[id] = { flags: o.options.flags, issuer_permissions: o.options.issuer_permissions };
       });
-    } catch { /* conservative high-risk if missing */ }
+    } catch { queryFailed = true; }
   }
   const proposalOps: Record<string, Operation[]> = {};
   for (const [pid, pr] of Object.entries(proposals)) if (pr) proposalOps[pid] = pr.operations;
-  const sim = simulateOperations(ops, {
+  const authorities: PreviewCtx['authorities'] = {};
+  const subjectIds = accountUpdateIds(ops, proposalOps).filter((id) => /^1\.2\.\d+$/.test(id));
+  if (subjectIds.length) {
+    try {
+      const objs = await client(n).getObjects(subjectIds);
+      objs.forEach((o, i) => {
+        const id = subjectIds[i]!;
+        if (!o?.owner && !o?.active && !o?.options) return;
+        authorities[id] = {
+          owner: o.owner ? cloneAuthority(o.owner) : undefined,
+          active: o.active ? cloneAuthority(o.active) : undefined,
+          memoKey: o.options?.memo_key != null ? String(o.options.memo_key) : undefined,
+          votingAccount: o.options?.voting_account != null ? String(o.options.voting_account) : undefined,
+        };
+      });
+    } catch { queryFailed = true; }
+  }
+  const walletPubs = meta.accounts
+    .filter((a) => a.network === n && !a.watchOnly)
+    .flatMap((a) => a.pubs.filter((p) => p.role !== 'owner' || a.hasOwnerKey).map((p) => p.pub));
+  const ctx: PreviewCtx = {
     accountId: perspective,
     accountName,
     myAccountIds: myAccounts,
     accountNames: accounts,
     assets,
     balances,
+    balancesLoaded,
+    queryFailed,
     assetState,
     proposalOps,
-  });
-  return simulationToView(sim);
+    authorities,
+    walletPubs,
+  };
+  const sim = simulateOperations(ops, ctx satisfies SimulateCtx);
+  const view = simulationToView(sim);
+  try {
+    view.preview = buildTxPreview(ops, ctx);
+  } catch {
+    view.preview = unavailablePreview();
+  }
+  return view;
 }
 
 async function upsertPending(row: PendingTx) {
