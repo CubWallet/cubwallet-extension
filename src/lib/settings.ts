@@ -246,6 +246,15 @@ export function transferMinUnsavedNote(saved: string, en: boolean): string {
   return en ? `Not saved; still using ${saved}` : `未保存，仍使用 ${saved}`;
 }
 
+/** One status line. Invalid drafts include the format hint; an unfinished draft only says it was not saved. */
+export function transferMinFeedback(kind: 'invalid' | 'incomplete', saved: string, en: boolean, withKept: boolean): string {
+  const kept = transferMinUnsavedNote(saved, en);
+  if (kind === 'incomplete') return kept;
+  const format = en ? 'Enter 0 or a positive number, such as 1 or 0.01' : '请输入 0 或正数，例如 1 或 0.01';
+  if (!withKept) return format;
+  return en ? `${format}. ${kept}` : `${format}。${kept}。`;
+}
+
 /** Empty, zero, and invalid values mean "no minimum". Other decimals are kept as typed. */
 export function normalizeTransferAlertMin(v: unknown): string {
   if (typeof v !== 'string') return '';

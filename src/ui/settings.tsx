@@ -5,7 +5,7 @@ import { registrationServiceStatus } from './product-copy';
 import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
-import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinOnCommit, transferMinUnsavedNote } from '../lib/settings';
+import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinFeedback, transferMinOnCommit } from '../lib/settings';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
 import type { WalletState } from '../lib/messages';
@@ -126,8 +126,8 @@ function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: st
         />
       </div>
       <div className="small muted">{t('小于这个数量不提醒，按该资产的单位计算。0 表示全部提醒。', 'Skip smaller amounts, counted in that asset\'s units. 0 notifies every transfer.')}</div>
-      {state === 'invalid' ? <div className="small bad" role="alert" data-testid="pref-transfer-min-error">{t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')}</div> : null}
-      {showKept ? <div className="small bad" data-testid="pref-transfer-min-kept">{transferMinUnsavedNote(value, lang === 'en')}</div> : null}
+      {state === 'invalid' ? <div className="small bad" role="alert" data-testid="pref-transfer-min-error">{transferMinFeedback('invalid', value, lang === 'en', showKept)}</div> : null}
+      {state === 'incomplete' && showKept ? <div className="small muted" data-testid="pref-transfer-min-kept">{transferMinFeedback('incomplete', value, lang === 'en', true)}</div> : null}
     </div>
   );
 }

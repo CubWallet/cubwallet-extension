@@ -5,7 +5,7 @@ import {
   ACTIVITY_BURST, activityEventLine, applyHistoryRead, collectActivityCandidates, describeActivity, hasTransferMemo, mergeActivityFeed, minimumRaw, needOlderHistory,
   normalizeActivityMemory, oldestOpInstance, packActivityNotes, pruneActivityMemory, rawMeetsMinimum, type ActivityCandidates, type ActivityNote, type ChainActivityOp,
 } from '../src/lib/activity-alerts';
-import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinError, transferMinOnCommit, transferMinUnsavedNote } from '../src/lib/settings';
+import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinError, transferMinFeedback, transferMinOnCommit, transferMinUnsavedNote } from '../src/lib/settings';
 
 const acct = '1.2.17';
 const bob = '1.2.9';
@@ -339,12 +339,19 @@ describe('minimum amount field', () => {
     expect(transferMinUnsavedNote('5', true)).toBe('Not saved; still using 5');
     expect(transferMinUnsavedNote('', false)).toBe('未保存，仍为不限');
     expect(transferMinUnsavedNote('', true)).toBe('Not saved; still unlimited');
+    expect(transferMinFeedback('invalid', '5', false, true)).toBe('请输入 0 或正数，例如 1 或 0.01。未保存，仍使用 5。');
+    expect(transferMinFeedback('invalid', '5', true, true)).toBe('Enter 0 or a positive number, such as 1 or 0.01. Not saved; still using 5');
+    expect(transferMinFeedback('invalid', '', false, true)).toBe('请输入 0 或正数，例如 1 或 0.01。未保存，仍为不限。');
+    expect(transferMinFeedback('incomplete', '5', false, true)).toBe('未保存，仍使用 5');
+    expect(transferMinFeedback('incomplete', '5', true, true)).toBe('Not saved; still using 5');
+    expect(transferMinFeedback('incomplete', '', true, true)).not.toMatch(/[\u4e00-\u9fff]/);
     expect(TRANSFER_MIN_SAVE_MS).toBe(600);
     const ui = readFileSync(join(__dirname, '../src/ui/settings.tsx'), 'utf8');
     const field = ui.slice(ui.indexOf('function TransferMinField'), ui.indexOf('function Row'));
     expect(field).toContain('data-testid="pref-transfer-min-error"');
     expect(field).toContain('data-testid="pref-transfer-min-kept"');
-    expect(field).toContain("t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')");
+    expect(field).toContain("transferMinFeedback('invalid', value, lang === 'en', showKept)");
+    expect(field).toContain('className="small muted" data-testid="pref-transfer-min-kept"');
     expect(field).toContain('onBlur={commitNow}');
     expect(field).toContain("e.key === 'Enter'");
     expect(field).toContain('TRANSFER_MIN_SAVE_MS');
