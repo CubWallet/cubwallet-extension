@@ -148,16 +148,16 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
         );
       })}
       {phase === 'idle' && !rows.length && !err && limitNote === 'none' && next == null ? <div className="empty-state small muted" data-testid="fills-empty">{t('此市场还没有你的成交', 'No fills in this market yet')}</div> : null}
-      {phase === 'idle' && limitNote === 'stopped' ? <div className="empty-state small muted" data-testid="fills-stopped">{t(`已停止查找（已查找 ${stoppedPages} 页）。可以继续查找。`, `Search stopped (${stoppedPages} pages searched). You can continue.`)}</div> : null}
-      {phase === 'idle' && limitNote === 'more' ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，后面可能还有更早的成交。可以继续查找。', 'This search hit its limit. Earlier fills may still be there. You can keep searching.')}</div> : null}
-      {phase === 'idle' && limitNote === 'empty' ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，还没有此市场的成交。可以继续查找。', 'This search hit its limit before it found a fill in this market. You can keep searching.')}</div> : null}
+      {phase === 'idle' && limitNote === 'stopped' ? <div className="fill-note empty-state small muted" data-testid="fills-stopped"><p>{t(`已停止查找（已查找 ${stoppedPages} 页）。`, `Search stopped (${stoppedPages} pages searched).`)}</p><p>{t('可以继续查找。', 'You can continue.')}</p></div> : null}
+      {phase === 'idle' && limitNote === 'more' ? <div className="fill-note empty-state small muted" data-testid="fills-capped"><p>{t('已达到本次查找上限，', 'This search hit its limit.')}</p><p>{t('后面可能还有更早的成交。', 'Earlier fills may still be there.')}</p><p>{t('可以继续查找。', 'You can keep searching.')}</p></div> : null}
+      {phase === 'idle' && limitNote === 'empty' ? <div className="fill-note empty-state small muted" data-testid="fills-capped"><p>{t('已达到本次查找上限，', 'This search hit its limit.')}</p><p>{t('还没有此市场的成交。', 'No fill in this market yet.')}</p><p>{t('可以继续查找。', 'You can keep searching.')}</p></div> : null}
       {err ? <div className="empty-state small down">{err}</div> : null}
       <div className="activity-foot">
-        {phase !== 'idle' ? <span className="fills-search"><span className="muted small" data-testid="fills-status">{phase === 'search'
+        {phase !== 'idle' ? <span className="fills-search"><span className="muted small fills-status" data-testid="fills-status">{phase === 'search'
           ? (searched > 0
             ? t(`正在查找更早的记录…已查找 ${searched} 页`, `Searching earlier history… searched ${searched} pages`)
             : t('正在查找更早的记录…', 'Searching earlier history…'))
-          : t('加载中…', 'Loading…')}</span><button type="button" className="small-btn" onClick={() => { stop.current = true; }} data-testid="fills-stop">{t('停止', 'Stop')}</button></span> : next != null ? <button type="button" className="small-btn" onClick={() => void load(next, false)} data-testid="fills-more">{t('加载更多', 'Load more')}</button> : rows.length ? <span className="muted small">{t('没有更多了', 'No more')}</span> : null}
+          : t('加载中…', 'Loading…')}</span><button type="button" className="small-btn fills-stop" onClick={() => { stop.current = true; }} data-testid="fills-stop">{t('停止', 'Stop')}</button></span> : next != null ? <button type="button" className="small-btn" onClick={() => void load(next, false)} data-testid="fills-more">{t('加载更多', 'Load more')}</button> : rows.length ? <span className="muted small">{t('没有更多了', 'No more')}</span> : null}
       </div>
     </div>
   );

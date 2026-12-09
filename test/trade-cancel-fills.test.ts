@@ -366,7 +366,10 @@ describe('portfolio fill filter', () => {
     expect(fills).toContain('Searching earlier history… searched ${searched} pages');
     expect(fills).toContain("t('停止', 'Stop')");
     expect(fills).toContain('data-testid="fills-stop"');
-    expect(fills).toContain('Search stopped (${stoppedPages} pages searched). You can continue.');
+    expect(fills).toContain('Search stopped (${stoppedPages} pages searched).');
+    expect(fills).toContain("t('可以继续查找。', 'You can continue.')");
+    expect(css).toContain('.fills-stop { min-height: 36px; padding: 0 16px;');
+    expect(css).toContain('.fills-stop { min-height: 40px; padding: 0 18px;');
     expect(fills).toContain('maxPages: reset ? FILL_FIRST_PAGES : FILL_SCAN_PAGES');
     expect(fills).toContain("t('池手续费', 'Pool fee')");
     expect(fills).toContain("t('网络手续费', 'Network fee')");
