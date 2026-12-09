@@ -5,7 +5,7 @@ import {
   ACTIVITY_BURST, activityEventLine, applyHistoryRead, collectActivityCandidates, describeActivity, hasTransferMemo, mergeActivityFeed, minimumRaw, needOlderHistory,
   normalizeActivityMemory, oldestOpInstance, packActivityNotes, pruneActivityMemory, rawMeetsMinimum, type ActivityCandidates, type ActivityNote, type ChainActivityOp,
 } from '../src/lib/activity-alerts';
-import { transferMinError, transferMinOnCommit } from '../src/lib/settings';
+import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinError, transferMinOnCommit, transferMinUnsavedNote } from '../src/lib/settings';
 
 const acct = '1.2.17';
 const bob = '1.2.9';
@@ -330,14 +330,28 @@ describe('minimum amount field', () => {
     expect(transferMinOnCommit('')).toEqual({ value: '', error: false });
     expect(transferMinOnCommit('0')).toEqual({ value: '', error: false });
     expect(transferMinOnCommit('1.25')).toEqual({ value: '1.25', error: false });
+    expect(transferMinDraft('1')).toBe('valid');
+    expect(transferMinDraft('1e')).toBe('invalid');
+    expect(transferMinDraft('1e3')).toBe('invalid');
+    expect(transferMinDraft('10.')).toBe('incomplete');
+    expect(transferMinOnCommit('10.')).toEqual({ value: null, error: false });
+    expect(transferMinUnsavedNote('5', false)).toBe('未保存，仍使用 5');
+    expect(transferMinUnsavedNote('5', true)).toBe('Not saved; still using 5');
+    expect(transferMinUnsavedNote('', false)).toBe('未保存，仍为不限');
+    expect(transferMinUnsavedNote('', true)).toBe('Not saved; still unlimited');
+    expect(TRANSFER_MIN_SAVE_MS).toBe(600);
     const ui = readFileSync(join(__dirname, '../src/ui/settings.tsx'), 'utf8');
     const field = ui.slice(ui.indexOf('function TransferMinField'), ui.indexOf('function Row'));
     expect(field).toContain('data-testid="pref-transfer-min-error"');
+    expect(field).toContain('data-testid="pref-transfer-min-kept"');
     expect(field).toContain("t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')");
-    expect(field).toContain('onBlur={commit}');
+    expect(field).toContain('onBlur={commitNow}');
     expect(field).toContain("e.key === 'Enter'");
-    expect(field).toContain('onChange={(e) => setText(e.target.value.trim())}');
-    expect(field).not.toMatch(/onChange=\{[^}]*onCommit/);
+    expect(field).toContain('TRANSFER_MIN_SAVE_MS');
+    expect(field).toContain("addEventListener('pagehide'");
+    expect(field).toContain("addEventListener('visibilitychange'");
+    expect(field).toContain('saveIfReady()');
+    expect(field).not.toMatch(/onChange=\{[\s\S]*?onCommit/);
     const css = readFileSync(join(__dirname, '../static/styles.css'), 'utf8');
     expect(css).toContain('.setting-row-stack');
     expect(css).toContain('.pref-min-input');

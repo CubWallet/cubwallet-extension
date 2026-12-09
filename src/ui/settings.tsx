@@ -5,7 +5,7 @@ import { registrationServiceStatus } from './product-copy';
 import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
-import { transferMinError, transferMinOnCommit } from '../lib/settings';
+import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinOnCommit, transferMinUnsavedNote } from '../lib/settings';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
 import type { WalletState } from '../lib/messages';
@@ -43,22 +43,61 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
 
 function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
   const t = useT();
+  const { lang } = usePrefs();
   const [text, setText] = useState(value);
   const [touched, setTouched] = useState(false);
-  const last = useRef(value);
+  const [paused, setPaused] = useState(false);
+  const textRef = useRef(value);
+  const savedRef = useRef(value);
+  const commitRef = useRef(onCommit);
+  const timer = useRef<number | undefined>(undefined);
+  const mounted = useRef(true);
+  commitRef.current = onCommit;
+  textRef.current = text;
   useEffect(() => {
-    if (value !== last.current) { last.current = value; setText(value); setTouched(false); }
+    if (value !== savedRef.current) {
+      savedRef.current = value;
+      textRef.current = value;
+      setText(value);
+      setTouched(false);
+      setPaused(false);
+    }
   }, [value]);
-  const incomplete = /^\d{1,12}\.$/.test(text);
-  const invalid = transferMinError(text) && (touched || !incomplete);
-  const commit = () => {
+  const persist = (draft: string) => {
+    const next = transferMinOnCommit(draft);
+    if (next.value == null) return;
+    if (next.value !== draft.trim()) {
+      textRef.current = next.value;
+      if (mounted.current) setText(next.value);
+    }
+    if (next.value === savedRef.current) return;
+    savedRef.current = next.value;
+    commitRef.current(next.value);
+  };
+  useEffect(() => {
+    mounted.current = true;
+    const saveIfReady = () => {
+      const state = transferMinDraft(textRef.current);
+      if (state === 'valid' || state === 'empty') persist(textRef.current);
+    };
+    const onHide = () => { if (document.visibilityState === 'hidden') saveIfReady(); };
+    window.addEventListener('pagehide', saveIfReady);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer.current);
+      window.removeEventListener('pagehide', saveIfReady);
+      document.removeEventListener('visibilitychange', onHide);
+      saveIfReady();
+    };
+  }, []);
+  const state = transferMinDraft(text);
+  const showKept = (state === 'invalid' || state === 'incomplete') && (touched || paused);
+  const commitNow = () => {
+    window.clearTimeout(timer.current);
     setTouched(true);
-    const next = transferMinOnCommit(text);
-    if (next.error || next.value == null) return;
-    if (next.value !== text) setText(next.value);
-    if (next.value === last.current) return;
-    last.current = next.value;
-    onCommit(next.value);
+    if (state === 'valid' || state === 'empty') persist(text);
+    else setPaused(true);
   };
   return (
     <div className="setting-row setting-row-stack" data-testid="pref-transfer-min-row">
@@ -68,17 +107,27 @@ function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: st
           className="pref-min-input"
           data-testid="pref-transfer-min"
           aria-label={t('到账最低金额', 'Minimum transfer amount')}
-          aria-invalid={invalid || undefined}
+          aria-invalid={state === 'invalid' || undefined}
           inputMode="decimal"
           placeholder="0"
           value={text}
-          onBlur={commit}
-          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }}
-          onChange={(e) => setText(e.target.value.trim())}
+          onBlur={commitNow}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitNow(); } }}
+          onChange={(e) => {
+            const v = e.target.value.trim();
+            textRef.current = v;
+            setText(v);
+            setPaused(false);
+            window.clearTimeout(timer.current);
+            const next = transferMinDraft(v);
+            if (next === 'valid' || next === 'empty') timer.current = window.setTimeout(() => persist(v), TRANSFER_MIN_SAVE_MS);
+            else timer.current = window.setTimeout(() => setPaused(true), TRANSFER_MIN_SAVE_MS);
+          }}
         />
       </div>
       <div className="small muted">{t('小于这个数量不提醒，按该资产的单位计算。0 表示全部提醒。', 'Skip smaller amounts, counted in that asset\'s units. 0 notifies every transfer.')}</div>
-      {invalid ? <div className="small bad" role="alert" data-testid="pref-transfer-min-error">{t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')}</div> : null}
+      {state === 'invalid' ? <div className="small bad" role="alert" data-testid="pref-transfer-min-error">{t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')}</div> : null}
+      {showKept ? <div className="small bad" data-testid="pref-transfer-min-kept">{transferMinUnsavedNote(value, lang === 'en')}</div> : null}
     </div>
   );
 }

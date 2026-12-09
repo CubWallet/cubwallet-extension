@@ -213,16 +213,37 @@ export function transferMinError(value: string): boolean {
   return !/^\d{1,12}(\.\d{1,12})?$/.test(s);
 }
 
+export type TransferMinDraft = 'empty' | 'valid' | 'incomplete' | 'invalid';
+
+/** Pause before a finished valid amount is stored. A shorter pause must not save a prefix. */
+export const TRANSFER_MIN_SAVE_MS = 600;
+
+/** A trailing dot is unfinished, the same while typing and after leaving the field. */
+export function transferMinDraft(draft: string): TransferMinDraft {
+  const v = draft.trim();
+  if (!v || /^0+(\.0+)?$/.test(v)) return 'empty';
+  if (/^\d{1,12}\.$/.test(v)) return 'incomplete';
+  if (!/^\d{1,12}(\.\d{1,12})?$/.test(v)) return 'invalid';
+  return 'valid';
+}
+
 /**
- * Value to store when the user leaves the minimum-amount field.
- * `null` means the draft is invalid: keep the last saved value.
+ * Value to store when a draft is finished.
+ * `null` means do not store: invalid, or still incomplete (for example "10.").
  * Empty and zero clear the minimum.
  */
 export function transferMinOnCommit(draft: string): { value: string | null; error: boolean } {
-  const v = draft.trim();
-  if (transferMinError(v)) return { value: null, error: true };
-  if (!v || /^0+(\.0+)?$/.test(v)) return { value: '', error: false };
-  return { value: v, error: false };
+  const state = transferMinDraft(draft);
+  if (state === 'invalid') return { value: null, error: true };
+  if (state === 'incomplete') return { value: null, error: false };
+  if (state === 'empty') return { value: '', error: false };
+  return { value: draft.trim(), error: false };
+}
+
+/** Shown when the draft was not stored. `saved` is the value still in effect. */
+export function transferMinUnsavedNote(saved: string, en: boolean): string {
+  if (!saved) return en ? 'Not saved; still unlimited' : '未保存，仍为不限';
+  return en ? `Not saved; still using ${saved}` : `未保存，仍使用 ${saved}`;
 }
 
 /** Empty, zero, and invalid values mean "no minimum". Other decimals are kept as typed. */
