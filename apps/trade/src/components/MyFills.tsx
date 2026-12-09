@@ -1,0 +1,124 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useT } from '../lib/i18n';
+import { useMarket, type ChainAsset } from '../lib/data';
+import { useWallet } from '../lib/wallet-ctx';
+import { chain } from '../lib/chain';
+import { assetIds, ES_URL } from '../lib/activity';
+import { fmtFillTime, loadMarketFills, MARKET_FILL_OPS, type MarketFill } from '../lib/fills';
+import { fmtPrice } from '../lib/market';
+import { fetchHistory } from '../../../../src/lib/history';
+import { formatAmount } from '../../../../src/lib/amount';
+import { Icon, explorer } from './ui';
+
+/** Connected account's fills and pool swaps in this market, next to recent trades. */
+export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset }) {
+  const t = useT();
+  const m = useMarket();
+  const w = useWallet();
+  const accountId = w.account?.id ?? '';
+  const [rows, setRows] = useState<MarketFill[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const gen = useRef(0);
+  const meta = useRef(new Map<string, { symbol: string; precision: number }>());
+  const tz = useMemo(() => {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
+  }, []);
+
+  const load = useCallback(async (before: number | null, reset: boolean) => {
+    if (!accountId) return;
+    const g = reset ? ++gen.current : gen.current;
+    setLoading(true);
+    setErr('');
+    meta.current.set(token.id, { symbol: token.symbol, precision: token.precision });
+    meta.current.set(quote.id, { symbol: quote.symbol, precision: quote.precision });
+    try {
+      const page = await loadMarketFills({
+        tokenId: token.id,
+        quoteId: quote.id,
+        before,
+        look: (id) => meta.current.get(id),
+        prepare: async (items) => {
+          const ids = [...new Set(items.flatMap(assetIds))];
+          if (!ids.length) return;
+          const loaded = await m.loadAssets(ids);
+          for (const a of loaded) meta.current.set(a.id, { symbol: a.symbol, precision: a.precision });
+        },
+        fetchPage: (cursor, limit) => fetchHistory(
+          { esUrl: ES_URL, call: (api, method, params) => chain.call(api, method, params), esTimeoutMs: 10000 },
+          { accountId, limit, before: cursor, opTypes: [...MARKET_FILL_OPS] },
+        ),
+      });
+      if (g !== gen.current) return;
+      setRows((old) => {
+        if (reset) return page.rows;
+        const seen = new Set(old.map((r) => r.id));
+        return old.concat(page.rows.filter((r) => !seen.has(r.id)));
+      });
+      setNext(page.next);
+    } catch (e) {
+      if (g === gen.current) setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (g === gen.current) setLoading(false);
+    }
+  }, [accountId, token.id, token.symbol, token.precision, quote.id, quote.symbol, quote.precision, m.loadAssets]);
+
+  useEffect(() => {
+    setRows([]);
+    setNext(null);
+    setErr('');
+    if (accountId) void load(null, true);
+  }, [load, accountId]);
+
+  const look = (id: string) => meta.current.get(id);
+  const show = (a?: { raw: bigint; id: string }) => {
+    if (!a) return '—';
+    const metaRow = look(a.id);
+    return metaRow ? `${formatAmount(a.raw, metaRow.precision)} ${metaRow.symbol}` : `${a.raw.toString()} ${a.id}`;
+  };
+  const sideLabel = (side: 'buy' | 'sell') => (side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell'));
+  const roleLabel = (row: MarketFill) => {
+    if (row.kind === 'swap') return t('流动池', 'Pool');
+    if (row.role === 'maker') return t('挂单方', 'Maker');
+    if (row.role === 'taker') return t('吃单方', 'Taker');
+    return '';
+  };
+
+  if (!accountId) {
+    return <div className="empty-state small muted" data-testid="fills-disconnected">{t('连接钱包后查看你在此市场的成交', 'Connect your wallet to see your fills in this market')}</div>;
+  }
+
+  return (
+    <div className="fills" data-testid="my-fills">
+      {rows.map((r) => {
+        const tag = roleLabel(r);
+        return (
+          <article key={r.id} className="fill-card" data-testid="fill-row" data-kind={r.kind} data-side={r.side} data-role={r.role ?? ''}>
+            <header className="fill-top">
+              <b className={r.side === 'buy' ? 'up' : 'down'}>{sideLabel(r.side)}</b>
+              {tag ? <span className="src-tag">{tag}</span> : null}
+              <time className="muted small" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined}>{r.time != null ? fmtFillTime(r.time, tz) : `#${r.block_num}`}</time>
+              {r.trx_id ? <a className="icon-link" href={explorer('tx', r.trx_id)} target="_blank" rel="noreferrer" title={r.trx_id}><Icon name="external" size={13} /></a> : null}
+            </header>
+            <dl className="fill-grid">
+              <div><dt>{t('价格', 'Price')}</dt><dd>{r.price != null ? <>{fmtPrice(r.price)} <span className="muted">{quote.symbol}</span></> : '—'}</dd></div>
+              <div><dt>{t('数量', 'Amount')}</dt><dd>{show(r.amount)}</dd></div>
+              <div><dt>{t('成交额', 'Total')}</dt><dd>{show(r.total)}</dd></div>
+              <div><dt>{t('手续费', 'Fee')}</dt><dd>{show(r.fee)}</dd></div>
+            </dl>
+          </article>
+        );
+      })}
+      {!loading && !rows.length && !err ? (
+        next != null
+          ? <div className="empty-state small muted">{t('最近的记录里没有此市场的成交', 'Nothing in this market in the latest history')}</div>
+          : <div className="empty-state small muted" data-testid="fills-empty">{t('此市场还没有你的成交', 'No fills in this market yet')}</div>
+      ) : null}
+      {err ? <div className="empty-state small down">{err}</div> : null}
+      <div className="activity-foot">
+        {loading ? <span className="muted small">{t('加载中…', 'Loading…')}</span> : next != null ? <button type="button" className="small-btn" onClick={() => void load(next, false)} data-testid="fills-more">{t('加载更多', 'Load more')}</button> : rows.length ? <span className="muted small">{t('没有更多了', 'No more')}</span> : null}
+      </div>
+    </div>
+  );
+}

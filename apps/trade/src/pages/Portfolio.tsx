@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { useMarket } from '../lib/data';
-import { useWallet } from '../lib/wallet-ctx';
+import { useWallet, type LimitOrder } from '../lib/wallet-ctx';
 import { usePortfolio } from '../lib/portfolio';
 import { fmtPrice, fmtUsd, fromChainTime } from '../lib/market';
 import { href } from '../lib/router';
 import { cancelOrderOp } from '../lib/wallet';
 import { EditOrder } from '../components/EditOrder';
+import { CancelOrdersDialog } from '../components/CancelOrdersDialog';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { formatAmount } from '../../../../src/lib/amount';
@@ -24,8 +25,20 @@ export function PortfolioPage() {
   const [transfer, setTransfer] = useState<{ assetId?: string } | null>(null);
   const [receive, setReceive] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [cancelOrders, setCancelOrders] = useState<LimitOrder[] | null>(null);
   const orderAssets = w.orders.flatMap((o) => [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]).join(',');
+  const orderKey = w.orders.map((o) => o.id).join(',');
   useEffect(() => { if (orderAssets) void m.loadAssets(orderAssets.split(',')); /* eslint-disable-next-line */ }, [orderAssets]);
+  useEffect(() => {
+    const live = new Set(orderKey ? orderKey.split(',') : []);
+    setPicked((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) if (live.has(id)) next.add(id); else changed = true;
+      return changed ? next : prev;
+    });
+  }, [orderKey]);
 
   if (!w.account) {
     return (
@@ -48,6 +61,10 @@ export function PortfolioPage() {
   const shown = showSmall ? pf.holdings : pf.holdings.filter((h) => !isSmall(h));
   const sym = (id: string) => m.assets.get(id)?.symbol ?? id;
   const prec = (id: string): number | null => (m.assets.has(id) ? m.assets.get(id)!.precision : null);
+  const look = (id: string) => { const a = m.assets.get(id); return a ? { symbol: a.symbol, precision: a.precision } : undefined; };
+  const pickedOrders = w.orders.filter((o) => picked.has(o.id));
+  const allOn = w.orders.length > 0 && w.orders.every((o) => picked.has(o.id));
+  const toggle = (id: string) => setPicked((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   return (
     <div className="page" data-testid="portfolio-page">
       <div className="pf-head">
@@ -86,31 +103,44 @@ export function PortfolioPage() {
       </Panel>
       <Panel title={t('挂单', 'Open orders')} testid="orders">
         {!w.orders.length ? <div className="empty-state muted small">{t('没有挂单', 'No open orders')}</div> : (
-          <div className="tbl-wrap"><table className="tbl" data-testid="orders-table">
-            <thead><tr><th>{t('订单', 'Order')}</th><th>{t('卖出', 'Selling')}</th><th>{t('价格', 'Price')}</th><th>{t('过期', 'Expires')}</th><th /></tr></thead>
-            <tbody>{w.orders.map((o) => {
-              const b = o.sell_price.base, q = o.sell_price.quote;
-              const bp = prec(b.asset_id), qp = prec(q.asset_id);
-              const price = bp == null || qp == null ? NaN : (Number(q.amount) / 10 ** qp) / (Number(b.amount) / 10 ** bp);
-              return (
-                <tr key={o.id}>
-                  <td className="muted">{o.id}</td>
-                  <td>{prec(b.asset_id) == null ? '…' : formatAmount(o.for_sale, prec(b.asset_id)!)} {sym(b.asset_id)} → {sym(q.asset_id)}</td>
-                  <td>{fmtPrice(price)} {sym(q.asset_id)}/{sym(b.asset_id)}</td>
-                  <td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleString()}</td>
-                  <td className="r">
-                    <a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a>
-                    <button className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="pf-edit">{t('改单', 'Update')}</button>
-                    <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="pf-cancel">{t('取消', 'Cancel')}</button>
-                    {editing === o.id ? <EditOrder order={o} accountId={w.account!.id} precision={prec} onSubmit={async (op) => { const r = await w.sign([op]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
-                  </td>
-                </tr>
-              );
-            })}</tbody>
-          </table></div>
+          <>
+            <div className="order-toolbar" data-testid="orders-toolbar">
+              {pickedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(pickedOrders)} data-testid="pf-cancel-selected">{t(`撤销所选 (${pickedOrders.length})`, `Cancel selected (${pickedOrders.length})`)}</button> : null}
+              <button type="button" className="small-btn" onClick={() => setCancelOrders(w.orders)} data-testid="pf-cancel-all">{t('全部撤单', 'Cancel all')}</button>
+            </div>
+            <div className="tbl-wrap"><table className="tbl" data-testid="orders-table">
+              <thead><tr>
+                <th className="check"><input ref={(el) => { if (el) el.indeterminate = picked.size > 0 && !allOn; }} type="checkbox" className="order-check" checked={allOn} onChange={() => setPicked(allOn ? new Set() : new Set(w.orders.map((o) => o.id)))} aria-label={t('全选挂单', 'Select all orders')} data-testid="order-check-all" /></th>
+                <th>{t('订单', 'Order')}</th><th>{t('卖出', 'Selling')}</th><th>{t('价格', 'Price')}</th><th>{t('过期', 'Expires')}</th><th />
+              </tr></thead>
+              <tbody>{w.orders.map((o) => {
+                const b = o.sell_price.base, q = o.sell_price.quote;
+                const bp = prec(b.asset_id), qp = prec(q.asset_id);
+                const price = bp == null || qp == null ? NaN : (Number(q.amount) / 10 ** qp) / (Number(b.amount) / 10 ** bp);
+                return (
+                  <tr key={o.id}>
+                    <td className="check"><input type="checkbox" className="order-check" checked={picked.has(o.id)} onChange={() => toggle(o.id)} aria-label={t('选择这笔挂单', 'Select this order')} data-testid="order-check" /></td>
+                    <td className="muted">{o.id}</td>
+                    <td>{prec(b.asset_id) == null ? '…' : formatAmount(o.for_sale, prec(b.asset_id)!)} {sym(b.asset_id)} → {sym(q.asset_id)}</td>
+                    <td>{fmtPrice(price)} {sym(q.asset_id)}/{sym(b.asset_id)}</td>
+                    <td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleString()}</td>
+                    <td className="r">
+                      <span className="row-actions">
+                        <a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a>
+                        <button type="button" className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="pf-edit">{t('改单', 'Update')}</button>
+                        <button type="button" className="small-btn" onClick={() => void cancel(o.id)} data-testid="pf-cancel">{t('取消', 'Cancel')}</button>
+                      </span>
+                      {editing === o.id ? <EditOrder order={o} accountId={w.account!.id} precision={prec} onSubmit={async (op) => { const r = await w.sign([op]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
+                    </td>
+                  </tr>
+                );
+              })}</tbody>
+            </table></div>
+          </>
         )}
       </Panel>
       <ActivityPanel />
+      {cancelOrders ? <CancelOrdersDialog accountId={w.account.id} orders={cancelOrders} look={look} onClose={() => setCancelOrders(null)} /> : null}
       {receive ? <ReceiveDialog account={w.account} onClose={() => setReceive(false)} /> : null}
       {transfer ? <TransferDialog holdings={pf.holdings} assetId={transfer.assetId} onClose={() => setTransfer(null)} /> : null}
       <p className="muted small">{t('价格:白名单资产来自订单簿/流动池;其他资产按最深流动池估算,可能不准确。', 'Prices: whitelisted assets from order books/pools; other assets estimated from their deepest pool and may be inaccurate.')}</p>

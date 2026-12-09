@@ -292,7 +292,25 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 .asset-list button { width: 100%; background: transparent; border: none; border-radius: 9px; padding: 7px 8px; justify-content: flex-start; }
 .asset-list button.on, .asset-list button:hover { background: var(--bg3) !important; }
 .asset-list .r { margin-left: auto; font-variant-numeric: tabular-nums; }
-.row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
+.row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.order-toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin: 0 0 8px; }
+.order-toolbar .small-btn { white-space: normal; text-align: center; }
+.order-check { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.tbl .check { width: 36px; padding-right: 0; }
+.cancel-list { margin: 0; display: grid; gap: 8px; }
+.cancel-list div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.cancel-list dt { color: var(--fg2); flex: none; }
+.cancel-list dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.col-book > .tabs { overflow-x: auto; }
+.col-book > .tabs button { flex: 0 0 auto; white-space: nowrap; }
+.fills { display: flex; flex-direction: column; gap: 8px; max-height: 640px; overflow: auto; }
+.fill-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.fill-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fill-top time { margin-left: auto; }
+.fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 0; }
+.fill-grid div { min-width: 0; }
+.fill-grid dt { color: var(--fg3); font-size: 11px; }
+.fill-grid dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 /* mobile-only chrome: hidden on desktop so the existing layout is unchanged */
 .m-section, .m-search-btn, .m-only { display: none; }
@@ -388,6 +406,11 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   .token-page.m-view-about .chart-panel { display: none; }
   .token-page .col-book > .tabs,
   .token-page .bottom-panel > .tabs { display: none; }
+  .token-page.m-view-mine .col-trade,
+  .token-page.m-view-mine .bottom-panel,
+  .token-page.m-view-orders .col-book,
+  .token-page.m-view-orders .col-trade,
+  .token-page.m-view-orders .chart-panel { display: none; }
 
   .foot { flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .toasts { left: 10px; right: 10px; bottom: 10px; }
@@ -404,6 +427,11 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   .pf-actions { flex-direction: row; flex-wrap: wrap; }
   .hero-empty { margin: 24px auto; padding: 24px 16px; }
   .small-btn { padding: 8px 12px; min-height: 36px; }
+  .order-check { width: 22px; height: 22px; }
+  .order-toolbar { justify-content: stretch; }
+  .order-toolbar .small-btn { flex: 1 1 auto; justify-content: center; min-height: 40px; }
+  .fills { max-height: none; }
+  .fill-top time { margin-left: 0; flex: 1 1 100%; }
   .side-toggle button, .cta { min-height: 44px; }
 
   [data-testid="holdings-table"] th:nth-child(3),
