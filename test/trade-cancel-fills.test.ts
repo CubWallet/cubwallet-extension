@@ -364,13 +364,13 @@ describe('portfolio fill filter', () => {
     expect(css).toContain('.fill-fee-row dt, .fill-fee-row dd { white-space: nowrap; }');
     const fills = readFileSync(join(__dirname, '../apps/trade/src/components/MyFills.tsx'), 'utf8');
     expect(fills).toContain("t('正在查找更早的记录…', 'Searching earlier history…')");
-    expect(fills).toContain('searched ${searched} pages');
+    expect(fills).toContain('Searched ${searched} pages');
     expect(css).toContain('.fill-phrase { white-space: nowrap;');
     expect(css).toContain('.fill-note p { margin: 0; white-space: nowrap;');
     expect(fills).toContain("t('停止', 'Stop')");
     expect(fills).toContain('data-testid="fills-stop"');
     expect(fills).toContain("t('已停止查找。', 'Search stopped.')");
-    expect(fills).toContain('searched ${stoppedPages} pages.');
+    expect(fills).toContain('Searched ${stoppedPages} pages.');
     expect(fills).toContain("t('可以继续查找。', 'You can continue.')");
     expect(css).toContain('.fills-stop { min-height: 36px; padding: 0 16px;');
     expect(css).toContain('.fills-stop { min-height: 40px; padding: 0 18px;');
