@@ -213,6 +213,18 @@ export function transferMinError(value: string): boolean {
   return !/^\d{1,12}(\.\d{1,12})?$/.test(s);
 }
 
+/**
+ * Value to store when the user leaves the minimum-amount field.
+ * `null` means the draft is invalid: keep the last saved value.
+ * Empty and zero clear the minimum.
+ */
+export function transferMinOnCommit(draft: string): { value: string | null; error: boolean } {
+  const v = draft.trim();
+  if (transferMinError(v)) return { value: null, error: true };
+  if (!v || /^0+(\.0+)?$/.test(v)) return { value: '', error: false };
+  return { value: v, error: false };
+}
+
 /** Empty, zero, and invalid values mean "no minimum". Other decimals are kept as typed. */
 export function normalizeTransferAlertMin(v: unknown): string {
   if (typeof v !== 'string') return '';

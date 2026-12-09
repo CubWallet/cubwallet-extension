@@ -5,7 +5,7 @@ import { registrationServiceStatus } from './product-copy';
 import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
-import { transferMinError } from '../lib/settings';
+import { transferMinError, transferMinOnCommit } from '../lib/settings';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
 import type { WalletState } from '../lib/messages';
@@ -51,6 +51,15 @@ function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: st
   }, [value]);
   const incomplete = /^\d{1,12}\.$/.test(text);
   const invalid = transferMinError(text) && (touched || !incomplete);
+  const commit = () => {
+    setTouched(true);
+    const next = transferMinOnCommit(text);
+    if (next.error || next.value == null) return;
+    if (next.value !== text) setText(next.value);
+    if (next.value === last.current) return;
+    last.current = next.value;
+    onCommit(next.value);
+  };
   return (
     <div className="setting-row setting-row-stack" data-testid="pref-transfer-min-row">
       <div className="setting-stack-head">
@@ -63,16 +72,9 @@ function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: st
           inputMode="decimal"
           placeholder="0"
           value={text}
-          onBlur={() => setTouched(true)}
-          onChange={(e) => {
-            const v = e.target.value.trim();
-            setText(v);
-            if (!transferMinError(v)) {
-              const next = v === '' || /^0+(\.0+)?$/.test(v) ? '' : v;
-              last.current = next;
-              onCommit(next);
-            }
-          }}
+          onBlur={commit}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } }}
+          onChange={(e) => setText(e.target.value.trim())}
         />
       </div>
       <div className="small muted">{t('小于这个数量不提醒，按该资产的单位计算。0 表示全部提醒。', 'Skip smaller amounts, counted in that asset\'s units. 0 notifies every transfer.')}</div>

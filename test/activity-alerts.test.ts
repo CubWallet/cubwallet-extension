@@ -5,7 +5,7 @@ import {
   ACTIVITY_BURST, activityEventLine, applyHistoryRead, collectActivityCandidates, describeActivity, hasTransferMemo, mergeActivityFeed, minimumRaw, needOlderHistory,
   normalizeActivityMemory, oldestOpInstance, packActivityNotes, pruneActivityMemory, rawMeetsMinimum, type ActivityCandidates, type ActivityNote, type ChainActivityOp,
 } from '../src/lib/activity-alerts';
-import { transferMinError } from '../src/lib/settings';
+import { transferMinError, transferMinOnCommit } from '../src/lib/settings';
 
 const acct = '1.2.17';
 const bob = '1.2.9';
@@ -325,10 +325,19 @@ describe('minimum amount field', () => {
     expect(transferMinError('0')).toBe(false);
     expect(transferMinError('0.01')).toBe(false);
     expect(transferMinError('1')).toBe(false);
+    expect(transferMinOnCommit('1e3')).toEqual({ value: null, error: true });
+    expect(transferMinOnCommit('51e3')).toEqual({ value: null, error: true });
+    expect(transferMinOnCommit('')).toEqual({ value: '', error: false });
+    expect(transferMinOnCommit('0')).toEqual({ value: '', error: false });
+    expect(transferMinOnCommit('1.25')).toEqual({ value: '1.25', error: false });
     const ui = readFileSync(join(__dirname, '../src/ui/settings.tsx'), 'utf8');
-    expect(ui).toContain('data-testid="pref-transfer-min-error"');
-    expect(ui).toContain("t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')");
-    expect(ui).toContain('if (!transferMinError(v))');
+    const field = ui.slice(ui.indexOf('function TransferMinField'), ui.indexOf('function Row'));
+    expect(field).toContain('data-testid="pref-transfer-min-error"');
+    expect(field).toContain("t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')");
+    expect(field).toContain('onBlur={commit}');
+    expect(field).toContain("e.key === 'Enter'");
+    expect(field).toContain('onChange={(e) => setText(e.target.value.trim())}');
+    expect(field).not.toMatch(/onChange=\{[^}]*onCommit/);
     const css = readFileSync(join(__dirname, '../static/styles.css'), 'utf8');
     expect(css).toContain('.setting-row-stack');
     expect(css).toContain('.pref-min-input');
