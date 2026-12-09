@@ -152,11 +152,11 @@ const inst = (id: string): number | null => {
 };
 
 /**
- * Pages of account history one search will read before it stops and asks to continue.
- * History is a cursor (`before` = the previous page's oldest id), so pages cannot be fetched
- * in parallel. A shorter cap keeps each click from holding a node or the history index for a minute.
+ * Pages one user action will read before it stops and offers to continue.
+ * History is a cursor (`before` = the previous page's oldest id), so pages stay serial.
+ * The search does not pause for another click inside this budget; the caller can set `shouldStop`.
  */
-export const FILL_SCAN_PAGES = 20;
+export const FILL_SCAN_PAGES = 80;
 
 export interface FillLoad {
   rows: MarketFill[];
@@ -164,6 +164,8 @@ export interface FillLoad {
   next: number | null;
   /** True when this search stopped at the page cap while older history still exists. */
   capped: boolean;
+  /** True when `shouldStop` ended the search before the cap or the end of history. */
+  stopped: boolean;
   pages: number;
 }
 
@@ -180,6 +182,8 @@ export async function loadMarketFills(args: {
   maxPages?: number;
   prepare?: (items: HistoryItem[]) => Promise<void>;
   onProgress?: (info: { pages: number; found: number }) => void;
+  /** Checked after each page. Stops the search without treating it as the page cap. */
+  shouldStop?: () => boolean;
   fetchPage: (before: number | null, limit: number) => Promise<HistoryPage>;
 }): Promise<FillLoad> {
   const want = args.want ?? 25;
@@ -189,11 +193,12 @@ export async function loadMarketFills(args: {
   let next: number | null = null;
   let pages = 0;
   let capped = false;
+  let stopped = false;
   for (let page = 0; page < maxPages && rows.length < want; page++) {
     const hist = await args.fetchPage(cursor, 100);
     pages += 1;
     if (args.prepare) await args.prepare(hist.items);
-    let stopped = false;
+    let filled = false;
     for (let i = 0; i < hist.items.length && rows.length < want; i++) {
       const it = hist.items[i]!;
       const row = parseMarketFill(it, args.tokenId, args.quoteId, args.look);
@@ -203,26 +208,21 @@ export async function loadMarketFills(args: {
         const idn = inst(it.id);
         const moreInPage = i < hist.items.length - 1;
         next = moreInPage || hist.next != null ? idn : null;
-        stopped = true;
+        filled = true;
       }
     }
     args.onProgress?.({ pages, found: rows.length });
-    if (stopped) break;
+    if (filled) break;
     cursor = hist.next;
     next = hist.next;
     if (hist.next == null) break;
+    if (args.shouldStop?.()) { stopped = true; break; }
     if (page + 1 >= maxPages) capped = true;
   }
-  return { rows, next, capped, pages };
+  return { rows, next, capped: stopped ? false : capped, stopped, pages };
 }
 
-/**
- * Local date and time plus a numeric zone offset, so the row does not depend on the UI language.
- * `full` is the desktop line (date, time, zone). `compact` drops the year and seconds so a phone
- * row can show the zone without clipping.
- */
-export function fmtFillTime(ms: number, timeZone: string, mode: 'full' | 'compact' = 'full'): string {
-  if (!Number.isFinite(ms)) return '—';
+function fillTimeParts(ms: number, timeZone: string): Intl.DateTimeFormatPart[] {
   const base: Intl.DateTimeFormatOptions = {
     timeZone,
     year: 'numeric',
@@ -233,16 +233,26 @@ export function fmtFillTime(ms: number, timeZone: string, mode: 'full' | 'compac
     second: '2-digit',
     hourCycle: 'h23',
   };
-  let parts: Intl.DateTimeFormatPart[];
   try {
-    parts = new Intl.DateTimeFormat('en-GB', { ...base, timeZoneName: 'shortOffset' }).formatToParts(new Date(ms));
+    return new Intl.DateTimeFormat('en-GB', { ...base, timeZoneName: 'shortOffset' }).formatToParts(new Date(ms));
   } catch {
-    parts = new Intl.DateTimeFormat('en-GB', { ...base, timeZoneName: 'short' }).formatToParts(new Date(ms));
+    return new Intl.DateTimeFormat('en-GB', { ...base, timeZoneName: 'short' }).formatToParts(new Date(ms));
   }
+}
+
+/**
+ * Local date and time plus a numeric zone offset, so the row does not depend on the UI language.
+ * `full` keeps the year and seconds. `compact` drops seconds, and drops the year only when `ms`
+ * falls in the same calendar year as `now` in that timezone.
+ */
+export function fmtFillTime(ms: number, timeZone: string, mode: 'full' | 'compact' = 'full', now = Date.now()): string {
+  if (!Number.isFinite(ms)) return '—';
+  const parts = fillTimeParts(ms, timeZone);
   const g = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? '';
   const tz = g('timeZoneName').replace(/\s+/g, '');
+  const sameYear = g('year') !== '' && g('year') === (fillTimeParts(now, timeZone).find((p) => p.type === 'year')?.value ?? '');
   const clock = mode === 'compact'
-    ? `${g('month')}-${g('day')} ${g('hour')}:${g('minute')}`
+    ? `${sameYear ? '' : g('year') + '-'}${g('month')}-${g('day')} ${g('hour')}:${g('minute')}`
     : `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')}:${g('second')}`;
   return tz ? `${clock} ${tz}` : clock;
 }

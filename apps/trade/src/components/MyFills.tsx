@@ -23,6 +23,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
   const [limitNote, setLimitNote] = useState<'none' | 'empty' | 'more'>('none');
   const [err, setErr] = useState('');
   const gen = useRef(0);
+  const stop = useRef(false);
   const meta = useRef(new Map<string, { symbol: string; precision: number }>());
   const tz = useMemo(() => {
     try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
@@ -31,6 +32,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
   const load = useCallback(async (before: number | null, reset: boolean) => {
     if (!accountId) return;
     const g = reset ? ++gen.current : gen.current;
+    stop.current = false;
     setPhase(reset ? 'load' : 'search');
     setSearched(0);
     setLimitNote('none');
@@ -48,6 +50,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
           setSearched(pages);
           if (pages > 1) setPhase('search');
         },
+        shouldStop: () => stop.current || g !== gen.current,
         prepare: async (items) => {
           const ids = [...new Set(items.flatMap(assetIds))];
           if (!ids.length) return;
@@ -66,7 +69,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
         return old.concat(page.rows.filter((r) => !seen.has(r.id)));
       });
       setNext(page.next);
-      setLimitNote(page.capped ? (page.rows.length ? 'more' : 'empty') : 'none');
+      setLimitNote(!page.stopped && page.capped ? (page.rows.length ? 'more' : 'empty') : 'none');
     } catch (e) {
       if (g === gen.current) setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -112,9 +115,11 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
                 <b className={r.side === 'buy' ? 'up' : 'down'}>{sideLabel(r.side)}</b>
                 {tag ? <span className="src-tag">{tag}</span> : null}
               </div>
-              {r.trx_id ? <a className="icon-link fill-link" href={explorer('tx', r.trx_id)} target="_blank" rel="noreferrer" title={r.trx_id}><Icon name="external" size={13} /></a> : <span className="fill-link" />}
-              <time className="fill-time-full muted" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined}>{r.time != null ? fmtFillTime(r.time, tz) : `#${r.block_num}`}</time>
-              <time className="fill-time-short muted" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined}>{r.time != null ? fmtFillTime(r.time, tz, 'compact') : `#${r.block_num}`}</time>
+              <div className="fill-meta">
+                <time className="fill-time-full muted" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined}>{r.time != null ? fmtFillTime(r.time, tz) : `#${r.block_num}`}</time>
+                <time className="fill-time-short muted" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined}>{r.time != null ? fmtFillTime(r.time, tz, 'compact') : `#${r.block_num}`}</time>
+                {r.trx_id ? <a className="icon-link fill-link" href={explorer('tx', r.trx_id)} target="_blank" rel="noreferrer" title={r.trx_id}><Icon name="external" size={13} /></a> : null}
+              </div>
             </header>
             <dl className="fill-grid">
               <div><dt>{t('价格', 'Price')}</dt><dd>{r.price != null ? <>{fmtPrice(r.price)} <span className="muted">{quote.symbol}</span></> : '—'}</dd></div>
@@ -132,20 +137,16 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
           </article>
         );
       })}
-      {phase === 'idle' && !rows.length && !err ? (
-        next != null
-          ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，还没有此市场的成交。可以继续查找。', 'This search hit its limit before it found a fill in this market. You can keep searching.')}</div>
-          : <div className="empty-state small muted" data-testid="fills-empty">{t('此市场还没有你的成交', 'No fills in this market yet')}</div>
-      ) : null}
-      {phase === 'idle' && limitNote === 'more' ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，后面可能还有更早的成交。', 'This search hit its limit. Earlier fills may still be there.')}</div> : null}
-      {phase === 'idle' && limitNote === 'empty' && rows.length ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，还没有更早的成交。可以继续查找。', 'This search hit its limit before it found an earlier fill. You can keep searching.')}</div> : null}
+      {phase === 'idle' && !rows.length && !err && limitNote === 'none' && next == null ? <div className="empty-state small muted" data-testid="fills-empty">{t('此市场还没有你的成交', 'No fills in this market yet')}</div> : null}
+      {phase === 'idle' && limitNote === 'more' ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，后面可能还有更早的成交。可以继续查找。', 'This search hit its limit. Earlier fills may still be there. You can keep searching.')}</div> : null}
+      {phase === 'idle' && limitNote === 'empty' ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，还没有此市场的成交。可以继续查找。', 'This search hit its limit before it found a fill in this market. You can keep searching.')}</div> : null}
       {err ? <div className="empty-state small down">{err}</div> : null}
       <div className="activity-foot">
-        {phase !== 'idle' ? <span className="muted small" data-testid="fills-status">{phase === 'search'
+        {phase !== 'idle' ? <span className="fills-search"><span className="muted small" data-testid="fills-status">{phase === 'search'
           ? (searched > 0
             ? t(`正在查找更早的记录…已查找 ${searched} 页`, `Searching earlier history… searched ${searched} pages`)
             : t('正在查找更早的记录…', 'Searching earlier history…'))
-          : t('加载中…', 'Loading…')}</span> : next != null ? <button type="button" className="small-btn" onClick={() => void load(next, false)} data-testid="fills-more">{t('加载更多', 'Load more')}</button> : rows.length ? <span className="muted small">{t('没有更多了', 'No more')}</span> : null}
+          : t('加载中…', 'Loading…')}</span><button type="button" className="small-btn" onClick={() => { stop.current = true; }} data-testid="fills-stop">{t('停止', 'Stop')}</button></span> : next != null ? <button type="button" className="small-btn" onClick={() => void load(next, false)} data-testid="fills-more">{t('加载更多', 'Load more')}</button> : rows.length ? <span className="muted small">{t('没有更多了', 'No more')}</span> : null}
       </div>
     </div>
   );

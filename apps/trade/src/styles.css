@@ -312,11 +312,12 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .col-book > .tabs button { flex: 0 0 auto; white-space: nowrap; }
 .fills { display: flex; flex-direction: column; gap: 8px; max-height: 640px; overflow: auto; }
 .fill-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.fill-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "side link" "time time"; gap: 2px 6px; align-items: center; }
-.fill-side { grid-area: side; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.fill-link { grid-area: link; }
-.fill-time-full { grid-area: time; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+.fill-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.fill-side { display: flex; align-items: center; gap: 6px; flex: none; }
+.fill-meta { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.fill-time-full { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
 .fill-time-short { display: none; }
+.fills-search { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; }
 .fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 0; }
 .fill-grid div { min-width: 0; }
 .fill-grid dt { color: var(--fg3); font-size: 11px; }
@@ -444,11 +445,10 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
   .order-toolbar { justify-content: stretch; }
   .order-toolbar .small-btn { flex: 1 1 auto; justify-content: center; min-height: 40px; }
   .fills { max-height: none; }
-  .fill-top { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
-  .fill-side { order: 1; }
+  .fill-top { flex-wrap: nowrap; }
   .fill-time-full { display: none; }
-  .fill-time-short { order: 2; display: inline; margin-left: auto; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
-  .fill-link { order: 3; flex: none; }
+  .fill-time-short { display: inline; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .fill-meta { flex: none; }
   .side-toggle button, .cta { min-height: 44px; }
 
   [data-testid="holdings-table"] th:nth-child(3),

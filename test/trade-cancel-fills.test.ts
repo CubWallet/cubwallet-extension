@@ -264,7 +264,7 @@ describe('my fills parsing', () => {
     expect(empty.capped).toBe(true);
     expect(empty.pages).toBe(3);
     expect([...MARKET_FILL_OPS]).toEqual([4, 63]);
-    expect(FILL_SCAN_PAGES).toBe(20);
+    expect(FILL_SCAN_PAGES).toBe(80);
   });
 
   it('keeps scanning older pages until it finds a fill in this market', async () => {
@@ -293,11 +293,31 @@ describe('my fills parsing', () => {
 
   it('prints the time with a numeric zone offset', () => {
     const ms = Date.parse('2026-12-09T06:32:01.000Z');
-    expect(fmtFillTime(ms, 'Asia/Shanghai').replace(/\s+/g, ' ')).toMatch(/^2026-12-09 14:32:01 (GMT|UTC)/);
-    expect(fmtFillTime(ms, 'UTC').replace(/\s+/g, ' ')).toMatch(/^2026-12-09 06:32:01 (GMT|UTC)/);
-    expect(fmtFillTime(ms, 'Asia/Shanghai', 'compact').replace(/\s+/g, ' ')).toMatch(/^12-09 14:32 (GMT|UTC)/);
-    expect(fmtFillTime(ms, 'UTC', 'compact').replace(/\s+/g, ' ')).toMatch(/^12-09 06:32 (GMT|UTC)/);
+    const now = Date.parse('2026-08-01T00:00:00.000Z');
+    expect(fmtFillTime(ms, 'Asia/Shanghai', 'full', now).replace(/\s+/g, ' ')).toMatch(/^2026-12-09 14:32:01 (GMT|UTC)/);
+    expect(fmtFillTime(ms, 'UTC', 'full', now).replace(/\s+/g, ' ')).toMatch(/^2026-12-09 06:32:01 (GMT|UTC)/);
+    expect(fmtFillTime(ms, 'Asia/Shanghai', 'compact', now).replace(/\s+/g, ' ')).toMatch(/^12-09 14:32 (GMT|UTC)/);
+    expect(fmtFillTime(ms, 'UTC', 'compact', now).replace(/\s+/g, ' ')).toMatch(/^12-09 06:32 (GMT|UTC)/);
+    const older = Date.parse('2023-05-30T08:12:00.000Z');
+    expect(fmtFillTime(older, 'Asia/Shanghai', 'compact', now).replace(/\s+/g, ' ')).toMatch(/^2023-05-30 16:12 (GMT|UTC)/);
     expect(fmtFillTime(Number.NaN, 'UTC')).toBe('—');
+  });
+
+  it('stops between pages when asked, without calling that the page cap', async () => {
+    let n = 0;
+    const page = await loadMarketFills({
+      tokenId: DEFI, quoteId: BTS, look, before: null, want: 25, maxPages: 10,
+      shouldStop: () => n >= 3,
+      fetchPage: async () => {
+        n += 1;
+        return { items: [hist(`1.11.${100 - n}`, [0, {}])], next: 100 - n, source: 'es' };
+      },
+    });
+    expect(n).toBe(3);
+    expect(page.stopped).toBe(true);
+    expect(page.capped).toBe(false);
+    expect(page.pages).toBe(3);
+    expect(page.next).toBe(97);
   });
 
   it('reports how many history pages a search has read', async () => {
@@ -336,12 +356,15 @@ describe('portfolio fill filter', () => {
     expect(css).toContain('.cancel-scroll');
     expect(css).toContain('max-height: calc(100dvh - 32px)');
     expect(css).toContain('body:has(.modal-veil) .toasts { top:');
-    expect(css).toContain('.fill-time-full { grid-area: time; white-space: nowrap;');
+    expect(css).toContain('.fill-top { display: flex; flex-wrap: wrap;');
+    expect(css).toContain('.fill-time-full { white-space: nowrap;');
     expect(css).not.toMatch(/\.fill-time-full \{[^}]*ellipsis/);
-    expect(css).toContain('.fill-time-short { order: 2; display: inline; margin-left: auto; white-space: nowrap;');
+    expect(css).toContain('.fill-time-short { display: inline; white-space: nowrap;');
     expect(css).toContain('.fill-fee-row dt, .fill-fee-row dd { white-space: nowrap; }');
     const fills = readFileSync(join(__dirname, '../apps/trade/src/components/MyFills.tsx'), 'utf8');
     expect(fills).toContain('Searching earlier history… searched ${searched} pages');
+    expect(fills).toContain("t('停止', 'Stop')");
+    expect(fills).toContain('data-testid="fills-stop"');
     expect(fills).toContain("t('池手续费', 'Pool fee')");
     expect(fills).toContain("t('网络手续费', 'Network fee')");
     expect(fills).not.toContain('fill-fees');
