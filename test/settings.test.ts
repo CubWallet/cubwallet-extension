@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, DEFAULT_PREFERENCES,
+  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, normalizeTransferAlertMin, DEFAULT_PREFERENCES,
 } from '../src/lib/settings';
 
 describe('node settings', () => {
@@ -97,7 +97,19 @@ describe('preferences', () => {
     expect(p).toEqual({
       theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet', remoteWhitelist: true,
       proposalAlerts: true, callOrderAlerts: true, callOrderWarnExtra: 300,
+      transferAlerts: true, orderFillAlerts: true, transferAlertMin: '',
     });
+    expect(applyPreferenceUpdate(DEFAULT_PREFERENCES, { transferAlerts: false, orderFillAlerts: false, transferAlertMin: '0.50' })).toMatchObject({
+      transferAlerts: false, orderFillAlerts: false, transferAlertMin: '0.50',
+    });
+    expect(normalizeTransferAlertMin('0')).toBe('');
+    expect(normalizeTransferAlertMin('0.0')).toBe('');
+    expect(normalizeTransferAlertMin('1.25')).toBe('1.25');
+    expect(normalizeTransferAlertMin('-1')).toBe('');
+    expect(normalizeTransferAlertMin('1e2')).toBe('');
+    expect(normalizePreferences({ ...DEFAULT_PREFERENCES, transferAlerts: undefined, orderFillAlerts: undefined }).transferAlerts).toBe(true);
+    expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { transferAlertMin: '0' })).toThrow(/无效/);
+    expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { transferAlerts: 'yes' })).toThrow(/无效/);
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'neon' })).toThrow(/无效/);
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { evil: 1 })).toThrow(/未知/);
     expect(() => applyPreferenceUpdate(DEFAULT_PREFERENCES, { hideZeroBalances: 'yes' })).toThrow(/无效/);

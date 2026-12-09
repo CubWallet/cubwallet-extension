@@ -53,4 +53,16 @@ describe('history client', () => {
     expect(p).toEqual({ items: [], next: null, source: 'node' });
     await expect(fetchNodeHistory(call as any, { accountId: 'bob' })).rejects.toThrow();
   });
+  it('skips block headers when the caller does not need timestamps', async () => {
+    const calls: string[] = [];
+    const call = async (_a: string, m: string) => {
+      calls.push(m);
+      if (m === 'get_account_history') return [{ id: '1.11.3', op: [0, {}], block_num: 9, trx_in_block: 0, op_in_trx: 0 }];
+      return { timestamp: 'unused' };
+    };
+    const p = await fetchNodeHistory(call as any, { accountId: '1.2.0' }, { timestamps: false });
+    expect(calls).toEqual(['get_account_history']);
+    expect(p.items[0]!.time).toBeUndefined();
+    expect(p.items[0]!.id).toBe('1.11.3');
+  });
 });

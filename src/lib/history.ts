@@ -115,7 +115,7 @@ export async function fetchEsHistory(esUrl: string, q: HistoryQuery, fetchFn: Fe
   }
 }
 
-export async function fetchNodeHistory(call: NodeCall, q: HistoryQuery): Promise<HistoryPage> {
+export async function fetchNodeHistory(call: NodeCall, q: HistoryQuery, opts?: { timestamps?: boolean }): Promise<HistoryPage> {
   if (!ACCOUNT_RE.test(q.accountId)) throw new Error('账户 ID 格式不正确');
   const limit = Math.min(MAX_LIMIT, Math.max(1, q.limit ?? 20));
   if (q.before != null && q.before <= 0) return { items: [], next: null, source: 'node' };
@@ -124,9 +124,12 @@ export async function fetchNodeHistory(call: NodeCall, q: HistoryQuery): Promise
   const rawAll: any[] = await call('history', 'get_account_history', [q.accountId, '1.11.0', limit, start]);
   const lastRaw = rawAll[rawAll.length - 1];
   const raw = q.opTypes?.length ? rawAll.filter((o) => q.opTypes!.includes(Number(o?.op?.[0]))) : rawAll;
-  const blocks = [...new Set(raw.map((o) => Number(o.block_num)))];
-  const headers = await Promise.all(blocks.map((b) => call('database', 'get_block_header', [b]).catch(() => null)));
-  const time = new Map(blocks.map((b, i) => [b, headers[i]?.timestamp as string | undefined]));
+  const time = new Map<number, string | undefined>();
+  if (opts?.timestamps !== false && raw.length) {
+    const blocks = [...new Set(raw.map((o) => Number(o.block_num)))];
+    const headers = await Promise.all(blocks.map((b) => call('database', 'get_block_header', [b]).catch(() => null)));
+    blocks.forEach((b, i) => time.set(b, headers[i]?.timestamp as string | undefined));
+  }
   const items: HistoryItem[] = raw.map((o) => ({
     id: o.id,
     block_num: Number(o.block_num),
@@ -141,7 +144,7 @@ export async function fetchNodeHistory(call: NodeCall, q: HistoryQuery): Promise
 }
 
 /** ES first (if configured), node fallback. */
-export async function fetchHistory(opts: { esUrl: string; call: NodeCall; fetchFn?: FetchFn; esTimeoutMs?: number }, q: HistoryQuery): Promise<HistoryPage> {
+export async function fetchHistory(opts: { esUrl: string; call: NodeCall; fetchFn?: FetchFn; esTimeoutMs?: number; timestamps?: boolean }, q: HistoryQuery): Promise<HistoryPage> {
   let esError: string | undefined;
   if (opts.esUrl) {
     try {
@@ -150,7 +153,7 @@ export async function fetchHistory(opts: { esUrl: string; call: NodeCall; fetchF
       esError = (e as Error).message || String(e);
     }
   }
-  const page = await fetchNodeHistory(opts.call, q);
+  const page = await fetchNodeHistory(opts.call, q, { timestamps: opts.timestamps !== false });
   return esError ? { ...page, esError } : page;
 }
 

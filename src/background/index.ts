@@ -116,7 +116,7 @@ const lock = autoLock.lock;
 // ---------------- onboarding / full-page view ----------------
 const HOME_PATH = 'home.html';
 /** Focus an already-open extension tab (any hash) or open a new one. */
-async function openHomeTab(hash: string) {
+async function openHomeTab(hash: string, opts?: { refresh?: boolean }) {
   const base = chrome.runtime.getURL(HOME_PATH);
   try {
     const ctxs = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] });
@@ -127,7 +127,7 @@ async function openHomeTab(hash: string) {
       // case; cw:navigate covers a tab whose hash changed without a hashchange event.
       // runtime.sendMessage reaches the extension page (tabs.sendMessage only hits content scripts).
       if (hash) {
-        try { await chrome.runtime.sendMessage({ type: 'cw:navigate', hash }); } catch { /* page not listening yet, or the port closed after delivery */ }
+        try { await chrome.runtime.sendMessage({ type: 'cw:navigate', hash, refresh: opts?.refresh === true }); } catch { /* page not listening yet, or the port closed after delivery */ }
       }
       if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
       return;
@@ -281,7 +281,15 @@ try {
 // every worker start (browser launch, or revived by an event after being recycled): honour a deadline that
 // passed while we were asleep, and re-create the alarm if it went missing
 void enforceAutoLock();
-configureAlerts({ client, getProposals });
+configureAlerts({
+  client,
+  getProposals,
+  prepare: ensureSettings,
+  onNetwork: (network) => {
+    broadcastToDapps({ event: 'chainChanged', data: { chainId: NETWORKS[network].chainId, network } });
+    void pokeDapps();
+  },
+});
 void chrome.alarms.create(alertAlarmName(), { periodInMinutes: 5 });
 void runAlertScan();
 chrome.idle.setDetectionInterval(60);

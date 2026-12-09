@@ -21,6 +21,25 @@ export function defiSection(arg: string | undefined): DefiSection {
   return arg && arg !== 'menu' && DEFI_SET.has(arg) ? (arg as DefiSection) : 'menu';
 }
 
+const ORDER_ID = /^1\.7\.\d+$/;
+const HISTORY_OP_ID = /^1\.11\.\d+$/;
+
+/** `#/defi/orders/1.7.N` focuses that order. Any other extra path falls back to the DeFi menu. */
+export function parseDefiTarget(arg: string | undefined): { section: DefiSection; orderId?: string } {
+  if (!arg || arg === 'menu') return { section: 'menu' };
+  const slash = arg.indexOf('/');
+  const section = slash === -1 ? arg : arg.slice(0, slash);
+  const rest = slash === -1 ? '' : arg.slice(slash + 1);
+  const sec = defiSection(section);
+  if (sec === 'orders' && rest) return ORDER_ID.test(rest) ? { section: 'orders', orderId: rest } : { section: 'menu' };
+  if (rest || sec === 'menu') return { section: 'menu' };
+  return { section: sec };
+}
+
+export function historyFocusId(arg: string | undefined): string | undefined {
+  return arg && HISTORY_OP_ID.test(arg) ? arg : undefined;
+}
+
 export interface HistoryMark {
   cw: true;
   i: number;
@@ -48,8 +67,14 @@ export function parseHash(hash: string): Route[] {
   const name = m[1] as string;
   const arg = m[2] ? decodePart(m[2]) : undefined;
   if (name === 'defi') {
-    const section = defiSection(arg);
-    return section === 'menu' ? [{ name: 'defi' }] : [{ name: 'defi', arg: section }];
+    const target = parseDefiTarget(arg);
+    if (target.section === 'menu') return [{ name: 'defi' }];
+    const routeArg = target.orderId ? `orders/${target.orderId}` : target.section;
+    return [{ name: 'defi', arg: routeArg }];
+  }
+  if (name === 'history') {
+    const focus = historyFocusId(arg);
+    return [focus ? { name: 'history', arg: focus } : { name: 'history' }];
   }
   const r: Route = arg ? { name, arg } : { name };
   if (TAB_ROUTES.has(name) && !arg) return [r];

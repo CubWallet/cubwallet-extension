@@ -8,7 +8,7 @@ import { TICKET_TYPES, buildFlashLoanPair, feeRatePercent, fundFeeAmount } from 
 import type { BalanceView, LifetimeStatus, WalletState } from '../lib/messages';
 import type { FundChoice, TicketChoice } from '../lib/pickers';
 import type { Nav } from './nav';
-import { defiSection, type DefiSection } from './route';
+import { parseDefiTarget, type DefiSection } from './route';
 import { SmartcoinScreen } from './smartcoin';
 import { PoolLpScreen } from './pool-lp';
 import { OrdersScreen } from './orders';
@@ -29,7 +29,8 @@ type FlashKind = 'borrow' | 'create' | 'update' | 'delete';
 export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: Nav; initial?: string }) {
   const t = useT();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
-  const section = defiSection(initial);
+  const target = parseDefiTarget(initial);
+  const section = target.section;
   const open = (name: Section) => {
     if (name === 'menu') nav.back();
     else nav.tab('defi', name);
@@ -50,7 +51,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
   if (section === 'ltm') return <LtmForm state={state} account={account} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
-  if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} focusOrderId={target.orderId} />;
   if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => open('menu')} />;
   if (section === 'voting') return <VotingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;

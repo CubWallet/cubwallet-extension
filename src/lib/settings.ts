@@ -39,6 +39,15 @@ export interface Preferences {
    * 300 means MCR + 0.3 (e.g. 175% MCR warns at 205%).
    */
   callOrderWarnExtra: number;
+  /** Notification when the account receives a transfer. */
+  transferAlerts: boolean;
+  /** Notification when one of the account's limit orders is filled, in full or in part. */
+  orderFillAlerts: boolean;
+  /**
+   * Skip incoming-transfer alerts below this many whole units of the received asset.
+   * Empty means no minimum. Compared per asset, using that asset's precision.
+   */
+  transferAlertMin: string;
 }
 export interface Settings {
   version: 1;
@@ -63,6 +72,7 @@ export const DEFAULT_CALL_WARN_EXTRA = 300;
 export const DEFAULT_PREFERENCES: Preferences = {
   currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet', remoteWhitelist: true,
   proposalAlerts: true, callOrderAlerts: true, callOrderWarnExtra: DEFAULT_CALL_WARN_EXTRA,
+  transferAlerts: true, orderFillAlerts: true, transferAlertMin: '',
 };
 
 /** First-install language: browser locale if English, otherwise zh. */
@@ -190,7 +200,68 @@ export function normalizePreferences(p: Partial<Preferences>): Preferences {
     proposalAlerts: typeof p.proposalAlerts === 'boolean' ? p.proposalAlerts : DEFAULT_PREFERENCES.proposalAlerts,
     callOrderAlerts: typeof p.callOrderAlerts === 'boolean' ? p.callOrderAlerts : DEFAULT_PREFERENCES.callOrderAlerts,
     callOrderWarnExtra: normalizeWarnExtra(p.callOrderWarnExtra),
+    transferAlerts: typeof p.transferAlerts === 'boolean' ? p.transferAlerts : DEFAULT_PREFERENCES.transferAlerts,
+    orderFillAlerts: typeof p.orderFillAlerts === 'boolean' ? p.orderFillAlerts : DEFAULT_PREFERENCES.orderFillAlerts,
+    transferAlertMin: normalizeTransferAlertMin(p.transferAlertMin),
   };
+}
+
+/** True when the field is not empty, not zero, and not a plain decimal. Invalid values must not be saved. */
+export function transferMinError(value: string): boolean {
+  const s = value.trim();
+  if (!s || /^0+(\.0+)?$/.test(s)) return false;
+  return !/^\d{1,12}(\.\d{1,12})?$/.test(s);
+}
+
+export type TransferMinDraft = 'empty' | 'valid' | 'incomplete' | 'invalid';
+
+/** Pause before a finished valid amount is stored. A shorter pause must not save a prefix. */
+export const TRANSFER_MIN_SAVE_MS = 600;
+
+/** A trailing dot is unfinished, the same while typing and after leaving the field. */
+export function transferMinDraft(draft: string): TransferMinDraft {
+  const v = draft.trim();
+  if (!v || /^0+(\.0+)?$/.test(v)) return 'empty';
+  if (/^\d{1,12}\.$/.test(v)) return 'incomplete';
+  if (!/^\d{1,12}(\.\d{1,12})?$/.test(v)) return 'invalid';
+  return 'valid';
+}
+
+/**
+ * Value to store when a draft is finished.
+ * `null` means do not store: invalid, or still incomplete (for example "10.").
+ * Empty and zero clear the minimum.
+ */
+export function transferMinOnCommit(draft: string): { value: string | null; error: boolean } {
+  const state = transferMinDraft(draft);
+  if (state === 'invalid') return { value: null, error: true };
+  if (state === 'incomplete') return { value: null, error: false };
+  if (state === 'empty') return { value: '', error: false };
+  return { value: draft.trim(), error: false };
+}
+
+/** Shown when the draft was not stored. `saved` is the value still in effect. */
+export function transferMinUnsavedNote(saved: string, en: boolean): string {
+  if (!saved) return en ? 'Not saved; still unlimited' : '未保存，仍为不限';
+  return en ? `Not saved; still using ${saved}` : `未保存，仍使用 ${saved}`;
+}
+
+/** One status line. Invalid drafts include the format hint; an unfinished draft only says it was not saved. */
+export function transferMinFeedback(kind: 'invalid' | 'incomplete', saved: string, en: boolean, withKept: boolean): string {
+  const kept = transferMinUnsavedNote(saved, en);
+  if (kind === 'incomplete') return kept;
+  const format = en ? 'Enter 0 or a positive number, such as 1 or 0.01' : '请输入 0 或正数，例如 1 或 0.01';
+  if (!withKept) return format;
+  return en ? `${format}. ${kept}` : `${format}。${kept}。`;
+}
+
+/** Empty, zero, and invalid values mean "no minimum". Other decimals are kept as typed. */
+export function normalizeTransferAlertMin(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const s = v.trim();
+  if (!s || !/^\d{1,12}(\.\d{1,12})?$/.test(s)) return '';
+  if (/^0+(\.0+)?$/.test(s)) return '';
+  return s;
 }
 
 /** 0–5000 thousandths above MCR (0 to +5.0). Invalid values fall back to the default. */

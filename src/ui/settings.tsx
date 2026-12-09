@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, LanguageSelect } from './prefs';
 import { registrationServiceStatus } from './product-copy';
 import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
+import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinFeedback, transferMinOnCommit } from '../lib/settings';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
 import type { WalletState } from '../lib/messages';
@@ -36,6 +37,97 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
         <MenuRow icon="info" label={t('帮助 / 入门说明', 'Help / getting started')} sub={t('创建账户、备份短语、收发、兑换、锁定', 'Accounts, backup phrase, send and receive, swap, lock')} testid="settings-help" onClick={() => nav.go('help')} />
         <MenuRow icon="info" label={t('关于小熊钱包', 'About CubWallet')} testid="settings-about" onClick={() => nav.go('settings', 'about')} />
       </div>
+    </div>
+  );
+}
+
+function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const [text, setText] = useState(value);
+  const [touched, setTouched] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const textRef = useRef(value);
+  const savedRef = useRef(value);
+  const commitRef = useRef(onCommit);
+  const timer = useRef<number | undefined>(undefined);
+  const mounted = useRef(true);
+  commitRef.current = onCommit;
+  textRef.current = text;
+  useEffect(() => {
+    if (value !== savedRef.current) {
+      savedRef.current = value;
+      textRef.current = value;
+      setText(value);
+      setTouched(false);
+      setPaused(false);
+    }
+  }, [value]);
+  const persist = (draft: string) => {
+    const next = transferMinOnCommit(draft);
+    if (next.value == null) return;
+    if (next.value !== draft.trim()) {
+      textRef.current = next.value;
+      if (mounted.current) setText(next.value);
+    }
+    if (next.value === savedRef.current) return;
+    savedRef.current = next.value;
+    commitRef.current(next.value);
+  };
+  useEffect(() => {
+    mounted.current = true;
+    const saveIfReady = () => {
+      const state = transferMinDraft(textRef.current);
+      if (state === 'valid' || state === 'empty') persist(textRef.current);
+    };
+    const onHide = () => { if (document.visibilityState === 'hidden') saveIfReady(); };
+    window.addEventListener('pagehide', saveIfReady);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer.current);
+      window.removeEventListener('pagehide', saveIfReady);
+      document.removeEventListener('visibilitychange', onHide);
+      saveIfReady();
+    };
+  }, []);
+  const state = transferMinDraft(text);
+  const showKept = (state === 'invalid' || state === 'incomplete') && (touched || paused);
+  const commitNow = () => {
+    window.clearTimeout(timer.current);
+    setTouched(true);
+    if (state === 'valid' || state === 'empty') persist(text);
+    else setPaused(true);
+  };
+  return (
+    <div className="setting-row setting-row-stack" data-testid="pref-transfer-min-row">
+      <div className="setting-stack-head">
+        <b>{t('到账最低金额', 'Minimum transfer amount')}</b>
+        <input
+          className="pref-min-input"
+          data-testid="pref-transfer-min"
+          aria-label={t('到账最低金额', 'Minimum transfer amount')}
+          aria-invalid={state === 'invalid' || undefined}
+          inputMode="decimal"
+          placeholder="0"
+          value={text}
+          onBlur={commitNow}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitNow(); } }}
+          onChange={(e) => {
+            const v = e.target.value.trim();
+            textRef.current = v;
+            setText(v);
+            setPaused(false);
+            window.clearTimeout(timer.current);
+            const next = transferMinDraft(v);
+            if (next === 'valid' || next === 'empty') timer.current = window.setTimeout(() => persist(v), TRANSFER_MIN_SAVE_MS);
+            else timer.current = window.setTimeout(() => setPaused(true), TRANSFER_MIN_SAVE_MS);
+          }}
+        />
+      </div>
+      <div className="small muted">{t('小于这个数量不提醒，按该资产的单位计算。0 表示全部提醒。', 'Skip smaller amounts, counted in that asset\'s units. 0 notifies every transfer.')}</div>
+      {state === 'invalid' ? <div className="small bad" role="alert" data-testid="pref-transfer-min-error">{transferMinFeedback('invalid', value, lang === 'en', showKept)}</div> : null}
+      {state === 'incomplete' && showKept ? <div className="small muted" data-testid="pref-transfer-min-kept">{transferMinFeedback('incomplete', value, lang === 'en', true)}</div> : null}
     </div>
   );
 }
@@ -74,6 +166,13 @@ function General({ nav }: { nav: Nav }) {
         <Row title={t('待批准提案提醒', 'Proposal approval alerts')} desc={t('在图标上显示数量,并在首页和系统通知里提醒新提案', 'Show a count on the icon, plus a home banner and a notification for new proposals')}><Toggle label="proposal alerts" testid="pref-proposal-alerts" checked={p.proposalAlerts} onChange={(v) => upd({ proposalAlerts: v })} /></Row>
         <Row title={t('债仓爆仓提醒', 'Debt liquidation alerts')} desc={t('抵押率进入预警区间时在首页高亮,并在级别变化时通知', 'Highlight positions on the home screen and notify when the risk level changes')}>
           <Toggle label="call order alerts" testid="pref-call-alerts" checked={p.callOrderAlerts} onChange={(v) => upd({ callOrderAlerts: v })} />
+        </Row>
+        <Row title={t('收款到账提醒', 'Incoming transfer alerts')} desc={t('账户收到转账时通知金额、资产和付款账户。备注只显示为「有备注」。', 'Notify the amount, asset, and sender when an account receives a transfer. A memo is shown only as “Has a memo”.')}>
+          <Toggle label="incoming transfer alerts" testid="pref-transfer-alerts" checked={p.transferAlerts} onChange={(v) => upd({ transferAlerts: v })} />
+        </Row>
+        <TransferMinField value={p.transferAlertMin} onCommit={(v) => upd({ transferAlertMin: v })} />
+        <Row title={t('挂单成交提醒', 'Limit order fill alerts')} desc={t('限价单全部成交或部分成交时，通知市场以及支付和收到的数量。', 'Notify the market and the amounts paid and received when a limit order is fully or partially filled.')}>
+          <Toggle label="limit order fill alerts" testid="pref-fill-alerts" checked={p.orderFillAlerts} onChange={(v) => upd({ orderFillAlerts: v })} />
         </Row>
         <Row title={t('债仓预警高出维持抵押率', 'Warn above maintenance ratio')} desc={t('例如 0.3 表示维持抵押率 + 0.3 就开始预警', 'For example 0.3 warns at the maintenance ratio plus 0.3')}>
           <input data-testid="pref-call-threshold" type="number" min={0} max={5} step={0.1} value={(p.callOrderWarnExtra / 1000).toString()} onChange={(e) => {

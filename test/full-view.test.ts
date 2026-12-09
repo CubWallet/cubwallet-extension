@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { showAssetFlagControl } from '../src/ui/asset-issuer';
 import { orderedWebTabIds, rankWebTabs, shouldRememberWebTab } from '../src/ui/full-site';
 import { historyMark, isHistoryMark, parseHash, reduceNav, routeAfterPopupLoad, seedFullHistory, topHash } from '../src/ui/route';
-import { alertTargetHash } from '../src/background/alerts';
+import { alertTarget, alertTargetHash } from '../src/background/alerts';
 
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
@@ -16,7 +16,14 @@ describe('full-view hash routing', () => {
     expect(parseHash('#/defi/voting')).toEqual([{ name: 'defi', arg: 'voting' }]);
     expect(parseHash('#/defi/menu')).toEqual([{ name: 'defi' }]);
     expect(parseHash('#/defi/nope')).toEqual([{ name: 'defi' }]);
+    expect(parseHash('#/defi/orders')).toEqual([{ name: 'defi', arg: 'orders' }]);
+    expect(parseHash('#/defi/orders/1.7.42')).toEqual([{ name: 'defi', arg: 'orders/1.7.42' }]);
+    expect(parseHash('#/defi/orders%2F1.7.42')).toEqual([{ name: 'defi', arg: 'orders/1.7.42' }]);
+    expect(parseHash('#/history')).toEqual([{ name: 'history' }]);
+    expect(parseHash('#/history/1.11.900')).toEqual([{ name: 'history', arg: '1.11.900' }]);
+    expect(parseHash('#/history/nope')).toEqual([{ name: 'history' }]);
     expect(topHash(parseHash('#/defi/voting'))).toBe('#/defi/voting');
+    expect(topHash(parseHash('#/history/1.11.900'))).toBe('#/history/1.11.900');
     expect(parseHash('#/settings/security')).toEqual([
       { name: 'home' },
       { name: 'settings' },
@@ -124,9 +131,20 @@ describe('alert notification opens the existing wallet tab', () => {
   it('maps proposal and debt alerts onto DeFi routes', () => {
     expect(alertTargetHash('alert:proposal:1.10.5')).toBe('#/defi/proposals');
     expect(alertTargetHash('alert:call:1.2.3:danger')).toBe('#/defi/smartcoin');
+    expect(alertTargetHash('alert:in:mainnet:1.2.5:1.11.9')).toBe('#/history/1.11.9');
+    expect(alertTargetHash('alert:in-sum:testnet:1.2.5:1.11.3')).toBe('#/history');
+    expect(alertTargetHash('alert:fill:mainnet:1.2.5:1.11.8:1.7.4:part')).toBe('#/defi/orders/1.7.4');
+    expect(alertTargetHash('alert:fill:mainnet:1.2.5:1.11.8:1.7.4:full')).toBe('#/history/1.11.8');
+    expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5')).toBe('#/defi/orders');
+    expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5:1.11.9')).toBe('#/defi/orders');
+    expect(alertTargetHash('alert:in-sum:mainnet:batch:1.11.9')).toBe('#/history');
+    expect(alertTarget('alert:in:testnet:1.2.8:1.11.2')).toMatchObject({ network: 'testnet', accountId: '1.2.8' });
     expect(alertTargetHash('tx:1')).toBeNull();
     expect(read('src/background/index.ts')).toContain('openAlertNotification(nid, openHomeTab)');
     expect(read('src/background/alerts.ts')).not.toContain('tabs.create');
+    expect(read('src/background/alerts.ts')).not.toContain('decryptMemo');
+    expect(read('src/background/alerts.ts')).not.toContain('network_broadcast');
+    expect(read('src/ui/popup.tsx')).toContain('focusId={route.arg}');
   });
 });
 

@@ -127,9 +127,14 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     };
     const onMsg = (msg: unknown) => {
       if (!msg || typeof msg !== 'object') return;
-      const m = msg as { type?: string; hash?: string };
+      const m = msg as { type?: string; hash?: string; refresh?: boolean };
       if (m.type !== 'cw:navigate' || typeof m.hash !== 'string') return;
-      apply({ type: 'hash', hash: m.hash });
+      const go = () => apply({ type: 'hash', hash: m.hash! });
+      if (m.refresh) {
+        void send<WalletState>({ type: 'getState' }).then((s) => { setState(s); go(); }, () => go());
+        return;
+      }
+      go();
     };
     window.addEventListener('popstate', onPop);
     window.addEventListener('hashchange', onHash);
@@ -168,7 +173,7 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'help': body = <HelpScreen nav={nav} />; break;
     case 'defi': body = <DefiScreen state={state} nav={nav} initial={route.arg} />; break;
     case 'asset-tools': body = <AssetIssuerScreen state={state} nav={nav} assetId={route.arg} />; break;
-    case 'history': body = <HistoryScreen state={state} nav={nav} />; break;
+    case 'history': body = <HistoryScreen state={state} nav={nav} focusId={route.arg} />; break;
     default: body = <Home state={state} nav={nav} />;
   }
   const column = (

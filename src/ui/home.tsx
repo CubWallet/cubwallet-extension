@@ -13,6 +13,7 @@ import type { Nav } from './nav';
 import { SiteConnectPanel, WithConnDot, useSite } from './site-status';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
 import { openToolSite } from '../lib/tool-link';
+import { activityEventLine, type ActivityEvent } from '../lib/activity-alerts';
 import { connectedSiteLine, disconnectedSiteLine, headerAccountLayout, headerPrimaryName, watchOnlyNote } from './product-copy';
 
 export function Header({ state, nav, full }: { state: WalletState; nav: Nav; full: boolean }) {
@@ -216,6 +217,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
       {alerts?.callOrderAlerts && alerts.positions.some((p) => p.accountId === account.id) ? (
         <HomeCalls positions={alerts.positions.filter((p) => p.accountId === account.id)} expanded={showAllCalls} onExpand={() => setShowAllCalls(true)} onOpen={() => nav.go('defi', 'smartcoin')} />
       ) : null}
+      <HomeActivity items={(alerts?.activity ?? []).filter((e) => e.accountId === account.id)} onOpen={(e) => openActivity(nav, e)} onHistory={() => nav.tab('history')} />
       <div className="assets">
         <ErrorBox error={error} />
         {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
@@ -238,6 +240,29 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
 }
 
 const RISK_RANK: Record<RatioLevel, number> = { danger: 0, near: 1, nofeed: 2, ok: 3 };
+
+function openActivity(nav: Nav, e: ActivityEvent) {
+  if (e.kind === 'fill' && e.orderId && !e.full) nav.tab('defi', `orders/${e.orderId}`);
+  else nav.tab('history', e.opId);
+}
+
+function HomeActivity({ items, onOpen, onHistory }: { items: ActivityEvent[]; onOpen: (e: ActivityEvent) => void; onHistory: () => void }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  if (!items.length) return null;
+  const shown = items.slice(0, 6);
+  return (
+    <div className="defi-section home-activity" data-testid="home-activity">
+      <div className="section-head"><h3 className="defi-sub">{t('最近到账和成交', 'Recent transfers and fills')}</h3></div>
+      {shown.map((e) => (
+        <button type="button" key={`${e.accountId}:${e.opId}`} className="home-alert" data-testid="home-activity-item" data-kind={e.kind} onClick={() => onOpen(e)}>
+          <b>{activityEventLine(e, lang === 'en')}</b>
+        </button>
+      ))}
+      <button type="button" className="small-btn" data-testid="home-activity-history" onClick={onHistory}>{t('在历史记录中查看', 'View in history')}</button>
+    </div>
+  );
+}
 
 function HomeCalls({ positions, expanded, onExpand, onOpen }: { positions: HomeAlerts['positions']; expanded: boolean; onExpand: () => void; onOpen: () => void }) {
   const t = useT();
