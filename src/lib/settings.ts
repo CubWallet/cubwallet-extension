@@ -39,6 +39,15 @@ export interface Preferences {
    * 300 means MCR + 0.3 (e.g. 175% MCR warns at 205%).
    */
   callOrderWarnExtra: number;
+  /** Notification when the account receives a transfer. */
+  transferAlerts: boolean;
+  /** Notification when one of the account's limit orders is filled, in full or in part. */
+  orderFillAlerts: boolean;
+  /**
+   * Skip incoming-transfer alerts below this many whole units of the received asset.
+   * Empty means no minimum. Compared per asset, using that asset's precision.
+   */
+  transferAlertMin: string;
 }
 export interface Settings {
   version: 1;
@@ -63,6 +72,7 @@ export const DEFAULT_CALL_WARN_EXTRA = 300;
 export const DEFAULT_PREFERENCES: Preferences = {
   currency: 'CNY', language: 'zh', hideZeroBalances: false, theme: 'system', defaultNetwork: 'mainnet', remoteWhitelist: true,
   proposalAlerts: true, callOrderAlerts: true, callOrderWarnExtra: DEFAULT_CALL_WARN_EXTRA,
+  transferAlerts: true, orderFillAlerts: true, transferAlertMin: '',
 };
 
 /** First-install language: browser locale if English, otherwise zh. */
@@ -190,7 +200,19 @@ export function normalizePreferences(p: Partial<Preferences>): Preferences {
     proposalAlerts: typeof p.proposalAlerts === 'boolean' ? p.proposalAlerts : DEFAULT_PREFERENCES.proposalAlerts,
     callOrderAlerts: typeof p.callOrderAlerts === 'boolean' ? p.callOrderAlerts : DEFAULT_PREFERENCES.callOrderAlerts,
     callOrderWarnExtra: normalizeWarnExtra(p.callOrderWarnExtra),
+    transferAlerts: typeof p.transferAlerts === 'boolean' ? p.transferAlerts : DEFAULT_PREFERENCES.transferAlerts,
+    orderFillAlerts: typeof p.orderFillAlerts === 'boolean' ? p.orderFillAlerts : DEFAULT_PREFERENCES.orderFillAlerts,
+    transferAlertMin: normalizeTransferAlertMin(p.transferAlertMin),
   };
+}
+
+/** Empty, zero, and invalid values mean "no minimum". Other decimals are kept as typed. */
+export function normalizeTransferAlertMin(v: unknown): string {
+  if (typeof v !== 'string') return '';
+  const s = v.trim();
+  if (!s || !/^\d{1,12}(\.\d{1,12})?$/.test(s)) return '';
+  if (/^0+(\.0+)?$/.test(s)) return '';
+  return s;
 }
 
 /** 0–5000 thousandths above MCR (0 to +5.0). Invalid values fall back to the default. */

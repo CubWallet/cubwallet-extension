@@ -1,26 +1,41 @@
 /**
- * Periodic (and unlock / account-switch) scan of proposals and debt positions.
- * Badge and notifications are decided by the pure helpers in lib/alerts.ts.
+ * Periodic (and unlock / account-switch) scan of proposals, debt positions,
+ * incoming transfers, and limit-order fills.
+ * Badge and proposal/debt notifications are decided by lib/alerts.ts.
+ * Transfer and fill notifications are decided by lib/activity-alerts.ts.
+ * History is read only (Elasticsearch when configured, otherwise the node history API).
  */
 import type { ChainClient } from '../lib/chain';
 import { badgeForAlerts, capNotices, mergeAccountSlices, normalizeAlertMemory, planAlerts, type AccountAlertSlice, type AlertMemory } from '../lib/alerts';
+import {
+  ACTIVITY_MAX_PAGES, ACTIVITY_PAGE_SIZE, activityHeadKey, collectActivityCandidates, describeActivity,
+  needOlderHistory, normalizeActivityMemory, oldestOpInstance, pruneActivityMemory, type ActivityMemory, type ActivityNote,
+} from '../lib/activity-alerts';
+import { fetchHistory } from '../lib/history';
 import type { HomeAlerts, ProposalView } from '../lib/messages';
 import type { NetworkId } from '../lib/networks';
+import type { Settings } from '../lib/settings';
 import { callOrderAlertLevel } from '../lib/smartcoin';
 import { loadCallPositionsBatch } from './defi-data';
 import * as store from './store';
 
 const MEMORY_KEY = 'alertMemory';
+const ACTIVITY_MEMORY_KEY = 'activityAlertMemory';
 const CACHE_KEY = 'homeAlertsCache';
 const SCAN_CONCURRENCY = 3;
 /** One account must not stall the whole home scan. */
 const ACCOUNT_TIMEOUT_MS = 8_000;
+const ACTIVITY_TIMEOUT_MS = 20_000;
 export const ALERT_ALARM = 'bts-alerts';
 export function alertAlarmName() { return ALERT_ALARM; }
 
 interface Deps {
   client: (n: NetworkId) => ChainClient;
   getProposals: (accountId: string) => Promise<{ items: ProposalView[] }>;
+  /** Apply the saved node list before any chain call. */
+  prepare: () => Promise<Settings>;
+  /** Wallet network changed because the user opened an alert for the other network. */
+  onNetwork?: (network: NetworkId) => void;
 }
 
 let deps: Deps | null = null;
@@ -48,6 +63,15 @@ async function loadMemory(): Promise<AlertMemory> {
 
 async function saveMemory(m: AlertMemory) {
   await chrome.storage.local.set({ [MEMORY_KEY]: m });
+}
+
+async function loadActivityMemory(): Promise<ActivityMemory> {
+  const r = await chrome.storage.local.get(ACTIVITY_MEMORY_KEY);
+  return normalizeActivityMemory(r[ACTIVITY_MEMORY_KEY]);
+}
+
+async function saveActivityMemory(m: ActivityMemory) {
+  await chrome.storage.local.set({ [ACTIVITY_MEMORY_KEY]: m });
 }
 
 const emptyAlerts = (): HomeAlerts => ({
@@ -90,15 +114,106 @@ async function readCache(network: string): Promise<{ slices: AccountAlertSlice[]
   return { slices: c.slices, view: c.view };
 }
 
+async function loadRecentOps(network: NetworkId, accountId: string, esUrl: string, head: number | null) {
+  const call = (api: 'database' | 'history', method: string, params: unknown[]) => deps!.client(network).call(api, method, params);
+  const out: { id: string; op: [number, Record<string, unknown>] }[] = [];
+  let before: number | null = null;
+  for (let page = 0; page < ACTIVITY_MAX_PAGES; page++) {
+    const res = await fetchHistory({ esUrl, call, esTimeoutMs: 6_000, timestamps: false }, { accountId, limit: ACTIVITY_PAGE_SIZE, before });
+    for (const it of res.items) {
+      if (Array.isArray(it.op) && typeof it.op[0] === 'number' && it.op[1] && typeof it.op[1] === 'object') {
+        out.push({ id: it.id, op: [it.op[0], it.op[1] as Record<string, unknown>] });
+      }
+    }
+    const oldest = oldestOpInstance(res.items.map((it) => it.id));
+    if (!needOlderHistory(oldest, head, res.next)) break;
+    before = res.next;
+  }
+  return out;
+}
+
+async function lookupObjects(network: NetworkId, ids: string[]): Promise<Map<string, any>> {
+  const map = new Map<string, any>();
+  const unique = [...new Set(ids)].filter((id) => /^1\.\d+\.\d+$/.test(id));
+  for (let i = 0; i < unique.length; i += 80) {
+    const chunk = unique.slice(i, i + 80);
+    const rows = await deps!.client(network).getObjects(chunk);
+    chunk.forEach((id, idx) => map.set(id, rows?.[idx] ?? null));
+  }
+  return map;
+}
+
+function assetRef(obj: any): { symbol: string; precision: number } | null {
+  if (!obj || typeof obj.symbol !== 'string' || !Number.isInteger(obj.precision)) return null;
+  return { symbol: obj.symbol, precision: obj.precision };
+}
+
+/** Read history above the stored mark. A failed read leaves the mark unchanged. */
+async function scanAccountActivity(
+  network: NetworkId,
+  account: { id: string; name: string },
+  esUrl: string,
+  prefs: Settings['preferences'],
+  memory: ActivityMemory,
+): Promise<ActivityNote[]> {
+  const key = activityHeadKey(network, account.id);
+  const head = Object.prototype.hasOwnProperty.call(memory.head, key) ? memory.head[key]! : null;
+  const ops = await withTimeout(loadRecentOps(network, account.id, esUrl, head), ACTIVITY_TIMEOUT_MS);
+  const collected = collectActivityCandidates({
+    ops, head, accountId: account.id,
+    transferAlerts: prefs.transferAlerts,
+    orderFillAlerts: prefs.orderFillAlerts,
+  });
+  if (collected.baselined || (collected.transfers.length === 0 && collected.fills.length === 0)) {
+    memory.head[key] = collected.nextHead;
+    return [];
+  }
+  const assetIds = [...new Set([
+    ...collected.transfers.map((t) => t.assetId),
+    ...collected.fills.flatMap((f) => [f.paysAsset, f.recvAsset]),
+  ])];
+  const accountIds = [...new Set(collected.transfers.map((t) => t.from))];
+  const orderIds = [...new Set(collected.fills.map((f) => f.orderId))];
+  const objects = await withTimeout(lookupObjects(network, [...assetIds, ...accountIds, ...orderIds]), ACCOUNT_TIMEOUT_MS);
+  const assets: Record<string, { symbol: string; precision: number } | null> = {};
+  for (const id of assetIds) assets[id] = assetRef(objects.get(id));
+  const accountNames: Record<string, string> = {};
+  for (const id of accountIds) {
+    const name = objects.get(id)?.name;
+    if (typeof name === 'string') accountNames[id] = name;
+  }
+  const orderOpen: Record<string, boolean> = {};
+  for (const id of orderIds) {
+    const obj = objects.get(id);
+    orderOpen[id] = !!(obj && obj.id);
+  }
+  const described = describeActivity({
+    network, accountId: account.id, accountName: account.name,
+    en: prefs.language === 'en',
+    transferAlertMin: prefs.transferAlertMin,
+    candidates: collected,
+    assets, accountNames, orderOpen,
+  });
+  if (!described.complete) return [];
+  memory.head[key] = collected.nextHead;
+  return described.notes;
+}
+
 async function scanAlerts(): Promise<HomeAlerts> {
   try {
     if (!deps) return emptyAlerts();
-    const [meta, settings] = await Promise.all([store.getMeta(), store.getSettings()]);
+    const [meta, settings] = await Promise.all([store.getMeta(), deps.prepare()]);
     const prefs = settings.preferences;
     const n = meta.network;
     const accounts = meta.accounts.filter((a) => a.network === n);
     const cached = await readCache(n);
+    const activityMemory = await loadActivityMemory();
+    const activityNotes: ActivityNote[] = [];
+    const esUrl = settings.networks[n].es;
     const perAccount = await mapPool(accounts, SCAN_CONCURRENCY, async (a) => {
+      const activityP = scanAccountActivity(n, a, esUrl, prefs, activityMemory).then((notes) => {
+        activityNotes.push(...notes);
+      }, () => { /* keep the previous high-water mark */ });
       let positions: HomeAlerts['positions'] = [];
       let positionsOk = false;
       try {
@@ -113,16 +228,22 @@ async function scanAlerts(): Promise<HomeAlerts> {
       } catch {
         positionsOk = false;
       }
-      if (a.watchOnly) return { accountId: a.id, accountName: a.name, proposalsOk: true, positionsOk, proposals: [] as HomeAlerts['proposals'], positions };
-      try {
-        const r = await withTimeout(deps!.getProposals(a.id), ACCOUNT_TIMEOUT_MS);
-        return {
-          accountId: a.id, accountName: a.name, proposalsOk: true, positionsOk, positions,
-          proposals: r.items.filter((p) => p.needsApproval).map((p) => ({ id: p.id, accountId: a.id, accountName: a.name })),
-        };
-      } catch {
-        return { accountId: a.id, accountName: a.name, proposalsOk: false, positionsOk, proposals: [] as HomeAlerts['proposals'], positions };
+      let slice: { accountId: string; accountName: string; proposalsOk: boolean; positionsOk: boolean; proposals: HomeAlerts['proposals']; positions: HomeAlerts['positions'] };
+      if (a.watchOnly) {
+        slice = { accountId: a.id, accountName: a.name, proposalsOk: true, positionsOk, proposals: [], positions };
+      } else {
+        try {
+          const r = await withTimeout(deps!.getProposals(a.id), ACCOUNT_TIMEOUT_MS);
+          slice = {
+            accountId: a.id, accountName: a.name, proposalsOk: true, positionsOk, positions,
+            proposals: r.items.filter((p) => p.needsApproval).map((p) => ({ id: p.id, accountId: a.id, accountName: a.name })),
+          };
+        } catch {
+          slice = { accountId: a.id, accountName: a.name, proposalsOk: false, positionsOk, proposals: [], positions };
+        }
       }
+      await activityP;
+      return slice;
     });
     const slices = mergeAccountSlices(cached?.slices, perAccount) as AccountAlertSlice[];
     const proposals = slices.flatMap((s) => s.proposals);
@@ -138,9 +259,13 @@ async function scanAlerts(): Promise<HomeAlerts> {
       memory: await loadMemory(),
     });
     await saveMemory(plan.memory);
+    const liveKeys = meta.accounts.map((a) => activityHeadKey(a.network, a.id));
+    await saveActivityMemory(pruneActivityMemory(activityMemory, liveKeys));
     const badge = badgeForAlerts(plan.proposalCount, plan.dangerCount, plan.nearCount);
     await setAlertBadge(badge.text, badge.color);
-    await notifyPlan(plan, prefs.language === 'en');
+    const en = prefs.language === 'en';
+    await notifyPlan(plan, en);
+    await notifyActivity(activityNotes, en);
     const uniq = new Map<string, HomeAlerts['proposals'][number]>();
     for (const p of proposals) if (!uniq.has(p.id)) uniq.set(p.id, p);
     const view: HomeAlerts = {
@@ -189,6 +314,22 @@ async function notifyPlan(plan: ReturnType<typeof planAlerts>, en: boolean) {
       message: en ? `${extra} more alerts. Open the wallet to review them.` : `另有 ${extra} 条提醒,请打开钱包查看。`,
     });
   }
+  await pushNotes(notes);
+}
+
+async function notifyActivity(notes: ActivityNote[], en: boolean) {
+  const capped = capNotices(notes, 4);
+  await pushNotes(capped.shown);
+  if (capped.extra > 0) {
+    await pushNotes([{
+      id: `alert:activity-more:${Date.now()}`,
+      title: en ? 'More wallet alerts' : '还有更多提醒',
+      message: en ? `${capped.extra} more alerts. Open the wallet to review them.` : `另有 ${capped.extra} 条提醒,请打开钱包查看。`,
+    }]);
+  }
+}
+
+async function pushNotes(notes: { id: string; title: string; message: string }[]) {
   for (const note of notes) {
     try {
       await chrome.notifications.create(note.id, {
@@ -201,18 +342,65 @@ async function notifyPlan(plan: ReturnType<typeof planAlerts>, en: boolean) {
   }
 }
 
-/** Hash the wallet should show for a proposal or debt alert. Null for other notifications. */
-export function alertTargetHash(nid: string): string | null {
-  if (!nid.startsWith('alert:')) return null;
-  return nid.includes(':call:') ? '#/defi/smartcoin' : '#/defi/proposals';
+export interface AlertTarget {
+  hash: string;
+  network?: NetworkId;
+  accountId?: string;
 }
 
-/** Opens the wallet when the user clicks a proposal or debt alert. Returns false for other notifications.
+/** Where a wallet alert should open. Null for other notifications. */
+export function alertTarget(nid: string): AlertTarget | null {
+  if (!nid.startsWith('alert:')) return null;
+  const p = nid.split(':');
+  const kind = p[1];
+  if (kind === 'proposal' || kind === 'more') return { hash: '#/defi/proposals' };
+  if (kind === 'call') return { hash: '#/defi/smartcoin' };
+  if (kind === 'activity-more') return { hash: '#/history' };
+  if (kind === 'in' || kind === 'in-sum' || kind === 'fill' || kind === 'fill-sum') {
+    const network: NetworkId | undefined = p[2] === 'mainnet' || p[2] === 'testnet' ? p[2] : undefined;
+    const accountId = p[3] && /^1\.2\.\d+$/.test(p[3]) ? p[3] : undefined;
+    const base = { network, accountId };
+    if (kind === 'in' && p[4] && /^1\.11\.\d+$/.test(p[4])) return { ...base, hash: `#/history/${p[4]}` };
+    if (kind === 'in-sum') return { ...base, hash: '#/history' };
+    if (kind === 'fill-sum') return { ...base, hash: '#/defi/orders' };
+    if (kind === 'fill' && p[4] && /^1\.11\.\d+$/.test(p[4])) {
+      const orderId = p[5];
+      if (p[6] !== 'full' && orderId && /^1\.7\.\d+$/.test(orderId)) return { ...base, hash: `#/defi/orders/${orderId}` };
+      return { ...base, hash: `#/history/${p[4]}` };
+    }
+    return null;
+  }
+  return { hash: '#/defi/proposals' };
+}
+
+/** Hash the wallet should show for an alert. Null for other notifications. */
+export function alertTargetHash(nid: string): string | null {
+  return alertTarget(nid)?.hash ?? null;
+}
+
+async function focusAlertAccount(network: NetworkId | undefined, accountId: string | undefined) {
+  if (!network || !accountId) return;
+  try {
+    const meta = await store.getMeta();
+    const owns = meta.accounts.some((a) => a.id === accountId && a.network === network);
+    if (!owns) return;
+    let changed = false;
+    const networkChanged = meta.network !== network;
+    if (networkChanged) { meta.network = network; changed = true; }
+    const selected = { ...(meta.selected ?? {}) };
+    if (selected[network] !== accountId) { selected[network] = accountId; meta.selected = selected; changed = true; }
+    if (changed) await store.setMeta(meta);
+    if (networkChanged) deps?.onNetwork?.(network);
+  } catch { /* still open the route */ }
+}
+
+/** Opens the wallet when the user clicks an alert. Returns false for other notifications.
  * `openTab` is `openHomeTab`, so an existing wallet tab is focused instead of spawning another one. */
-export async function openAlertNotification(nid: string, openTab: (hash: string) => Promise<void>): Promise<boolean> {
-  const hash = alertTargetHash(nid);
-  if (!hash) return false;
-  await openTab(hash);
+export async function openAlertNotification(nid: string, openTab: (hash: string, opts?: { refresh?: boolean }) => Promise<void>): Promise<boolean> {
+  const target = alertTarget(nid);
+  if (!target) return false;
+  await focusAlertAccount(target.network, target.accountId);
+  await openTab(target.hash, { refresh: true });
   try { await chrome.notifications.clear(nid); } catch { /* */ }
   return true;
 }

@@ -249,6 +249,7 @@ body.full .drawer { max-height: 100%; }
 .tx-list .day { font-size: 12px; color: var(--fg3); padding: 10px 8px 2px; }
 .tx-row { width: 100%; border: none; background: none; border-radius: 10px; padding: 9px 8px; display: flex; align-items: center; gap: 10px; text-align: left; justify-content: flex-start; font-weight: 400; }
 .tx-row:hover { background: var(--bg2); }
+.tx-row.is-focus { background: var(--accent-soft); }
 .tx-icon { width: 32px; height: 32px; border-radius: 50%; background: var(--bg3); display: flex; align-items: center; justify-content: center; flex: none; color: var(--fg2); }
 .tx-icon.in { background: var(--good-bg); color: var(--good); } .tx-icon.out { background: var(--accent-soft); color: var(--accent); }
 .tx-icon.risk-high { box-shadow: 0 0 0 2px var(--bad-bg); }

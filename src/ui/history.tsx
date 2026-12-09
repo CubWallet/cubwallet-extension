@@ -1,5 +1,5 @@
 import { sortHistoryNewestFirst } from '../lib/pending';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, useExplorer } from './prefs';
 import { CopyChip, Icon, Modal, fmtRelative, fmtTime } from './kit';
@@ -17,7 +17,7 @@ export function TxIcon({ it, size = 16 }: { it: HistoryEntry; size?: number }) {
 }
 
 /** Activity tab: ES first (newest first, paged by operation id), node history API as fallback. */
-export function ActivityList({ accountId, network }: { accountId: string; network: NetworkId }) {
+export function ActivityList({ accountId, network, focusId }: { accountId: string; network: NetworkId; focusId?: string }) {
   const t = useT();
   const { lang } = usePrefs();
   const [items, setItems] = useState<HistoryEntry[]>([]);
@@ -33,6 +33,23 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
     setMeta({ source: r.source, esError: r.esError });
   });
   useEffect(() => { setItems([]); setNext(null); setMeta(null); void load(null, true); }, [accountId, network]);
+  const focusPages = useRef(0);
+  const seeking = useRef(false);
+  useEffect(() => { focusPages.current = 0; }, [accountId, focusId]);
+  useEffect(() => {
+    if (!focusId) return;
+    const hit = items.find((it) => it.id === focusId);
+    if (hit) {
+      setDetail((cur) => (cur?.id === hit.id ? cur : hit));
+      const row = document.querySelector(`[data-id="${focusId}"]`);
+      if (row && 'scrollIntoView' in row) row.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (seeking.current || busy || next == null || focusPages.current >= 4) return;
+    seeking.current = true;
+    focusPages.current += 1;
+    void load(next, false).finally(() => { seeking.current = false; });
+  }, [focusId, items, next, busy]);
   const shown = filterHistory(items, filter);
   const download = (filename: string, mime: string, text: string) => {
     const blob = new Blob([text], { type: mime });
@@ -74,7 +91,7 @@ export function ActivityList({ accountId, network }: { accountId: string; networ
       <ul className="tx-list">
         {shown.map((it) => (
           <li key={it.id}>
-            <button type="button" className="tx-row compact" data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
+            <button type="button" className={`tx-row compact${focusId === it.id ? ' is-focus' : ''}`} data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
               <TxIcon it={it} />
               <span className="tx-brief">{(lang === 'en' ? (it.briefEn || it.labelEn) : (it.brief || it.label)) || it.name}{it.memo ? <span className="tx-memo" data-testid="history-memo">{it.memo}</span> : null}</span>
               {it.status ? <span className={`tx-status status-${it.status}`} data-testid="tx-status" data-status={it.status}>{it.status === 'pending' ? t('处理中', 'Pending') : it.status === 'failed' ? t('失败', 'Failed') : t('已完成', 'Completed')}</span> : null}
@@ -126,7 +143,7 @@ function TxDetail({ it, network, onClose }: { it: HistoryEntry; network: Network
   );
 }
 
-export function HistoryScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+export function HistoryScreen({ state, nav, focusId }: { state: WalletState; nav: Nav; focusId?: string }) {
   const t = useT();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
   if (!account) {
@@ -144,7 +161,7 @@ export function HistoryScreen({ state, nav }: { state: WalletState; nav: Nav }) 
     <div className="history-page" data-testid="history-page">
       <div className="screen-body">
         <h2 className="defi-title">{t('历史记录', 'History')}</h2>
-        <ActivityList accountId={account.id} network={state.network} />
+        <ActivityList accountId={account.id} network={state.network} focusId={focusId} />
       </div>
     </div>
   );

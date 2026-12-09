@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, LanguageSelect } from './prefs';
 import { registrationServiceStatus } from './product-copy';
@@ -40,6 +40,30 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
   );
 }
 
+function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const t = useT();
+  const [text, setText] = useState(value);
+  const last = useRef(value);
+  useEffect(() => {
+    if (value !== last.current) { last.current = value; setText(value); }
+  }, [value]);
+  return (
+    <input
+      data-testid="pref-transfer-min"
+      aria-label={t('到账最低金额', 'Minimum transfer amount')}
+      inputMode="decimal"
+      placeholder="0"
+      value={text}
+      onChange={(e) => {
+        const v = e.target.value.trim();
+        setText(v);
+        if (v === '' || /^0+(\.0+)?$/.test(v)) { last.current = ''; onCommit(''); return; }
+        if (/^\d{1,12}(\.\d{1,12})?$/.test(v)) { last.current = v; onCommit(v); }
+      }}
+    />
+  );
+}
+
 function Row({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
   return <div className="setting-row"><div><b>{title}</b>{desc ? <div className="small muted">{desc}</div> : null}</div><div className="setting-ctl">{children}</div></div>;
 }
@@ -74,6 +98,15 @@ function General({ nav }: { nav: Nav }) {
         <Row title={t('待批准提案提醒', 'Proposal approval alerts')} desc={t('在图标上显示数量,并在首页和系统通知里提醒新提案', 'Show a count on the icon, plus a home banner and a notification for new proposals')}><Toggle label="proposal alerts" testid="pref-proposal-alerts" checked={p.proposalAlerts} onChange={(v) => upd({ proposalAlerts: v })} /></Row>
         <Row title={t('债仓爆仓提醒', 'Debt liquidation alerts')} desc={t('抵押率进入预警区间时在首页高亮,并在级别变化时通知', 'Highlight positions on the home screen and notify when the risk level changes')}>
           <Toggle label="call order alerts" testid="pref-call-alerts" checked={p.callOrderAlerts} onChange={(v) => upd({ callOrderAlerts: v })} />
+        </Row>
+        <Row title={t('收款到账提醒', 'Incoming transfer alerts')} desc={t('账户收到转账时通知金额、资产和付款账户。备注只显示为「有备注」。', 'Notify the amount, asset, and sender when an account receives a transfer. A memo is shown only as “Has a memo”.')}>
+          <Toggle label="incoming transfer alerts" testid="pref-transfer-alerts" checked={p.transferAlerts} onChange={(v) => upd({ transferAlerts: v })} />
+        </Row>
+        <Row title={t('到账最低金额', 'Minimum transfer amount')} desc={t('低于这个数量（按该资产自己的单位）不提醒。填 0 则全部提醒。', 'Skip incoming transfers smaller than this many units of that asset. 0 notifies every transfer.')}>
+          <TransferMinField value={p.transferAlertMin} onCommit={(v) => upd({ transferAlertMin: v })} />
+        </Row>
+        <Row title={t('挂单成交提醒', 'Limit order fill alerts')} desc={t('限价单全部成交或部分成交时，通知市场以及支付和收到的数量。', 'Notify the market and the amounts paid and received when a limit order is fully or partially filled.')}>
+          <Toggle label="limit order fill alerts" testid="pref-fill-alerts" checked={p.orderFillAlerts} onChange={(v) => upd({ orderFillAlerts: v })} />
         </Row>
         <Row title={t('债仓预警高出维持抵押率', 'Warn above maintenance ratio')} desc={t('例如 0.3 表示维持抵押率 + 0.3 就开始预警', 'For example 0.3 warns at the maintenance ratio plus 0.3')}>
           <input data-testid="pref-call-threshold" type="number" min={0} max={5} step={0.1} value={(p.callOrderWarnExtra / 1000).toString()} onChange={(e) => {

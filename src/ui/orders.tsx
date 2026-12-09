@@ -15,7 +15,7 @@ function utcPlusDays(days: number): string {
   return new Date(Date.now() + days * 86400000).toISOString().slice(0, 19);
 }
 
-export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean }) {
+export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, focusOrderId }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean; focusOrderId?: string }) {
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
@@ -25,6 +25,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
   const [editAmt, setEditAmt] = useState('');
   const load = useAsync();
   const [orders, setOrders] = useState<OpenOrderView[]>([]);
+  const [ordersReady, setOrdersReady] = useState(false);
   const [sellQ, setSellQ] = useState('BTS');
   const [recvQ, setRecvQ] = useState('CNY');
   const [sellAst, setSellAst] = useState<AssetRef | null>(null);
@@ -55,8 +56,13 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
   };
   // new market pair: fetch its mid price and prefill (unless the user typed a price for this pair)
   useEffect(() => { setPriceAuto(true); loadMid(true); }, [sellAst?.id, recvAst?.id]);
-  const reload = () => load.run(async () => { setOrders(await send<OpenOrderView[]>({ type: 'getOpenOrders', accountId })); });
-  useEffect(() => { void reload(); void resolve('BTS', setSellAst); void resolve('CNY', setRecvAst); }, [accountId]);
+  const reload = () => load.run(async () => { setOrders(await send<OpenOrderView[]>({ type: 'getOpenOrders', accountId })); setOrdersReady(true); });
+  useEffect(() => {
+    if (!focusOrderId) return;
+    const el = document.querySelector(`[data-order-id="${focusOrderId}"]`);
+    if (el && 'scrollIntoView' in el) el.scrollIntoView({ block: 'nearest' });
+  }, [focusOrderId, orders]);
+  useEffect(() => { setOrdersReady(false); void reload(); void resolve('BTS', setSellAst); void resolve('CNY', setRecvAst); }, [accountId]);
   const resolve = async (q: string, set: (a: AssetRef | null) => void) => {
     const rows = await send<AssetRef[]>({ type: 'searchAssets', query: q });
     set(rows[0] ?? null);
@@ -203,10 +209,11 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded }: 
         </div>
         <div className="section-head"><h3 className="defi-sub">{t('我的挂单', 'My open orders')}</h3>{orders.length ? <span className="small muted">{orders.length}</span> : null}</div>
         <ErrorBox error={load.error} />
-        {orders.length === 0 ? <div className="empty-card small muted" data-testid="orders-empty">{t('没有未成交的挂单。', 'No open orders.')}</div> : (
+        {ordersReady && focusOrderId && !orders.some((o) => o.id === focusOrderId) ? <div className="empty-card small muted" data-testid="order-focus-missing">{t('这笔挂单已经不在未成交列表里。', 'This order is no longer open.')}</div> : null}
+        {orders.length === 0 && !(ordersReady && focusOrderId) ? <div className="empty-card small muted" data-testid="orders-empty">{t('没有未成交的挂单。', 'No open orders.')}</div> : orders.length === 0 ? null : (
           <ul className="card-list" data-testid="orders-list">
             {orders.map((o) => (
-              <li key={o.id} data-testid="order-row" className={editId === o.id ? 'order-li' : undefined}>
+              <li key={o.id} data-testid="order-row" data-order-id={o.id} className={[editId === o.id ? 'order-li' : '', o.id === focusOrderId ? 'selected' : ''].filter(Boolean).join(' ') || undefined}>
                 <div className="grow left">
                   <b>{t('卖出', 'Sell')} {formatAmount(o.forSale, o.sellAsset.precision)} {o.sellAsset.symbol}</b>
                   <span className="menu-sub">{t('至少买入', 'Min receive')} {formatAmount(o.minReceive, o.receiveAsset.precision)} {o.receiveAsset.symbol} · {o.priceText}</span>
