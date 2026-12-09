@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { HistoryItem } from '../src/lib/history';
 import { FILTER_OPS } from '../apps/trade/src/lib/activity';
 import { CANCELS_PER_TX, planCancels, sendCancelPlan, type OpenOrderLike } from '../apps/trade/src/lib/cancel-batch';
-import { fmtFillTime, loadMarketFills, MARKET_FILL_OPS, parseMarketFill, quotePerToken } from '../apps/trade/src/lib/fills';
+import { FILL_SCAN_PAGES, fmtFillTime, loadMarketFills, MARKET_FILL_OPS, parseMarketFill, poolFeeOf, quotePerToken } from '../apps/trade/src/lib/fills';
 
 const META: Record<string, { symbol: string; precision: number }> = {
   '1.3.0': { symbol: 'BTS', precision: 5 },
@@ -171,7 +171,7 @@ describe('my fills parsing', () => {
       result: [4, {
         paid: [{ amount: 10000, asset_id: DEFI }],
         received: [{ amount: 8000, asset_id: BTS }],
-        fees: [{ amount: 50, asset_id: BTS }],
+        fees: [{ amount: 0, asset_id: DEFI }, { amount: 0, asset_id: BTS }, { amount: 15647, asset_id: BTS }],
       }],
     }), DEFI, BTS, look)!;
     expect(row.kind).toBe('swap');
@@ -180,7 +180,10 @@ describe('my fills parsing', () => {
     expect(row.amount.raw).toBe(10000n);
     expect(row.total).toMatchObject({ raw: 8000n, v: 0.08 });
     expect(row.price).toBeCloseTo(0.08 / 1);
-    expect(row.fee).toMatchObject({ raw: 100000n, id: BTS, v: 1 });
+    expect(row.fee).toBeUndefined();
+    expect(row.poolFee).toMatchObject({ raw: 15647n, id: BTS, v: 0.15647 });
+    expect(row.networkFee).toMatchObject({ raw: 100000n, id: BTS, v: 1 });
+    expect(poolFeeOf(hist('1.11.20', [63, {}]).result, look)).toBeUndefined();
 
     const quoted = parseMarketFill(hist('1.11.21', [63, {
       fee: { amount: 0, asset_id: BTS },
@@ -258,7 +261,34 @@ describe('my fills parsing', () => {
     expect(n).toBe(3);
     expect(empty.rows).toEqual([]);
     expect(empty.next).toBe(997);
+    expect(empty.capped).toBe(true);
+    expect(empty.pages).toBe(3);
     expect([...MARKET_FILL_OPS]).toEqual([4, 63]);
+    expect(FILL_SCAN_PAGES).toBeGreaterThan(8);
+  });
+
+  it('keeps scanning older pages until it finds a fill in this market', async () => {
+    const seen: Array<number | null> = [];
+    const page = await loadMarketFills({
+      tokenId: DEFI, quoteId: BTS, look, before: null, want: 1, maxPages: 6,
+      onProgress: ({ pages, found }) => { if (pages === 1) expect(found).toBe(0); },
+      fetchPage: async (before) => {
+        seen.push(before);
+        const i = seen.length;
+        const match = i === 4;
+        return {
+          items: [hist(`1.11.${100 - i}`, match
+            ? [4, { pays: { amount: 10000, asset_id: DEFI }, receives: { amount: 8000, asset_id: BTS }, is_maker: false }]
+            : [4, { pays: { amount: 1, asset_id: '1.3.113' }, receives: { amount: 1, asset_id: BTS }, is_maker: false }])],
+          next: 100 - i,
+          source: 'es',
+        };
+      },
+    });
+    expect(seen).toEqual([null, 99, 98, 97]);
+    expect(page.rows.map((r) => r.id)).toEqual(['1.11.96']);
+    expect(page.capped).toBe(false);
+    expect(page.pages).toBe(4);
   });
 
   it('prints the time with a numeric zone offset', () => {
@@ -278,6 +308,24 @@ describe('portfolio fill filter', () => {
     const ui = readFileSync(join(__dirname, '../apps/trade/src/components/Activity.tsx'), 'utf8');
     expect(ui).toContain("{ id: 'fills', label: t('成交', 'Fills') }");
     expect(ui).toContain("{ id: 'orders', label: t('挂单/撤单', 'Orders') }");
+  });
+
+  it('batch copy says submitted, and the cancel dialog keeps its button on screen', () => {
+    const dialog = readFileSync(join(__dirname, '../apps/trade/src/components/CancelOrdersDialog.tsx'), 'utf8');
+    expect(dialog).toContain('Submitted ${totalOk} orders');
+    expect(dialog).not.toContain('Cancelled ');
+    expect(dialog).toContain('toast.clear()');
+    expect(dialog).toContain('cancel-actions');
+    const css = readFileSync(join(__dirname, '../apps/trade/src/styles.css'), 'utf8');
+    expect(css).toContain('.cancel-actions');
+    expect(css).toContain('.cancel-scroll');
+    expect(css).toContain('max-height: calc(100dvh - 32px)');
+    expect(css).not.toContain('.fill-top time { margin-left: 0; flex: 1 1 100%; }');
+    expect(css).toContain('.fill-top { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;');
+    const fills = readFileSync(join(__dirname, '../apps/trade/src/components/MyFills.tsx'), 'utf8');
+    expect(fills).toContain("t('正在查找更早的记录…', 'Searching earlier history…')");
+    expect(fills).toContain("t('池手续费', 'Pool fee')");
+    expect(fills).toContain("t('网络手续费', 'Network fee')");
   });
 
   it('english strings in the new trade UI contain no Chinese', () => {

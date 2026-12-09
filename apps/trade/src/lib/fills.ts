@@ -20,7 +20,12 @@ export interface MarketFill {
   price?: number;
   amount: FillAmt;
   total: FillAmt;
+  /** On-chain fill fee for an order fill. Pool swaps leave this empty and use poolFee / networkFee. */
   fee?: FillAmt;
+  /** Fee kept by the pool (third entry of the exchange result), when the chain included one. */
+  poolFee?: FillAmt;
+  /** Network fee charged on a pool swap. */
+  networkFee?: FillAmt;
   role?: 'maker' | 'taker';
   orderId?: string;
   trx_id?: string;
@@ -62,8 +67,19 @@ export function quotePerToken(price: unknown, tokenId: string, quoteId: string, 
   return undefined;
 }
 
-function resultBody(r: unknown): { paid?: unknown[]; received?: unknown[] } | undefined {
-  return Array.isArray(r) ? r[1] as { paid?: unknown[]; received?: unknown[] } : undefined;
+function resultBody(r: unknown): { paid?: unknown[]; received?: unknown[]; fees?: unknown[] } | undefined {
+  return Array.isArray(r) ? r[1] as { paid?: unknown[]; received?: unknown[]; fees?: unknown[] } : undefined;
+}
+
+/**
+ * Pool fee on a liquidity_pool_exchange result.
+ * The chain lists fees as [maker market fee, taker market fee, pool fee].
+ */
+export function poolFeeOf(result: unknown, look: Lookup): FillAmt | undefined {
+  const fees = resultBody(result)?.fees;
+  if (!Array.isArray(fees) || fees.length < 3) return undefined;
+  const fee = parseAmt(fees[2], look);
+  return fee && fee.raw > 0n ? fee : undefined;
 }
 
 function roleOf(v: unknown): 'maker' | 'taker' | undefined {
@@ -123,7 +139,8 @@ export function parseMarketFill(it: HistoryItem, tokenId: string, quoteId: strin
       price: amount.v > 0 ? total.v / amount.v : undefined,
       amount,
       total,
-      fee,
+      poolFee: poolFeeOf(it.result, look),
+      networkFee: fee,
     };
   }
   return null;
@@ -134,9 +151,21 @@ const inst = (id: string): number | null => {
   return Number.isSafeInteger(n) ? n : null;
 };
 
+/** Pages of account history one search will read before it stops and asks to continue. */
+export const FILL_SCAN_PAGES = 60;
+
+export interface FillLoad {
+  rows: MarketFill[];
+  /** History cursor for the next search; null means nothing older. */
+  next: number | null;
+  /** True when this search stopped at the page cap while older history still exists. */
+  capped: boolean;
+  pages: number;
+}
+
 /**
- * Walk account history until `want` rows in this market are collected, or `maxPages` pages are read.
- * `next` is the history cursor (operation instance) for the following page; null means nothing older.
+ * Keep walking older history until `want` rows in this market are collected, the page cap is hit,
+ * or history ends. One call does not stop on a short empty stretch.
  */
 export async function loadMarketFills(args: {
   tokenId: string;
@@ -146,15 +175,19 @@ export async function loadMarketFills(args: {
   want?: number;
   maxPages?: number;
   prepare?: (items: HistoryItem[]) => Promise<void>;
+  onProgress?: (info: { pages: number; found: number }) => void;
   fetchPage: (before: number | null, limit: number) => Promise<HistoryPage>;
-}): Promise<{ rows: MarketFill[]; next: number | null }> {
+}): Promise<FillLoad> {
   const want = args.want ?? 25;
-  const maxPages = args.maxPages ?? 8;
+  const maxPages = args.maxPages ?? FILL_SCAN_PAGES;
   const rows: MarketFill[] = [];
   let cursor = args.before;
   let next: number | null = null;
+  let pages = 0;
+  let capped = false;
   for (let page = 0; page < maxPages && rows.length < want; page++) {
     const hist = await args.fetchPage(cursor, 100);
+    pages += 1;
     if (args.prepare) await args.prepare(hist.items);
     let stopped = false;
     for (let i = 0; i < hist.items.length && rows.length < want; i++) {
@@ -169,12 +202,14 @@ export async function loadMarketFills(args: {
         stopped = true;
       }
     }
+    args.onProgress?.({ pages, found: rows.length });
     if (stopped) break;
     cursor = hist.next;
     next = hist.next;
     if (hist.next == null) break;
+    if (page + 1 >= maxPages) capped = true;
   }
-  return { rows, next };
+  return { rows, next, capped, pages };
 }
 
 /** Local date and time plus a numeric zone offset, so the row does not depend on the UI language. */

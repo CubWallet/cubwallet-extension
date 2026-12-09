@@ -279,6 +279,12 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 .modal-veil { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; background: rgba(8, 9, 12, .62); backdrop-filter: blur(3px); overflow-y: auto; }
 .modal { width: 440px; max-width: 100%; padding: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); }
 .modal .panel-head { margin-bottom: 12px; }
+.modal-veil:has(.cancel-modal) { align-items: center; padding: 16px; overflow: hidden; }
+.cancel-modal { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; }
+.cancel-modal .panel-head { margin: 0; padding: 14px 16px 8px; flex: none; }
+.cancel-scroll { overflow: auto; min-height: 0; padding: 4px 16px 12px; }
+.cancel-actions { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--line); background: var(--bg1); }
+.cancel-actions .cta { width: 100%; }
 .icon-btn { background: transparent; border: none; padding: 4px; color: var(--fg2); }
 .field { display: flex; flex-direction: column; gap: 5px; position: relative; }
 .field textarea { font: inherit; color: var(--fg); background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; padding: 8px 10px; outline: none; resize: vertical; min-height: 44px; }
@@ -305,8 +311,11 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 .col-book > .tabs button { flex: 0 0 auto; white-space: nowrap; }
 .fills { display: flex; flex-direction: column; gap: 8px; max-height: 640px; overflow: auto; }
 .fill-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.fill-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fill-top time { margin-left: auto; }
+.fill-top { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
+.fill-top b, .fill-top .src-tag, .fill-top .icon-link { flex: none; }
+.fill-top time { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fill-fees { display: flex; flex-direction: column; gap: 2px; align-items: flex-end; }
+.fill-fees .muted { margin-right: 4px; }
 .fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 0; }
 .fill-grid div { min-width: 0; }
 .fill-grid dt { color: var(--fg3); font-size: 11px; }
@@ -431,7 +440,7 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   .order-toolbar { justify-content: stretch; }
   .order-toolbar .small-btn { flex: 1 1 auto; justify-content: center; min-height: 40px; }
   .fills { max-height: none; }
-  .fill-top time { margin-left: 0; flex: 1 1 100%; }
+  .fill-top time { font-size: 11px; }
   .side-toggle button, .cta { min-height: 44px; }
 
   [data-testid="holdings-table"] th:nth-child(3),
