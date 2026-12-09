@@ -2,6 +2,7 @@ import '../lib/hardening';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { send, useAsync, ErrorBox } from './common';
+import { shownError } from '../lib/amount';
 import type { WalletState } from '../lib/messages';
 import { Onboarding } from './onboarding';
 import { PrefsProvider, useT, LanguageSelect } from './prefs';
@@ -224,7 +225,7 @@ function OpenOnboarding() {
   const t = useT();
   const [err, setErr] = useState<string | null>(null);
   const open = useCallback(() => {
-    send({ type: 'openOnboarding' }).then(() => window.close(), (e) => setErr((e as Error).message));
+    send({ type: 'openOnboarding' }).then(() => window.close(), (e) => setErr(shownError(e, t)));
   }, []);
   useEffect(() => { open(); }, [open]);
   return (

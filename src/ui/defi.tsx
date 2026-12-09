@@ -258,7 +258,7 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
       setFund(o); setFundErr(null);
       if (o.asset_type) setAssetId(String(o.asset_type));
       if (typeof o.fee_rate === 'number') setFeeRate(String(o.fee_rate));
-    }, (e) => { if (alive) { setFund(null); setFundErr((e as Error).message); } });
+    }, (e) => { if (alive) { setFund(null); setFundErr(shownError(e, t)); } });
     return () => { alive = false; };
   }, [fundId, kind]);
   useEffect(() => {

@@ -35,6 +35,7 @@ export function isDangerWarning(w: string): boolean {
   return (
     w.startsWith('⚠️')
     || /无法解析|权重不足|签名会失败|找不到提案|不能由用户签名|可能被永久夺走|失去.*控制/.test(w)
+    || /could not be resolved|could not parse the on-chain proposal|was not found on chain|cannot be signed by a user|insufficient weight/i.test(w)
   );
 }
 
@@ -68,7 +69,10 @@ export function confirmVisual(op: Operation, r: Resolved): ConfirmVisual {
   const d: any = op[1] ?? {};
   const name = def?.name ?? '';
   const label = def?.label ?? `操作 #${op[0]}`;
-  const empty: ConfirmVisual = { headlineZh: label, headlineEn: label };
+  const labelEn = name
+    ? name.split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+    : `Operation #${op[0]}`;
+  const empty: ConfirmVisual = { headlineZh: label, headlineEn: /虚拟/.test(label) && !/virtual/i.test(labelEn) ? `${labelEn} (virtual)` : labelEn };
 
   switch (name) {
     case 'transfer': {
@@ -200,6 +204,26 @@ export function confirmVisual(op: Operation, r: Resolved): ConfirmVisual {
       return { headlineZh: `创建资产 ${d.symbol ?? ''}`.trim(), headlineEn: `Create asset ${d.symbol ?? ''}`.trim(), from: party(r, d.issuer) };
     case 'asset_update':
       return { headlineZh: '修改资产参数', headlineEn: 'Update asset', from: party(r, d.issuer) };
+    case 'asset_update_bitasset':
+      return { headlineZh: label, headlineEn: 'Update smartcoin parameters', from: party(r, d.issuer) };
+    case 'asset_update_feed_producers':
+      return { headlineZh: label, headlineEn: 'Update feed producers', from: party(r, d.issuer) };
+    case 'asset_global_settle':
+      return { headlineZh: label, headlineEn: 'Globally settle asset', from: party(r, d.issuer) };
+    case 'asset_publish_feed':
+      return { headlineZh: label, headlineEn: 'Publish price feed', from: party(r, d.publisher) };
+    case 'asset_settle_cancel':
+      return { headlineZh: label, headlineEn: 'Cancel force settlement', from: party(r, d.account) };
+    case 'fba_distribute':
+      return { headlineZh: label, headlineEn: 'Distribute fee-backed asset', from: party(r, d.account_id) };
+    case 'execute_bid':
+      return { headlineZh: label, headlineEn: 'Execute collateral bid', from: party(r, d.bidder) };
+    case 'htlc_redeemed':
+      return { headlineZh: label, headlineEn: 'HTLC redeemed', from: party(r, d.redeemer) };
+    case 'htlc_refund':
+      return { headlineZh: label, headlineEn: 'Refund HTLC', to: party(r, d.to) };
+    case 'credit_deal_expired':
+      return { headlineZh: label, headlineEn: 'Credit deal expired', from: party(r, d.borrower) };
     case 'asset_update_issuer': {
       const to = party(r, d.new_issuer);
       return { headlineZh: `转让资产发行人给 ${nameOf(to)}`, headlineEn: `Transfer asset issuer to ${nameOf(to)}`, from: party(r, d.issuer), to };

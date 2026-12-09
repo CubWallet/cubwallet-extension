@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
-import { useT, useExplorer } from './prefs';
+import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
+import { localizeError } from '../lib/error-en';
 import { VESTING_KIND_LABEL } from '../lib/vesting';
 import type { VestingBook } from '../background/extra-data';
 import type { WalletState } from '../lib/messages';
@@ -11,6 +12,7 @@ import { usePropose } from './propose';
 
 export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
   const t = useT();
+  const { lang } = usePrefs();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
   const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
@@ -49,7 +51,7 @@ export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: 
         <p className="small muted">{t('可提取数量按链上规则用当前时间计算。类型由锁仓策略推断:线性为预算项目,与手续费返还周期一致的为返还,一天的币天为见证人报酬。', 'Withdrawable amounts use chain time. The kind is inferred from the policy: linear is a worker, the cashback period is cashback, and a one-day coin-days balance is witness pay.')}</p>
         <ErrorBox error={load.error} />
         {book?.note.unsupported ? <div className="warn" data-testid="vesting-unsupported">{t('当前节点没有锁仓余额接口。', 'This node has no vesting-balance API.')}</div> : null}
-        {book?.note.error && !book.note.unsupported ? <div className="warn">{book.note.error}</div> : null}
+        {book?.note.error && !book.note.unsupported ? <div className="warn">{localizeError(book.note.error, lang)}</div> : null}
         {book && book.rows.length === 0 && !book.note.unsupported ? <div className="empty">{t('没有锁仓余额', 'No vesting balances')}</div> : null}
         <ul className="card-list" data-testid="vesting-list">
           {(book?.rows ?? []).map((r) => {

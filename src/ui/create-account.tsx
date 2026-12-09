@@ -4,6 +4,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
+import { shownError } from '../lib/amount';
 import { useT } from './prefs';
 import { CopyChip, Modal, CountdownGate, CopyClearButton } from './kit';
 import { newBackupPhrase, phraseToPassword, quizIndices } from '../lib/backup';
@@ -54,7 +55,7 @@ function NameStep({ network, initial, onNext, onBack, onImportInstead }: { netwo
     if (!n) return;
     setChecking(true);
     const h = setTimeout(() => {
-      send<NameCheck>({ type: 'checkAccountName', name: n }).then((r) => { if (r.name === name.trim().toLowerCase()) setChk(r); }, (e) => setErr((e as Error).message)).finally(() => setChecking(false));
+      send<NameCheck>({ type: 'checkAccountName', name: n }).then((r) => { if (r.name === name.trim().toLowerCase()) setChk(r); }, (e) => setErr(shownError(e, t))).finally(() => setChecking(false));
     }, 350);
     return () => { clearTimeout(h); setChecking(false); };
   }, [name]);
@@ -226,7 +227,7 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
               await send({ type: 'importAccountPassword', name, password: phrase, walletPassword: walletPassword || wp || undefined });
               onDone({ imported: true, name });
             } catch (e) {
-              setCheckMsg((e as Error).message);
+              setCheckMsg(shownError(e, t));
             }
           })}>{t('已注册,立即导入', 'Registered — import now')}</button>
           {checkMsg ? <div className="small bad">{checkMsg}</div> : null}

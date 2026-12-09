@@ -11,6 +11,8 @@
  * (explicit password). Account authorities are not walked: a shortfall there is
  * reported locally instead of broadcasting a signature the chain will reject.
  */
+import { biError } from './amount';
+import { errorEnOf } from './error-en';
 import type { Authority } from './authority';
 import { hexToBytes, wipe } from './bytes';
 import { publicKeyFromPrivate, publicKeyToString, type KeyRole } from './keys';
@@ -377,9 +379,10 @@ export function assessSigning(input: AssessInput): AssessResult {
 
 /** Privs to actually sign. Broadcast of a short or out-of-authority set throws before any signature is returned. */
 export function privsToSign(plan: AssessResult, broadcast: boolean): { privHex: string; derivedPub: string }[] {
-  if (plan.needsOwner) throw new Error(OWNER_PASSWORD_MESSAGE);
-  if (broadcast && plan.refuseBroadcast) throw new Error(plan.refuseBroadcast);
-  if (!plan.privs.length) throw new Error(plan.refuseSign || plan.refuseBroadcast || '没有可用于签名的密钥');
-  if (!broadcast && plan.refuseSign && plan.refuseBroadcast) throw new Error(plan.refuseSign);
+  if (plan.needsOwner) throw biError(OWNER_PASSWORD_MESSAGE, errorEnOf(OWNER_PASSWORD_MESSAGE) || OWNER_PASSWORD_MESSAGE);
+  const en = plan.noteEn || errorEnOf(plan.refuseSign || plan.refuseBroadcast || '') || 'No key is available to sign';
+  if (broadcast && plan.refuseBroadcast) throw biError(plan.refuseBroadcast, en);
+  if (!plan.privs.length) throw biError(plan.refuseSign || plan.refuseBroadcast || '没有可用于签名的密钥', en);
+  if (!broadcast && plan.refuseSign && plan.refuseBroadcast) throw biError(plan.refuseSign, en);
   return plan.privs;
 }

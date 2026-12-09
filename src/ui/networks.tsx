@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs } from './prefs';
 import { Icon, PageHeader, Toggle } from './kit';
-import { NETWORKS, NetworkId } from '../lib/networks';
+import { localizeError } from '../lib/error-en';
+import { NETWORKS, networkTitle, NetworkId } from '../lib/networks';
 import { DEFAULT_ES } from '../lib/settings';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
 import type { NodeProbe } from '../lib/chain';
@@ -13,7 +14,7 @@ type ProbeState = Record<string, NodeProbe | 'testing'>;
 /** Node list of one network: active selection, latency test, custom wss nodes (add / edit / remove), reset. */
 export function NodeList({ network, compact }: { network: NetworkId; compact?: boolean }) {
   const t = useT();
-  const { settings, apply, reload } = usePrefs();
+  const { settings, apply, reload, lang } = usePrefs();
   const [probes, setProbes] = useState<ProbeState>({});
   const [newUrl, setNewUrl] = useState('');
   const [editing, setEditing] = useState<{ url: string; value: string } | null>(null);
@@ -66,7 +67,7 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
                     <span className="node-url">{n.url}{n.builtin ? '' : <em className="tag">{t('自定义', 'custom')}</em>}</span></label>
                   <span className="node-actions">
                     <span className={`small probe ${pr && pr !== 'testing' ? (pr.ok ? (pr.latencyMs! < 400 ? 'good' : 'warn-t') : 'bad') : ''}`} data-testid="node-probe">
-                      {pr === 'testing' ? '…' : pr ? (pr.ok ? `${pr.latencyMs} ms` : `✗ ${pr.error}`) : ''}
+                      {pr === 'testing' ? '…' : pr ? (pr.ok ? `${pr.latencyMs} ms` : `✗ ${localizeError(pr.error ?? '', lang)}`) : ''}
                     </span>
                     <button type="button" className="small-btn" data-testid="node-test" onClick={() => test(n.url)}>{t('测速', 'Ping')}</button>
                     {!n.builtin && <button type="button" className="small-btn" data-testid="node-edit" onClick={() => setEditing({ url: n.url, value: n.url })}>{t('编辑', 'Edit')}</button>}
@@ -128,7 +129,7 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
   if (manage) {
     return (
       <div className="screen" data-testid="manage-nodes">
-        <PageHeader title={t(`节点 · ${NETWORKS[manage].label}`, `Nodes · ${manage}`)} onBack={() => setManage(null)} />
+        <PageHeader title={t(`节点 · ${networkTitle(manage, 'zh')}`, `Nodes · ${networkTitle(manage, 'en')}`)} onBack={() => setManage(null)} />
         <div className="screen-body">
           <div className="small muted">chain_id {NETWORKS[manage].chainId.slice(0, 16)}…</div>
           <NodeList network={manage} />
@@ -159,7 +160,8 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
                       const pr = url ? pings[url] : undefined;
                       if (!url) return '';
                       if (!pr || pr === 'testing') return t('测速中…', 'Pinging…');
-                      return pr.ok ? `${pr.latencyMs} ms` : t(`不可达${pr.error ? ' · ' + pr.error : ''}`, `Unreachable${pr.error ? ' · ' + pr.error : ''}`);
+                      const detail = pr.error ? localizeError(pr.error, 'en') : '';
+                      return pr.ok ? `${pr.latencyMs} ms` : t(`不可达${pr.error ? ' · ' + pr.error : ''}`, `Unreachable${detail ? ' · ' + detail : ''}`);
                     })()}
                   </span>
                 </span>
@@ -217,7 +219,7 @@ function EsNetworkSettings({ network }: { network: NetworkId }) {
         <button type="button" data-testid={network === 'mainnet' ? 'es-test' : 'es-test-' + network} disabled={busy || !v} onClick={() => void run(async () => {
           const r: any = await send({ type: 'testEs', url: v });
           const latest = r.latest ? formatProposalExpiration(String(r.latest)).local : '-';
-          setProbe(r.ok ? t(`可用 · ${r.latencyMs} ms · 最新数据 ${latest}`, `OK · ${r.latencyMs} ms · latest ${latest}`) : t(`不可用:${r.error}`, `Unavailable: ${r.error}`));
+          setProbe(r.ok ? t(`可用 · ${r.latencyMs} ms · 最新数据 ${latest}`, `OK · ${r.latencyMs} ms · latest ${latest}`) : t(`不可用:${r.error ?? ''}`, `Unavailable: ${localizeError(String(r.error ?? ''), 'en')}`));
         })}>{t('测试', 'Test')}</button>
         <button type="button" className="primary" data-testid={network === 'mainnet' ? 'es-save' : 'es-save-' + network} disabled={busy || v === cur} onClick={() => void save(v)}>{t('保存', 'Save')}</button>
         {fallback ? <button type="button" onClick={() => void save(fallback)}>{t('恢复默认', 'Default')}</button> : null}

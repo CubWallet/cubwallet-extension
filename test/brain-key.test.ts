@@ -73,6 +73,20 @@ describe('BIP39 + BIP32 BitShares paths (cross-check independent Python/coincurv
     });
   }
 
+  it('derives when globalThis.setTimeout is missing (LavaMoat compartment)', async () => {
+    const host = globalThis as { setTimeout?: typeof setTimeout };
+    const prev = host.setTimeout;
+    host.setTimeout = undefined;
+    try {
+      const k = await hdBitsharesKeys(vectors[0]!.mnemonic);
+      expect(privateKeyToWif(k.owner)).toBe(vectors[0]!.owner);
+      expect(privateKeyToWif(k.active)).toBe(vectors[0]!.active);
+      expect(privateKeyToWif(k.memo)).toBe(vectors[0]!.memo);
+    } finally {
+      host.setTimeout = prev;
+    }
+  });
+
   it('deriveBrainKeySet returns 3 HD + 1 seq-less + 10 sequenced keys', async () => {
     const set = await deriveBrainKeySet('  abandon   abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about ');
     expect(set.map((s) => s.source)).toEqual([

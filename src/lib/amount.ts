@@ -1,15 +1,12 @@
 /** Integer-only amount formatting/parsing (no floating point). */
-export interface BiError extends Error { en: string }
+import { errorEnOf } from './error-en';
 
-/** Background errors cross the extension boundary as a string, so a few UI strings are translated here. */
-const UI_EN: Record<string, string> = {
-  '密码错误': 'Incorrect password',
-};
+export interface BiError extends Error { en: string }
 
 export function shownError(e: unknown, tr: (zh: string, en: string) => string): string {
   const err = e as BiError;
   const msg = err?.message || String(e);
-  const en = err?.en || UI_EN[msg];
+  const en = err?.en || errorEnOf(msg);
   if (en) return tr(msg, en);
   return msg;
 }
@@ -57,13 +54,13 @@ export function parseAmount(input: string, precision: number): bigint {
 
 /** Receive raw amount: `price` is receive units per 1 sell unit. */
 export function amountFromPrice(sellRaw: bigint, sellPrecision: number, receivePrecision: number, price: string): bigint {
-  if (sellRaw <= 0n) throw new Error('卖出数量必须大于 0');
+  if (sellRaw <= 0n) throw biError('卖出数量必须大于 0', 'The amount to sell must be greater than 0');
   // The price may have more decimals than the receive asset (e.g. 0.0000123 per unit): exact rational math.
   const t = price.trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('价格格式无效');
+  if (!/^\d+(\.\d+)?$/.test(t)) throw biError('价格格式无效', 'The price format is invalid');
   const [i, f = ''] = t.split('.') as [string, string?];
-  if (f.length > 18) throw new Error('价格最多 18 位小数');
+  if (f.length > 18) throw biError('价格最多 18 位小数', 'The price can have at most 18 decimal places');
   const num = BigInt(i + f);
-  if (num <= 0n) throw new Error('价格必须大于 0');
+  if (num <= 0n) throw biError('价格必须大于 0', 'The price must be greater than 0');
   return (sellRaw * num * 10n ** BigInt(receivePrecision)) / (10n ** BigInt(f.length) * 10n ** BigInt(sellPrecision));
 }

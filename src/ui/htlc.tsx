@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
-import { useT, useExplorer } from './prefs';
+import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
-import { formatAmount, parseAmount } from '../lib/amount';
+import { formatAmount, parseAmount, shownError } from '../lib/amount';
+import { localizeError } from '../lib/error-en';
 import { HTLC_ALGOS, algoFromVariant, generatePreimage, parsePreimageHex, preimageMatches, prepareHtlcHash, type HtlcAlgo } from '../lib/htlc';
-import type { BiError } from '../lib/amount';
 import { chainTimePlus } from '../lib/credit';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
 import type { HtlcRowView } from '../background/extra-data';
@@ -16,6 +16,7 @@ type Tab = 'list' | 'create' | 'redeem' | 'extend';
 
 export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
   const t = useT();
+  const { lang } = usePrefs();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
   const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
@@ -43,7 +44,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
   const reload = () => load.run(async () => {
     const r = await send<{ rows: HtlcRowView[]; note: { unsupported: boolean; error?: string } }>({ type: 'getHtlcs', accountId });
     setRows(r.rows);
-    setNote(r.note.unsupported ? t('当前节点没有 HTLC 查询接口,仍可手动填写 ID。', 'This node has no HTLC query. You can still enter an id.') : (r.note.error ?? null));
+    setNote(r.note.unsupported ? t('当前节点没有 HTLC 查询接口,仍可手动填写 ID。', 'This node has no HTLC query. You can still enter an id.') : (r.note.error ? localizeError(r.note.error, lang) : null));
   });
   useEffect(() => { void reload(); void send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => setBalances([])); }, [accountId]);
   useEffect(() => { setPrepared(null); setShownSecret(null); setSavedAck(false); }, [algo, preimageSize, mode]);
@@ -112,8 +113,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
       setPrepared({ hash: parts.preimageHash, size: parts.preimageSize });
       setSavedAck(false);
     } catch (e) {
-      const err = e as BiError;
-      flow.previewRun.setError(err.en ? t(err.message, err.en) : err.message);
+      flow.previewRun.setError(shownError(e, t));
     }
   };
 
@@ -225,7 +225,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
             </label>
             {propose.bar}
             <ErrorBox error={flow.previewRun.error} />
-            <button className="primary big" data-testid="htlc-create-go" disabled={watchOnly || flow.previewRun.busy || !amount || !toName || (mode === 'generate' && (!shownSecret || !savedAck))} onClick={() => void create().catch((e) => { const err = e as BiError; flow.previewRun.setError(err.en ? t(err.message, err.en) : err.message); })}>{t('继续', 'Continue')}</button>
+            <button className="primary big" data-testid="htlc-create-go" disabled={watchOnly || flow.previewRun.busy || !amount || !toName || (mode === 'generate' && (!shownSecret || !savedAck))} onClick={() => void create().catch((e) => { flow.previewRun.setError(shownError(e, t)); })}>{t('继续', 'Continue')}</button>
           </>
         ) : null}
         {tab === 'redeem' || tab === 'extend' ? (
@@ -243,7 +243,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
             )}
             {propose.bar}
             <ErrorBox error={flow.previewRun.error} />
-            <button className="primary big" data-testid="htlc-action-go" disabled={watchOnly || flow.previewRun.busy || !htlcId || (tab === 'redeem' && !preimageHex)} onClick={() => void (tab === 'redeem' ? redeem() : extend()).catch((e) => { const err = e as BiError; flow.previewRun.setError(err.en ? t(err.message, err.en) : err.message); })}>{t('继续', 'Continue')}</button>
+            <button className="primary big" data-testid="htlc-action-go" disabled={watchOnly || flow.previewRun.busy || !htlcId || (tab === 'redeem' && !preimageHex)} onClick={() => void (tab === 'redeem' ? redeem() : extend()).catch((e) => { flow.previewRun.setError(shownError(e, t)); })}>{t('继续', 'Continue')}</button>
           </>
         ) : null}
       </div>

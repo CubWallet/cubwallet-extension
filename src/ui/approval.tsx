@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { send, useAsync, ErrorBox, Field } from './common';
 import type { ApprovalView, SwapCheck, WalletState } from '../lib/messages';
 import { formatAmount } from '../lib/amount';
+import { localizeError } from '../lib/error-en';
 import { deserializeTransaction } from '../lib/ops';
 import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
@@ -241,7 +242,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       });
       return { tx, desc, err: null as string | null };
     } catch (e) {
-      return { tx: null, desc: null, err: (e as Error).message };
+      return { tx: null, desc: null, err: localizeError((e as Error).message, lang) };
     }
   }, [view, lang]);
 
@@ -470,10 +471,11 @@ function OpDetails({ op, lang, nested = false }: { op: OpView; lang: 'zh' | 'en'
 
 function SwapBox({ check, view }: { check: SwapCheck; view: ApprovalView }) {
   const t = useT();
+  const { lang } = usePrefs();
   const a = (id: string) => view.assets?.[id];
   const fmt = (amt: string | number, id: string) => `${formatAmount(String(amt), a(id)?.precision ?? 0)} ${a(id)?.symbol ?? id}`;
   const p = check.pool;
-  if (!p) return <div className="warn" data-testid="swap-check">{t('流动池检查失败:', 'Pool check failed:')}{check.error}</div>;
+  if (!p) return <div className="warn" data-testid="swap-check">{t('流动池检查失败:', 'Pool check failed:')}{localizeError(check.error ?? '', lang)}</div>;
   const outId = (() => {
     try {
       const tx = deserializeTransaction(hexToBytes(view.txHex ?? ''), view.prefix);
@@ -488,7 +490,7 @@ function SwapBox({ check, view }: { check: SwapCheck; view: ApprovalView }) {
         <tr><th>{t('份额资产', 'Share asset')}</th><td>{a(p.share_asset)?.symbol ?? p.share_asset} ({p.share_asset})</td></tr>
         <tr><th>{t('池内余额', 'Pool balances')}</th><td>{fmt(p.balance_a, p.asset_a)}<br />{fmt(p.balance_b, p.asset_b)}</td></tr>
         <tr><th>{t('池手续费', 'Pool fees')}</th><td>{t('兑换', 'swap')} {p.taker_fee_percent / 100}% · {t('撤出', 'withdraw')} {p.withdrawal_fee_percent / 100}%</td></tr>
-        <tr><th>{t('预计得到', 'Expected')}</th><td data-testid="swap-expected">{check.expectedReceive ? fmt(check.expectedReceive, outId) : t(`无法计算:${check.error}`, `Cannot compute: ${check.error}`)}</td></tr>
+        <tr><th>{t('预计得到', 'Expected')}</th><td data-testid="swap-expected">{check.expectedReceive ? fmt(check.expectedReceive, outId) : t(`无法计算:${check.error}`, `Cannot compute: ${localizeError(check.error ?? '', 'en')}`)}</td></tr>
         <tr><th>{t('最低接收', 'Minimum received')}</th><td data-testid="swap-min"><b>{fmt(check.minToReceive, outId)}</b></td></tr>
         {check.priceImpactBps !== undefined ? <tr><th>{t('价格影响', 'Price impact')}</th><td>{(check.priceImpactBps / 100).toFixed(2)}%</td></tr> : null}
       </tbody></table>
