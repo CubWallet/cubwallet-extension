@@ -153,7 +153,7 @@ export function mergeActivityFeed(prev: ActivityEvent[], next: ActivityEvent[], 
 export function activityEventLine(e: ActivityEvent, en: boolean): string {
   if (e.kind === 'transfer') {
     const body = en ? `Received ${e.amountText ?? ''} from ${e.senderName ?? e.accountId}` : `收到 ${e.amountText ?? ''}，来自 ${e.senderName ?? e.accountId}`;
-    return e.hasMemo ? (en ? `Has a memo. ${body}` : `有备注。${body}`) : body;
+    return e.hasMemo ? (en ? `Has a memo · ${body}` : `有备注 · ${body}`) : body;
   }
   const status = e.full ? (en ? 'fully filled' : '全部成交') : (en ? 'partially filled' : '部分成交');
   return en
@@ -493,7 +493,7 @@ function renderActivityNotes(input: DescribeInput, transfers: ReadyTransfer[], f
   const base = { network: input.network, accountId: input.accountId, accountName: who, en: input.en };
   if (transfers.length >= ACTIVITY_BURST) {
     const newest = transfers[transfers.length - 1]!;
-    const hasMemo = transfers.some((row) => row.hasMemo);
+    const hasMemo = transfers.length > 0 && transfers.every((row) => row.hasMemo);
     notes.push({
       ...base,
       id: `alert:in-sum:${input.network}:${input.accountId}:${newest.opId}`,
@@ -573,7 +573,7 @@ function summarizeNotes(notes: ActivityNote[], crossAccount: boolean): ActivityN
   const newest = notes.reduce((a, b) => (a.instance >= b.instance ? a : b));
   const count = notes.reduce((sum, n) => sum + n.count, 0);
   const accounts = new Set(notes.map((n) => n.accountId));
-  const hasMemo = notes.some((n) => n.hasMemo);
+  const hasMemo = notes.length > 0 && notes.every((n) => n.hasMemo);
   const copy = summaryCopy(newest.kind, count, crossAccount ? accounts.size : 1, newest.accountName, newest.en, hasMemo);
   const scope = crossAccount ? 'batch' : newest.accountId;
   const id = newest.kind === 'transfer'

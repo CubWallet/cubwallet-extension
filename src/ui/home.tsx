@@ -252,7 +252,7 @@ function HomeActivity({ items, onOpen, onHistory }: { items: ActivityEvent[]; on
   if (!items.length) return null;
   const shown = items.slice(0, 6);
   return (
-    <div className="defi-section" data-testid="home-activity">
+    <div className="defi-section home-activity" data-testid="home-activity">
       <div className="section-head"><h3 className="defi-sub">{t('最近到账和成交', 'Recent transfers and fills')}</h3></div>
       {shown.map((e) => (
         <button type="button" key={`${e.accountId}:${e.opId}`} className="home-alert" data-testid="home-activity-item" data-kind={e.kind} onClick={() => onOpen(e)}>

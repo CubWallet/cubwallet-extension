@@ -36,6 +36,28 @@ export function ActivityList({ accountId, network, focusId }: { accountId: strin
   const focusPages = useRef(0);
   const seeking = useRef(false);
   useEffect(() => { focusPages.current = 0; }, [accountId, focusId]);
+  // A route with no operation id is the history list. Drop a detail left open by an earlier entry.
+  useEffect(() => {
+    if (!focusId) setDetail(null);
+  }, [focusId]);
+  useEffect(() => {
+    const closeBareList = (hash: string | undefined) => {
+      if (hash === '#/history' || hash === '#/history/') setDetail(null);
+    };
+    const onHash = () => closeBareList(location.hash);
+    const onMsg = (msg: unknown) => {
+      if (!msg || typeof msg !== 'object') return;
+      const m = msg as { type?: string; hash?: string };
+      if (m.type === 'cw:navigate') closeBareList(m.hash);
+    };
+    window.addEventListener('hashchange', onHash);
+    const messages = (globalThis as { chrome?: { runtime?: { onMessage?: { addListener: (fn: (m: unknown) => void) => void; removeListener: (fn: (m: unknown) => void) => void } } } }).chrome?.runtime?.onMessage;
+    messages?.addListener(onMsg);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      messages?.removeListener(onMsg);
+    };
+  }, []);
   useEffect(() => {
     if (!focusId) return;
     const hit = items.find((it) => it.id === focusId);

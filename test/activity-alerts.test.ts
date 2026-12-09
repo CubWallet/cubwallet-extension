@@ -105,6 +105,23 @@ describe('activity high-water mark', () => {
   });
 });
 
+function noteSafe(instance: number, accountId: string, hasMemo: boolean): ActivityNote {
+  return {
+    id: `alert:in:${accountId}:${instance}`,
+    title: hasMemo ? '收款到账 · 有备注' : '收款到账',
+    message: String(instance),
+    newestOpId: `1.11.${instance}`,
+    instance,
+    kind: 'transfer',
+    network: 'mainnet',
+    accountId,
+    accountName: accountId,
+    count: 1,
+    hasMemo,
+    en: false,
+  };
+}
+
 describe('incoming transfer alerts', () => {
   it('shows amount, symbol, precision, and sender, and only flags a memo', () => {
     const row = transfer(12, bts(150000), { memo: { from: 'BTSaaa', to: 'BTSbbb', nonce: '1', message: secret } });
@@ -122,7 +139,9 @@ describe('incoming transfer alerts', () => {
     expect(zh.notes[0]!.id).toBe('alert:in:mainnet:1.2.17:1.11.12');
     expect(JSON.stringify(zh.notes)).not.toContain(secret);
     expect(zh.events[0]!.hasMemo).toBe(true);
-    expect(activityEventLine(zh.events[0]!, false).startsWith('有备注')).toBe(true);
+    expect(activityEventLine(zh.events[0]!, false)).toBe('有备注 · 收到 1.5 BTS，来自 bob');
+    expect(activityEventLine(zh.events[0]!, true)).toBe('Has a memo · Received 1.5 BTS from bob');
+    expect(activityEventLine(zh.events[0]!, false)).not.toContain('有备注。');
     const en = present(collected, { en: true });
     expect(en.notes[0]!.title).toBe('Transfer received · Has a memo');
     expect(en.notes[0]!.message).toBe('alice received 1.5 BTS from bob');
@@ -136,6 +155,29 @@ describe('incoming transfer alerts', () => {
     expect(zh.notes).toHaveLength(1);
     expect(zh.notes[0]!.message).toContain('收到 5 笔转账');
     expect(zh.notes[0]!.id.startsWith('alert:in-sum:mainnet:1.2.17:')).toBe(true);
+    expect(zh.notes[0]!.title).toBe('收款到账');
+    const memo = { from: 'BTSaaa', to: 'BTSbbb', nonce: '1', message: 'hidden' };
+    const mixed = present(collectActivityCandidates({
+      ops: [transfer(9, bts(100000), { memo }), transfer(8, bts(100000)), transfer(7, bts(100000), { memo })],
+      head: 1, ...flags,
+    }));
+    expect(mixed.notes).toHaveLength(1);
+    expect(mixed.notes[0]!.title).toBe('收款到账');
+    const allMemo = present(collectActivityCandidates({
+      ops: [9, 8, 7].map((id) => transfer(id, bts(100000), { memo })),
+      head: 1, ...flags,
+    }));
+    expect(allMemo.notes[0]!.title).toBe('收款到账 · 有备注');
+    const cross = packActivityNotes([
+      noteSafe(12, '1.2.3', true),
+      noteSafe(11, '1.2.4', false),
+    ], 1);
+    expect(cross[0]!.title).not.toContain('有备注');
+    const crossAll = packActivityNotes([
+      noteSafe(12, '1.2.3', true),
+      noteSafe(11, '1.2.4', true),
+    ], 1);
+    expect(crossAll[0]!.title).toContain('有备注');
     const en = present(burst, { en: true });
     expect(en.notes[0]!.message).toBe('alice received 5 transfers');
     expect(en.notes[0]!.message).not.toMatch(/[\u4e00-\u9fff]/);
@@ -291,6 +333,10 @@ describe('minimum amount field', () => {
     expect(css).toContain('.setting-row-stack');
     expect(css).toContain('.pref-min-input');
     expect(css).toContain('order-focus-fade');
+    expect(css).toMatch(/\.assets, \.activity, \.home-activity \{ padding: 0 8px;/);
+    const history = readFileSync(join(__dirname, '../src/ui/history.tsx'), 'utf8');
+    expect(history).toContain('if (!focusId) setDetail(null)');
+    expect(history).toContain("hash === '#/history'");
     const orders = readFileSync(join(__dirname, '../src/ui/orders.tsx'), 'utf8');
     expect(orders).toContain('order-focus');
     expect(orders).toContain('setTimeout(() => setLitOrder(undefined), 4000)');

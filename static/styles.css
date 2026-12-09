@@ -233,7 +233,7 @@ body.full .drawer { max-height: 100%; }
 .action-icon { width: 30px; height: 30px; border-radius: 50%; background: var(--btn); color: var(--btn-fg); display: flex; align-items: center; justify-content: center; }
 .action-row .action-icon { width: 44px; height: 44px; }
 .home .seg-tabs { padding: 0 8px; }
-.assets, .activity { padding: 0 8px; display: flex; flex-direction: column; gap: 6px; }
+.assets, .activity, .home-activity { padding: 0 8px; display: flex; flex-direction: column; gap: 6px; }
 .asset-list, .tx-list, .acct-list, .list { list-style: none; margin: 0; padding: 0; }
 .asset-list li { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 10px; }
 .asset-list li:hover { background: var(--bg2); }
