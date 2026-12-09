@@ -300,6 +300,10 @@ details summary { cursor: pointer; color: var(--fg2); font-size: 13px; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .setting-row > div:first-child { flex: 1; min-width: 0; }
 .setting-ctl { flex: none; }
+.setting-row-stack { flex-direction: column; align-items: stretch; gap: 4px; }
+.setting-stack-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.setting-stack-head > b { min-width: 0; }
+.pref-min-input { width: 6.5rem; text-align: right; flex: none; }
 .col-form { display: flex; flex-direction: column; gap: 8px; }
 .key-card { display: flex; flex-direction: column; gap: 6px; background: var(--bg2); border-radius: 10px; padding: 10px; margin-bottom: 8px; }
 .wif { word-break: break-all; font-size: 12px; }
@@ -674,6 +678,11 @@ button.card-hit {
 }
 button.card-hit:hover:not(:disabled) { filter: none; background: transparent; }
 .card-list li.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.card-list li.order-focus { animation: order-focus-fade 4s ease forwards; }
+@keyframes order-focus-fade {
+  0%, 55% { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  100% { border-color: var(--line); background: var(--bg2); box-shadow: none; }
+}
 .card-list li.order-li { flex-wrap: wrap; align-items: flex-start; }
 .order-edit { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .home-alert { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; text-align: left; border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 12px; padding: 10px 12px; margin: 0 0 10px; }

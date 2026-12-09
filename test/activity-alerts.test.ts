@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  ACTIVITY_BURST, collectActivityCandidates, describeActivity, hasTransferMemo, minimumRaw, needOlderHistory,
-  normalizeActivityMemory, oldestOpInstance, pruneActivityMemory, rawMeetsMinimum, type ActivityCandidates, type ChainActivityOp,
+  ACTIVITY_BURST, activityEventLine, applyHistoryRead, collectActivityCandidates, describeActivity, hasTransferMemo, mergeActivityFeed, minimumRaw, needOlderHistory,
+  normalizeActivityMemory, oldestOpInstance, packActivityNotes, pruneActivityMemory, rawMeetsMinimum, type ActivityCandidates, type ActivityNote, type ChainActivityOp,
 } from '../src/lib/activity-alerts';
+import { transferMinError } from '../src/lib/settings';
 
 const acct = '1.2.17';
 const bob = '1.2.9';
@@ -52,7 +55,7 @@ describe('activity high-water mark', () => {
     expect(first.nextHead).toBe(40);
     expect(first.transfers).toEqual([]);
     expect(first.fills).toEqual([]);
-    expect(collectActivityCandidates({ ops: [], head: null, ...flags })).toMatchObject({ baselined: true, nextHead: 0 });
+    expect(collectActivityCandidates({ ops: [], head: null, ...flags })).toMatchObject({ baselined: false, nextHead: null });
   });
 
   it('notifies only operations above the mark, including after an account was already baselined', () => {
@@ -113,14 +116,17 @@ describe('incoming transfer alerts', () => {
     const zh = present(collected);
     expect(zh.complete).toBe(true);
     expect(zh.notes).toHaveLength(1);
-    expect(zh.notes[0]!.title).toBe('收款到账');
-    expect(zh.notes[0]!.message).toBe('alice 收到 1.5 BTS，来自 bob。有备注');
+    expect(zh.notes[0]!.title).toBe('收款到账 · 有备注');
+    expect(zh.notes[0]!.message).toBe('alice 收到 1.5 BTS，来自 bob');
+    expect(zh.notes[0]!.message.endsWith('有备注')).toBe(false);
     expect(zh.notes[0]!.id).toBe('alert:in:mainnet:1.2.17:1.11.12');
-    expect(JSON.stringify(zh)).not.toContain(secret);
+    expect(JSON.stringify(zh.notes)).not.toContain(secret);
+    expect(zh.events[0]!.hasMemo).toBe(true);
+    expect(activityEventLine(zh.events[0]!, false).startsWith('有备注')).toBe(true);
     const en = present(collected, { en: true });
-    expect(en.notes[0]!.title).toBe('Transfer received');
-    expect(en.notes[0]!.message).toBe('alice received 1.5 BTS from bob. Has a memo.');
-    expect(en.notes[0]!.message).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(en.notes[0]!.title).toBe('Transfer received · Has a memo');
+    expect(en.notes[0]!.message).toBe('alice received 1.5 BTS from bob');
+    expect(en.notes[0]!.title + en.notes[0]!.message).not.toMatch(/[\u4e00-\u9fff]/);
   });
 
   it('collapses a burst into one summary and applies the minimum in that asset unit', () => {
@@ -202,10 +208,96 @@ describe('limit order fill alerts', () => {
     const zh = present(collected, { orderOpen: { '1.7.2': false, '1.7.3': true, '1.7.4': false } });
     expect(zh.notes).toHaveLength(1);
     expect(zh.notes[0]!.message).toContain('3 笔挂单成交');
-    expect(zh.notes[0]!.id).toBe('alert:fill-sum:mainnet:1.2.17');
+    expect(zh.notes[0]!.id).toBe('alert:fill-sum:mainnet:1.2.17:1.11.4');
+    const later = present(collectActivityCandidates({ ops: [2, 3, 4, 9].map((id) => fill(id, `1.7.${id}`)), head: 1, ...flags }), { orderOpen: { '1.7.2': false, '1.7.3': false, '1.7.4': false, '1.7.9': true } });
+    expect(later.notes[0]!.id).toBe('alert:fill-sum:mainnet:1.2.17:1.11.9');
+    expect(later.notes[0]!.id).not.toBe(zh.notes[0]!.id);
     const en = present(collected, { en: true, orderOpen: { '1.7.2': false, '1.7.3': true, '1.7.4': false } });
     expect(en.notes[0]!.message).toBe('alice: 3 limit orders filled');
     expect(en.notes[0]!.message).not.toMatch(/[\u4e00-\u9fff]/);
     expect(present(collected, { orderOpen: { '1.7.2': false } }).complete).toBe(false);
+  });
+});
+
+describe('notification packing and empty history', () => {
+  function note(partial: Partial<ActivityNote> & Pick<ActivityNote, 'instance' | 'kind' | 'accountId'>): ActivityNote {
+    return {
+      id: `alert:${partial.kind}:${partial.accountId}:${partial.instance}`,
+      title: partial.kind === 'transfer' ? '收款到账' : '挂单成交',
+      message: String(partial.instance),
+      newestOpId: `1.11.${partial.instance}`,
+      network: 'mainnet',
+      accountName: partial.accountId,
+      count: 1,
+      hasMemo: false,
+      en: false,
+      ...partial,
+    };
+  }
+
+  it('merges by account and type so both kinds stay within four notices, ordered by time', () => {
+    const transfers = [10, 30, 50, 70, 90, 110].map((instance, i) => note({ instance, kind: 'transfer', accountId: `1.2.${i + 1}` }));
+    const fills = [20, 40].map((instance, i) => note({ instance, kind: 'fill', accountId: `1.2.${i + 8}` }));
+    const packed = packActivityNotes([...fills, ...transfers].reverse());
+    expect(packed.length).toBeLessThanOrEqual(4);
+    expect(packed.some((n) => n.kind === 'transfer')).toBe(true);
+    expect(packed.some((n) => n.kind === 'fill')).toBe(true);
+    expect(packed.reduce((sum, n) => sum + n.count, 0)).toBe(8);
+    expect(packed.map((n) => n.instance)).toEqual([...packed].sort((a, b) => a.instance - b.instance).map((n) => n.instance));
+    expect(packed.map((n) => n.accountId).join()).not.toBe(transfers.map((n) => n.accountId).join());
+  });
+
+  it('does not store a watermark for one empty page, and does store 0 after a second successful empty', () => {
+    const first = applyHistoryRead(undefined, false, 'empty', null);
+    expect(first.head).toBeUndefined();
+    expect(first.emptyOnce).toBe(true);
+    expect(first.baselined).toBe(false);
+    const failed = applyHistoryRead(undefined, true, 'failed', null);
+    expect(failed.head).toBeUndefined();
+    expect(failed.emptyOnce).toBe(true);
+    const confirmed = applyHistoryRead(undefined, true, 'empty', null);
+    expect(confirmed).toMatchObject({ head: 0, emptyOnce: false, baselined: true });
+    const flooded = applyHistoryRead(undefined, false, 'data', 400);
+    expect(flooded).toMatchObject({ head: 400, baselined: true });
+    const after = applyHistoryRead(0, false, 'data', 3);
+    expect(after).toMatchObject({ head: 3, baselined: false });
+  });
+
+  it('keeps feed events that a summary notification would otherwise hide', () => {
+    const row = transfer(4, bts(100000));
+    const described = present(collectActivityCandidates({ ops: [row], head: 1, ...flags }));
+    expect(described.events).toHaveLength(1);
+    const merged = mergeActivityFeed([], described.events);
+    expect(activityEventLine(merged[0]!, false)).toContain('1 BTS');
+    expect(normalizeActivityMemory({ feed: described.events }).feed).toHaveLength(1);
+  });
+});
+
+describe('minimum amount field', () => {
+  it('rejects letters, signs, and exponents and accepts a plain decimal', () => {
+    expect(transferMinError('abc')).toBe(true);
+    expect(transferMinError('-1')).toBe(true);
+    expect(transferMinError('1e3')).toBe(true);
+    expect(transferMinError('1.2.3')).toBe(true);
+    expect(transferMinError('')).toBe(false);
+    expect(transferMinError('0')).toBe(false);
+    expect(transferMinError('0.01')).toBe(false);
+    expect(transferMinError('1')).toBe(false);
+    const ui = readFileSync(join(__dirname, '../src/ui/settings.tsx'), 'utf8');
+    expect(ui).toContain('data-testid="pref-transfer-min-error"');
+    expect(ui).toContain("t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')");
+    expect(ui).toContain('if (!transferMinError(v))');
+    const css = readFileSync(join(__dirname, '../static/styles.css'), 'utf8');
+    expect(css).toContain('.setting-row-stack');
+    expect(css).toContain('.pref-min-input');
+    expect(css).toContain('order-focus-fade');
+    const orders = readFileSync(join(__dirname, '../src/ui/orders.tsx'), 'utf8');
+    expect(orders).toContain('order-focus');
+    expect(orders).toContain('setTimeout(() => setLitOrder(undefined), 4000)');
+    const alerts = readFileSync(join(__dirname, '../src/background/alerts.ts'), 'utf8');
+    expect(alerts).toContain('applyHistoryRead');
+    expect(alerts).toContain("read: 'failed'");
+    expect(alerts).toContain('fetchNodeHistory');
+    expect(alerts).toContain('packActivityNotes');
   });
 });

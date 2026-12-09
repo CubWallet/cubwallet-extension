@@ -5,6 +5,7 @@ import { registrationServiceStatus } from './product-copy';
 import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
+import { transferMinError } from '../lib/settings';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
 import type { WalletState } from '../lib/messages';
@@ -43,24 +44,40 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
 function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
   const t = useT();
   const [text, setText] = useState(value);
+  const [touched, setTouched] = useState(false);
   const last = useRef(value);
   useEffect(() => {
-    if (value !== last.current) { last.current = value; setText(value); }
+    if (value !== last.current) { last.current = value; setText(value); setTouched(false); }
   }, [value]);
+  const incomplete = /^\d{1,12}\.$/.test(text);
+  const invalid = transferMinError(text) && (touched || !incomplete);
   return (
-    <input
-      data-testid="pref-transfer-min"
-      aria-label={t('到账最低金额', 'Minimum transfer amount')}
-      inputMode="decimal"
-      placeholder="0"
-      value={text}
-      onChange={(e) => {
-        const v = e.target.value.trim();
-        setText(v);
-        if (v === '' || /^0+(\.0+)?$/.test(v)) { last.current = ''; onCommit(''); return; }
-        if (/^\d{1,12}(\.\d{1,12})?$/.test(v)) { last.current = v; onCommit(v); }
-      }}
-    />
+    <div className="setting-row setting-row-stack" data-testid="pref-transfer-min-row">
+      <div className="setting-stack-head">
+        <b>{t('到账最低金额', 'Minimum transfer amount')}</b>
+        <input
+          className="pref-min-input"
+          data-testid="pref-transfer-min"
+          aria-label={t('到账最低金额', 'Minimum transfer amount')}
+          aria-invalid={invalid || undefined}
+          inputMode="decimal"
+          placeholder="0"
+          value={text}
+          onBlur={() => setTouched(true)}
+          onChange={(e) => {
+            const v = e.target.value.trim();
+            setText(v);
+            if (!transferMinError(v)) {
+              const next = v === '' || /^0+(\.0+)?$/.test(v) ? '' : v;
+              last.current = next;
+              onCommit(next);
+            }
+          }}
+        />
+      </div>
+      <div className="small muted">{t('小于这个数量不提醒，按该资产的单位计算。0 表示全部提醒。', 'Skip smaller amounts, counted in that asset\'s units. 0 notifies every transfer.')}</div>
+      {invalid ? <div className="small bad" role="alert" data-testid="pref-transfer-min-error">{t('请输入 0 或正数，例如 1 或 0.01', 'Enter 0 or a positive number, such as 1 or 0.01')}</div> : null}
+    </div>
   );
 }
 
@@ -102,9 +119,7 @@ function General({ nav }: { nav: Nav }) {
         <Row title={t('收款到账提醒', 'Incoming transfer alerts')} desc={t('账户收到转账时通知金额、资产和付款账户。备注只显示为「有备注」。', 'Notify the amount, asset, and sender when an account receives a transfer. A memo is shown only as “Has a memo”.')}>
           <Toggle label="incoming transfer alerts" testid="pref-transfer-alerts" checked={p.transferAlerts} onChange={(v) => upd({ transferAlerts: v })} />
         </Row>
-        <Row title={t('到账最低金额', 'Minimum transfer amount')} desc={t('低于这个数量（按该资产自己的单位）不提醒。填 0 则全部提醒。', 'Skip incoming transfers smaller than this many units of that asset. 0 notifies every transfer.')}>
-          <TransferMinField value={p.transferAlertMin} onCommit={(v) => upd({ transferAlertMin: v })} />
-        </Row>
+        <TransferMinField value={p.transferAlertMin} onCommit={(v) => upd({ transferAlertMin: v })} />
         <Row title={t('挂单成交提醒', 'Limit order fill alerts')} desc={t('限价单全部成交或部分成交时，通知市场以及支付和收到的数量。', 'Notify the market and the amounts paid and received when a limit order is fully or partially filled.')}>
           <Toggle label="limit order fill alerts" testid="pref-fill-alerts" checked={p.orderFillAlerts} onChange={(v) => upd({ orderFillAlerts: v })} />
         </Row>

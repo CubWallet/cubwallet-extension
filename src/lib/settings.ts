@@ -206,6 +206,13 @@ export function normalizePreferences(p: Partial<Preferences>): Preferences {
   };
 }
 
+/** True when the field is not empty, not zero, and not a plain decimal. Invalid values must not be saved. */
+export function transferMinError(value: string): boolean {
+  const s = value.trim();
+  if (!s || /^0+(\.0+)?$/.test(s)) return false;
+  return !/^\d{1,12}(\.\d{1,12})?$/.test(s);
+}
+
 /** Empty, zero, and invalid values mean "no minimum". Other decimals are kept as typed. */
 export function normalizeTransferAlertMin(v: unknown): string {
   if (typeof v !== 'string') return '';

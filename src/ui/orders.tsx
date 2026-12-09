@@ -26,6 +26,13 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const load = useAsync();
   const [orders, setOrders] = useState<OpenOrderView[]>([]);
   const [ordersReady, setOrdersReady] = useState(false);
+  const [litOrder, setLitOrder] = useState<string | undefined>(focusOrderId);
+  useEffect(() => {
+    if (!focusOrderId) { setLitOrder(undefined); return; }
+    setLitOrder(focusOrderId);
+    const timer = window.setTimeout(() => setLitOrder(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [focusOrderId]);
   const [sellQ, setSellQ] = useState('BTS');
   const [recvQ, setRecvQ] = useState('CNY');
   const [sellAst, setSellAst] = useState<AssetRef | null>(null);
@@ -213,7 +220,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
         {orders.length === 0 && !(ordersReady && focusOrderId) ? <div className="empty-card small muted" data-testid="orders-empty">{t('没有未成交的挂单。', 'No open orders.')}</div> : orders.length === 0 ? null : (
           <ul className="card-list" data-testid="orders-list">
             {orders.map((o) => (
-              <li key={o.id} data-testid="order-row" data-order-id={o.id} className={[editId === o.id ? 'order-li' : '', o.id === focusOrderId ? 'selected' : ''].filter(Boolean).join(' ') || undefined}>
+              <li key={o.id} data-testid="order-row" data-order-id={o.id} className={[editId === o.id ? 'order-li' : '', o.id === litOrder ? 'order-focus' : ''].filter(Boolean).join(' ') || undefined}>
                 <div className="grow left">
                   <b>{t('卖出', 'Sell')} {formatAmount(o.forSale, o.sellAsset.precision)} {o.sellAsset.symbol}</b>
                   <span className="menu-sub">{t('至少买入', 'Min receive')} {formatAmount(o.minReceive, o.receiveAsset.precision)} {o.receiveAsset.symbol} · {o.priceText}</span>

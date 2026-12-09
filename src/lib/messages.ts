@@ -517,6 +517,8 @@ export interface HomeAlerts {
   nearCount: number;
   proposalAlerts: boolean;
   callOrderAlerts: boolean;
+  /** Recent incoming transfers and order fills for this network. Newest first. */
+  activity?: import('./activity-alerts').ActivityEvent[];
 }
 
 export interface IssuerAssetView {

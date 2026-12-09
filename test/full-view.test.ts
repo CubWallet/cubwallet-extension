@@ -136,6 +136,8 @@ describe('alert notification opens the existing wallet tab', () => {
     expect(alertTargetHash('alert:fill:mainnet:1.2.5:1.11.8:1.7.4:part')).toBe('#/defi/orders/1.7.4');
     expect(alertTargetHash('alert:fill:mainnet:1.2.5:1.11.8:1.7.4:full')).toBe('#/history/1.11.8');
     expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5')).toBe('#/defi/orders');
+    expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5:1.11.9')).toBe('#/defi/orders');
+    expect(alertTargetHash('alert:in-sum:mainnet:batch:1.11.9')).toBe('#/history');
     expect(alertTarget('alert:in:testnet:1.2.8:1.11.2')).toMatchObject({ network: 'testnet', accountId: '1.2.8' });
     expect(alertTargetHash('tx:1')).toBeNull();
     expect(read('src/background/index.ts')).toContain('openAlertNotification(nid, openHomeTab)');
