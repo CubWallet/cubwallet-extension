@@ -152,7 +152,12 @@ const inst = (id: string): number | null => {
 };
 
 /**
- * Pages one user action will read before it stops and offers to continue.
+ * Pages read the first time the panel opens, before it asks the user to continue.
+ * A market with no fills should not scan the long budget on its own.
+ */
+export const FILL_FIRST_PAGES = 20;
+/**
+ * Pages read after the user asks to load more.
  * History is a cursor (`before` = the previous page's oldest id), so pages stay serial.
  * The search does not pause for another click inside this budget; the caller can set `shouldStop`.
  */

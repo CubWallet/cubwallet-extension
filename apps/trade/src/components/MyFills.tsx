@@ -4,7 +4,7 @@ import { useMarket, type ChainAsset } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import { chain } from '../lib/chain';
 import { assetIds, ES_URL } from '../lib/activity';
-import { fmtFillTime, loadMarketFills, MARKET_FILL_OPS, type MarketFill } from '../lib/fills';
+import { FILL_FIRST_PAGES, FILL_SCAN_PAGES, fmtFillTime, loadMarketFills, MARKET_FILL_OPS, type MarketFill } from '../lib/fills';
 import { fmtPrice } from '../lib/market';
 import { fetchHistory } from '../../../../src/lib/history';
 import { formatAmount } from '../../../../src/lib/amount';
@@ -20,7 +20,8 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
   const [next, setNext] = useState<number | null>(null);
   const [phase, setPhase] = useState<'idle' | 'load' | 'search'>('idle');
   const [searched, setSearched] = useState(0);
-  const [limitNote, setLimitNote] = useState<'none' | 'empty' | 'more'>('none');
+  const [limitNote, setLimitNote] = useState<'none' | 'empty' | 'more' | 'stopped'>('none');
+  const [stoppedPages, setStoppedPages] = useState(0);
   const [err, setErr] = useState('');
   const gen = useRef(0);
   const stop = useRef(false);
@@ -36,6 +37,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
     setPhase(reset ? 'load' : 'search');
     setSearched(0);
     setLimitNote('none');
+    setStoppedPages(0);
     setErr('');
     meta.current.set(token.id, { symbol: token.symbol, precision: token.precision });
     meta.current.set(quote.id, { symbol: quote.symbol, precision: quote.precision });
@@ -50,6 +52,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
           setSearched(pages);
           if (pages > 1) setPhase('search');
         },
+        maxPages: reset ? FILL_FIRST_PAGES : FILL_SCAN_PAGES,
         shouldStop: () => stop.current || g !== gen.current,
         prepare: async (items) => {
           const ids = [...new Set(items.flatMap(assetIds))];
@@ -69,7 +72,13 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
         return old.concat(page.rows.filter((r) => !seen.has(r.id)));
       });
       setNext(page.next);
-      setLimitNote(!page.stopped && page.capped ? (page.rows.length ? 'more' : 'empty') : 'none');
+      if (page.stopped) {
+        setStoppedPages(page.pages);
+        setLimitNote('stopped');
+      } else {
+        setStoppedPages(0);
+        setLimitNote(page.capped ? (page.rows.length ? 'more' : 'empty') : 'none');
+      }
     } catch (e) {
       if (g === gen.current) setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -82,6 +91,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
     setNext(null);
     setErr('');
     setLimitNote('none');
+    setStoppedPages(0);
     if (accountId) void load(null, true);
     else setPhase('idle');
   }, [load, accountId]);
@@ -138,6 +148,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
         );
       })}
       {phase === 'idle' && !rows.length && !err && limitNote === 'none' && next == null ? <div className="empty-state small muted" data-testid="fills-empty">{t('此市场还没有你的成交', 'No fills in this market yet')}</div> : null}
+      {phase === 'idle' && limitNote === 'stopped' ? <div className="empty-state small muted" data-testid="fills-stopped">{t(`已停止查找（已查找 ${stoppedPages} 页）。可以继续查找。`, `Search stopped (${stoppedPages} pages searched). You can continue.`)}</div> : null}
       {phase === 'idle' && limitNote === 'more' ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，后面可能还有更早的成交。可以继续查找。', 'This search hit its limit. Earlier fills may still be there. You can keep searching.')}</div> : null}
       {phase === 'idle' && limitNote === 'empty' ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，还没有此市场的成交。可以继续查找。', 'This search hit its limit before it found a fill in this market. You can keep searching.')}</div> : null}
       {err ? <div className="empty-state small down">{err}</div> : null}

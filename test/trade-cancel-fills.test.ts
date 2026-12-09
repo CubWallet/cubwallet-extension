@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { HistoryItem } from '../src/lib/history';
 import { FILTER_OPS } from '../apps/trade/src/lib/activity';
 import { CANCELS_PER_TX, planCancels, sendCancelPlan, type OpenOrderLike } from '../apps/trade/src/lib/cancel-batch';
-import { FILL_SCAN_PAGES, fmtFillTime, loadMarketFills, MARKET_FILL_OPS, parseMarketFill, poolFeeOf, quotePerToken } from '../apps/trade/src/lib/fills';
+import { FILL_FIRST_PAGES, FILL_SCAN_PAGES, fmtFillTime, loadMarketFills, MARKET_FILL_OPS, parseMarketFill, poolFeeOf, quotePerToken } from '../apps/trade/src/lib/fills';
 
 const META: Record<string, { symbol: string; precision: number }> = {
   '1.3.0': { symbol: 'BTS', precision: 5 },
@@ -264,6 +264,7 @@ describe('my fills parsing', () => {
     expect(empty.capped).toBe(true);
     expect(empty.pages).toBe(3);
     expect([...MARKET_FILL_OPS]).toEqual([4, 63]);
+    expect(FILL_FIRST_PAGES).toBe(20);
     expect(FILL_SCAN_PAGES).toBe(80);
   });
 
@@ -365,6 +366,8 @@ describe('portfolio fill filter', () => {
     expect(fills).toContain('Searching earlier history… searched ${searched} pages');
     expect(fills).toContain("t('停止', 'Stop')");
     expect(fills).toContain('data-testid="fills-stop"');
+    expect(fills).toContain('Search stopped (${stoppedPages} pages searched). You can continue.');
+    expect(fills).toContain('maxPages: reset ? FILL_FIRST_PAGES : FILL_SCAN_PAGES');
     expect(fills).toContain("t('池手续费', 'Pool fee')");
     expect(fills).toContain("t('网络手续费', 'Network fee')");
     expect(fills).not.toContain('fill-fees');
