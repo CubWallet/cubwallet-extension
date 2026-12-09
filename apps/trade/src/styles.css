@@ -318,10 +318,11 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .fill-time-full { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
 .fill-time-short { display: none; }
 .fills-search { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex-wrap: nowrap; }
-.fills-search .fills-status { min-width: 0; text-align: center; }
+.fills-search .fills-status { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 0.35em; min-width: 0; text-align: center; }
 .fills-stop { min-height: 36px; padding: 0 16px; font-size: 13px; font-weight: 600; flex: none; }
-.fill-note { gap: 2px; padding: 12px 8px; text-wrap: pretty; word-break: keep-all; line-break: strict; }
-.fill-note p { margin: 0; text-wrap: pretty; }
+.fill-phrase { white-space: nowrap; }
+.fill-note { gap: 2px; padding: 12px 8px; }
+.fill-note p { margin: 0; white-space: nowrap; }
 .fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 0; }
 .fill-grid div { min-width: 0; }
 .fill-grid dt { color: var(--fg3); font-size: 11px; }
