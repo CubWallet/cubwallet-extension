@@ -151,8 +151,12 @@ const inst = (id: string): number | null => {
   return Number.isSafeInteger(n) ? n : null;
 };
 
-/** Pages of account history one search will read before it stops and asks to continue. */
-export const FILL_SCAN_PAGES = 60;
+/**
+ * Pages of account history one search will read before it stops and asks to continue.
+ * History is a cursor (`before` = the previous page's oldest id), so pages cannot be fetched
+ * in parallel. A shorter cap keeps each click from holding a node or the history index for a minute.
+ */
+export const FILL_SCAN_PAGES = 20;
 
 export interface FillLoad {
   rows: MarketFill[];
@@ -212,8 +216,12 @@ export async function loadMarketFills(args: {
   return { rows, next, capped, pages };
 }
 
-/** Local date and time plus a numeric zone offset, so the row does not depend on the UI language. */
-export function fmtFillTime(ms: number, timeZone: string): string {
+/**
+ * Local date and time plus a numeric zone offset, so the row does not depend on the UI language.
+ * `full` is the desktop line (date, time, zone). `compact` drops the year and seconds so a phone
+ * row can show the zone without clipping.
+ */
+export function fmtFillTime(ms: number, timeZone: string, mode: 'full' | 'compact' = 'full'): string {
   if (!Number.isFinite(ms)) return '—';
   const base: Intl.DateTimeFormatOptions = {
     timeZone,
@@ -233,6 +241,8 @@ export function fmtFillTime(ms: number, timeZone: string): string {
   }
   const g = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? '';
   const tz = g('timeZoneName').replace(/\s+/g, '');
-  const clock = `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')}:${g('second')}`;
+  const clock = mode === 'compact'
+    ? `${g('month')}-${g('day')} ${g('hour')}:${g('minute')}`
+    : `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')}:${g('second')}`;
   return tz ? `${clock} ${tz}` : clock;
 }

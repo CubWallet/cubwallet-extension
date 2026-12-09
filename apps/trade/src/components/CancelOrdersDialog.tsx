@@ -77,14 +77,7 @@ export function CancelOrdersDialog({ accountId, orders, look, onClose }: {
       }
       setNote(r.cancelled === 0
         ? t(`没有提交：${r.error ?? ''}`, `Nothing was submitted: ${r.error ?? ''}`)
-        : t(`已提交 ${totalOk} 笔，其余 ${r.failed} 笔未完成：${r.error ?? ''}`, `Submitted ${totalOk} orders. ${r.failed} were not sent: ${r.error ?? ''}`));
-      if (r.cancelled > 0) {
-        toast({
-          kind: 'err',
-          text: t(`部分撤单未完成（已提交 ${totalOk} 笔）`, `Some cancels did not finish (${totalOk} submitted)`),
-          link: r.txids[0] ? explorer('tx', r.txids[0]) : undefined,
-        });
-      }
+        : t(`部分撤单未完成：已提交 ${totalOk} 笔，其余 ${r.failed} 笔未提交。${r.error ?? ''}`, `Some cancels did not finish: submitted ${totalOk} orders, ${r.failed} were not sent. ${r.error ?? ''}`));
     } finally {
       if (!closing) {
         lock.current = false;

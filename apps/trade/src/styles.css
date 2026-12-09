@@ -228,6 +228,7 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 
 /* toasts */
 .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 .toast { display: flex; align-items: center; gap: 8px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 14px; max-width: 420px; box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 13px; }
 .toast.ok svg:first-child { color: var(--up); } .toast.err svg:first-child { color: var(--down); }
 
@@ -311,15 +312,17 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 .col-book > .tabs button { flex: 0 0 auto; white-space: nowrap; }
 .fills { display: flex; flex-direction: column; gap: 8px; max-height: 640px; overflow: auto; }
 .fill-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-.fill-top { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
-.fill-top b, .fill-top .src-tag, .fill-top .icon-link { flex: none; }
-.fill-top time { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fill-fees { display: flex; flex-direction: column; gap: 2px; align-items: flex-end; }
-.fill-fees .muted { margin-right: 4px; }
+.fill-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "side link" "time time"; gap: 2px 6px; align-items: center; }
+.fill-side { grid-area: side; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.fill-link { grid-area: link; }
+.fill-time-full { grid-area: time; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+.fill-time-short { display: none; }
 .fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 0; }
 .fill-grid div { min-width: 0; }
 .fill-grid dt { color: var(--fg3); font-size: 11px; }
 .fill-grid dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fill-fee-row { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fill-fee-row dt, .fill-fee-row dd { white-space: nowrap; }
 
 /* mobile-only chrome: hidden on desktop so the existing layout is unchanged */
 .m-section, .m-search-btn, .m-only { display: none; }
@@ -423,6 +426,7 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 
   .foot { flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .toasts { left: 10px; right: 10px; bottom: 10px; }
+  body:has(.modal-veil) .toasts { top: max(8px, env(safe-area-inset-top)); bottom: auto; }
   .toast { max-width: none; }
 
   .perps-hero { padding: 24px 4px; gap: 20px; min-height: 0; }
@@ -440,7 +444,11 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   .order-toolbar { justify-content: stretch; }
   .order-toolbar .small-btn { flex: 1 1 auto; justify-content: center; min-height: 40px; }
   .fills { max-height: none; }
-  .fill-top time { font-size: 11px; }
+  .fill-top { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; }
+  .fill-side { order: 1; }
+  .fill-time-full { display: none; }
+  .fill-time-short { order: 2; display: inline; margin-left: auto; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .fill-link { order: 3; flex: none; }
   .side-toggle button, .cta { min-height: 44px; }
 
   [data-testid="holdings-table"] th:nth-child(3),

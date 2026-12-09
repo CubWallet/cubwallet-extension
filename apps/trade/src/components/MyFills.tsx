@@ -19,6 +19,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
   const [rows, setRows] = useState<MarketFill[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [phase, setPhase] = useState<'idle' | 'load' | 'search'>('idle');
+  const [searched, setSearched] = useState(0);
   const [limitNote, setLimitNote] = useState<'none' | 'empty' | 'more'>('none');
   const [err, setErr] = useState('');
   const gen = useRef(0);
@@ -31,6 +32,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
     if (!accountId) return;
     const g = reset ? ++gen.current : gen.current;
     setPhase(reset ? 'load' : 'search');
+    setSearched(0);
     setLimitNote('none');
     setErr('');
     meta.current.set(token.id, { symbol: token.symbol, precision: token.precision });
@@ -42,7 +44,9 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
         before,
         look: (id) => meta.current.get(id),
         onProgress: ({ pages }) => {
-          if (g === gen.current && pages > 1) setPhase('search');
+          if (g !== gen.current) return;
+          setSearched(pages);
+          if (pages > 1) setPhase('search');
         },
         prepare: async (items) => {
           const ids = [...new Set(items.flatMap(assetIds))];
@@ -104,21 +108,26 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
         return (
           <article key={r.id} className="fill-card" data-testid="fill-row" data-kind={r.kind} data-side={r.side} data-role={r.role ?? ''}>
             <header className="fill-top">
-              <b className={r.side === 'buy' ? 'up' : 'down'}>{sideLabel(r.side)}</b>
-              {tag ? <span className="src-tag">{tag}</span> : null}
-              <time className="muted small" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined} title={r.time != null ? fmtFillTime(r.time, tz) : undefined}>{r.time != null ? fmtFillTime(r.time, tz) : `#${r.block_num}`}</time>
-              {r.trx_id ? <a className="icon-link" href={explorer('tx', r.trx_id)} target="_blank" rel="noreferrer" title={r.trx_id}><Icon name="external" size={13} /></a> : null}
+              <div className="fill-side">
+                <b className={r.side === 'buy' ? 'up' : 'down'}>{sideLabel(r.side)}</b>
+                {tag ? <span className="src-tag">{tag}</span> : null}
+              </div>
+              {r.trx_id ? <a className="icon-link fill-link" href={explorer('tx', r.trx_id)} target="_blank" rel="noreferrer" title={r.trx_id}><Icon name="external" size={13} /></a> : <span className="fill-link" />}
+              <time className="fill-time-full muted" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined}>{r.time != null ? fmtFillTime(r.time, tz) : `#${r.block_num}`}</time>
+              <time className="fill-time-short muted" dateTime={r.time != null ? new Date(r.time).toISOString() : undefined}>{r.time != null ? fmtFillTime(r.time, tz, 'compact') : `#${r.block_num}`}</time>
             </header>
             <dl className="fill-grid">
               <div><dt>{t('价格', 'Price')}</dt><dd>{r.price != null ? <>{fmtPrice(r.price)} <span className="muted">{quote.symbol}</span></> : '—'}</dd></div>
               <div><dt>{t('数量', 'Amount')}</dt><dd>{show(r.amount)}</dd></div>
               <div><dt>{t('成交额', 'Total')}</dt><dd>{show(r.total)}</dd></div>
-              <div><dt>{t('手续费', 'Fee')}</dt><dd>{r.kind === 'swap' ? (
-                <div className="fill-fees">
-                  <div><span className="muted">{t('池手续费', 'Pool fee')}</span> {r.poolFee ? show(r.poolFee) : '—'}</div>
-                  <div><span className="muted">{t('网络手续费', 'Network fee')}</span> {r.networkFee ? show(r.networkFee) : '—'}</div>
-                </div>
-              ) : <span title={t('链上成交手续费', 'On-chain fill fee')}>{show(r.fee)}</span>}</dd></div>
+              {r.kind === 'swap' ? (
+                <>
+                  <div className="fill-fee-row"><dt>{t('池手续费', 'Pool fee')}</dt><dd>{r.poolFee ? show(r.poolFee) : '—'}</dd></div>
+                  <div className="fill-fee-row"><dt>{t('网络手续费', 'Network fee')}</dt><dd>{r.networkFee ? show(r.networkFee) : '—'}</dd></div>
+                </>
+              ) : (
+                <div className="fill-fee-row"><dt title={t('链上成交手续费', 'On-chain fill fee')}>{t('手续费', 'Fee')}</dt><dd>{show(r.fee)}</dd></div>
+              )}
             </dl>
           </article>
         );
@@ -132,7 +141,11 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
       {phase === 'idle' && limitNote === 'empty' && rows.length ? <div className="empty-state small muted" data-testid="fills-capped">{t('已达到本次查找上限，还没有更早的成交。可以继续查找。', 'This search hit its limit before it found an earlier fill. You can keep searching.')}</div> : null}
       {err ? <div className="empty-state small down">{err}</div> : null}
       <div className="activity-foot">
-        {phase !== 'idle' ? <span className="muted small" data-testid="fills-status">{phase === 'search' ? t('正在查找更早的记录…', 'Searching earlier history…') : t('加载中…', 'Loading…')}</span> : next != null ? <button type="button" className="small-btn" onClick={() => void load(next, false)} data-testid="fills-more">{t('加载更多', 'Load more')}</button> : rows.length ? <span className="muted small">{t('没有更多了', 'No more')}</span> : null}
+        {phase !== 'idle' ? <span className="muted small" data-testid="fills-status">{phase === 'search'
+          ? (searched > 0
+            ? t(`正在查找更早的记录…已查找 ${searched} 页`, `Searching earlier history… searched ${searched} pages`)
+            : t('正在查找更早的记录…', 'Searching earlier history…'))
+          : t('加载中…', 'Loading…')}</span> : next != null ? <button type="button" className="small-btn" onClick={() => void load(next, false)} data-testid="fills-more">{t('加载更多', 'Load more')}</button> : rows.length ? <span className="muted small">{t('没有更多了', 'No more')}</span> : null}
       </div>
     </div>
   );

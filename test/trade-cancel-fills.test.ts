@@ -264,7 +264,7 @@ describe('my fills parsing', () => {
     expect(empty.capped).toBe(true);
     expect(empty.pages).toBe(3);
     expect([...MARKET_FILL_OPS]).toEqual([4, 63]);
-    expect(FILL_SCAN_PAGES).toBeGreaterThan(8);
+    expect(FILL_SCAN_PAGES).toBe(20);
   });
 
   it('keeps scanning older pages until it finds a fill in this market', async () => {
@@ -295,7 +295,21 @@ describe('my fills parsing', () => {
     const ms = Date.parse('2026-12-09T06:32:01.000Z');
     expect(fmtFillTime(ms, 'Asia/Shanghai').replace(/\s+/g, ' ')).toMatch(/^2026-12-09 14:32:01 (GMT|UTC)/);
     expect(fmtFillTime(ms, 'UTC').replace(/\s+/g, ' ')).toMatch(/^2026-12-09 06:32:01 (GMT|UTC)/);
+    expect(fmtFillTime(ms, 'Asia/Shanghai', 'compact').replace(/\s+/g, ' ')).toMatch(/^12-09 14:32 (GMT|UTC)/);
+    expect(fmtFillTime(ms, 'UTC', 'compact').replace(/\s+/g, ' ')).toMatch(/^12-09 06:32 (GMT|UTC)/);
     expect(fmtFillTime(Number.NaN, 'UTC')).toBe('—');
+  });
+
+  it('reports how many history pages a search has read', async () => {
+    const progress: number[] = [];
+    const page = await loadMarketFills({
+      tokenId: DEFI, quoteId: BTS, look, before: null, want: 5, maxPages: 3,
+      onProgress: ({ pages, found }) => progress.push(pages + found),
+      fetchPage: async () => ({ items: [hist('1.11.4', [0, {}])], next: 4, source: 'node' }),
+    });
+    expect(progress).toEqual([1, 2, 3]);
+    expect(page.capped).toBe(true);
+    expect(page.pages).toBe(3);
   });
 });
 
@@ -312,20 +326,25 @@ describe('portfolio fill filter', () => {
 
   it('batch copy says submitted, and the cancel dialog keeps its button on screen', () => {
     const dialog = readFileSync(join(__dirname, '../apps/trade/src/components/CancelOrdersDialog.tsx'), 'utf8');
-    expect(dialog).toContain('Submitted ${totalOk} orders');
+    expect(dialog).toContain('submitted ${totalOk} orders');
     expect(dialog).not.toContain('Cancelled ');
-    expect(dialog).toContain('toast.clear()');
+    expect(dialog).toContain('部分撤单未完成');
+    expect(dialog).not.toContain("kind: 'err'");
     expect(dialog).toContain('cancel-actions');
     const css = readFileSync(join(__dirname, '../apps/trade/src/styles.css'), 'utf8');
     expect(css).toContain('.cancel-actions');
     expect(css).toContain('.cancel-scroll');
     expect(css).toContain('max-height: calc(100dvh - 32px)');
-    expect(css).not.toContain('.fill-top time { margin-left: 0; flex: 1 1 100%; }');
-    expect(css).toContain('.fill-top { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;');
+    expect(css).toContain('body:has(.modal-veil) .toasts { top:');
+    expect(css).toContain('.fill-time-full { grid-area: time; white-space: nowrap;');
+    expect(css).not.toMatch(/\.fill-time-full \{[^}]*ellipsis/);
+    expect(css).toContain('.fill-time-short { order: 2; display: inline; margin-left: auto; white-space: nowrap;');
+    expect(css).toContain('.fill-fee-row dt, .fill-fee-row dd { white-space: nowrap; }');
     const fills = readFileSync(join(__dirname, '../apps/trade/src/components/MyFills.tsx'), 'utf8');
-    expect(fills).toContain("t('正在查找更早的记录…', 'Searching earlier history…')");
+    expect(fills).toContain('Searching earlier history… searched ${searched} pages');
     expect(fills).toContain("t('池手续费', 'Pool fee')");
     expect(fills).toContain("t('网络手续费', 'Network fee')");
+    expect(fills).not.toContain('fill-fees');
   });
 
   it('english strings in the new trade UI contain no Chinese', () => {
