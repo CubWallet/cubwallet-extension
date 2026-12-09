@@ -5,6 +5,7 @@ import { AssetIcon, ColumnLayer, Icon, Modal, PageHeader, TxSuccess, VerifiedBad
 import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
 import { ChangePreview } from './change-preview';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
+import { localizeError } from '../lib/error-en';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
 import { minToReceive, rankPools, marketRestriction, PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, Quote, PoolObject } from '../lib/swap';
@@ -335,7 +336,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         {insufficient ? <div className="error" data-testid="swap-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
         {restricted ? <div className="error">{restricted}</div> : null}
         {toId && fromId && data && pairPools.length === 0 ? <div className="warn" data-testid="swap-nopool">{t('这两个资产之间没有可用的流动池(本钱包只做单池兑换,不做多跳路由)。', 'No liquidity pool for this pair (single-pool swaps only, no multi-hop).')}</div> : null}
-        {chosen?.error ? <div className="error">{chosen.error}</div> : null}
+        {chosen?.error ? <div className="error">{localizeError(chosen.error, lang)}</div> : null}
 
         {rateText || netFee ? (
           <div className="swap-info" data-testid="swap-info">
@@ -374,7 +375,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
               <label className="field">
                 <span className="field-label">{t(`可用流动池(${ranked.length} 个,默认选输出最多的)`, `Pools (${ranked.length}; best output preselected)`)}</span>
                 <select data-testid="swap-pool" value={chosen.pool.id} onChange={(e) => setPoolPick(e.target.value)}>
-                  {ranked.map((r) => <option key={r.pool.id} value={r.pool.id}>{r.pool.id} · {r.quote ? `${formatAmount(r.quote.receive.toString(), to.precision)} ${to.symbol}` : r.error}</option>)}
+                  {ranked.map((r) => <option key={r.pool.id} value={r.pool.id}>{r.pool.id} · {r.quote ? `${formatAmount(r.quote.receive.toString(), to.precision)} ${to.symbol}` : localizeError(r.error ?? '', lang)}</option>)}
                 </select>
               </label>
             ) : null}

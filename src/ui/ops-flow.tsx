@@ -6,6 +6,7 @@ import { formatAmount } from '../lib/amount';
 import type { WalletOpsPreview } from '../lib/messages';
 import type { ConfirmVisual } from '../lib/confirm-visual';
 import { AuthNote, ConfirmFooter, ConfirmSummaryCard, FeeLine, txErrorAside } from './confirm-card';
+import { localizeError } from '../lib/error-en';
 import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
@@ -105,7 +106,7 @@ export function ConfirmOps({
               />
             ) : null}
             <AuthNote note={preview.authNote} txError={txError} />
-            {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
+            {aside ? <div className="error" data-testid="tx-error">{localizeError(aside, lang)}</div> : null}
           </div>
         </div>
         <ConfirmFooter
@@ -135,7 +136,7 @@ export function ConfirmOps({
         {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
         <FeeLine display={feeDisplay} />
         <AuthNote note={preview.authNote} txError={txError} />
-        {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
+        {aside ? <div className="error" data-testid="tx-error">{localizeError(aside, lang)}</div> : null}
         <ErrorBox error={error} />
       </div>
       <ConfirmFooter

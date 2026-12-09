@@ -16,9 +16,10 @@
  * Keys are raw 32-byte secrets; callers must wipe them. The UI must never derive.
  */
 import { HDKey } from '@scure/bip32';
-import { mnemonicToSeed } from '@scure/bip39';
+import { mnemonicToSeedSync } from '@scure/bip39';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
+import { biError } from './amount';
 import { utf8 } from './bytes';
 
 export type BrainKeySource = 'hd-owner' | 'hd-active' | 'hd-memo' | 'brain' | `brain-${number}`;
@@ -30,7 +31,7 @@ export interface DerivedBrainKey {
 
 export function normalizeBrainKey(input: string): string {
   const n = String(input ?? '').trim().split(/\s+/).filter(Boolean).join(' ');
-  if (!n) throw new Error('助记词不能为空');
+  if (!n) throw biError('助记词不能为空', 'The phrase cannot be empty');
   return n;
 }
 
@@ -55,11 +56,15 @@ export const BTS_HD_PATHS = {
 } as const;
 
 export async function hdBitsharesKeys(normalized: string): Promise<{ owner: Uint8Array; active: Uint8Array; memo: Uint8Array }> {
-  const seed = await mnemonicToSeed(normalized, '');
+  // Sync PBKDF2. mnemonicToSeed() uses pbkdf2Async, which yields via
+  // globalThis.setTimeout. Inside the LavaMoat compartment for @noble/hashes
+  // that property is not the host timer, so import fails with
+  // "t.setTimeout is not a function". 2048 SHA-512 rounds stay on this call.
+  const seed = mnemonicToSeedSync(normalized, '');
   const master = HDKey.fromMasterSeed(seed);
   const take = (path: string) => {
     const node = master.derive(path);
-    if (!node.privateKey) throw new Error('HD 派生失败');
+    if (!node.privateKey) throw biError('HD 派生失败', 'HD derivation failed');
     return Uint8Array.from(node.privateKey);
   };
   return { owner: take(BTS_HD_PATHS.owner), active: take(BTS_HD_PATHS.active), memo: take(BTS_HD_PATHS.memo) };

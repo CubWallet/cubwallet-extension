@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT } from './prefs';
 import { Tabs } from './kit';
-import { NETWORKS, NetworkId } from '../lib/networks';
+import { networkTitle, NetworkId } from '../lib/networks';
 import type { AccountMeta, BrainKeyHit } from '../lib/messages';
 
 export type ImportMode = 'password' | 'brain' | 'wif' | 'watch';
@@ -54,7 +54,7 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
   return (
     <form className="import-form" data-testid="import-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <Tabs value={mode} onChange={resetMode} items={items} testid="import-tabs" />
-      {!compact ? <p className="muted small">{t(`网络:${NETWORKS[network].label}。导入时与链上权限比对,只保存匹配的私钥;私钥加密保存在本机。`, `Network: ${network}. Keys are checked against the on-chain authorities; only matching keys are stored, encrypted on this device.`)}</p> : null}
+      {!compact ? <p className="muted small">{t(`网络:${networkTitle(network, 'zh')}。导入时与链上权限比对,只保存匹配的私钥;私钥加密保存在本机。`, `Network: ${networkTitle(network, 'en')}. Keys are checked against the on-chain authorities; only matching keys are stored, encrypted on this device.`)}</p> : null}
       {mode !== 'watch' ? (
         <label className="field">
           <span className="field-label">{t('钱包密码(保存 owner 私钥和备份短语时需要)', 'Wallet password (required to store the owner key and backup phrase)')}</span>

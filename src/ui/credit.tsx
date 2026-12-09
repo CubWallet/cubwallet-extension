@@ -8,6 +8,7 @@ import {
 } from '../lib/credit';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
 import { biError, shownError, type BiError } from '../lib/amount';
+import { localizeError } from '../lib/error-en';
 import type { CreditDealView, CreditOfferView } from '../background/extra-data';
 import type { BalanceView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -37,14 +38,11 @@ function fmtDur(sec: number, zh: boolean): string {
 }
 
 function errText(e: unknown, langEn: boolean): string {
-  const err = e as BiError;
-  if (langEn && err?.en) return err.en;
-  return err?.message || String(e);
+  return shownError(e, (zh, en) => (langEn ? en : zh));
 }
 
 function failText(e: unknown, tr: (zh: string, en: string) => string): string {
-  const err = e as BiError;
-  return err.en ? tr(err.message, err.en) : (err.message || String(e));
+  return shownError(e, tr);
 }
 
 export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
@@ -79,17 +77,17 @@ export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: W
   const reloadOffers = (id = assetId) => load.run(async () => {
     const r = await send<{ offers: CreditOfferView[]; note: { unsupported: boolean; error?: string } }>({ type: 'getCreditOffers', assetId: id });
     setOffers(r.offers);
-    setNote(r.note.unsupported ? t('当前节点不支持借贷报价查询。', 'This node does not support credit-offer queries.') : (r.note.error ?? null));
+    setNote(r.note.unsupported ? t('当前节点不支持借贷报价查询。', 'This node does not support credit-offer queries.') : (r.note.error ? localizeError(r.note.error, lang) : null));
   });
   const reloadMine = () => load.run(async () => {
     const r = await send<{ offers: CreditOfferView[]; note: { unsupported: boolean; error?: string } }>({ type: 'getCreditOffers', ownerId: accountId });
     setMine(r.offers);
-    setNote(r.note.unsupported ? t('当前节点不支持借贷报价查询。', 'This node does not support credit-offer queries.') : (r.note.error ?? null));
+    setNote(r.note.unsupported ? t('当前节点不支持借贷报价查询。', 'This node does not support credit-offer queries.') : (r.note.error ? localizeError(r.note.error, lang) : null));
   });
   const reloadDeals = (role = dealRole) => load.run(async () => {
     const r = await send<{ deals: CreditDealView[]; note: { unsupported: boolean; error?: string } }>({ type: 'getCreditDeals', accountId, role });
     setDeals(r.deals);
-    setNote(r.note.unsupported ? t('当前节点不支持借贷合约查询。', 'This node does not support credit-deal queries.') : (r.note.error ?? null));
+    setNote(r.note.unsupported ? t('当前节点不支持借贷合约查询。', 'This node does not support credit-deal queries.') : (r.note.error ? localizeError(r.note.error, lang) : null));
   });
 
   useEffect(() => { void send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => setBalances([])); }, [accountId]);

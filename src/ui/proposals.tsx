@@ -3,6 +3,7 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { parseAmount, shownError } from '../lib/amount';
+import { localizeError } from '../lib/error-en';
 import { cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, type Authority } from '../lib/authority';
 import type { AccountSecurityView, AssetRef, ProposalParams, ProposalView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -79,7 +80,7 @@ function ProposalList({ accountId, account, watchOnly, busy, onRun }: { accountI
     <>
       <p className="small muted note-text">{t('列出需要当前账户(或它参与控制的多签账户)批准的提案。批准只用当前账户签名。', 'Proposals that need this account, or a multi-sig account it helps control. Approvals are signed by this account only.')}</p>
       <ErrorBox error={load.error} />
-      {warn && !items?.length ? <div className="warn small">{t('节点未能返回提案列表:', 'The node could not list proposals: ')}{warn}</div> : null}
+      {warn && !items?.length ? <div className="warn small">{t('节点未能返回提案列表:', 'The node could not list proposals: ')}{localizeError(warn, lang)}</div> : null}
       {items && items.length === 0 ? <div className="empty-card small muted" data-testid="proposals-empty">{t('没有与该账户相关的提案。', 'No proposals for this account.')}</div> : null}
       {load.busy && !items ? <p className="small muted">{t('正在读取提案…', 'Loading proposals…')}</p> : null}
       {(items ?? []).map((p) => {

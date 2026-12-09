@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { send } from './common';
 import { useT } from './prefs';
 import { applyPasswordCheck } from '../lib/risk-ack';
+import { shownError } from '../lib/amount';
 
 /**
  * Wallet-password field for a high-risk confirm.
@@ -71,7 +72,7 @@ export function OwnerPasswordFields({
     ? t('密码错误', 'Incorrect password')
     : error === '请输入钱包密码'
       ? t('请输入钱包密码', 'Enter the wallet password')
-      : error;
+      : error ? shownError({ message: error }, t) : error;
   return (
     <>
       <input

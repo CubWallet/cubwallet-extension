@@ -4,6 +4,7 @@ import '../lib/hardening';
  * UI pages receive public data, decoded views and results — never key material, with one
  * explicit exception: 'revealKeys' (private-key export) after the user re-enters the wallet password.
  */
+import { errorEnOf } from '../lib/error-en';
 import { ChainClient, probeNode } from '../lib/chain';
 import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
@@ -49,7 +50,7 @@ import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../l
 import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
 import type { AccountSecurityView, ProposalParams, ProposalView, SecurityPreview, SecurityUpdateRequest } from '../lib/messages';
 import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, LifetimeStatus, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletOpsPreview, WalletState } from '../lib/messages';
-import { parseAmount } from '../lib/amount';
+import { biError, parseAmount } from '../lib/amount';
 import bundledWhitelistJson from '../../assets/whitelist.json';
 import { lookalikeOf, MAX_LOGO_BYTES, MAX_WHITELIST_BYTES, mergeWhitelist, pngDataUrl, pngProblem, validateWhitelist, WHITELIST_REMOTE_BASE, WHITELIST_REMOTE_URL, WhitelistEntry, WhitelistFile } from '../lib/whitelist';
 import { AssetLiquidity, poolLiquidity, PoolLite } from '../lib/asset-rank';
@@ -760,12 +761,12 @@ function previewKeys(name: string, phrase: string, prefix: string) {
 async function registerAccount(rawName: string, phrase: string, walletPassword?: string) {
   const meta = await store.getMeta();
   const net = NETWORKS[meta.network];
-  if (!net.faucet) throw new Error('当前网络没有可用的公共注册水龙头');
+  if (!net.faucet) throw new Error('账户创建失败，请稍后再试');
   const name = String(rawName ?? '').trim().toLowerCase();
   const chk = await checkAccountName(name);
   if (chk.error) throw new Error('账户名格式不正确');
   if (!chk.available) throw new Error('该账户名已被注册');
-  if (!chk.cheap) throw new Error('公共水龙头只注册包含数字或连字符(-)的名称');
+  if (!chk.cheap) throw new Error('该名称暂不能创建，请加入数字或连字符(-)');
   const keys = previewKeys(name, phrase, net.prefix);
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20_000);
@@ -779,16 +780,19 @@ async function registerAccount(rawName: string, phrase: string, walletPassword?:
       credentials: 'omit',
     });
     res = await r.json().catch(() => null);
-    if (!r.ok && !res?.error) throw new Error(`水龙头返回 HTTP ${r.status}`);
+    if (!r.ok && !res?.error) throw new Error(`账户创建失败 (HTTP ${r.status})`);
   } catch (e) {
-    throw new Error(`注册请求失败:${(e as Error).name === 'AbortError' ? '超时' : (e as Error).message}`);
+    const err = e as Error;
+    if (err.message.startsWith('账户创建失败')) throw err;
+    const detail = err.name === 'AbortError' ? '超时' : err.message;
+    throw new Error(`账户创建失败:${detail}`);
   } finally {
     clearTimeout(timer);
   }
   if (!res || res.error) {
     const err = res?.error;
     const msg = typeof err === 'string' ? err : err?.base ? [].concat(err.base).join('; ') : JSON.stringify(err ?? res);
-    throw new Error(`水龙头拒绝注册:${msg}`);
+    throw new Error(`账户创建失败:${msg}`);
   }
   // wait for the account to appear on chain (irreversible not required; usually 1 block)
   for (let i = 0; i < 20; i++) {
@@ -1789,7 +1793,7 @@ async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer'
   const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
   const auth = txAuthorities(decoded.operations);
   const assessed = await signingAssessment(n, built.meta, auth);
-  if (assessed.refuseBroadcast && !assessed.needsOwner) throw new Error(assessed.noteZh || assessed.refuseBroadcast);
+  if (assessed.refuseBroadcast && !assessed.needsOwner) throw biError(assessed.noteZh || assessed.refuseBroadcast, assessed.noteEn || assessed.refuseBroadcast);
   const needOwner = assessed.needsOwner;
   if (needOwner) {
     if (!req.confirmName || req.confirmName.trim().toLowerCase() !== from.name.trim().toLowerCase()) {
@@ -1937,7 +1941,7 @@ async function executeWalletOps(req: Extract<UiRequest, { type: 'executeWalletOp
   const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
   const auth = txAuthorities(decoded.operations);
   const assessed = await signingAssessment(n, built.meta, auth);
-  if (assessed.refuseBroadcast && !assessed.needsOwner) throw new Error(assessed.noteZh || assessed.refuseBroadcast);
+  if (assessed.refuseBroadcast && !assessed.needsOwner) throw biError(assessed.noteZh || assessed.refuseBroadcast, assessed.noteEn || assessed.refuseBroadcast);
   const needOwner = assessed.needsOwner;
   if (needOwner) {
     if (!req.confirmName || req.confirmName.trim().toLowerCase() !== acct.name.trim().toLowerCase()) {
@@ -2528,7 +2532,7 @@ async function executeSecurityUpdate(req: Extract<UiRequest, { type: 'executeSec
   const decoded = deserializeTransaction(b.bytes, NETWORKS[b.n].prefix);
   const auth = txAuthorities(decoded.operations);
   const assessed = await signingAssessment(b.n, b.meta, auth);
-  if (assessed.refuseBroadcast && !assessed.needsOwner) throw new Error(assessed.noteZh || assessed.refuseBroadcast);
+  if (assessed.refuseBroadcast && !assessed.needsOwner) throw biError(assessed.noteZh || assessed.refuseBroadcast, assessed.noteEn || assessed.refuseBroadcast);
   const needOwner = assessed.needsOwner;
   if (needOwner && !req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
   const { signed, txid } = await signBytes(b.n, b.bytes, needOwner ? req.ownerPassword : undefined);
@@ -3085,7 +3089,12 @@ chrome.runtime.onMessage.addListener((req: UiRequest, sender, sendResponse: (r: 
   if (!(req.type === 'ping' || (req.type === 'getState' && req.passive))) void touch();
   handleUi(req).then(
     (result) => sendResponse({ ok: true, result }),
-    (e) => sendResponse({ ok: false, error: (e as Error).message || String(e) }),
+    (e) => {
+      const err = e as { message?: string; en?: string };
+      const error = err.message || String(e);
+      const errorEn = err.en || errorEnOf(error);
+      sendResponse(errorEn ? { ok: false, error, errorEn } : { ok: false, error });
+    },
   );
   return true;
 });
@@ -3345,7 +3354,16 @@ chrome.runtime.onConnect.addListener((port) => {
     void touch();
     ensureSettings().then(() => handleDapp(origin, msg.method, msg.params)).then(
       (result) => port.postMessage({ type: 'response', id: msg.id, result }),
-      (e) => port.postMessage({ type: 'response', id: msg.id, error: (e as Error).message || String(e) }),
+      (e) => {
+        const err = e as { message?: string; en?: string };
+        const zh = err.message || String(e);
+        const en = err.en || errorEnOf(zh);
+        void dappLanguage().then((lang) => {
+          port.postMessage({ type: 'response', id: msg.id, error: lang === 'en' && en ? en : zh });
+        }, () => {
+          port.postMessage({ type: 'response', id: msg.id, error: zh });
+        });
+      },
     );
   });
 });

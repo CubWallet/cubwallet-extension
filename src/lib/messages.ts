@@ -1,3 +1,5 @@
+import { biError } from './amount';
+import { errorEnOf } from './error-en';
 import type { NetworkId } from './networks';
 
 export interface AccountMeta {
@@ -369,7 +371,7 @@ export interface NameCheck {
 }
 export interface RevealedKey { role: string; pub: string; wif: string }
 
-export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string };
+export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string; errorEn?: string };
 
 export interface HistoryEntry {
   id: string;
@@ -427,8 +429,11 @@ export interface SettingsView {
 
 export async function send<T = any>(req: UiRequest): Promise<T> {
   const res = (await chrome.runtime.sendMessage(req)) as UiResponse<T> | undefined;
-  if (!res) throw new Error('后台无响应');
-  if (!res.ok) throw new Error(res.error);
+  if (!res) throw biError('后台无响应', 'The background service did not respond');
+  if (!res.ok) {
+    const en = res.errorEn || errorEnOf(res.error);
+    throw en ? biError(res.error, en) : new Error(res.error);
+  }
   return res.result;
 }
 

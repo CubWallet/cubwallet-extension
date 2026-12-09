@@ -153,7 +153,7 @@ function General({ nav }: { nav: Nav }) {
             <option value="system">{t('跟随系统', 'System')}</option><option value="light">{t('浅色', 'Light')}</option><option value="dark">{t('深色', 'Dark')}</option>
           </select>
         </Row>
-        <Row title={t('隐藏零余额资产', 'Hide zero balances')}><Toggle label="hide zero" testid="pref-hidezero" checked={p.hideZeroBalances} onChange={(v) => upd({ hideZeroBalances: v })} /></Row>
+        <Row title={t('隐藏零余额资产', 'Hide zero balances')}><Toggle label={t('隐藏零余额资产', 'Hide zero balances')} testid="pref-hidezero" checked={p.hideZeroBalances} onChange={(v) => upd({ hideZeroBalances: v })} /></Row>
         <Row title={t('计价货币', 'Display currency')} desc={t('资产估值来自链上市场行情,无流动性时隐藏', 'Valuation from on-chain markets; hidden when there is no liquidity')}>
           <select data-testid="pref-currency" value={p.currency} onChange={(e) => upd({ currency: e.target.value })}>
             <option value="CNY">{t('人民币 (CNY)', 'Chinese Yuan (CNY)')}</option>
@@ -162,17 +162,17 @@ function General({ nav }: { nav: Nav }) {
             <option value="none">{t('不显示', 'Hidden')}</option>
           </select>
         </Row>
-        <Row title={t('自动更新资产白名单', 'Update asset whitelist')} desc={t('每天从项目仓库读取一次最新的兑换资产白名单,失败时用安装包自带的版本', 'Once a day, fetch the latest swap asset whitelist from the project repo; the bundled list is used otherwise')}><Toggle label="remote whitelist" testid="pref-remote-whitelist" checked={p.remoteWhitelist} onChange={(v) => upd({ remoteWhitelist: v })} /></Row>
-        <Row title={t('待批准提案提醒', 'Proposal approval alerts')} desc={t('在图标上显示数量,并在首页和系统通知里提醒新提案', 'Show a count on the icon, plus a home banner and a notification for new proposals')}><Toggle label="proposal alerts" testid="pref-proposal-alerts" checked={p.proposalAlerts} onChange={(v) => upd({ proposalAlerts: v })} /></Row>
+        <Row title={t('自动更新资产白名单', 'Update asset whitelist')} desc={t('每天从项目仓库读取一次最新的兑换资产白名单,失败时用安装包自带的版本', 'Once a day, fetch the latest swap asset whitelist from the project repo; the bundled list is used otherwise')}><Toggle label={t('自动更新资产白名单', 'Update asset whitelist')} testid="pref-remote-whitelist" checked={p.remoteWhitelist} onChange={(v) => upd({ remoteWhitelist: v })} /></Row>
+        <Row title={t('待批准提案提醒', 'Proposal approval alerts')} desc={t('在图标上显示数量,并在首页和系统通知里提醒新提案', 'Show a count on the icon, plus a home banner and a notification for new proposals')}><Toggle label={t('待批准提案提醒', 'Proposal approval alerts')} testid="pref-proposal-alerts" checked={p.proposalAlerts} onChange={(v) => upd({ proposalAlerts: v })} /></Row>
         <Row title={t('债仓爆仓提醒', 'Debt liquidation alerts')} desc={t('抵押率进入预警区间时在首页高亮,并在级别变化时通知', 'Highlight positions on the home screen and notify when the risk level changes')}>
-          <Toggle label="call order alerts" testid="pref-call-alerts" checked={p.callOrderAlerts} onChange={(v) => upd({ callOrderAlerts: v })} />
+          <Toggle label={t('债仓爆仓提醒', 'Debt liquidation alerts')} testid="pref-call-alerts" checked={p.callOrderAlerts} onChange={(v) => upd({ callOrderAlerts: v })} />
         </Row>
         <Row title={t('收款到账提醒', 'Incoming transfer alerts')} desc={t('账户收到转账时通知金额、资产和付款账户。备注只显示为「有备注」。', 'Notify the amount, asset, and sender when an account receives a transfer. A memo is shown only as “Has a memo”.')}>
-          <Toggle label="incoming transfer alerts" testid="pref-transfer-alerts" checked={p.transferAlerts} onChange={(v) => upd({ transferAlerts: v })} />
+          <Toggle label={t('收款到账提醒', 'Incoming transfer alerts')} testid="pref-transfer-alerts" checked={p.transferAlerts} onChange={(v) => upd({ transferAlerts: v })} />
         </Row>
         <TransferMinField value={p.transferAlertMin} onCommit={(v) => upd({ transferAlertMin: v })} />
         <Row title={t('挂单成交提醒', 'Limit order fill alerts')} desc={t('限价单全部成交或部分成交时，通知市场以及支付和收到的数量。', 'Notify the market and the amounts paid and received when a limit order is fully or partially filled.')}>
-          <Toggle label="limit order fill alerts" testid="pref-fill-alerts" checked={p.orderFillAlerts} onChange={(v) => upd({ orderFillAlerts: v })} />
+          <Toggle label={t('挂单成交提醒', 'Limit order fill alerts')} testid="pref-fill-alerts" checked={p.orderFillAlerts} onChange={(v) => upd({ orderFillAlerts: v })} />
         </Row>
         <Row title={t('债仓预警高出维持抵押率', 'Warn above maintenance ratio')} desc={t('例如 0.3 表示维持抵押率 + 0.3 就开始预警', 'For example 0.3 warns at the maintenance ratio plus 0.3')}>
           <input data-testid="pref-call-threshold" type="number" min={0} max={5} step={0.1} value={(p.callOrderWarnExtra / 1000).toString()} onChange={(e) => {
