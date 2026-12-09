@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useContext, useMemo, useState } from 'react';
 import { logoUrl, wlById, type WlEntry } from '../lib/data';
 
 const PATHS: Record<string, string> = {
@@ -76,17 +76,22 @@ export const Skeleton = ({ w = '100%', h = 14 }: { w?: number | string; h?: numb
 
 // ---- toasts ----
 type Toast = { id: number; kind: 'ok' | 'err' | 'info'; text: string; link?: string };
-const ToastCtx = createContext<(t: Omit<Toast, 'id'>) => void>(() => {});
+type ToastFn = ((t: Omit<Toast, 'id'>) => void) & { clear: () => void };
+const noopToast = Object.assign((_t: Omit<Toast, 'id'>) => {}, { clear: () => {} }) as ToastFn;
+const ToastCtx = createContext<ToastFn>(noopToast);
 export const useToast = () => useContext(ToastCtx);
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [list, setList] = useState<Toast[]>([]);
-  const push = useCallback((t: Omit<Toast, 'id'>) => {
-    const id = Date.now() + Math.random();
-    setList((l) => [...l, { ...t, id }]);
-    setTimeout(() => setList((l) => l.filter((x) => x.id !== id)), 7000);
+  const api = useMemo(() => {
+    const push: ToastFn = Object.assign((t: Omit<Toast, 'id'>) => {
+      const id = Date.now() + Math.random();
+      setList((l) => [...l, { ...t, id }]);
+      setTimeout(() => setList((l) => l.filter((x) => x.id !== id)), 7000);
+    }, { clear: () => setList([]) });
+    return push;
   }, []);
   return (
-    <ToastCtx.Provider value={push}>
+    <ToastCtx.Provider value={api}>
       {children}
       <div className="toasts" data-testid="toasts">
         {list.map((t) => (

@@ -10,6 +10,9 @@ import { TradePanel } from '../components/TradePanel';
 import { Icon, Panel, Pct, Tabs, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { cancelOrderOp } from '../lib/wallet';
 import { EditOrder } from '../components/EditOrder';
+import { CancelOrdersDialog } from '../components/CancelOrdersDialog';
+import { MyFills } from '../components/MyFills';
+import type { LimitOrder } from '../lib/wallet-ctx';
 import { formatAmount } from '../../../../src/lib/amount';
 import { deepestPool, poolSwaps, swapsToCandles } from '../lib/poolhist';
 import type { PoolObject } from '../../../../src/lib/swap';
@@ -54,12 +57,24 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const [err, setErr] = useState('');
   const [tf, setTf] = useState<Timeframe['key']>('1W');
   const [chartMode, setChartMode] = useState<'candle' | 'line'>('candle');
-  const [side, setSide] = useState<'book' | 'trades'>('book');
-  const [mView, setMView] = useState<'book' | 'trades' | 'trade' | 'pools' | 'about'>('book');
+  const [side, setSide] = useState<'book' | 'trades' | 'mine'>('book');
+  const [mView, setMView] = useState<'book' | 'trades' | 'mine' | 'trade' | 'orders' | 'pools' | 'about'>('book');
   const [bottom, setBottom] = useState<'orders' | 'pools' | 'about'>('orders');
   const [mode, setMode] = useState<'swap' | 'limit'>('swap');
   const [picked, setPicked] = useState<{ v: number; n: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [cancelOrders, setCancelOrders] = useState<LimitOrder[] | null>(null);
+  const orderKey = w.orders.map((o) => o.id).join(',');
+  useEffect(() => {
+    const live = new Set(orderKey ? orderKey.split(',') : []);
+    setChecked((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) if (live.has(id)) next.add(id); else changed = true;
+      return changed ? next : prev;
+    });
+  }, [orderKey]);
 
   useEffect(() => {
     let alive = true;
@@ -121,6 +136,15 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const vol24Usd = quote.id === '1.3.0' && tokRow && m.btsUsd ? tokRow.volume24hBts * m.btsUsd : quoteUsd ? (Number(ticker.data?.base_volume) || 0) * quoteUsd : null;
   const sp = spread(bids[0]?.price, asks[0]?.price);
   const myOrders = w.orders.filter((o) => { const ids = [o.sell_price.base.asset_id, o.sell_price.quote.asset_id]; return ids.includes(tid) && ids.includes(qid); });
+  const checkedOrders = myOrders.filter((o) => checked.has(o.id));
+  const allOn = myOrders.length > 0 && myOrders.every((o) => checked.has(o.id));
+  const toggleCheck = (id: string) => setChecked((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const look = (id: string) => {
+    if (id === token.id) return { symbol: token.symbol, precision: token.precision };
+    if (id === quote.id) return { symbol: quote.symbol, precision: quote.precision };
+    const a = m.assets.get(id);
+    return a ? { symbol: a.symbol, precision: a.precision } : undefined;
+  };
   const maxCum = Math.max(bids[bids.length - 1]?.cum ?? 0, asks[asks.length - 1]?.cum ?? 0, 1e-12);
   const pick = (v: number) => { setMode('limit'); setPicked({ v, n: Date.now() }); };
   const cancel = async (id: string) => {
@@ -165,10 +189,12 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
             {candles.data ? <PriceChart candles={candles.data.candles} mode={chartMode} span={tfObj.span} bucket={tfObj.bucket * tfObj.group} lang={lang} quote={quote.symbol} /> : <div className="chart"><div className="chart-empty muted">{candles.error ?? t('加载图表…', 'Loading chart…')}</div></div>}
           </Panel>
           <div className="m-token-tabs m-only" data-testid="m-token-tabs">
-            <Tabs value={mView} onChange={(v) => { setMView(v); if (v === 'book' || v === 'trades') setSide(v); if (v === 'pools' || v === 'about') setBottom(v === 'pools' ? 'pools' : 'about'); }} testid="m-token-tab" className="m-seg" items={[
+            <Tabs value={mView} onChange={(v) => { setMView(v); if (v === 'book' || v === 'trades' || v === 'mine') setSide(v); if (v === 'pools' || v === 'about' || v === 'orders') setBottom(v === 'about' ? 'about' : v === 'pools' ? 'pools' : 'orders'); }} testid="m-token-tab" className="m-seg" items={[
               { id: 'book', label: t('订单簿', 'Order book') },
               { id: 'trades', label: t('成交', 'Trades') },
+              { id: 'mine', label: t('我的成交', 'My fills') },
               { id: 'trade', label: t('交易', 'Trade') },
+              { id: 'orders', label: t('挂单', 'Orders') },
               { id: 'pools', label: t('流动池', 'Pools') },
               { id: 'about', label: t('关于', 'About') },
             ]} />
@@ -182,19 +208,30 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
             {bottom === 'orders' ? (
               !w.account ? <div className="empty-state small muted">{t('连接钱包后查看你在此市场的挂单', 'Connect your wallet to see your orders in this market')}</div> :
               !myOrders.length ? <div className="empty-state small muted" data-testid="no-orders">{t('此市场没有挂单', 'No open orders in this market')}</div> : (
-                <table className="tbl" data-testid="open-orders">
-                  <thead><tr><th>{t('方向', 'Side')}</th><th>{t('价格', 'Price')}</th><th>{t('数量', 'Amount')}</th><th>{t('过期', 'Expires')}</th><th /></tr></thead>
-                  <tbody>{myOrders.map((o) => {
-                    const op = orderPrice(o, tid, { [tid]: token.precision, [qid]: quote.precision });
-                    const forSale = Number(o.for_sale) / 10 ** (o.sell_price.base.asset_id === tid ? token.precision : quote.precision);
-                    const amt = op.side === 'sell' ? forSale : forSale / op.price;
-                    return <tr key={o.id}><td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td>
-                      <button className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="edit-order">{t('改单', 'Update')}</button>
-                      <button className="small-btn" onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button>
-                      {editing === o.id && w.account ? <EditOrder order={o} accountId={w.account.id} precision={(id) => (id === tid ? token.precision : quote.precision)} onSubmit={async (opn) => { const r = await w.sign([opn]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
-                    </td></tr>;
-                  })}</tbody>
-                </table>
+                <>
+                  <div className="order-toolbar" data-testid="market-orders-toolbar">
+                    {checkedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(checkedOrders)} data-testid="cancel-selected">{t(`撤销所选 (${checkedOrders.length})`, `Cancel selected (${checkedOrders.length})`)}</button> : null}
+                    <button type="button" className="small-btn" onClick={() => setCancelOrders(myOrders)} data-testid="cancel-market">{t('撤销本市场全部挂单', 'Cancel all in this market')}</button>
+                  </div>
+                  <div className="tbl-wrap"><table className="tbl" data-testid="open-orders">
+                    <thead><tr>
+                      <th className="check"><input ref={(el) => { if (el) el.indeterminate = checkedOrders.length > 0 && !allOn; }} type="checkbox" className="order-check" checked={allOn} onChange={() => setChecked(allOn ? new Set() : new Set(myOrders.map((o) => o.id)))} aria-label={t('全选挂单', 'Select all orders')} data-testid="market-check-all" /></th>
+                      <th>{t('方向', 'Side')}</th><th>{t('价格', 'Price')}</th><th>{t('数量', 'Amount')}</th><th>{t('过期', 'Expires')}</th><th />
+                    </tr></thead>
+                    <tbody>{myOrders.map((o) => {
+                      const op = orderPrice(o, tid, { [tid]: token.precision, [qid]: quote.precision });
+                      const forSale = Number(o.for_sale) / 10 ** (o.sell_price.base.asset_id === tid ? token.precision : quote.precision);
+                      const amt = op.side === 'sell' ? forSale : forSale / op.price;
+                      return <tr key={o.id}>
+                        <td className="check"><input type="checkbox" className="order-check" checked={checked.has(o.id)} onChange={() => toggleCheck(o.id)} aria-label={t('选择这笔挂单', 'Select this order')} data-testid="order-check" /></td>
+                        <td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td>
+                        <button type="button" className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="edit-order">{t('改单', 'Update')}</button>
+                        <button type="button" className="small-btn" onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button>
+                        {editing === o.id && w.account ? <EditOrder order={o} accountId={w.account.id} precision={(id) => (id === tid ? token.precision : quote.precision)} onSubmit={async (opn) => { const r = await w.sign([opn]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
+                      </td></tr>;
+                    })}</tbody>
+                  </table></div>
+                </>
               )
             ) : bottom === 'pools' ? (
               <table className="tbl" data-testid="pools-table">
@@ -215,7 +252,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
         </div>
 
         <Panel className="col-book" testid="book-panel">
-          <Tabs value={side} onChange={setSide} testid="book-tab" items={[{ id: 'book', label: t('订单簿', 'Order book') }, { id: 'trades', label: t('最近成交', 'Trades') }]} />
+          <Tabs value={side} onChange={setSide} testid="book-tab" items={[{ id: 'book', label: t('订单簿', 'Order book') }, { id: 'trades', label: t('最近成交', 'Trades') }, { id: 'mine', label: t('我的成交', 'My fills') }]} />
           {side === 'book' ? (
             <div className="book" data-testid="order-book">
               <div className="book-row head muted small"><span>{t('价格', 'Price')} ({quote.symbol})</span><span>{t('数量', 'Size')} ({token.symbol})</span><span>{t('合计', 'Total')}</span></div>
@@ -232,7 +269,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
               </div>
               {!bids.length && !asks.length ? <div className="empty-state small muted">{t('订单簿为空', 'Order book is empty')}</div> : null}
             </div>
-          ) : (
+          ) : side === 'trades' ? (
             <div className="book trades" data-testid="trades">
               <div className="book-row head muted small"><span>{t('价格', 'Price')} ({quote.symbol})</span><span>{t('数量', 'Size')} ({token.symbol})</span><span>{t('时间', 'Time')}</span></div>
               {(trades.data ?? []).map((x: any) => (
@@ -243,7 +280,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
               ))}
               {trades.data && !trades.data.length ? <div className="empty-state small muted">{t('近 30 天没有订单簿成交', 'No order-book trades in 30 days')}</div> : null}
             </div>
-          )}
+          ) : <MyFills token={token} quote={quote} />}
         </Panel>
 
         <div className="col-trade">
@@ -255,6 +292,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
           ) : null}
         </div>
       </div>
+      {cancelOrders && w.account ? <CancelOrdersDialog accountId={w.account.id} orders={cancelOrders} look={look} onClose={() => setCancelOrders(null)} /> : null}
     </div>
   );
 }

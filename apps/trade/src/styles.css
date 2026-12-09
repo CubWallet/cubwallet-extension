@@ -228,6 +228,7 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 
 /* toasts */
 .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
+body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 .toast { display: flex; align-items: center; gap: 8px; background: var(--bg1); border: 1px solid var(--line2); border-radius: 12px; padding: 10px 14px; max-width: 420px; box-shadow: 0 10px 30px rgba(0,0,0,.5); font-size: 13px; }
 .toast.ok svg:first-child { color: var(--up); } .toast.err svg:first-child { color: var(--down); }
 
@@ -279,6 +280,12 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 .modal-veil { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: center; padding: 8vh 16px 16px; background: rgba(8, 9, 12, .62); backdrop-filter: blur(3px); overflow-y: auto; }
 .modal { width: 440px; max-width: 100%; padding: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); }
 .modal .panel-head { margin-bottom: 12px; }
+.modal-veil:has(.cancel-modal) { align-items: center; padding: 16px; overflow: hidden; }
+.cancel-modal { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; }
+.cancel-modal .panel-head { margin: 0; padding: 14px 16px 8px; flex: none; }
+.cancel-scroll { overflow: auto; min-height: 0; padding: 4px 16px 12px; }
+.cancel-actions { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--line); background: var(--bg1); }
+.cancel-actions .cta { width: 100%; }
 .icon-btn { background: transparent; border: none; padding: 4px; color: var(--fg2); }
 .field { display: flex; flex-direction: column; gap: 5px; position: relative; }
 .field textarea { font: inherit; color: var(--fg); background: var(--bg2); border: 1px solid var(--line2); border-radius: 10px; padding: 8px 10px; outline: none; resize: vertical; min-height: 44px; }
@@ -292,7 +299,36 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
 .asset-list button { width: 100%; background: transparent; border: none; border-radius: 9px; padding: 7px 8px; justify-content: flex-start; }
 .asset-list button.on, .asset-list button:hover { background: var(--bg3) !important; }
 .asset-list .r { margin-left: auto; font-variant-numeric: tabular-nums; }
-.row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; }
+.row-actions { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.order-toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin: 0 0 8px; }
+.order-toolbar .small-btn { white-space: normal; text-align: center; }
+.order-check { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.tbl .check { width: 36px; padding-right: 0; }
+.cancel-list { margin: 0; display: grid; gap: 8px; }
+.cancel-list div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.cancel-list dt { color: var(--fg2); flex: none; }
+.cancel-list dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.col-book > .tabs { overflow-x: auto; }
+.col-book > .tabs button { flex: 0 0 auto; white-space: nowrap; }
+.fills { display: flex; flex-direction: column; gap: 8px; max-height: 640px; overflow: auto; }
+.fill-card { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.fill-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.fill-side { display: flex; align-items: center; gap: 6px; flex: none; }
+.fill-meta { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.fill-time-full { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+.fill-time-short { display: none; }
+.fills-search { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; flex-wrap: nowrap; }
+.fills-search .fills-status { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 0.35em; min-width: 0; text-align: center; }
+.fills-stop { min-height: 36px; padding: 0 16px; font-size: 13px; font-weight: 600; flex: none; }
+.fill-phrase { white-space: nowrap; }
+.fill-note { gap: 2px; padding: 12px 8px; }
+.fill-note p { margin: 0; white-space: nowrap; }
+.fill-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; margin: 0; }
+.fill-grid div { min-width: 0; }
+.fill-grid dt { color: var(--fg3); font-size: 11px; }
+.fill-grid dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fill-fee-row { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fill-fee-row dt, .fill-fee-row dd { white-space: nowrap; }
 
 /* mobile-only chrome: hidden on desktop so the existing layout is unchanged */
 .m-section, .m-search-btn, .m-only { display: none; }
@@ -388,9 +424,15 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   .token-page.m-view-about .chart-panel { display: none; }
   .token-page .col-book > .tabs,
   .token-page .bottom-panel > .tabs { display: none; }
+  .token-page.m-view-mine .col-trade,
+  .token-page.m-view-mine .bottom-panel,
+  .token-page.m-view-orders .col-book,
+  .token-page.m-view-orders .col-trade,
+  .token-page.m-view-orders .chart-panel { display: none; }
 
   .foot { flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); }
   .toasts { left: 10px; right: 10px; bottom: 10px; }
+  body:has(.modal-veil) .toasts { top: max(8px, env(safe-area-inset-top)); bottom: auto; }
   .toast { max-width: none; }
 
   .perps-hero { padding: 24px 4px; gap: 20px; min-height: 0; }
@@ -404,6 +446,15 @@ a.cta { display: inline-flex; width: auto; padding: 11px 22px; }
   .pf-actions { flex-direction: row; flex-wrap: wrap; }
   .hero-empty { margin: 24px auto; padding: 24px 16px; }
   .small-btn { padding: 8px 12px; min-height: 36px; }
+  .fills-stop { min-height: 40px; padding: 0 18px; }
+  .order-check { width: 22px; height: 22px; }
+  .order-toolbar { justify-content: stretch; }
+  .order-toolbar .small-btn { flex: 1 1 auto; justify-content: center; min-height: 40px; }
+  .fills { max-height: none; }
+  .fill-top { flex-wrap: nowrap; }
+  .fill-time-full { display: none; }
+  .fill-time-short { display: inline; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .fill-meta { flex: none; }
   .side-toggle button, .cta { min-height: 44px; }
 
   [data-testid="holdings-table"] th:nth-child(3),
