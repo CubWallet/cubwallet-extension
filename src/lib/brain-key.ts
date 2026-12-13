@@ -55,12 +55,26 @@ export const BTS_HD_PATHS = {
   memo: "m/48'/1'/3'/0'/0'",
 } as const;
 
+/** BIP39 mnemonics are only these lengths. Other phrases are legacy brain keys. */
+const BIP39_WORD_COUNTS = new Set([12, 15, 18, 21, 24]);
+
+export function isBip39WordCount(normalized: string): boolean {
+  return BIP39_WORD_COUNTS.has(normalized.split(' ').length);
+}
+
 export async function hdBitsharesKeys(normalized: string): Promise<{ owner: Uint8Array; active: Uint8Array; memo: Uint8Array }> {
   // Sync PBKDF2. mnemonicToSeed() uses pbkdf2Async, which yields via
   // globalThis.setTimeout. Inside the LavaMoat compartment for @noble/hashes
   // that property is not the host timer, so import fails with
   // "t.setTimeout is not a function". 2048 SHA-512 rounds stay on this call.
-  const seed = mnemonicToSeedSync(normalized, '');
+  let seed: Uint8Array;
+  try {
+    seed = mnemonicToSeedSync(normalized, '');
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/invalid mnemonic/i.test(msg)) throw biError('助记词无效', 'Invalid mnemonic');
+    throw e;
+  }
   const master = HDKey.fromMasterSeed(seed);
   const take = (path: string) => {
     const node = master.derive(path);
@@ -70,12 +84,17 @@ export async function hdBitsharesKeys(normalized: string): Promise<{ owner: Uint
   return { owner: take(BTS_HD_PATHS.owner), active: take(BTS_HD_PATHS.active), memo: take(BTS_HD_PATHS.memo) };
 }
 
-/** All candidate keys (3 HD + 1 seq-less + 10 sequenced). */
+/**
+ * Candidate keys. A BIP39-length phrase also gets the 3 HD keys.
+ * Any other length skips HD (the library rejects it) and still returns the legacy keys.
+ */
 export async function deriveBrainKeySet(input: string): Promise<DerivedBrainKey[]> {
   const n = normalizeBrainKey(input);
   const out: DerivedBrainKey[] = [];
-  const hd = await hdBitsharesKeys(n);
-  out.push({ source: 'hd-owner', priv: hd.owner }, { source: 'hd-active', priv: hd.active }, { source: 'hd-memo', priv: hd.memo });
+  if (isBip39WordCount(n)) {
+    const hd = await hdBitsharesKeys(n);
+    out.push({ source: 'hd-owner', priv: hd.owner }, { source: 'hd-active', priv: hd.active }, { source: 'hd-memo', priv: hd.memo });
+  }
   out.push({ source: 'brain', priv: legacyBrainKey(n) });
   for (let i = 0; i < 10; i++) out.push({ source: `brain-${i}`, priv: legacyBrainKey(n, i) });
   return out;

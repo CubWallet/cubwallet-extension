@@ -119,6 +119,10 @@ describe('advanced registration status', () => {
     expect(registrationServiceStatus(false, 'en')).toBe('Not configured');
     const settings = read('src/ui/settings.tsx');
     const advanced = settings.slice(settings.indexOf('function Advanced'), settings.indexOf('function About'));
+    expect(advanced).toContain("t('免费注册', 'Free registration')");
+    expect(advanced).not.toMatch(/水龙头/);
+    expect(read('src/ui/create-account.tsx')).not.toMatch(/水龙头/);
+    expect(read('src/ui/create-account.tsx')).not.toContain('34.182.28.26');
     expect(advanced).toContain('data-testid="registration-status"');
     expect(advanced).toContain('registrationServiceStatus(net.faucet.length > 0, lang)');
     expect(advanced).not.toMatch(/\{\s*net\.faucet\s*\}/);

@@ -64,7 +64,7 @@ function NameStep({ network, initial, onNext, onBack, onImportInstead }: { netwo
     : !chk ? null
     : chk.error ? { cls: 'bad', text: t(...(NAME_ERRORS[chk.error] ?? [chk.error, chk.error])) }
     : !chk.available ? { cls: 'bad', text: t('该名称已被注册。如果这是你的账户,请改为导入。', 'Taken. If it is yours, import it instead.') }
-    : !chk.cheap ? { cls: 'warn-t', text: t('高级名称(不含数字或 -):注册费较高,公共水龙头不支持。建议加入数字或连字符。', 'Premium name (no digit or "-"): expensive, public faucets refuse it. Add a digit or "-".') }
+    : !chk.cheap ? { cls: 'warn-t', text: t('高级名称(不含数字或 -):费用较高,不能免费注册。建议加入数字或连字符。', 'Premium name (no digit or "-"): more expensive, and free registration is not available. Add a digit or "-".') }
     : { cls: 'good', text: t('可以注册 ✓', 'Available ✓') };
   const ok = !!chk && !chk.error && chk.available === true;
   return (
@@ -186,7 +186,6 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [wp, setWp] = useState(walletPassword ?? '');
   useEffect(() => { void send({ type: 'previewKeys', name, phrase }).then(setPubs, () => {}); }, [name, phrase]);
-  const faucetHost = net.faucet ? new URL(net.faucet).host : '';
   return (
     <div className="ob-step" data-testid="ob-register">
       <h1 className="ob-title">{t('在链上注册账户', 'Register the account on chain')}</h1>
@@ -197,14 +196,14 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
         </label>
       ) : null}
       <p className="muted">{t(
-        `与以太坊不同,BitShares 账户必须先在链上注册(需要手续费,通常由注册人/水龙头支付),才能收款。账户名:${name}`,
-        `Unlike Ethereum, a BitShares account must be registered on chain (a fee, usually paid by a registrar or faucet) before it can receive funds. Name: ${name}`)}</p>
+        `与以太坊不同,BitShares 账户必须先在链上注册(需要手续费),才能收款。账户名:${name}`,
+        `Unlike Ethereum, a BitShares account must be registered on chain (a fee is required) before it can receive funds. Name: ${name}`)}</p>
       {net.faucet && !manual ? (
         <div className="card">
-          <b>{t('通过公共水龙头免费注册', 'Free registration via public faucet')}</b>
+          <b>{t('通过第三方服务免费注册', 'Free registration via a third-party service')}</b>
           <p className="small muted">{t(
-            `将把账户名和 3 个公钥(不含私钥)发送给第三方服务 ${faucetHost},由其支付注册费并在 ${net.label} 上创建账户。账户名和公钥会公开在链上。`,
-            `Sends the name and the 3 public keys (never private keys) to the third-party service ${faucetHost}, which pays the fee and creates the account on ${network}. Name and keys become public on chain.`)}</p>
+            `将把账户名和 3 个公钥(不含私钥)发送给第三方服务,由其支付费用并在 ${net.label} 上创建账户。账户名和公钥会公开在链上。`,
+            `Sends the name and the 3 public keys (never private keys) to a third-party service, which pays the fee and creates the account on ${network}. Name and keys become public on chain.`)}</p>
           <button className="primary big" data-testid="ob-register-faucet" disabled={busy || !pubs} onClick={() => void run(async () => {
             await send({ type: 'registerAccount', name, phrase, walletPassword: walletPassword || wp || undefined });
             onDone({ imported: true, name });
@@ -214,7 +213,7 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
       ) : (
         <div className="card" data-testid="ob-register-keys">
           <b>{t('请注册人用以下公钥创建账户', 'Give these public keys to a registrar')}</b>
-          {!net.faucet ? <p className="small muted">{t(`${net.label} 目前没有已知可用的公共水龙头。`, `No known public faucet is available for ${network}.`)}</p> : null}
+          {!net.faucet ? <p className="small muted">{t(`${net.label} 目前不能免费注册。`, `Free registration is not available on ${network}.`)}</p> : null}
           <p className="small muted">{t('可以请已有账户的朋友、交易所或网关用「注册账户」功能创建:', 'A friend with an account, an exchange or a gateway can create it with "register account":')}</p>
           {pubs ? (['owner', 'active', 'memo'] as const).map((r) => (
             <div key={r} className="kv"><span>{r}</span><CopyChip text={pubs[r]} display={`${pubs[r].slice(0, 12)}…${pubs[r].slice(-6)}`} /></div>
@@ -231,7 +230,7 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
             }
           })}>{t('已注册,立即导入', 'Registered — import now')}</button>
           {checkMsg ? <div className="small bad">{checkMsg}</div> : null}
-          {net.faucet ? <button className="link" onClick={() => setManual(false)}>{t('返回水龙头注册', 'Back to faucet registration')}</button> : null}
+          {net.faucet ? <button className="link" onClick={() => setManual(false)}>{t('返回免费注册', 'Back to free registration')}</button> : null}
         </div>
       )}
       <ErrorBox error={error} />

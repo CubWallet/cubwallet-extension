@@ -4,7 +4,7 @@ import '../lib/hardening';
  * UI pages receive public data, decoded views and results — never key material, with one
  * explicit exception: 'revealKeys' (private-key export) after the user re-enters the wallet password.
  */
-import { errorEnOf } from '../lib/error-en';
+import { errorEnOf, presentError } from '../lib/error-en';
 import { ChainClient, probeNode } from '../lib/chain';
 import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
@@ -3091,9 +3091,8 @@ chrome.runtime.onMessage.addListener((req: UiRequest, sender, sendResponse: (r: 
     (result) => sendResponse({ ok: true, result }),
     (e) => {
       const err = e as { message?: string; en?: string };
-      const error = err.message || String(e);
-      const errorEn = err.en || errorEnOf(error);
-      sendResponse(errorEn ? { ok: false, error, errorEn } : { ok: false, error });
+      const parts = presentError(err.message || String(e), err.en);
+      sendResponse(parts.en ? { ok: false, error: parts.zh, errorEn: parts.en } : { ok: false, error: parts.zh });
     },
   );
   return true;

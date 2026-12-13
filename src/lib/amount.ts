@@ -1,14 +1,13 @@
 /** Integer-only amount formatting/parsing (no floating point). */
-import { errorEnOf } from './error-en';
+import { presentError } from './error-en';
 
 export interface BiError extends Error { en: string }
 
 export function shownError(e: unknown, tr: (zh: string, en: string) => string): string {
   const err = e as BiError;
-  const msg = err?.message || String(e);
-  const en = err?.en || errorEnOf(msg);
-  if (en) return tr(msg, en);
-  return msg;
+  const parts = presentError(err?.message || String(e), err?.en);
+  if (parts.en) return tr(parts.zh, parts.en);
+  return parts.zh;
 }
 
 export function biError(zh: string, en: string): BiError {

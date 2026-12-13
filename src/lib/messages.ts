@@ -1,5 +1,5 @@
 import { biError } from './amount';
-import { errorEnOf } from './error-en';
+import { presentError } from './error-en';
 import type { NetworkId } from './networks';
 
 export interface AccountMeta {
@@ -431,8 +431,8 @@ export async function send<T = any>(req: UiRequest): Promise<T> {
   const res = (await chrome.runtime.sendMessage(req)) as UiResponse<T> | undefined;
   if (!res) throw biError('后台无响应', 'The background service did not respond');
   if (!res.ok) {
-    const en = res.errorEn || errorEnOf(res.error);
-    throw en ? biError(res.error, en) : new Error(res.error);
+    const parts = presentError(res.error, res.errorEn);
+    throw parts.en ? biError(parts.zh, parts.en) : new Error(parts.zh);
   }
   return res.result;
 }

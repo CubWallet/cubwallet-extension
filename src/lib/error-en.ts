@@ -54,6 +54,7 @@ const EXACT: Record<string, string> = {
   "创建资产缺少参数": "Creating an asset requires its parameters",
   "初始抵押率不能低于维持抵押率": "The initial collateral ratio cannot be below the maintenance ratio",
   "助记词不能为空": "The phrase cannot be empty",
+  "助记词无效": "Invalid mnemonic",
   "区块浏览器地址不能包含 # 路由(钱包会自动追加 #/tx/… 等)": "An explorer URL cannot contain a # route (the wallet appends #/tx/… and similar)",
   "区块浏览器地址不能包含用户名或密码": "An explorer URL cannot contain a username or password",
   "区块浏览器地址必须以 https:// 开头": "The explorer URL must start with https://",
@@ -391,6 +392,16 @@ function labeled(message: string): string | undefined {
 
 function translateTail(tail: string, depth: number): string {
   return tail.split('; ').map((part) => errorEnOf(part, depth + 1) ?? part).join('; ');
+}
+
+/**
+ * Pair shown in the UI. A bare English "Invalid mnemonic" from the HD library
+ * is rewritten so Chinese mode does not display that English sentence.
+ */
+export function presentError(message: string, en?: string): { zh: string; en?: string } {
+  if (message === 'Invalid mnemonic') return { zh: '助记词无效', en: en || 'Invalid mnemonic' };
+  const mapped = en || errorEnOf(message);
+  return { zh: message, en: mapped };
 }
 
 /** English sentence for a Chinese error message, or undefined when it is already English. */

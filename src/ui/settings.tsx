@@ -271,7 +271,7 @@ function Advanced({ state, nav }: { state: WalletState; nav: Nav }) {
         <dl className="kv-list small">
           <dt>chain_id</dt><dd className="mono break">{net.chainId}</dd>
           <dt>{t('地址前缀', 'Prefix')}</dt><dd>{net.prefix}</dd>
-          <dt>{t('注册水龙头', 'Faucet')}</dt><dd data-testid="registration-status">{registrationServiceStatus(net.faucet.length > 0, lang)}</dd>
+          <dt>{t('免费注册', 'Free registration')}</dt><dd data-testid="registration-status">{registrationServiceStatus(net.faucet.length > 0, lang)}</dd>
         </dl>
         <a className="btn" href="https://cubwallet.github.io/test-dapp/" target="_blank" rel="noreferrer noopener">{t('dApp 测试页面', 'dApp test page')}</a>
       </div>
