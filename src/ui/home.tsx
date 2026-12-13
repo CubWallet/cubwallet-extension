@@ -266,6 +266,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
             onPool={(id) => nav.go('defi', `pool/${id}`)}
             onCredit={() => nav.go('defi', 'credit')}
             onSmartcoin={() => nav.go('defi', 'smartcoin')}
+            onCreatePool={() => nav.go('defi', 'pool-create')}
           />
         ) : (
           <>

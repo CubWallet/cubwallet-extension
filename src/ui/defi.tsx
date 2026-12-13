@@ -11,6 +11,7 @@ import type { Nav } from './nav';
 import { parseDefiTarget, type DefiSection } from './route';
 import { SmartcoinScreen } from './smartcoin';
 import { PoolLpScreen } from './pool-lp';
+import { PoolCreateScreen } from './pool-create';
 import { OrdersScreen } from './orders';
 import { VotingScreen } from './voting';
 import { WitnessScreen } from './witness';
@@ -50,7 +51,8 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
   if (section === 'flash') return <FlashForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'ltm') return <LtmForm state={state} account={account} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
-  if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} initialPoolId={target.poolId} />;
+  if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} initialPoolId={target.poolId} onCreate={() => open('pool-create')} />;
+  if (section === 'pool-create') return <PoolCreateScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} onOpenPool={(id) => nav.tab('defi', `pool/${id}`)} onUpgrade={() => open('ltm')} />;
   if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} focusOrderId={target.orderId} />;
   if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => open('menu')} />;
@@ -73,6 +75,11 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
           <button type="button" className="defi-card" data-testid="defi-pool" onClick={() => open('pool')}>
             <span className="action-icon"><Icon name="swap" /></span>
             <span className="grow left"><b>{t('流动池注资 / 撤资', 'Pool deposit / withdraw')}</b></span>
+            <Icon name="right" size={16} />
+          </button>
+          <button type="button" className="defi-card" data-testid="defi-pool-create" onClick={() => open('pool-create')}>
+            <span className="action-icon"><Icon name="plus" /></span>
+            <span className="grow left"><b>{t('创建流动池', 'Create liquidity pool')}</b></span>
             <Icon name="right" size={16} />
           </button>
           <button type="button" className="defi-card" data-testid="defi-assets" onClick={() => nav.go('asset-tools', 'create')}>

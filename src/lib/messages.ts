@@ -1,6 +1,7 @@
 import { biError } from './amount';
 import { presentError } from './error-en';
 import type { NetworkId } from './networks';
+import type { ShareAssetSnapshot } from './pool-create';
 
 export interface AccountMeta {
   id: string;
@@ -199,6 +200,10 @@ export type UiRequest =
   | { type: 'getVestingBalances'; accountId: string }
   | { type: 'getHtlcs'; accountId: string }
   | { type: 'getPoolChoices'; accountId: string; assetId?: string }
+  | { type: 'getPoolCreateContext'; accountId: string }
+  | { type: 'inspectPoolShare'; accountId: string; query: string; assetA?: string; assetB?: string }
+  | { type: 'estimatePoolCreateFee'; accountId: string; operations: unknown[] }
+  | { type: 'findCreatedPool'; shareAssetId?: string; symbol?: string }
   | { type: 'getAccountTickets'; accountId: string }
   | { type: 'listSametFunds'; assetId?: string }
   | { type: 'getWorkers' }
@@ -555,6 +560,33 @@ export interface SmartcoinState {
   positions: CallPositionView[];
   market?: BitassetMarketView;
   bids?: CollateralBidView[];
+}
+
+export interface PoolCreateContext {
+  isLifetime: boolean;
+  nextAssetId: string | null;
+  nextPoolId: string | null;
+  eligible: ShareAssetSnapshot[];
+  issuerListFailed: boolean;
+}
+
+export interface PoolShareInspect {
+  asset: ShareAssetSnapshot | null;
+  problems: { zh: string; en: string }[];
+}
+
+export interface PoolCreateFeeEstimate {
+  total: string;
+  assetId: string;
+  symbol: string;
+  precision: number;
+  lines: { name: string; amount: string; assetId: string }[];
+  mixed: boolean;
+}
+
+export interface CreatedPoolLookup {
+  shareAssetId: string | null;
+  poolId: string | null;
 }
 
 export interface PoolLiquidityView {

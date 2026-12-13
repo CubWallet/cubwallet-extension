@@ -623,7 +623,7 @@ export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletSta
       {hub === 'orders' ? (
         <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded />
       ) : hub === 'pool' ? (
-        <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded />
+        <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded onCreate={() => nav.go('defi', 'pool-create')} />
       ) : (
         <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />
       )}

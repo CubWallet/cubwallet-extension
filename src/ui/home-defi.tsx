@@ -13,7 +13,7 @@ import type { Currency } from '../lib/settings';
 type Prices = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
 
 export function HomeDefiPanel({
-  view, loading, error, currency, prices, onRetry, onPool, onCredit, onSmartcoin,
+  view, loading, error, currency, prices, onRetry,   onPool, onCredit, onSmartcoin, onCreatePool,
 }: {
   view: HomeDefiView | null;
   loading: boolean;
@@ -24,6 +24,7 @@ export function HomeDefiPanel({
   onPool: (poolId: string) => void;
   onCredit: () => void;
   onSmartcoin: () => void;
+  onCreatePool?: () => void;
 }) {
   const t = useT();
   const { lang } = usePrefs();
@@ -54,7 +55,10 @@ export function HomeDefiPanel({
     <div className="home-defi" data-testid="home-defi">
       {view.pools.length || view.notes.pools ? (
         <section>
-          <h3 className="defi-sub">{t('流动池', 'Liquidity pools')}</h3>
+          <div className="section-head">
+            <h3 className="defi-sub">{t('流动池', 'Liquidity pools')}</h3>
+            {onCreatePool ? <button type="button" className="small-btn" data-testid="home-pool-create" onClick={onCreatePool}>{t('创建', 'Create')}</button> : null}
+          </div>
           {note(view.notes.pools, 'home-defi-pools-error')}
           {view.pools.map((p) => {
             const value = fiat([
@@ -126,7 +130,12 @@ export function HomeDefiPanel({
           ))}
         </section>
       ) : null}
-      {!rows && !notes ? <div className="empty" data-testid="home-defi-empty">{t('这个账户还没有流动池、借贷或抵押债仓。', 'This account has no pool, lending, or margin positions.')}</div> : null}
+      {!rows && !notes ? (
+        <div className="empty" data-testid="home-defi-empty">
+          {t('这个账户还没有流动池、借贷或抵押债仓。', 'This account has no pool, lending, or margin positions.')}
+          {onCreatePool ? <div><button type="button" className="small-btn" data-testid="home-pool-create" onClick={onCreatePool}>{t('创建流动池', 'Create liquidity pool')}</button></div> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -17,6 +17,7 @@ describe('full-view hash routing', () => {
     expect(parseHash('#/defi/menu')).toEqual([{ name: 'defi' }]);
     expect(parseHash('#/defi/nope')).toEqual([{ name: 'defi' }]);
     expect(parseHash('#/defi/orders')).toEqual([{ name: 'defi', arg: 'orders' }]);
+    expect(parseHash('#/defi/pool-create')).toEqual([{ name: 'defi', arg: 'pool-create' }]);
     expect(parseHash('#/defi/orders/1.7.42')).toEqual([{ name: 'defi', arg: 'orders/1.7.42' }]);
     expect(parseHash('#/defi/orders%2F1.7.42')).toEqual([{ name: 'defi', arg: 'orders/1.7.42' }]);
     expect(parseHash('#/history')).toEqual([{ name: 'history' }]);
