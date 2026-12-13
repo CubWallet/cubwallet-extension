@@ -171,9 +171,12 @@ export type UiRequest =
   | { type: 'setCustomAsset'; id: string; add: boolean }
   | { type: 'getMarketMid'; sell: string; receive: string }
   | { type: 'swapPools'; asset: string }
+  | { type: 'swapRoutes'; from: string; to?: string; amount?: string; slippageBps?: number }
   | { type: 'prepareSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
   | { type: 'executeSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
   | { type: 'previewSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
+  | { type: 'previewSwapRoute'; account: string; fromAsset: string; toAsset: string; amount: string; slippageBps: number; pools: string[]; minToReceive: string }
+  | { type: 'executeSwapRoute'; account: string; fromAsset: string; toAsset: string; amount: string; slippageBps: number; pools: string[]; minToReceive: string; allowUnverified?: boolean }
   | { type: 'lookupAccounts'; prefix: string; limit?: number }
   | { type: 'estimateTransferFee'; from: string; to?: string; assetId: string; memo?: string }
   | { type: 'getPrices'; assetIds: string[] }
@@ -211,7 +214,8 @@ export type UiRequest =
   | { type: 'getProposalParams' }
   | { type: 'getHomeAlerts' }
   | { type: 'getIssuerAsset'; assetId: string; accountId?: string }
-  | { type: 'estimateSwapFee'; account: string };
+  | { type: 'estimateSwapFee'; account: string }
+  | { type: 'estimateSwapRouteFee'; account: string; hops: number };
 
 export interface AccountSecurityView {
   accountId: string;
@@ -298,6 +302,67 @@ export interface SwapCheck {
   enough?: boolean;
   priceImpactBps?: number;
   error?: string;
+}
+
+/** One hop of a wallet swap route. Amounts are integer strings in asset precision. */
+export interface SwapHopView {
+  poolId: string;
+  sellAsset: string;
+  receiveAsset: string;
+  amountToSell: string;
+  expected: string;
+  minReceive: string;
+  poolTakerFee: string;
+  makerMarketFee: string;
+  takerMarketFee: string;
+  takerFeePercent: number;
+  withdrawalFeePercent: number;
+  assetA: string;
+  assetB: string;
+  balanceA: string;
+  balanceB: string;
+  shareAsset: string;
+}
+
+export interface SwapRouteView {
+  id: string;
+  poolIds: string[];
+  hops: SwapHopView[];
+  fromAsset: string;
+  toAsset: string;
+  intermediate?: string;
+  unverified: boolean;
+  amountIn: string;
+  expectedOut: string;
+  minOut: string;
+  priceImpactBps: number;
+  hop1ToleranceBps: number;
+  remainingSlippageBps: number;
+  intermediateDust: string;
+}
+
+export interface SwapRoutesView {
+  from: string;
+  to: string | null;
+  /** Echo of the amount that was quoted, or null when only reachability was requested. */
+  amount: string | null;
+  slippageBps: number | null;
+  reachable: string[];
+  assets: Record<string, import('./swap').SwapAsset>;
+  routes: SwapRouteView[];
+  /** Human units of `to` per 1 unit of `from` before an amount is typed. */
+  indicative: number | null;
+  /** First quote/restriction error when nothing could be priced. */
+  error?: string;
+  truncated: boolean;
+}
+
+export interface SwapRouteFee {
+  amount: string;
+  asset_id: string;
+  symbol: string;
+  precision: number;
+  hops: number;
 }
 
 

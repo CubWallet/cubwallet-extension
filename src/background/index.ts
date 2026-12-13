@@ -22,7 +22,7 @@ import {
   mergeAuthorities, assertSignable, RequiredAuth,
 } from '../lib/ops';
 import { collectIds, collectMemos, compactOpLine, describeOperation, opTypeName } from '../lib/describe';
-import { historyFacts } from '../lib/history-export';
+import { groupRoutedSwaps, historyFacts } from '../lib/history-export';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import {
   beginSignMessageRequest, dappText, findMemoPrivateKey, keyAuthPubs, looksLikeTransactionPreimage, memoKeyAlsoAuthority,
@@ -47,7 +47,7 @@ import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinS
 import { loadAccountTickets, loadCreditDeals, loadCreditOffers, loadHtlcs, loadPoolChoices, loadSametFunds, loadUnpaidOnOffer, loadVestingBalances, loadWorkers } from './extra-data';
 import { parseChainTime } from '../lib/credit';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
-import type { RankedAsset, SwapCheck, SwapPoolsView, WhitelistItem, WhitelistView } from '../lib/messages';
+import type { RankedAsset, SwapCheck, SwapHopView, SwapPoolsView, SwapRouteFee, SwapRouteView, SwapRoutesView, WhitelistItem, WhitelistView } from '../lib/messages';
 import type { AccountSecurityView, ProposalParams, ProposalView, SecurityPreview, SecurityUpdateRequest } from '../lib/messages';
 import type { AccountMeta, ApprovalView, AssetDetails, BalanceView, Contact, HistoryEntry, HistoryResult, LifetimeStatus, NameCheck, RevealedKey, SettingsView, TransferPreview, UiRequest, UiResponse, WalletOpsPreview, WalletState } from '../lib/messages';
 import { biError, parseAmount } from '../lib/amount';
@@ -61,6 +61,7 @@ import { accountUpdateIds, buildTxPreview, unavailablePreview, type PreviewCtx }
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalDisplayValue } from '../lib/prices';
 import { mergePendingHistory, sortHistoryNewestFirst, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
+import { findRoutes, indicativeRate, quoteRoute, reachableAssets, routeChainError, sequentialSwapChecks, type SwapRoute, type RouteHop } from '../lib/route';
 import * as store from './store';
 import type { Meta } from './store';
 import { createAutoLock } from './autolock';
@@ -210,11 +211,10 @@ async function getHistory(n: NetworkId, accountId: string, before: number | null
     return { id: it.id, time: it.time, block_num: it.block_num, trx_id: it.trx_id, trx_in_block: it.trx_in_block, op_in_trx: it.op_in_trx, opId: it.op[0], name: def?.name ?? `op_${it.op[0]}`, label: zhLabel, labelEn: opTypeName(def?.name ?? '', zhLabel, 'en'), summary, summaryEn, brief, briefEn, risk, direction, op: it.op as [number, Record<string, unknown>], result: it.result, ...facts };
   });
   if (await isUnlocked()) await attachHistoryMemos(items, s.preferences.language === 'en' ? '(could not decrypt memo)' : '(备注解密失败)');
+  items = groupRoutedSwaps(sortHistoryNewestFirst(items), assets);
   if (before == null) {
     const lang = s.preferences.language === 'en' ? 'en' : 'zh';
     items = mergePendingHistory(items, await store.getPendingTxs(), n, accountId, lang);
-  } else {
-    items = sortHistoryNewestFirst(items);
   }
   return { items, next: page.next, source: page.source, esError: page.esError };
 }
@@ -1299,37 +1299,28 @@ const EXCHANGE_OP = 63;
 async function swapAssets(n: NetworkId, ids: string[]): Promise<Record<string, SwapAsset>> {
   const objs = await client(n).call<any[]>('database', 'get_assets', [ids]);
   const out: Record<string, SwapAsset> = {};
-  for (const o of objs) if (o) out[o.id] = { id: o.id, symbol: o.symbol, precision: o.precision, options: { flags: o.options.flags, market_fee_percent: o.options.market_fee_percent, max_market_fee: String(o.options.max_market_fee), extensions: o.options.extensions, whitelist_markets: o.options.whitelist_markets ?? [], blacklist_markets: o.options.blacklist_markets ?? [] } };
+  for (const o of objs) if (o) out[o.id] = { id: o.id, symbol: o.symbol, precision: o.precision, options: { flags: o.options.flags, market_fee_percent: o.options.market_fee_percent, max_market_fee: String(o.options.max_market_fee), extensions: o.options.extensions, whitelist_markets: o.options.whitelist_markets ?? [], blacklist_markets: o.options.blacklist_markets ?? [], whitelist_authorities: Array.isArray(o.options.whitelist_authorities) ? o.options.whitelist_authorities.map(String) : [] } };
   return out;
 }
 const poolView = (p: any): PoolObject => ({ id: p.id, asset_a: p.asset_a, asset_b: p.asset_b, balance_a: String(p.balance_a), balance_b: String(p.balance_b), share_asset: p.share_asset, taker_fee_percent: p.taker_fee_percent, withdrawal_fee_percent: p.withdrawal_fee_percent, virtual_value: String(p.virtual_value) });
 
-/** Every top-level liquidity_pool_exchange op: re-quote against the pool as it is on chain now. */
+/**
+ * Every top-level liquidity_pool_exchange: re-quote in order. A later op that
+ * trades a pool an earlier op already traded sees that pool after the earlier fill.
+ */
 async function swapChecks(n: NetworkId, ops: Operation[]): Promise<SwapCheck[]> {
   const list = ops.map((o, i) => ({ o, i })).filter(({ o }) => o[0] === EXCHANGE_OP);
   if (!list.length) return [];
   const poolIds = [...new Set(list.map(({ o }) => String(o[1].pool)))];
-  let pools: any[] = [];
+  let raw: any[] = [];
   try {
-    pools = await client(n).call<any[]>('database', 'get_liquidity_pools', [poolIds, false, false]);
+    raw = await client(n).call<any[]>('database', 'get_liquidity_pools', [poolIds, false, false]);
   } catch {
     /* shown as unknown */
   }
-  const byId = new Map(pools.filter(Boolean).map((p) => [p.id, poolView(p)]));
-  const assets = byId.size ? await swapAssets(n, [...new Set([...byId.values()].flatMap((p) => [p.asset_a, p.asset_b]))]) : {};
-  return list.map(({ o, i }) => {
-    const d = o[1] as any;
-    const pool = byId.get(String(d.pool)) ?? null;
-    const c: SwapCheck = { path: String(i), pool, minToReceive: String(d.min_to_receive.amount) };
-    if (!pool) return { ...c, error: '链上找不到该流动池' };
-    try {
-      const q = quoteExchange(pool, d.amount_to_sell.asset_id, BigInt(d.amount_to_sell.amount), assets);
-      if (q.receiveAsset !== d.min_to_receive.asset_id) throw new Error('接收资产与流动池不匹配');
-      return { ...c, expectedReceive: q.receive.toString(), enough: q.receive >= BigInt(d.min_to_receive.amount), priceImpactBps: q.priceImpactBps };
-    } catch (e) {
-      return { ...c, error: (e as Error).message };
-    }
-  });
+  const pools = raw.filter(Boolean).map(poolView);
+  const assets = pools.length ? await swapAssets(n, [...new Set(pools.flatMap((p) => [p.asset_a, p.asset_b]))]) : {};
+  return sequentialSwapChecks(ops, pools, assets);
 }
 
 /** All pools that contain `asset` (paged), plus the asset parameters needed to quote. */
@@ -2323,12 +2314,217 @@ async function estimateTransferFee(req: Extract<import('../lib/messages').UiRequ
 
 /** Network fee of one liquidity_pool_exchange (flat fee schedule entry), in BTS satoshis. */
 async function estimateSwapFee(account: string): Promise<{ amount: string; asset_id: string; symbol: string; precision: number }> {
+  const fee = await estimateSwapRouteFee(account, 1);
+  return { amount: fee.amount, asset_id: fee.asset_id, symbol: fee.symbol, precision: fee.precision };
+}
+
+const swapFeeCache = new Map<string, { at: number; amount: bigint }>();
+function feeSatoshis(entry: any): bigint {
+  const top = Array.isArray(entry) ? entry[0] : entry;
+  return BigInt(String(top?.amount ?? 0));
+}
+
+/** Sum of `hops` liquidity_pool_exchange fees (1 or 2). Cached per network for a minute. */
+async function estimateSwapRouteFee(account: string, hops: number): Promise<SwapRouteFee> {
+  if (hops !== 1 && hops !== 2) throw new Error('兑换跳数无效');
   const meta = await store.getMeta();
   const n = meta.network;
-  const id = /^1\.2\.\d+$/.test(account) ? account : '1.2.0';
-  const ops = [[EXCHANGE_OP, { fee: { amount: 0, asset_id: '1.3.0' }, account: id, pool: '1.19.0', amount_to_sell: { amount: 1, asset_id: '1.3.0' }, min_to_receive: { amount: 1, asset_id: '1.3.1' }, extensions: [] }]];
-  const [fee] = await client(n).getRequiredFees(ops, '1.3.0');
-  return { amount: String(fee?.amount ?? 0), asset_id: '1.3.0', symbol: NETWORKS[n].coreSymbol, precision: 5 };
+  const key = `${n}:${hops}`;
+  const hit = swapFeeCache.get(key);
+  let total: bigint;
+  if (hit && Date.now() - hit.at < 60_000) total = hit.amount;
+  else {
+    const id = /^1\.2\.\d+$/.test(account) ? account : '1.2.0';
+    const one = [EXCHANGE_OP, { fee: { amount: 0, asset_id: '1.3.0' }, account: id, pool: '1.19.0', amount_to_sell: { amount: 1, asset_id: '1.3.0' }, min_to_receive: { amount: 1, asset_id: '1.3.1' }, extensions: [] }];
+    const fees = await client(n).getRequiredFees(Array.from({ length: hops }, () => one), '1.3.0');
+    total = 0n;
+    for (const fee of fees ?? []) total += feeSatoshis(fee);
+    swapFeeCache.set(key, { at: Date.now(), amount: total });
+  }
+  return { amount: total.toString(), asset_id: '1.3.0', symbol: NETWORKS[n].coreSymbol, precision: 5, hops };
+}
+
+const ROUTE_POOL_TTL_MS = 45_000;
+interface RouteUniverse { at: number; pools: PoolObject[]; assets: Record<string, SwapAsset>; truncated: boolean }
+const routeUniverseCache = new Map<NetworkId, RouteUniverse>();
+
+function bundledSafeIds(n: NetworkId): Set<string> {
+  const ids = new Set<string>(['1.3.0']);
+  for (const e of BUNDLED_WHITELIST) if (e.network === n) ids.add(e.id);
+  return ids;
+}
+
+/** Every funded pool on the network, plus the asset options needed to quote. Cached ~45 s. */
+async function loadRouteUniverse(n: NetworkId, force = false): Promise<RouteUniverse> {
+  const hit = routeUniverseCache.get(n);
+  if (!force && hit && Date.now() - hit.at < ROUTE_POOL_TTL_MS) return hit;
+  const raw: any[] = [];
+  let start: string | null = null;
+  let truncated = false;
+  for (let guard = 0; guard < 30; guard++) {
+    const page: any[] = await client(n).call<any[]>('database', 'list_liquidity_pools', [101, start, false]);
+    raw.push(...(start ? page.filter((p) => p?.id !== start) : page));
+    if (page.length < 101) break;
+    start = page[page.length - 1]?.id ?? null;
+    if (!start) break;
+    if (guard === 29) truncated = true;
+  }
+  const pools = raw.filter((p) => p && BigInt(p.balance_a) > 0n && BigInt(p.balance_b) > 0n).map(poolView);
+  const ids = [...new Set(pools.flatMap((p) => [p.asset_a, p.asset_b]))];
+  const assets: Record<string, SwapAsset> = {};
+  for (let i = 0; i < ids.length; i += 100) Object.assign(assets, await swapAssets(n, ids.slice(i, i + 100)));
+  const entry: RouteUniverse = { at: Date.now(), pools, assets, truncated };
+  routeUniverseCache.set(n, entry);
+  return entry;
+}
+
+function hopView(h: RouteHop): SwapHopView {
+  const p = h.pool;
+  return {
+    poolId: p.id, sellAsset: h.sellAsset, receiveAsset: h.receiveAsset,
+    amountToSell: h.amountToSell.toString(), expected: h.expected.toString(), minReceive: h.minReceive.toString(),
+    poolTakerFee: h.quote.poolTakerFee.toString(), makerMarketFee: h.quote.makerMarketFee.toString(), takerMarketFee: h.quote.takerMarketFee.toString(),
+    takerFeePercent: p.taker_fee_percent, withdrawalFeePercent: p.withdrawal_fee_percent,
+    assetA: p.asset_a, assetB: p.asset_b, balanceA: String(p.balance_a), balanceB: String(p.balance_b), shareAsset: p.share_asset,
+  };
+}
+
+function routeView(r: SwapRoute): SwapRouteView {
+  return {
+    id: r.id, poolIds: r.hops.map((h) => h.pool.id), hops: r.hops.map(hopView),
+    fromAsset: r.fromAsset, toAsset: r.toAsset, ...(r.intermediate ? { intermediate: r.intermediate } : {}),
+    unverified: r.unverified, amountIn: r.amountIn.toString(), expectedOut: r.expectedOut.toString(), minOut: r.minOut.toString(),
+    priceImpactBps: r.priceImpactBps, hop1ToleranceBps: r.hop1ToleranceBps, remainingSlippageBps: r.remainingSlippageBps,
+    intermediateDust: r.intermediateDust.toString(),
+  };
+}
+
+async function swapRoutes(req: Extract<UiRequest, { type: 'swapRoutes' }>): Promise<SwapRoutesView> {
+  const n = (await store.getMeta()).network;
+  if (!/^1\.3\.\d+$/.test(req.from)) throw new Error('资产 id 格式不正确');
+  const to = req.to ? req.to : null;
+  if (to && !/^1\.3\.\d+$/.test(to)) throw new Error('资产 id 格式不正确');
+  const universe = await loadRouteUniverse(n);
+  const safe = bundledSafeIds(n);
+  const reachable = reachableAssets(universe.pools, req.from, universe.assets);
+  let amount: bigint | null = null;
+  if (req.amount != null && req.amount !== '') {
+    if (!/^\d{1,19}$/.test(req.amount)) throw new Error('数量格式不正确');
+    amount = BigInt(req.amount);
+    if (amount <= 0n) throw new Error('卖出数量必须大于 0');
+  }
+  const slip = req.slippageBps == null ? 50 : req.slippageBps;
+  if (!Number.isInteger(slip) || slip < 0 || slip > 5000) throw new Error('滑点范围 0%–50%');
+  let routes: SwapRoute[] = [];
+  let error: string | undefined;
+  if (to && amount && to !== req.from) {
+    const found = findRoutes(universe.pools, req.from, to, amount, slip, universe.assets, safe);
+    routes = found.routes;
+    error = found.error;
+  }
+  const indicative = to && to !== req.from ? indicativeRate(universe.pools, req.from, to, universe.assets, safe) : null;
+  const ids = new Set<string>([req.from, ...(to ? [to] : [])]);
+  for (const r of routes) for (const h of r.hops) { ids.add(h.sellAsset); ids.add(h.receiveAsset); ids.add(h.pool.share_asset); }
+  const missing = [...ids].filter((id) => !universe.assets[id]);
+  if (missing.length) Object.assign(universe.assets, await swapAssets(n, missing));
+  const assets: Record<string, SwapAsset> = {};
+  for (const id of ids) if (universe.assets[id]) assets[id] = universe.assets[id]!;
+  return {
+    from: req.from, to, amount: amount?.toString() ?? null, slippageBps: to && amount ? slip : null,
+    reachable, assets, routes: routes.map(routeView), indicative, truncated: universe.truncated,
+    ...(error ? { error } : {}),
+  };
+}
+
+type RouteOrder = Extract<UiRequest, { type: 'executeSwapRoute' } | { type: 'previewSwapRoute' }>;
+
+function parseRouteOrder(req: RouteOrder): { amount: bigint; userMin: bigint } {
+  if (!/^1\.3\.\d+$/.test(req.fromAsset) || !/^1\.3\.\d+$/.test(req.toAsset) || req.fromAsset === req.toAsset) throw new Error('兑换路径无效');
+  if (!/^\d{1,19}$/.test(req.amount) || !/^\d{1,19}$/.test(req.minToReceive)) throw new Error('数量格式不正确');
+  const amount = BigInt(req.amount), userMin = BigInt(req.minToReceive);
+  if (amount <= 0n || userMin <= 0n) throw new Error('数量必须大于 0');
+  if (!Number.isInteger(req.slippageBps) || req.slippageBps < 0 || req.slippageBps > 5000) throw new Error('滑点范围 0%–50%');
+  if (!Array.isArray(req.pools) || req.pools.length < 1 || req.pools.length > 2 || req.pools.some((id) => !/^1\.19\.\d+$/.test(id))) throw new Error('兑换路径无效');
+  if (new Set(req.pools).size !== req.pools.length) throw new Error('兑换路径的流动池重复');
+  return { amount, userMin };
+}
+
+/** Re-read the chosen pools and re-quote. The final on-chain minimum is never below the one the user confirmed. */
+async function requoteChosen(n: NetworkId, req: RouteOrder): Promise<{ route: SwapRoute; assets: Record<string, SwapAsset>; onChainMin: bigint }> {
+  const { amount, userMin } = parseRouteOrder(req);
+  const raw = await client(n).call<any[]>('database', 'get_liquidity_pools', [req.pools, false, false]);
+  const byId = new Map(raw.filter(Boolean).map((p) => [String(p.id), poolView(p)]));
+  const pools = req.pools.map((id) => byId.get(id));
+  if (pools.some((p) => !p)) throw new Error('流动池不存在');
+  const list = pools as PoolObject[];
+  const assets = await swapAssets(n, [...new Set(list.flatMap((p) => [p.asset_a, p.asset_b]))]);
+  const safe = bundledSafeIds(n);
+  const route = quoteRoute(list, req.fromAsset, req.toAsset, amount, req.slippageBps, assets, safe);
+  if (route.unverified && req.type === 'executeSwapRoute') {
+    if (!req.allowUnverified) throw new Error('未验证中间资产需要确认');
+    const universe = await loadRouteUniverse(n, true);
+    const offered = findRoutes(universe.pools, req.fromAsset, req.toAsset, amount, req.slippageBps, universe.assets, safe);
+    if (offered.routes.some((r) => !r.unverified)) throw new Error('存在不经过未验证资产的路径,请重新选择');
+  }
+  if (route.expectedOut < userMin) throw new Error(`价格已变动:当前只能得到 ${route.expectedOut},低于最低接收 ${userMin},请刷新报价`);
+  const onChainMin = route.minOut > userMin ? route.minOut : userMin;
+  const legs = route.hops.map((h, i) => ({
+    poolId: h.pool.id, sellAsset: h.sellAsset, receiveAsset: h.receiveAsset, amountToSell: h.amountToSell,
+    minReceive: i === route.hops.length - 1 ? onChainMin : h.minReceive,
+  }));
+  const problem = routeChainError(legs, req.fromAsset, req.toAsset, userMin);
+  if (problem) throw new Error(problem);
+  return { route, assets, onChainMin };
+}
+
+function routeOperations(accountId: string, route: SwapRoute, onChainMin: bigint): Operation[] {
+  return normalizeOperations(route.hops.map((h, i) => ['liquidity_pool_exchange', {
+    fee: { amount: 0, asset_id: '1.3.0' }, account: accountId, pool: h.pool.id,
+    amount_to_sell: { amount: h.amountToSell.toString(), asset_id: h.sellAsset },
+    min_to_receive: { amount: (i === route.hops.length - 1 ? onChainMin : h.minReceive).toString(), asset_id: h.receiveAsset },
+    extensions: [],
+  }]));
+}
+
+async function previewSwapRoute(req: Extract<UiRequest, { type: 'previewSwapRoute' }>) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === req.account && a.network === n);
+  if (!acct) throw new Error('账户不存在');
+  const { route, assets, onChainMin } = await requoteChosen(n, req);
+  const ops = routeOperations(acct.id, route, onChainMin);
+  const { tx } = await buildTransaction(n, ops);
+  const assetMap: Record<string, { symbol: string; precision: number }> = {};
+  for (const [id, a] of Object.entries(assets)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
+  const resolved = await resolveAssets(n, ['1.3.0', ...route.hops.flatMap((h) => [h.sellAsset, h.receiveAsset])]);
+  for (const [id, a] of Object.entries(resolved)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
+  const poolQuotes = route.hops.map((h) => ({ poolId: h.pool.id, receiveAsset: h.receiveAsset, expected: h.expected }));
+  return buildSimulation(n, tx.operations, { [acct.id]: acct.name }, assetMap, [acct.id], [{ accountId: acct.id }], {}, poolQuotes);
+}
+
+async function executeSwapRoute(req: Extract<UiRequest, { type: 'executeSwapRoute' }>): Promise<{ txid: string }> {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  if (req.account !== activeAccountId(meta, n)) throw new Error('账户不是当前账户');
+  const acct = meta.accounts.find((a) => a.id === req.account && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  const { route, assets, onChainMin } = await requoteChosen(n, req);
+  const ops = routeOperations(acct.id, route, onChainMin);
+  const { bytes } = await buildTransaction(n, ops);
+  const { signed, txid } = await signBytes(n, bytes);
+  const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
+  let brief = '兑换';
+  try {
+    if (route.hops.length === 2 && route.intermediate) {
+      const sym = (id: string) => assets[id]?.symbol ?? id;
+      brief = `${sym(route.fromAsset)} → ${sym(route.intermediate)} → ${sym(route.toAsset)}`;
+    } else {
+      brief = compactOpLine(decoded.operations[0]!, { accounts: { [acct.id]: acct.name }, assets, myAccounts: [acct.id] }, acct.id);
+    }
+  } catch { /* keep */ }
+  await broadcastAndTrack(n, acct.id, brief, signed, txid);
+  return { txid };
 }
 
 async function previewSwap(req: Extract<import('../lib/messages').UiRequest, { type: 'previewSwap' }>) {
@@ -2950,12 +3146,18 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getMarketMid(req.sell, req.receive);
     case 'swapPools':
       return swapPools(req.asset);
+    case 'swapRoutes':
+      return swapRoutes(req);
     case 'prepareSwap':
       return prepareSwap(req);
     case 'executeSwap':
       return executeSwap(req);
     case 'previewSwap':
       return previewSwap(req);
+    case 'previewSwapRoute':
+      return previewSwapRoute(req);
+    case 'executeSwapRoute':
+      return executeSwapRoute(req);
     case 'lookupAccounts':
       return lookupAccountsUi(req.prefix, req.limit);
     case 'estimateTransferFee':
@@ -2982,6 +3184,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getIssuerAsset(req.assetId, req.accountId);
     case 'estimateSwapFee':
       return estimateSwapFee(req.account);
+    case 'estimateSwapRouteFee':
+      return estimateSwapRouteFee(req.account, req.hops);
     case 'previewWalletOps':
       return previewWalletOps(req);
     case 'executeWalletOps':
