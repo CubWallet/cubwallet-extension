@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useWhitelist } from './whitelist-store';
 import { useT, usePrefs } from './prefs';
-import { AssetIcon, Avatar, ColumnLayer, CopyChip, Icon, IconButton, MenuRow, VerifiedBadge } from './kit';
+import { AssetIcon, Avatar, ColumnLayer, CopyChip, Icon, IconButton, MenuRow, Tabs, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
+import { tokenRowsExcludingLp, type HomeDefiView } from '../lib/home-defi';
 import { isVestingDust } from '../lib/vesting';
 import { formatFiatFixed } from '../lib/prices';
 import { NETWORKS, networkTitle } from '../lib/networks';
@@ -15,6 +16,7 @@ import { openTrade, tradeAvailable } from '../lib/trade-link';
 import { openToolSite } from '../lib/tool-link';
 import { activityEventLine, type ActivityEvent } from '../lib/activity-alerts';
 import { connectedSiteLine, disconnectedSiteLine, headerAccountLayout, headerPrimaryName, watchOnlyNote } from './product-copy';
+import { HomeDefiPanel } from './home-defi';
 
 export function Header({ state, nav, full }: { state: WalletState; nav: Nav; full: boolean }) {
   const t = useT();
@@ -109,9 +111,15 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const t = useT();
   const { settings, lang } = usePrefs();
   const account = state.accounts.find((a) => a.id === state.selectedAccountId) ?? null;
+  const accountIdRef = useRef(account?.id);
+  accountIdRef.current = account?.id;
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(null);
   const [alerts, setAlerts] = useState<HomeAlerts | null>(null);
+  const [assetTab, setAssetTab] = useState<'tokens' | 'defi'>('tokens');
+  const [defi, setDefi] = useState<HomeDefiView | null>(null);
+  const [defiLoading, setDefiLoading] = useState(false);
+  const [defiError, setDefiError] = useState<unknown>(null);
   const whitelist = useWhitelist(state.network); // logos + verified badge for the asset list
   const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
@@ -141,19 +149,45 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     void send<HomeAlerts>({ type: 'getHomeAlerts' }).then(apply, () => {});
     return () => { stop = true; };
   }, [account?.id, state.network]);
+  useEffect(() => {
+    setDefi(null);
+    setDefiError(null);
+    if (!account) { setDefiLoading(false); return; }
+    let stop = false;
+    setDefiLoading(true);
+    void send<HomeDefiView>({ type: 'getHomeDefi', accountId: account.id }).then(
+      (v) => { if (!stop) { setDefi(v); setDefiError(null); setDefiLoading(false); } },
+      (e) => { if (!stop) { setDefiError(e); setDefiLoading(false); } },
+    );
+    return () => { stop = true; };
+  }, [account?.id, state.network]);
   // refresh after any wallet transaction is included (swap, order, transfer…), and when the popup regains focus
   const refresh = () => { if (account) void send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then(setBalances, () => {}); };
-  useTxSettled(() => { refresh(); setTimeout(refresh, 3000); });
+  const refreshDefi = () => {
+    if (!account) return;
+    const id = account.id;
+    void send<HomeDefiView>({ type: 'getHomeDefi', accountId: id }).then(
+      (v) => { if (accountIdRef.current !== id) return; setDefi(v); setDefiError(null); setDefiLoading(false); },
+      (e) => { if (accountIdRef.current !== id) return; setDefiError(e); setDefiLoading(false); },
+    );
+  };
+  useTxSettled(() => { refresh(); refreshDefi(); setTimeout(() => { refresh(); refreshDefi(); }, 3000); });
   useEffect(() => {
-    const onVis = () => { if (document.visibilityState === 'visible') refresh(); };
+    const onVis = () => { if (document.visibilityState === 'visible') { refresh(); refreshDefi(); } };
     document.addEventListener('visibilitychange', onVis);
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [account?.id]);
   useEffect(() => {
-    if (!balances || !balances.length) return;
+    const ids = new Set<string>();
+    for (const b of balances ?? []) ids.add(b.asset_id);
+    for (const p of defi?.pools ?? []) { ids.add(p.assetA.id); ids.add(p.assetB.id); }
+    for (const o of defi?.offers ?? []) ids.add(o.assetId);
+    for (const d of [...(defi?.borrows ?? []), ...(defi?.lends ?? [])]) { ids.add(d.debtAsset); ids.add(d.collateralAsset); }
+    for (const c of defi?.calls ?? []) { ids.add(c.debtAsset.id); ids.add(c.backingAsset.id); }
+    if (!ids.size) return;
     if (currency === 'none') { setPrices(null); return; }
-    void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> }>({ type: 'getPrices', assetIds: balances.map((b) => b.asset_id) }).then(setPrices, () => setPrices(null));
-  }, [balances, currency, state.network]);
+    void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> }>({ type: 'getPrices', assetIds: [...ids] }).then(setPrices, () => setPrices(null));
+  }, [balances, defi, currency, state.network]);
   const [showAllCalls, setShowAllCalls] = useState(false);
   const net = NETWORKS[state.network];
   if (!account) {
@@ -169,7 +203,8 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   }
   const core = balances?.find((b) => b.asset_id === '1.3.0');
   const hideZero = settings?.preferences.hideZeroBalances ?? false;
-  const shown = (balances ?? []).filter((b) => !hideZero || b.amount !== '0');
+  const tokenBalances = tokenRowsExcludingLp(balances ?? [], defi?.lpShareAssetIds ?? []);
+  const shown = tokenBalances.filter((b) => !hideZero || b.amount !== '0');
   const fiatOf = (b: BalanceView): string | null => {
     if (currency === 'none') return null;
     const unit = prices?.assets[b.asset_id];
@@ -218,22 +253,39 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         <HomeCalls positions={alerts.positions.filter((p) => p.accountId === account.id)} expanded={showAllCalls} onExpand={() => setShowAllCalls(true)} onOpen={() => nav.go('defi', 'smartcoin')} />
       ) : null}
       <HomeActivity items={(alerts?.activity ?? []).filter((e) => e.accountId === account.id)} onOpen={(e) => openActivity(nav, e)} onHistory={() => nav.tab('history')} />
+      <Tabs value={assetTab} onChange={setAssetTab} testid="home-asset-tabs" items={[['tokens', t('代币', 'Tokens')], ['defi', t('去中心化金融', 'DeFi')]]} />
       <div className="assets">
-        <ErrorBox error={error} />
-        {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
-        {balances && shown.length === 0 ? <div className="empty">{t('没有余额', 'No balances')}</div> : null}
-        <ul className="asset-list" data-testid="balances">
-          {shown.map((b) => (
-            <li key={b.asset_id}>
-              <button type="button" className="asset-row" data-testid="asset-row" data-asset={b.asset_id} onClick={() => nav.go('asset', b.asset_id)}>
-                <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
-                <span className="asset-main"><span className="asset-sym-line"><b>{b.symbol}</b>{wlIds.has(b.asset_id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span></span>
-                <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {balances && hideZero && shown.length < balances.length ? <div className="small muted center-text">{t(`已隐藏 ${balances.length - shown.length} 个零余额资产`, `${balances.length - shown.length} zero balances hidden`)}</div> : null}
+        {assetTab === 'defi' ? (
+          <HomeDefiPanel
+            view={defi}
+            loading={defiLoading}
+            error={defiError}
+            currency={currency}
+            prices={prices?.assets ?? null}
+            onRetry={() => { setDefiError(null); setDefiLoading(true); refreshDefi(); }}
+            onPool={(id) => nav.go('defi', `pool/${id}`)}
+            onCredit={() => nav.go('defi', 'credit')}
+            onSmartcoin={() => nav.go('defi', 'smartcoin')}
+          />
+        ) : (
+          <>
+            <ErrorBox error={error} />
+            {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
+            {balances && shown.length === 0 ? <div className="empty">{t('没有余额', 'No balances')}</div> : null}
+            <ul className="asset-list" data-testid="balances">
+              {shown.map((b) => (
+                <li key={b.asset_id}>
+                  <button type="button" className="asset-row" data-testid="asset-row" data-asset={b.asset_id} onClick={() => nav.go('asset', b.asset_id)}>
+                    <AssetIcon symbol={b.symbol} id={b.asset_id} size={28} />
+                    <span className="asset-main"><span className="asset-sym-line"><b>{b.symbol}</b>{wlIds.has(b.asset_id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span></span>
+                    <span className="amt">{formatAmount(b.amount, b.precision)}{fiatOf(b) ? <span className="fiat-value" data-testid="fiat-value">{fiatOf(b)}</span> : null}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {balances && hideZero && shown.length < tokenBalances.length ? <div className="small muted center-text">{t(`已隐藏 ${tokenBalances.length - shown.length} 个零余额资产`, `${tokenBalances.length - shown.length} zero balances hidden`)}</div> : null}
+          </>
+        )}
       </div>
     </div>
   );

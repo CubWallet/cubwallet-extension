@@ -23,6 +23,7 @@ export function orderedPermitted(
     const a = byId.get(id);
     if (!a || seen.has(id)) continue;
     seen.add(id);
+    // Chain account name only. A local "Account N" label must never be returned to a dApp.
     out.push({ id: a.id, name: a.name });
   }
   const i = selectedId ? out.findIndex((a) => a.id === selectedId) : -1;

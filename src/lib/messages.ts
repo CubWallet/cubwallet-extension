@@ -7,7 +7,10 @@ export interface AccountMeta {
   name: string;
   network: NetworkId;
   watchOnly: boolean;
-  /** local nickname (BitShares names are on-chain and cannot change) */
+  /**
+   * Local display label, per account per network. Defaults to "Account N".
+   * Never returned to dApps and never written on chain.
+   */
   label?: string;
   /** public keys derived from private keys held for this account (stored pub text is not trusted) */
   pubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
@@ -213,6 +216,7 @@ export type UiRequest =
   | { type: 'getProposals'; accountId: string }
   | { type: 'getProposalParams' }
   | { type: 'getHomeAlerts' }
+  | { type: 'getHomeDefi'; accountId: string }
   | { type: 'getIssuerAsset'; assetId: string; accountId?: string }
   | { type: 'estimateSwapFee'; account: string }
   | { type: 'estimateSwapRouteFee'; account: string; hops: number };

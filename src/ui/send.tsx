@@ -13,6 +13,7 @@ import { formatFiatFixed } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
 import type { BalanceView, Contact, RecentRecipient, TransferPreview, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { headerPrimaryName } from './product-copy';
 
 type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
 type Step = 'form' | 'confirm' | 'success';
@@ -236,7 +237,8 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               <div className="send-confirm-party">
                 <div className="send-party" data-testid="send-confirm-from">
                   <Avatar name={account.name} size={40} />
-                  <b>{account.label || account.name}</b>
+                  <b>{headerPrimaryName(account)}</b>
+                  <span className="muted small" data-testid="send-from-name">{account.name}</span>
                   <span className="muted small">{account.id}</span>
                 </div>
                 <Icon name="right" size={20} />

@@ -7,7 +7,7 @@ import { ConnDot } from './site-status';
 import { networkTitle, type NetworkId } from '../lib/networks';
 import type { AssetDetails, Contact, NameCheck, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
-import { parseReceiveRouteArg, receiveAssetNote } from './product-copy';
+import { headerPrimaryName, parseReceiveRouteArg, receiveAssetNote } from './product-copy';
 
 export { SendScreen } from './send';
 
@@ -31,7 +31,7 @@ export function ReceiveScreen({ state, nav, assetId }: { state: WalletState; nav
     <div className="screen" data-testid="receive-screen">
       <PageHeader title={t('接收', 'Receive')} onBack={nav.back} />
       <div className="screen-body center-text">
-        <div><b>{a.label || a.name}</b> · {networkTitle(state.network, lang)}</div>
+        <div><b>{headerPrimaryName(a)}</b> · {networkTitle(state.network, lang)}</div>
         <div className="qr" data-testid="qr" dangerouslySetInnerHTML={{ __html: svg }} />
         <p className="small muted">{t('BitShares 用账户名收款：对方向下面的账户名转账即可。', 'BitShares receives by account name: ask the sender to transfer to this name.')}</p>
         {symbol ? <p className="small" data-testid="receive-asset">{receiveAssetNote(symbol, lang)}</p> : null}
