@@ -7,7 +7,8 @@ import { CreateAccountFlow } from './create-account';
 import { networkTitle } from '../lib/networks';
 import { formatDisplayTotal } from '../lib/prices';
 import type { Currency } from '../lib/settings';
-import { connectedSiteLine } from './product-copy';
+import { connectedSiteLine, headerPrimaryName } from './product-copy';
+import { nextDefaultAccountLabel } from '../lib/account-label';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { ConnDot, WithConnDot, useSite } from './site-status';
@@ -46,7 +47,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
             <li key={a.id} className={a.id === state.selectedAccountId ? 'sel' : ''} data-testid="account-row" data-name={a.name}>
               {renaming?.id === a.id ? (
                 <form className="row grow" onSubmit={(e) => { e.preventDefault(); void run(async () => { nav.setState(await send({ type: 'renameAccount', id: a.id, label: renaming.value })); setRenaming(null); }); }}>
-                  <input data-testid="rename-input" autoFocus value={renaming.value} maxLength={40} onChange={(e) => setRenaming({ id: a.id, value: e.target.value })} placeholder={a.name} />
+                  <input data-testid="rename-input" autoFocus value={renaming.value} maxLength={40} onChange={(e) => setRenaming({ id: a.id, value: e.target.value })} placeholder={nextDefaultAccountLabel(state.accounts.filter((x) => x.id !== a.id).map((x) => x.label))} />
                   <button type="submit" className="primary small-btn" data-testid="rename-save">{t('保存', 'Save')}</button>
                   <button type="button" className="small-btn" onClick={() => setRenaming(null)}>{t('取消', 'Cancel')}</button>
                 </form>
@@ -54,8 +55,8 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                 <>
                   <button type="button" className="row-btn grow" data-testid="account-select" onClick={() => void run(async () => { nav.setState(await send({ type: 'selectAccount', id: a.id })); nav.back(); })}>
                     <WithConnDot site={site} accountId={a.id}><Avatar name={a.name} /></WithConnDot>
-                    <span className="grow left"><b>{a.label || a.name}</b>
-                      <span className="menu-sub">{a.label ? `${a.name} · ` : ''}{a.id}{a.watchOnly ? ` · ${t('观察', 'watch-only')}` : ''}</span></span>
+                    <span className="grow left"><b>{headerPrimaryName(a)}</b>
+                      <span className="menu-sub">{headerPrimaryName(a) !== a.name ? `${a.name} · ` : ''}{a.id}{a.watchOnly ? ` · ${t('观察', 'watch-only')}` : ''}</span></span>
                     <span className="acct-fiat" data-testid="account-fiat">{formatDisplayTotal(fiat[a.id]?.amount ?? null, fiat[a.id]?.currency ?? currency)}</span>
                     {a.id === state.selectedAccountId ? <Icon name="check" /> : null}
                   </button>
@@ -126,8 +127,11 @@ export function RevealScreen({ state, nav, accountId: arg }: { state: WalletStat
   const [phase, setPhase] = useState<'auth' | 'countdown' | 'keys'>('auth');
   const [removeOn, setRemoveOn] = useState(false);
   const [removePw, setRemovePw] = useState('');
+  const [renaming, setRenaming] = useState(false);
+  const [labelValue, setLabelValue] = useState('');
   const { busy, error, run, setError } = useAsync();
   const rm = useAsync();
+  const renameRun = useAsync();
   if (!a) return null;
   const startExport = () => run(async () => {
     await send({ type: 'verifyPassword', password: pw });
@@ -146,9 +150,22 @@ export function RevealScreen({ state, nav, accountId: arg }: { state: WalletStat
   });
   return (
     <div className="screen" data-testid="reveal-screen">
-      <PageHeader title={a.label || a.name} onBack={nav.back} />
+      <PageHeader title={headerPrimaryName(a)} onBack={nav.back} />
       <div className="screen-body">
-        <div className="center-text"><Avatar name={a.name} size={48} /><div><b>{a.name}</b> · {a.id}</div></div>
+        <div className="center-text">
+          <Avatar name={a.name} size={48} />
+          <div data-testid="details-chain-name"><b>{a.name}</b> · {a.id}</div>
+          {renaming ? (
+            <form className="row" data-testid="details-rename-form" onSubmit={(e) => { e.preventDefault(); void renameRun.run(async () => { nav.setState(await send({ type: 'renameAccount', id: a.id, label: labelValue })); setRenaming(false); }); }}>
+              <input data-testid="details-rename-input" autoFocus value={labelValue} maxLength={40} onChange={(e) => setLabelValue(e.target.value)} placeholder={nextDefaultAccountLabel(state.accounts.filter((x) => x.id !== a.id).map((x) => x.label))} />
+              <button type="submit" className="primary small-btn" data-testid="details-rename-save" disabled={renameRun.busy}>{t('保存', 'Save')}</button>
+              <button type="button" className="small-btn" onClick={() => setRenaming(false)}>{t('取消', 'Cancel')}</button>
+            </form>
+          ) : (
+            <button type="button" className="small-btn" data-testid="details-rename" onClick={() => { setLabelValue(a.label ?? ''); setRenaming(true); }}>{t('重命名本地标签', 'Rename local label')}</button>
+          )}
+          <ErrorBox error={renameRun.error} />
+        </div>
         {a.hasOwnerKey ? (
           <div className="ok" data-testid="owner-protected">{t('owner 私钥已单独保护', 'Owner private key is stored separately')}</div>
         ) : null}

@@ -67,6 +67,8 @@ import type { Meta } from './store';
 import { createAutoLock } from './autolock';
 import type { Permissions } from './store';
 import { orderedPermitted, connectCandidates, grantAccount, revokeAccount, promoteAccount } from '../lib/dapp-accounts';
+import { assignMissingAccountLabels, nextDefaultAccountLabel, resolveAccountLabel } from '../lib/account-label';
+import { loadHomeDefi } from './home-defi';
 
 // ---------------- chain clients ----------------
 const clients: Partial<Record<NetworkId, ChainClient>> = {};
@@ -350,9 +352,24 @@ async function saveVault(data: VaultData) {
   }
 }
 
+/**
+ * Give every stored account a local label. Runs even while locked (labels are not in the vault).
+ * Re-reads before writing so a concurrent import is not replaced by a stale account list.
+ */
+async function ensureAccountLabels(): Promise<Meta> {
+  const first = await store.getMeta();
+  if (!assignMissingAccountLabels(first.accounts).changed) return first;
+  const latest = await store.getMeta();
+  const { accounts, changed } = assignMissingAccountLabels(latest.accounts);
+  if (!changed) return latest;
+  latest.accounts = accounts;
+  await store.setMeta(latest);
+  return latest;
+}
+
 // ---------------- state ----------------
 async function getState(): Promise<WalletState> {
-  const meta = await store.getMeta();
+  const meta = await ensureAccountLabels();
   const blob = await store.getVaultBlob();
   return {
     initialized: !!blob,
@@ -447,7 +464,7 @@ async function persistOwnerKeys(password: string, add: VaultData) {
 }
 
 async function addAccountToWallet(network: NetworkId, chainAccount: any, keys: { role: KeyRole; priv: Uint8Array }[], watchOnly: boolean, walletPassword?: string) {
-  const meta = await store.getMeta();
+  const meta = await ensureAccountLabels();
   const net = NETWORKS[network];
   const existing = meta.accounts.find((a) => a.id === chainAccount.id && a.network === network);
   const pubs = keys.map((k) => ({ role: k.role, pub: publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix) }));
@@ -479,7 +496,10 @@ async function addAccountToWallet(network: NetworkId, chainAccount: any, keys: {
   const rec = await store.getOwnerVault();
   entry.hasOwnerKey = !!rec?.index.some((x) => x.id === entry.id && x.chainId === net.chainId);
   entry.hasBackupPhrase = hasPhraseIn((await store.getPhraseVault())?.index, entry.id, net.chainId);
-  if (!existing) meta.accounts.push(entry);
+  if (!existing) {
+    entry.label = nextDefaultAccountLabel(meta.accounts.filter((a) => a.network === network).map((a) => a.label));
+    meta.accounts.push(entry);
+  }
   meta.selected[network] = entry.id;
   await store.setMeta(meta);
   void pokeDapps();
@@ -633,12 +653,11 @@ async function removeAccount(id: string) {
 
 // ---------------- account extras: rename, contacts, password, keys, registration ----------------
 async function renameAccount(id: string, label: string) {
-  const meta = await store.getMeta();
+  const meta = await ensureAccountLabels();
   const acc = meta.accounts.find((a) => a.id === id && a.network === meta.network);
   if (!acc) throw new Error('账户不存在');
-  const l = String(label ?? '').trim();
-  if (l.length > 40) throw new Error('名称最多 40 个字符');
-  if (l) acc.label = l; else delete acc.label;
+  const others = meta.accounts.filter((a) => a.network === meta.network && a.id !== id).map((a) => a.label);
+  acc.label = resolveAccountLabel(label, others);
   await store.setMeta(meta);
 }
 
@@ -3180,6 +3199,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getProposalParams();
     case 'getHomeAlerts':
       return runAlertScan();
+    case 'getHomeDefi':
+      return loadHomeDefi(client((await store.getMeta()).network), req.accountId);
     case 'getIssuerAsset':
       return getIssuerAsset(req.assetId, req.accountId);
     case 'estimateSwapFee':

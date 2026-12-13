@@ -22,16 +22,18 @@ export function defiSection(arg: string | undefined): DefiSection {
 }
 
 const ORDER_ID = /^1\.7\.\d+$/;
+const POOL_ID = /^1\.19\.\d+$/;
 const HISTORY_OP_ID = /^1\.11\.\d+$/;
 
-/** `#/defi/orders/1.7.N` focuses that order. Any other extra path falls back to the DeFi menu. */
-export function parseDefiTarget(arg: string | undefined): { section: DefiSection; orderId?: string } {
+/** `#/defi/orders/1.7.N` focuses that order. `#/defi/pool/1.19.N` opens that pool. Any other extra path falls back to the DeFi menu. */
+export function parseDefiTarget(arg: string | undefined): { section: DefiSection; orderId?: string; poolId?: string } {
   if (!arg || arg === 'menu') return { section: 'menu' };
   const slash = arg.indexOf('/');
   const section = slash === -1 ? arg : arg.slice(0, slash);
   const rest = slash === -1 ? '' : arg.slice(slash + 1);
   const sec = defiSection(section);
   if (sec === 'orders' && rest) return ORDER_ID.test(rest) ? { section: 'orders', orderId: rest } : { section: 'menu' };
+  if (sec === 'pool' && rest) return POOL_ID.test(rest) ? { section: 'pool', poolId: rest } : { section: 'menu' };
   if (rest || sec === 'menu') return { section: 'menu' };
   return { section: sec };
 }
@@ -69,7 +71,7 @@ export function parseHash(hash: string): Route[] {
   if (name === 'defi') {
     const target = parseDefiTarget(arg);
     if (target.section === 'menu') return [{ name: 'defi' }];
-    const routeArg = target.orderId ? `orders/${target.orderId}` : target.section;
+    const routeArg = target.orderId ? `orders/${target.orderId}` : target.poolId ? `pool/${target.poolId}` : target.section;
     return [{ name: 'defi', arg: routeArg }];
   }
   if (name === 'history') {

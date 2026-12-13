@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, LanguageSelect } from './prefs';
-import { registrationServiceStatus } from './product-copy';
+import { headerPrimaryName, registrationServiceStatus } from './product-copy';
 import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
@@ -229,7 +229,7 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
         {keyAccounts.length === 0 ? <div className="small muted">{t('当前网络没有带私钥的账户', 'No accounts with keys on this network')}</div> : null}
         {keyAccounts.map((a) => (
           <div key={a.id} className="export-row" data-testid="export-account">
-            <div><b>{a.label || a.name}</b><div className="small muted">{a.id} · {a.hasBackupPhrase ? t('已保存备份短语', 'backup phrase saved') : t('未保存备份短语', 'no backup phrase saved')}</div></div>
+            <div><b>{headerPrimaryName(a)}</b><div className="small muted">{headerPrimaryName(a) !== a.name ? `${a.name} · ` : ''}{a.id} · {a.hasBackupPhrase ? t('已保存备份短语', 'backup phrase saved') : t('未保存备份短语', 'no backup phrase saved')}</div></div>
             <div className="row">
               <button type="button" className="small-btn" data-testid="export-key" onClick={() => nav.go('reveal', a.id)}>{t('导出私钥', 'Export private key')}</button>
               <button type="button" className="small-btn" data-testid="view-phrase" onClick={() => nav.go('reveal', `${a.id}|phrase`)}>{t('查看备份短语', 'View backup phrase')}</button>

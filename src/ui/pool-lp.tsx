@@ -10,13 +10,13 @@ import { usePropose } from './propose';
 import { ObjectPicker } from './id-picker';
 import { filterPoolChoices, type PoolChoice } from '../lib/pickers';
 
-export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean }) {
+export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded, initialPoolId }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean; initialPoolId?: string }) {
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
   const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const load = useAsync();
-  const [poolId, setPoolId] = useState('1.19.60');
+  const [poolId, setPoolId] = useState(initialPoolId && /^1\.19\.\d+$/.test(initialPoolId) ? initialPoolId : '1.19.60');
   const [choices, setChoices] = useState<PoolChoice[]>([]);
   const [poolQ, setPoolQ] = useState('');
   const [data, setData] = useState<PoolLiquidityView | null>(null);

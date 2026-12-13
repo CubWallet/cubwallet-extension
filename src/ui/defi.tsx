@@ -50,7 +50,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
   if (section === 'flash') return <FlashForm state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'ltm') return <LtmForm state={state} account={account} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
-  if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
+  if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} initialPoolId={target.poolId} />;
   if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} focusOrderId={target.orderId} />;
   if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => open('menu')} />;
