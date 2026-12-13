@@ -8,6 +8,7 @@ import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatAmount } from '../lib/amount';
+import { localizeError } from '../lib/error-en';
 import { formatFiatFixed } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
 import type { BalanceView, Contact, RecentRecipient, TransferPreview, WalletState } from '../lib/messages';
@@ -226,7 +227,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
                 />
               ) : null}
               <AuthNote note={preview.authNote} txError={preview.txError} />
-              {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
+              {aside ? <div className="error" data-testid="tx-error">{localizeError(aside, lang)}</div> : null}
             </div>
           ) : (
             <div className="send-confirm" data-testid="send-confirm">
@@ -254,7 +255,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               </dl>
               {sim.entireBalance ? <div className="note" data-testid="send-entire-note">{t('这将发送该资产的全部可用余额(已扣除同资产手续费,如适用)。', 'This sends the entire available balance of this asset (minus the fee when it is paid in the same asset).')}</div> : null}
               <AuthNote note={preview.authNote} txError={preview.txError} />
-              {aside ? <div className="error" data-testid="tx-error">{aside}</div> : null}
+              {aside ? <div className="error" data-testid="tx-error">{localizeError(aside, lang)}</div> : null}
               <ErrorBox error={submit.error} />
             </div>
           )}

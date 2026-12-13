@@ -2,6 +2,7 @@
  * Builders and validation for issuer asset operations (UIA and optional MPA).
  * Amounts are integer satoshis. Permissions may only lose bits on update.
  */
+import { errorEnOf } from './error-en';
 import { OPS_BY_NAME, type Operation } from './ops';
 import { flagNames } from './asset-info';
 
@@ -28,8 +29,11 @@ function fail(zh: string, en: string): never {
   throw new AssetInputError(zh, en);
 }
 export function assetErrorText(err: unknown, lang: 'zh' | 'en'): string {
-  if (err instanceof AssetInputError) return lang === 'en' ? err.en : err.message;
-  return err instanceof Error ? err.message : String(err);
+  const msg = err instanceof Error ? err.message : String(err);
+  if (lang !== 'en') return msg;
+  if (err instanceof AssetInputError) return err.en;
+  const extra = err as { en?: string };
+  return extra.en || errorEnOf(msg) || msg;
 }
 
 /** UIA permission bits. Force-settle / global-settle / feed bits require a bitasset. */
@@ -66,11 +70,20 @@ export interface BitassetOptionsInput {
 
 const FEE = { amount: 0, asset_id: CORE_ASSET };
 
+const KIND_EN: Record<string, string> = {
+  '发行': 'issuer', '接收': 'recipient', '销毁': 'burn', '注资': 'funding',
+  '喂价': 'feed', '喂价人': 'feed producer', '新发行': 'new issuer', '提取': 'claim',
+};
+function kindEn(kind: string): string {
+  return kind ? (KIND_EN[kind] ?? kind) : '';
+}
 function idOk(id: string, kind: string): void {
-  if (!/^1\.2\.\d+$/.test(id)) fail(`${kind}账户 ID 无效`, `${kind} account id is invalid`);
+  const en = kindEn(kind);
+  if (!/^1\.2\.\d+$/.test(id)) fail(`${kind}账户 ID 无效`, en ? `Invalid ${en} account id` : 'Invalid account id');
 }
 function assetOk(id: string, kind: string): void {
-  if (!/^1\.3\.\d+$/.test(id)) fail(`${kind}资产 ID 无效`, `${kind} asset id is invalid`);
+  const en = kindEn(kind);
+  if (!/^1\.3\.\d+$/.test(id)) fail(`${kind}资产 ID 无效`, en ? `Invalid ${en} asset id` : 'Invalid asset id');
 }
 
 export function validateSymbol(raw: string): string {
@@ -419,7 +432,7 @@ export function buildAssetUpdateIssuer(issuer: string, assetId: string, newIssue
 
 function posInt(v: unknown, label: string): void {
   const s = String((v as { amount?: unknown })?.amount ?? '');
-  if (!/^\d+$/.test(s) || BigInt(s) <= 0n) throw new Error(`${label}数量必须大于 0`);
+  if (!/^\d+$/.test(s) || BigInt(s) <= 0n) fail(`${label}数量必须大于 0`, `${kindEn(label) || 'The'} amount must be greater than 0`.replace(/^the/i, 'The'));
   assetOk(String((v as { asset_id?: string })?.asset_id ?? ''), label);
 }
 

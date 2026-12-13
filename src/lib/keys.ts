@@ -2,6 +2,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { ripemd160 } from '@noble/hashes/legacy.js';
 import { base58 } from '@scure/base';
+import { biError } from './amount';
 import { concatBytes, equalBytes, utf8 } from './bytes';
 
 export type KeyRole = 'owner' | 'active' | 'memo';
@@ -18,14 +19,14 @@ export function wifToPrivateKey(wif: string): Uint8Array {
   try {
     raw = base58.decode(wif.trim());
   } catch {
-    throw new Error('WIF 格式无效');
+    throw biError('WIF 格式无效', 'Invalid WIF');
   }
-  if (raw.length !== 37 || raw[0] !== 0x80) throw new Error('WIF 格式无效(长度或版本错误)');
+  if (raw.length !== 37 || raw[0] !== 0x80) throw biError('WIF 格式无效(长度或版本错误)', 'Invalid WIF (length or version)');
   const payload = raw.slice(0, 33);
   const checksum = raw.slice(33);
-  if (!equalBytes(sha256(sha256(payload)).slice(0, 4), checksum)) throw new Error('WIF 校验和错误');
+  if (!equalBytes(sha256(sha256(payload)).slice(0, 4), checksum)) throw biError('WIF 校验和错误', 'WIF checksum does not match');
   const priv = payload.slice(1);
-  if (!secp256k1.utils.isValidSecretKey(priv)) throw new Error('无效私钥');
+  if (!secp256k1.utils.isValidSecretKey(priv)) throw biError('无效私钥', 'Invalid private key');
   return priv;
 }
 

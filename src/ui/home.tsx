@@ -6,7 +6,7 @@ import { AssetIcon, Avatar, ColumnLayer, CopyChip, Icon, IconButton, MenuRow, Ve
 import { formatAmount } from '../lib/amount';
 import { isVestingDust } from '../lib/vesting';
 import { formatFiatFixed } from '../lib/prices';
-import { NETWORKS } from '../lib/networks';
+import { NETWORKS, networkTitle } from '../lib/networks';
 import type { BalanceView, HomeAlerts, WalletState } from '../lib/messages';
 import type { RatioLevel } from '../lib/smartcoin';
 import type { Nav } from './nav';
@@ -161,7 +161,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
       <div className="home empty-home" data-testid="home-empty">
         <div className="hero-card">
           <h2>{t('还没有账户', 'No account yet')}</h2>
-          <p className="muted">{t(`在 ${net.label} 上导入或创建一个 BitShares 账户。`, `Import or create a BitShares account on ${state.network}.`)}</p>
+          <p className="muted">{t(`在 ${networkTitle(state.network, 'zh')} 上导入或创建一个 BitShares 账户。`, `Import or create a BitShares account on ${networkTitle(state.network, 'en')}.`)}</p>
           <button className="primary big" data-testid="home-add-account" onClick={() => nav.go('add-account')}>{t('添加账户', 'Add account')}</button>
         </div>
       </div>

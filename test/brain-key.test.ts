@@ -5,6 +5,8 @@ import {
 } from '../src/lib/brain-key';
 import { privateKeyToWif } from '../src/lib/keys';
 import { utf8 } from '../src/lib/bytes';
+import { shownError } from '../src/lib/amount';
+import { presentError } from '../src/lib/error-en';
 
 describe('normalizeBrainKey', () => {
   it('splits on any whitespace and joins with a single space, preserving case', () => {
@@ -72,6 +74,60 @@ describe('BIP39 + BIP32 BitShares paths (cross-check independent Python/coincurv
       expect(privateKeyToWif(k.memo)).toBe(v.memo);
     });
   }
+
+  it('derives when globalThis.setTimeout is missing (LavaMoat compartment)', async () => {
+    const host = globalThis as { setTimeout?: typeof setTimeout };
+    const prev = host.setTimeout;
+    host.setTimeout = undefined;
+    try {
+      const k = await hdBitsharesKeys(vectors[0]!.mnemonic);
+      expect(privateKeyToWif(k.owner)).toBe(vectors[0]!.owner);
+      expect(privateKeyToWif(k.active)).toBe(vectors[0]!.active);
+      expect(privateKeyToWif(k.memo)).toBe(vectors[0]!.memo);
+    } finally {
+      host.setTimeout = prev;
+    }
+  });
+
+  it('a 16-word phrase derives legacy keys and does not throw', async () => {
+    const phrase = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen';
+    expect(phrase.split(' ')).toHaveLength(16);
+    const set = await deriveBrainKeySet(phrase);
+    expect(set.map((s) => s.source)).toEqual([
+      'brain',
+      'brain-0', 'brain-1', 'brain-2', 'brain-3', 'brain-4',
+      'brain-5', 'brain-6', 'brain-7', 'brain-8', 'brain-9',
+    ]);
+    const normalized = normalizeBrainKey(phrase);
+    expect(privateKeyToWif(set[0]!.priv)).toBe(PrivateKey.fromSeed(normalized).toWif());
+    for (let i = 0; i < 10; i++) {
+      expect(privateKeyToWif(set[i + 1]!.priv), `seq ${i}`).toBe(key.get_brainPrivateKey(phrase, i).toWif());
+    }
+    for (const k of set) k.priv.fill(0);
+  });
+
+  it('other non-BIP39 lengths still derive the legacy keys', async () => {
+    const phrase = 'alpha bravo charlie delta echo foxtrot golf';
+    expect(phrase.split(' ')).toHaveLength(7);
+    const set = await deriveBrainKeySet(phrase);
+    expect(set).toHaveLength(11);
+    expect(set[0]!.source).toBe('brain');
+    expect(privateKeyToWif(set[0]!.priv)).toBe(PrivateKey.fromSeed(phrase).toWif());
+    for (const k of set) k.priv.fill(0);
+  });
+
+  it('a non-BIP39 length is bilingual if HD is called, and the candidate set still returns legacy keys', async () => {
+    const phrase = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen';
+    await expect(hdBitsharesKeys(phrase)).rejects.toMatchObject({
+      message: '助记词无效',
+      en: 'Invalid mnemonic',
+    });
+    const set = await deriveBrainKeySet(phrase);
+    expect(set[0]!.source).toBe('brain');
+    expect(presentError('Invalid mnemonic')).toEqual({ zh: '助记词无效', en: 'Invalid mnemonic' });
+    expect(shownError(new Error('Invalid mnemonic'), (zh) => zh)).toBe('助记词无效');
+    expect(shownError(new Error('Invalid mnemonic'), (_zh, en) => en)).toBe('Invalid mnemonic');
+  });
 
   it('deriveBrainKeySet returns 3 HD + 1 seq-less + 10 sequenced keys', async () => {
     const set = await deriveBrainKeySet('  abandon   abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about ');

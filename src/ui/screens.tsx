@@ -4,7 +4,7 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, PageHeader } from './kit';
 import { ConnDot } from './site-status';
-import { NETWORKS } from '../lib/networks';
+import { networkTitle, type NetworkId } from '../lib/networks';
 import type { AssetDetails, Contact, NameCheck, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { parseReceiveRouteArg, receiveAssetNote } from './product-copy';
@@ -31,7 +31,7 @@ export function ReceiveScreen({ state, nav, assetId }: { state: WalletState; nav
     <div className="screen" data-testid="receive-screen">
       <PageHeader title={t('接收', 'Receive')} onBack={nav.back} />
       <div className="screen-body center-text">
-        <div><b>{a.label || a.name}</b> · {NETWORKS[state.network].label}</div>
+        <div><b>{a.label || a.name}</b> · {networkTitle(state.network, lang)}</div>
         <div className="qr" data-testid="qr" dangerouslySetInnerHTML={{ __html: svg }} />
         <p className="small muted">{t('BitShares 用账户名收款：对方向下面的账户名转账即可。', 'BitShares receives by account name: ask the sender to transfer to this name.')}</p>
         {symbol ? <p className="small" data-testid="receive-asset">{receiveAssetNote(symbol, lang)}</p> : null}
@@ -90,6 +90,7 @@ export function ContactsScreen({ nav }: { nav: Nav }) {
 
 export function PermissionsScreen({ nav, state }: { nav: Nav; state?: WalletState }) {
   const t = useT();
+  const { lang } = usePrefs();
   const [perms, setPerms] = useState<Record<string, Record<string, string[]>> | null>(null);
   const { error, run } = useAsync();
   useEffect(() => { void run(async () => setPerms(await send({ type: 'listPermissions' }))); }, []);
@@ -102,7 +103,7 @@ export function PermissionsScreen({ nav, state }: { nav: Nav; state?: WalletStat
         <ul className="list">
           {Object.entries(perms ?? {}).map(([origin, nets]) => (
             <li key={origin} data-testid="perm-row">
-              <span className="grow"><b className="break">{origin}</b><span className="menu-sub">{Object.entries(nets).map(([n, ids]) => `${n}: ${ids.map((id) => (n === state?.network ? state.accounts.find((a) => a.id === id)?.name : undefined) ?? id).join(', ')}`).join(' · ')}</span>
+              <span className="grow"><b className="break">{origin}</b><span className="menu-sub">{Object.entries(nets).map(([n, ids]) => `${networkTitle(n as NetworkId, lang)}: ${ids.map((id) => (n === state?.network ? state.accounts.find((a) => a.id === id)?.name : undefined) ?? id).join(', ')}`).join(' · ')}</span>
                 {state ? <span className="small" data-testid="perm-active">{(nets[state.network] ?? []).includes(state.selectedAccountId ?? '') ? <><ConnDot on /> {t('当前账户已连接', 'Current account connected')}</> : (nets[state.network] ?? []).length ? <><ConnDot on={false} /> {t('当前账户未连接', 'Current account not connected')}</> : null}</span> : null}</span>
               <button className="small-btn danger" data-testid="perm-revoke" onClick={() => void run(async () => setPerms(await send({ type: 'revokePermission', origin })))}>{t('断开', 'Disconnect')}</button>
             </li>

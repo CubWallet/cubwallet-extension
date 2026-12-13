@@ -3,6 +3,7 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { ColumnLayer, PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
+import { localizeError } from '../lib/error-en';
 import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
@@ -236,7 +237,7 @@ function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }
           </div>
         ) : null}
         <AuthNote note={preview.authNote} txError={preview.txError} />
-        {txErrorAside(preview.txError, preview.authNote) ? <div className="error" data-testid="tx-error">{txErrorAside(preview.txError, preview.authNote)}</div> : null}
+        {txErrorAside(preview.txError, preview.authNote) ? <div className="error" data-testid="tx-error">{localizeError(txErrorAside(preview.txError, preview.authNote)!, lang)}</div> : null}
         <ErrorBox error={error} />
       </div>
       <ConfirmFooter

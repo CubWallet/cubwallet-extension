@@ -4,7 +4,7 @@ import { useT, useExplorer, usePrefs } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
-import { NETWORKS } from '../lib/networks';
+import { networkTitle } from '../lib/networks';
 import { formatDisplayTotal } from '../lib/prices';
 import type { Currency } from '../lib/settings';
 import { connectedSiteLine } from './product-copy';
@@ -39,7 +39,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
       <PageHeader title={t('账户', 'Accounts')} onBack={nav.back} />
       <div className="screen-body">
         <label className="search"><Icon name="search" size={16} /><input data-testid="accounts-search" placeholder={t('搜索账户', 'Search your accounts')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
-        <div className="small muted">{NETWORKS[state.network].label}</div>
+        <div className="small muted">{networkTitle(state.network, lang)}</div>
         {site.origin ? <div className="small muted site-legend" data-testid="site-legend"><ConnDot on /> {connectedSiteLine(site.origin, lang)}</div> : null}
         <ul className="acct-list">
           {list.map((a) => (

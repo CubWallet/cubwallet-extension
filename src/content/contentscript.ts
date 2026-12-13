@@ -43,7 +43,14 @@ window.addEventListener('message', (ev: MessageEvent) => {
     try {
       getPort().postMessage({ id, method, params });
     } catch (e) {
-      window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: '扩展连接失败' } }, window.location.origin);
+      const zh = '扩展连接失败';
+      const en = 'Could not connect to the extension';
+      void chrome.storage.local.get('settings').then((r) => {
+        const lang = (r.settings as { preferences?: { language?: string } } | undefined)?.preferences?.language === 'en' ? en : zh;
+        window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: lang } }, window.location.origin);
+      }, () => {
+        window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: zh } }, window.location.origin);
+      });
     }
   }
 });
