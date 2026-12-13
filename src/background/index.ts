@@ -36,7 +36,7 @@ import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecor
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { walletCanStillApprove } from '../lib/proposal-need';
-import { alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
+import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
 import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/full-site';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
@@ -291,7 +291,11 @@ configureAlerts({
     void pokeDapps();
   },
 });
-void chrome.alarms.create(alertAlarmName(), { periodInMinutes: 5 });
+// Every worker start (launch, update, or the event that revived a recycled worker).
+// chrome.alarms.create with this name cancels and replaces the previous alarm, so an
+// install that still has `bts-alerts` at 5 minutes is updated to ALERT_SCAN_PERIOD_MINUTES.
+// The scan below and an onAlarm delivery for this same wake share one runAlertScan.
+void chrome.alarms.create(alertAlarmName(), { periodInMinutes: ALERT_SCAN_PERIOD_MINUTES });
 void runAlertScan();
 chrome.idle.setDetectionInterval(60);
 chrome.idle.onStateChanged.addListener((s) => {
