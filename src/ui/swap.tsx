@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { AssetIcon, ColumnLayer, Icon, Modal, PageHeader, TxSuccess, VerifiedBadge } from './kit';
@@ -8,8 +8,9 @@ import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
-import { minToReceive, rankPools, marketRestriction, PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, Quote, PoolObject } from '../lib/swap';
-import type { BalanceView, RankedAsset, SwapPoolsView, WalletState, WhitelistItem } from '../lib/messages';
+import { PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, PoolObject, SwapAsset } from '../lib/swap';
+import { reserveNetworkFee } from '../lib/route';
+import type { BalanceView, RankedAsset, SwapRouteFee, SwapRouteView, SwapRoutesView, WalletState, WhitelistItem } from '../lib/messages';
 import { useWhitelist } from './whitelist-store';
 import type { SimulationView } from '../lib/simulate';
 import type { Nav } from './nav';
@@ -19,6 +20,35 @@ import { PoolLpScreen } from './pool-lp';
 type AssetLite = { id: string; symbol: string; precision: number };
 type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
 const SLIPPAGES = [10, 50, 100]; // 0.1% / 0.5% / 1%
+const CORE = '1.3.0';
+
+function assetSymbol(assets: Record<string, SwapAsset> | undefined, id: string): string {
+  return assets?.[id]?.symbol ?? id;
+}
+
+function routePath(route: SwapRouteView, assets: Record<string, SwapAsset> | undefined): string {
+  return [route.fromAsset, ...route.hops.map((h) => h.receiveAsset)].map((id) => assetSymbol(assets, id)).join(' → ');
+}
+
+function RouteBreakdown({ route, assets, hops }: { route: SwapRouteView; assets: Record<string, SwapAsset> | undefined; hops: boolean }) {
+  const t = useT();
+  const prec = (id: string) => assets?.[id]?.precision ?? 5;
+  const fmt = (v: string, id: string) => `${formatAmount(v, prec(id))} ${assetSymbol(assets, id)}`;
+  const mid = route.intermediate ? assetSymbol(assets, route.intermediate) : '';
+  return (
+    <div className="swap-route" data-testid="swap-route">
+      <div className="swap-route-path" data-testid="swap-route-path">{routePath(route, assets)}</div>
+      {hops ? route.hops.map((h, i) => (
+        <div className="swap-hop" key={h.poolId} data-testid={`swap-hop-${i}`}>
+          <b>{t(`第 ${i + 1} 跳`, `Hop ${i + 1}`)} {h.poolId}</b>
+          <span>{t(`卖出 ${fmt(h.amountToSell, h.sellAsset)}，预计 ${fmt(h.expected, h.receiveAsset)}，最低 ${fmt(h.minReceive, h.receiveAsset)}`, `Sell ${fmt(h.amountToSell, h.sellAsset)}, expected ${fmt(h.expected, h.receiveAsset)}, minimum ${fmt(h.minReceive, h.receiveAsset)}`)}</span>
+        </div>
+      )) : null}
+      {route.hops.length > 1 ? <div className="small muted" data-testid="swap-dust">{t('第一跳若实际得到多于最低接收,多出的中间资产会留在账户里。', 'If the first hop pays more than its minimum, the extra intermediate asset stays in your account.')}</div> : null}
+      {route.unverified && route.intermediate ? <div className="warn" data-testid="swap-unverified">{t(`这条路径经过未验证资产 ${mid}（${route.intermediate}）。`, `This route goes through unverified asset ${mid} (${route.intermediate}).`)}</div> : null}
+    </div>
+  );
+}
 
 function fmtRate(v: number): string {
   if (!Number.isFinite(v) || v <= 0) return '—';
@@ -60,10 +90,11 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [amount, setAmount] = useState('');
   const [slip, setSlip] = useState(50); // default 0.5%
   const [customSlip, setCustomSlip] = useState('');
-  const [data, setData] = useState<SwapPoolsView | null>(null);
-  const [poolPick, setPoolPick] = useState<string | null>(null);
+  const [view, setView] = useState<SwapRoutesView | null>(null);
+  const [routePick, setRoutePick] = useState<string | null>(null);
   const [picker, setPicker] = useState<'from' | 'to' | null>(null);
   const [ack, setAck] = useState(false);
+  const [unverifiedAck, setUnverifiedAck] = useState(false);
   const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
   const [txid, setTxid] = useState<string | null>(null);
   const [updated, setUpdated] = useState<number>(0);
@@ -72,21 +103,14 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [showSettings, setShowSettings] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [rateInverted, setRateInverted] = useState(false);
-  const [netFee, setNetFee] = useState<{ amount: string; asset_id: string; symbol: string; precision: number } | null>(null);
-  useEffect(() => { void send<{ amount: string; asset_id: string; symbol: string; precision: number }>({ type: 'estimateSwapFee', account: account.id }).then(setNetFee, () => setNetFee(null)); }, [account.id, state.network]);
+  const [netFee, setNetFee] = useState<SwapRouteFee | null>(null);
+  const [quoting, setQuoting] = useState(false);
   const load = useAsync();
   const submit = useAsync();
   const whitelist = useWhitelist(state.network);
 
   useEffect(() => { void load.run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id }))); }, [account.id]);
   const refreshBalances = () => send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then(setBalances, () => {});
-  const refreshPools = () => (fromId ? send<SwapPoolsView>({ type: 'swapPools', asset: fromId }).then((d) => { setData(d); setUpdated(Date.now()); }, () => {}) : Promise.resolve());
-  // After a broadcast is included in a block: refresh balances (paid and received asset) and pool state.
-  // A second pass a few seconds later covers nodes that serve the new block slightly late.
-  useTxSettled(() => {
-    void refreshBalances(); void refreshPools();
-    setTimeout(() => { void refreshBalances(); void refreshPools(); }, 3000);
-  });
   const [before, setBefore] = useState<{ from: BalanceView | null; to: BalanceView | null; fromId: string; toId: string } | null>(null);
   const txStatus = useTxStatus(txid);
   useEffect(() => {
@@ -94,59 +118,88 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     const ids = [...new Set(balances.map((b) => b.asset_id).concat(fromId || [], toId ? [toId] : []))];
     void send<{ assets: PriceMap }>({ type: 'getPrices', assetIds: ids }).then((r) => setPrices(r.assets), () => setPrices(null));
   }, [balances, currency, fromId, toId, state.network]);
-  useEffect(() => {
-    if (!fromId) { setData(null); return; }
-    let alive = true;
-    const fetchPools = () => send<SwapPoolsView>({ type: 'swapPools', asset: fromId }).then((d) => { if (alive) { setData(d); setUpdated(Date.now()); } });
-    setData(null);
-    void load.run(fetchPools);
-    const timer = setInterval(() => { void fetchPools().catch(() => {}); }, 20000);
-    return () => { alive = false; clearInterval(timer); };
-  }, [fromId, state.network]);
-  useEffect(() => { setPoolPick(null); setAck(false); if (step === 'confirm') setStep('form'); setTxid(null); }, [fromId, toId]);
+  useEffect(() => { setRoutePick(null); setAck(false); setUnverifiedAck(false); if (step === 'confirm') setStep('form'); setTxid(null); }, [fromId, toId]);
 
   const assetOf = (id: string | null): AssetLite | null => {
     if (!id) return null;
-    const a = data?.assets[id];
-    if (a) return a;
+    const a = view?.assets[id];
+    if (a) return { id, symbol: a.symbol, precision: a.precision };
     const b = balances.find((x) => x.asset_id === id);
-    return b ? { id, symbol: b.symbol, precision: b.precision } : null;
+    if (b) return { id, symbol: b.symbol, precision: b.precision };
+    const w = (whitelist?.assets ?? []).find((x) => x.id === id);
+    if (id === CORE) return { id, symbol: w?.symbol ?? 'BTS', precision: 5 };
+    if (w) return { id, symbol: w.symbol, precision: -1 };
+    return null;
   };
   const from = assetOf(fromId), to = assetOf(toId);
   const balFrom = balances.find((b) => b.asset_id === fromId);
   const balTo = toId ? balances.find((b) => b.asset_id === toId) : undefined;
-  const pairPools = useMemo(() => (data && toId && fromId ? data.pools.filter((p) => (p.asset_a === toId || p.asset_b === toId) && (p.asset_a === fromId || p.asset_b === fromId)) : []), [data, toId, fromId]);
-  const counterparts = useMemo(() => {
-    if (!data || !fromId) return [];
-    const ids = [...new Set(data.pools.map((p) => (p.asset_a === fromId ? p.asset_b : p.asset_a)))];
-    return ids.map((id) => data.assets[id]).filter(Boolean).sort((a, b) => a!.symbol.localeCompare(b!.symbol)) as AssetLite[];
-  }, [data, fromId]);
+  const reachable = view && view.from === fromId ? view.reachable : null;
 
   let sell: bigint | null = null, amountErr: string | null = null;
-  if (amount && from) {
+  if (amount && from && from.precision >= 0) {
     try { sell = parseAmount(amount, from.precision); if (sell <= 0n) amountErr = t('数量必须大于 0', 'Amount must be > 0'); } catch (e) { amountErr = shownError(e, t); }
   }
-  const ranked = useMemo(() => (data && sell && sell > 0n && pairPools.length ? rankPools(pairPools, fromId, sell, data.assets) : []), [data, sell, pairPools, fromId]);
-  const chosen = ranked.find((r) => r.pool.id === poolPick) ?? ranked[0];
-  const q: Quote | undefined = chosen?.quote;
-  const restricted = data && toId && fromId && data.assets[fromId] && data.assets[toId] ? marketRestriction(data.assets[fromId]!, data.assets[toId]!) : null;
-  const min = q ? minToReceive(q.receive, slip) : null;
-  const insufficient = sell !== null && balFrom ? sell > BigInt(balFrom.amount) : sell !== null && !balFrom;
-  const impact = q?.priceImpactBps ?? 0;
+  const sellKey = sell?.toString() ?? '';
+  const refreshRoutes = () => {
+    if (!fromId) return Promise.resolve();
+    return send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => { setView(d); setUpdated(Date.now()); }, () => {});
+  };
+  useEffect(() => {
+    if (!fromId) { setView(null); return; }
+    let alive = true;
+    setQuoting(true);
+    const timer = setTimeout(() => {
+      void send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => {
+        if (!alive) return;
+        setView(d); setUpdated(Date.now()); setQuoting(false); load.setError(null);
+      }, (e) => { if (alive) { setQuoting(false); load.setError?.(shownError(e, t)); } });
+    }, sellKey ? 200 : 0);
+    const poll = setInterval(() => { void refreshRoutes(); }, 20000);
+    return () => { alive = false; clearTimeout(timer); clearInterval(poll); };
+  }, [fromId, toId, sellKey, slip, state.network]);
+  // After a broadcast is included in a block: refresh balances and the route quote.
+  useTxSettled(() => {
+    void refreshBalances(); void refreshRoutes();
+    setTimeout(() => { void refreshBalances(); void refreshRoutes(); }, 3000);
+  });
+
+  const quoted = view && view.from === fromId && view.to === (toId ?? null) && view.amount === (sellKey || null) && (sellKey ? view.slippageBps === slip : true) ? view : null;
+  const routes = quoted?.routes ?? [];
+  const chosen = routes.find((r) => r.id === routePick) ?? routes[0];
+  const hopCount = chosen?.hops.length ?? 1;
+  useEffect(() => {
+    let alive = true;
+    setNetFee(null);
+    void send<SwapRouteFee>({ type: 'estimateSwapRouteFee', account: account.id, hops: hopCount }).then((f) => { if (alive) setNetFee(f); }, () => { if (alive) setNetFee(null); });
+    return () => { alive = false; };
+  }, [account.id, state.network, hopCount]);
+  useEffect(() => { setUnverifiedAck(false); }, [chosen?.id]);
+
+  const min = chosen ? BigInt(chosen.minOut) : null;
+  const expected = chosen ? BigInt(chosen.expectedOut) : null;
+  const coreBal = BigInt(balances.find((b) => b.asset_id === CORE)?.amount ?? '0');
+  const sellBal = BigInt(balFrom?.amount ?? '0');
+  const feeTotal = netFee ? BigInt(netFee.amount) : 0n;
+  const reserved = from ? reserveNetworkFee(sellBal, from.id, coreBal, feeTotal, 1) : null;
+  const feeShort = !!netFee && !!reserved && !reserved.feeCovered;
+  const insufficient = sell !== null && reserved ? sell > reserved.maxSell : sell !== null && !balFrom;
+  const impact = chosen?.priceImpactBps ?? 0;
   const high = impact >= PRICE_IMPACT_HIGH_BPS;
-  const canSubmit = !!q && !!min && min > 0n && q.receive > 0n && !insufficient && !amountErr && !restricted && !account.watchOnly && (!high || ack) && !submit.busy && !!fromId;
+  const needsUnverified = !!chosen?.unverified;
+  const canSubmit = !!chosen && !!min && min > 0n && !!expected && expected > 0n && !insufficient && !feeShort && !amountErr && !account.watchOnly && (!high || ack) && (!needsUnverified || unverifiedAck) && !submit.busy && !!fromId && !!netFee;
   const fmtA = (v: bigint | string, a: AssetLite | null) => (a ? `${formatAmount(v.toString(), a.precision)} ${a.symbol}` : v.toString());
-  const rate = q && from && to && q.amountToSell > 0n ? Number(q.receive) / 10 ** to.precision / (Number(q.amountToSell) / 10 ** from.precision) : null;
+  const rate = chosen && from && to && sell && sell > 0n ? Number(chosen.expectedOut) / 10 ** to.precision / (Number(sell) / 10 ** from.precision) : null;
 
   useEffect(() => {
     if (step !== 'confirm' || !sell || !min || !chosen) { setSim(null); setSimFailed(false); return; }
     setSimFailed(false);
-    void send<SimulationView>({ type: 'previewSwap', account: account.id, pool: chosen.pool.id, sellAsset: fromId, amountToSell: sell.toString(), minToReceive: min.toString() }).then((v) => setSim(v), () => { setSim(null); setSimFailed(true); });
-  }, [step, sell?.toString(), min?.toString(), chosen?.pool.id, fromId, account.id]);
+    void send<SimulationView>({ type: 'previewSwapRoute', account: account.id, fromAsset: fromId, toAsset: toId!, amount: sell.toString(), slippageBps: slip, pools: chosen.poolIds, minToReceive: min.toString() }).then((v) => setSim(v), () => { setSim(null); setSimFailed(true); });
+  }, [step, sell?.toString(), min?.toString(), chosen?.id, fromId, toId, slip, account.id]);
 
   const doSwap = () => submit.run(async () => {
     setBefore({ from: balFrom ?? null, to: balTo ?? null, fromId: fromId, toId: toId! });
-    const r = await send<{ txid: string }>({ type: 'executeSwap', account: account.id, pool: chosen!.pool.id, sellAsset: fromId, amountToSell: sell!.toString(), minToReceive: min!.toString() });
+    const r = await send<{ txid: string }>({ type: 'executeSwapRoute', account: account.id, fromAsset: fromId, toAsset: toId!, amount: sell!.toString(), slippageBps: slip, pools: chosen!.poolIds, minToReceive: min!.toString(), allowUnverified: !!chosen!.unverified && unverifiedAck });
     setTxid(r.txid);
     setStep('success');
   });
@@ -168,7 +221,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         pendingLabel={t('处理中', 'Pending')}
         doneLabel={t('完成', 'Done')}
         onBack={() => { setStep('form'); setTxid(null); }}
-        onDone={() => { setStep('form'); setTxid(null); setAmount(''); setAck(false); submit.setError(null); void refreshBalances(); void refreshPools(); }}
+        onDone={() => { setStep('form'); setTxid(null); setAmount(''); setAck(false); setUnverifiedAck(false); submit.setError(null); void refreshBalances(); void refreshRoutes(); }}
         status={txStatus}
         confirmedLabel={t('已上链', 'Confirmed')}
         failedLabel={t('失败', 'Failed')}
@@ -198,15 +251,15 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     );
   }
 
-  if (step === 'confirm' && q && chosen && to && from && min) {
+  if (step === 'confirm' && chosen && expected && to && from && min) {
     const payDisp = fmtA(sell!, from);
     const minDisp = fmtA(min, to);
-    const expectDisp = fmtA(q.receive, to);
+    const expectDisp = fmtA(expected, to);
     const visual = {
       headlineZh: `用 ${payDisp} 换 约 ${expectDisp}`,
       headlineEn: `Swap ${payDisp} for about ${expectDisp}`,
       send: { assetId: from.id, symbol: from.symbol, display: payDisp, precision: from.precision, raw: sell!.toString() },
-      receive: { assetId: to.id, symbol: to.symbol, display: expectDisp, precision: to.precision, raw: q.receive.toString(), approx: true },
+      receive: { assetId: to.id, symbol: to.symbol, display: expectDisp, precision: to.precision, raw: expected.toString(), approx: true },
     };
     return (
       <ColumnLayer>
@@ -219,27 +272,30 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
               visual={visual}
               lang={lang}
               fiatSend={amountFiat(sell!, from.precision, from.id, prices, currency)}
-              fiatReceive={amountFiat(q.receive, to.precision, to.id, prices, currency)}
+              fiatReceive={amountFiat(expected, to.precision, to.id, prices, currency)}
             />
+            <RouteBreakdown route={chosen} assets={view?.assets} hops />
             <div hidden>
               <span data-testid="swap-confirm-pay">{payDisp}</span>
               <span data-testid="swap-confirm-min">{minDisp}</span>
-              <span data-testid="swap-confirm-pool">{chosen.pool.id}</span>
+              <span data-testid="swap-confirm-pool">{chosen.poolIds.join(',')}</span>
               <span data-testid="swap-confirm-impact">{(impact / 100).toFixed(2)}%</span>
             </div>
             {netFee ? <FeeLine display={`${formatAmount(netFee.amount, netFee.precision)} ${netFee.symbol}`} /> : null}
+            {chosen.hops.length > 1 && netFee ? <div className="small muted">{t('网络手续费按两笔兑换操作合计。', 'The network fee is the sum of both exchange operations.')}</div> : null}
             {impact >= PRICE_IMPACT_WARN_BPS ? (
               <RiskBanner kind={high ? 'high' : 'caution'} testid="swap-impact-warn-confirm">
-                {t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}
+                {t(`价格影响 ${(impact / 100).toFixed(2)}%:这条路径相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the route is shallow for this size.`)}
               </RiskBanner>
             ) : null}
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
+            {needsUnverified ? <label className="ack"><input type="checkbox" data-testid="swap-unverified-ack" checked={unverifiedAck} onChange={(e) => setUnverifiedAck(e.target.checked)} /> {t('我了解中间资产未经验证,仍然继续', 'I understand the intermediate asset is unverified')}</label> : null}
             <ErrorBox error={submit.error} />
             <DetailsFold>
               <dl className="kv-list">
                 <dt>{t('最低接收', 'Minimum received')}</dt><dd>{minDisp} <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
-                <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.pool.id}</dd>
-                <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
+                <dt>{t('路径', 'Route')}</dt><dd>{routePath(chosen, view?.assets)}</dd>
+                <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.poolIds.join(' → ')}</dd>
                 <dt>{t('价格影响', 'Price impact')}</dt><dd className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
               </dl>
             </DetailsFold>
@@ -267,15 +323,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     const v = Number(raw.toString()) / 10 ** a.precision * per;
     return Number.isFinite(v) ? formatFiatFixed(v, 'USD').replace('≈ ', '') : null;
   };
-  // spot rate from the best pair pool when there is no amount yet
-  const spot = (() => {
-    if (rate != null) return rate;
-    const p = pairPools[0];
-    if (!p || !from || !to) return null;
-    const bf = BigInt(p.asset_a === fromId ? p.balance_a : p.balance_b), bt = BigInt(p.asset_a === fromId ? p.balance_b : p.balance_a);
-    if (bf <= 0n) return null;
-    return Number(bt) / 10 ** to.precision / (Number(bf) / 10 ** from.precision);
-  })();
+  const spot = rate ?? (view && view.from === fromId && view.to === toId ? view.indicative : null);
   const rateText = spot != null && from && to
     ? (rateInverted ? `1 ${to.symbol} = ${fmtRate(1 / spot)} ${from.symbol}` : `1 ${from.symbol} = ${fmtRate(spot)} ${to.symbol}`)
     : null;
@@ -312,31 +360,32 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             </div>
             <div className="swap-side-foot">
               <span className="small muted" data-testid="swap-fiat-from">{usd(sell, from) ?? (sell ? '' : '$0.00')}</span>
-              {from ? <span className="small muted" data-testid="swap-bal-from">{t('余额', 'Balance')} {balFrom ? formatAmount(balFrom.amount, balFrom.precision) : '0'}{balFrom && balFrom.amount !== '0' ? <> <button type="button" className="link" data-testid="swap-max" onClick={() => setAmount(formatAmount(balFrom.amount, balFrom.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button></> : null}</span> : null}
+              {from ? <span className="small muted" data-testid="swap-bal-from">{t('余额', 'Balance')} {balFrom ? formatAmount(balFrom.amount, balFrom.precision) : '0'}{reserved && reserved.maxSell > 0n && from.precision >= 0 ? <> <button type="button" className="link" data-testid="swap-max" onClick={() => setAmount(formatAmount(reserved.maxSell.toString(), from.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button></> : null}</span> : null}
             </div>
           </div>
           <button type="button" className="swap-flip" data-testid="swap-flip" title={t('上下互换', 'Flip')} onClick={flip}><span className="flip-arrows" aria-hidden>↑↓</span></button>
           <div className="swap-side">
             <div className="swap-side-head"><span className="small muted">{t('得到(预计)', 'You receive (est.)')}</span></div>
             <div className="swap-row">
-              <div className="swap-amount out" data-testid="swap-out">{q && to ? formatAmount(q.receive.toString(), to.precision) : '0'}</div>
+              <div className="swap-amount out" data-testid="swap-out">{expected && to ? formatAmount(expected.toString(), to.precision) : '0'}</div>
               <button type="button" className="asset-pick" data-testid="swap-to" onClick={() => setPicker('to')}>
                 {to ? <AssetIcon symbol={to.symbol} id={to.id} size={22} /> : null}
                 <span className="asset-sym-line">{to?.symbol ?? t('选择资产', 'Select')}{to && (whitelist?.assets ?? []).some((w) => w.id === to.id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span> <Icon name="down" size={14} />
               </button>
             </div>
             <div className="swap-side-foot">
-              <span className="small muted" data-testid="swap-fiat-to">{q && to ? usd(q.receive, to) ?? '' : '$0.00'}</span>
+              <span className="small muted" data-testid="swap-fiat-to">{expected && to ? usd(expected, to) ?? '' : '$0.00'}</span>
               {to ? <span className="small muted" data-testid="swap-bal-to">{t('余额', 'Balance')} {balTo ? formatAmount(balTo.amount, balTo.precision) : '0'}</span> : null}
             </div>
           </div>
         </div>
 
         {amountErr ? <div className="error">{amountErr}</div> : null}
-        {insufficient ? <div className="error" data-testid="swap-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
-        {restricted ? <div className="error">{restricted}</div> : null}
-        {toId && fromId && data && pairPools.length === 0 ? <div className="warn" data-testid="swap-nopool">{t('这两个资产之间没有可用的流动池(本钱包只做单池兑换,不做多跳路由)。', 'No liquidity pool for this pair (single-pool swaps only, no multi-hop).')}</div> : null}
-        {chosen?.error ? <div className="error">{localizeError(chosen.error, lang)}</div> : null}
+        {feeShort ? <div className="error" data-testid="swap-fee-short">{t('BTS 余额不足以支付这条路径的网络手续费', 'Not enough BTS to pay this route\'s network fee')}</div> : null}
+        {insufficient && !feeShort ? <div className="error" data-testid="swap-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
+        {quoting && sell && !chosen ? <div className="small muted">{t('报价中…', 'Quoting…')}</div> : null}
+        {!quoting && toId && fromId && ((reachable != null && !reachable.includes(toId)) || (quoted && sell && routes.length === 0)) ? <div className="warn" data-testid="swap-nopool">{quoted?.error ? localizeError(quoted.error, lang) : t('没有找到兑换路径(没有直接流动池,也没有可用的两跳路径)。', 'No route found (no direct pool and no two-hop path).')}</div> : null}
+        {chosen ? <RouteBreakdown route={chosen} assets={view?.assets} hops={chosen.hops.length > 1} /> : null}
 
         {rateText || netFee ? (
           <div className="swap-info" data-testid="swap-info">
@@ -352,15 +401,20 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             </div>
             {showDetails ? (
               <dl className="kv-list swap-details" data-testid="swap-details">
-                {netFee ? <><dt>{t('网络手续费', 'Network fee')}</dt><dd data-testid="swap-netfee">{formatAmount(netFee.amount, netFee.precision)} {netFee.symbol}{feeUsd ? <span className="muted"> ({feeUsd})</span> : null}</dd></> : null}
-                {q && chosen && to && from && min ? (
+                {netFee ? <><dt>{t('网络手续费', 'Network fee')}</dt><dd data-testid="swap-netfee">{formatAmount(netFee.amount, netFee.precision)} {netFee.symbol}{feeUsd ? <span className="muted"> ({feeUsd})</span> : null}{chosen && chosen.hops.length > 1 ? <span className="muted"> · {t('两笔操作', 'two operations')}</span> : null}</dd></> : null}
+                {chosen && to && from && min ? (
                   <>
-                    <dt>{t('池兑换费', 'Pool fee')}</dt><dd>{fmtA(q.poolTakerFee, to)} ({chosen.pool.taker_fee_percent / 100}%)</dd>
-                    {q.makerMarketFee > 0n ? <><dt>{t('卖出资产市场费', 'Market fee (sold)')}</dt><dd>{fmtA(q.makerMarketFee, from)}</dd></> : null}
-                    {q.takerMarketFee > 0n ? <><dt>{t('买入资产市场费', 'Market fee (bought)')}</dt><dd>{fmtA(q.takerMarketFee, to)}</dd></> : null}
+                    {chosen.hops.map((h, i) => (
+                      <React.Fragment key={h.poolId}>
+                        <dt>{chosen.hops.length > 1 ? t(`第 ${i + 1} 跳池费`, `Hop ${i + 1} pool fee`) : t('池兑换费', 'Pool fee')}</dt>
+                        <dd>{fmtA(h.poolTakerFee, assetOf(h.receiveAsset))} ({h.takerFeePercent / 100}%)</dd>
+                        {BigInt(h.makerMarketFee) > 0n ? <><dt>{t('卖出资产市场费', 'Market fee (sold)')}</dt><dd>{fmtA(h.makerMarketFee, assetOf(h.sellAsset))}</dd></> : null}
+                        {BigInt(h.takerMarketFee) > 0n ? <><dt>{t('买入资产市场费', 'Market fee (bought)')}</dt><dd>{fmtA(h.takerMarketFee, assetOf(h.receiveAsset))}</dd></> : null}
+                      </React.Fragment>
+                    ))}
                     <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
                     <dt>{t('价格影响', 'Price impact')}</dt><dd data-testid="swap-impact" className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
-                    <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.pool.id}</dd>
+                    <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.poolIds.join(' → ')}</dd>
                   </>
                 ) : <><dt>{t('报价', 'Quote')}</dt><dd className="muted">{t('输入数量后显示池费、最低接收和价格影响', 'Enter an amount to see pool fee, minimum received and price impact')}</dd></>}
               </dl>
@@ -368,20 +422,21 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
           </div>
         ) : null}
 
-        {q && chosen && to && from && min ? (
+        {chosen && to && from && min ? (
           <>
-            {showDetails ? <PoolCard pool={chosen.pool} data={data!} explorer={explorer} /> : null}
-            {ranked.length > 1 && showDetails ? (
+            {showDetails ? chosen.hops.map((h) => <PoolCard key={h.poolId} pool={hopPool(h)} assets={view?.assets ?? {}} explorer={explorer} />) : null}
+            {routes.length > 1 && showDetails ? (
               <label className="field">
-                <span className="field-label">{t(`可用流动池(${ranked.length} 个,默认选输出最多的)`, `Pools (${ranked.length}; best output preselected)`)}</span>
-                <select data-testid="swap-pool" value={chosen.pool.id} onChange={(e) => setPoolPick(e.target.value)}>
-                  {ranked.map((r) => <option key={r.pool.id} value={r.pool.id}>{r.pool.id} · {r.quote ? `${formatAmount(r.quote.receive.toString(), to.precision)} ${to.symbol}` : localizeError(r.error ?? '', lang)}</option>)}
+                <span className="field-label">{t(`可用路径(${routes.length} 条,默认选输出最多的)`, `Routes (${routes.length}; best output preselected)`)}</span>
+                <select data-testid="swap-route-pick" value={chosen.id} onChange={(e) => setRoutePick(e.target.value)}>
+                  {routes.map((r) => <option key={r.id} value={r.id}>{routePath(r, view?.assets)} · {formatAmount(r.expectedOut, to.precision)} {to.symbol}{r.unverified ? t(' · 未验证', ' · unverified') : ''}</option>)}
                 </select>
               </label>
             ) : null}
-            {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:池子相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the pool is shallow for this size.`)}</div> : null}
+            {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:这条路径相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the route is shallow for this size.`)}</div> : null}
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
-            <div className="small muted">{t(`报价按池子当前链上状态精确计算,${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新;确认时钱包会再次核对。`, `Exact quote from the pool's on-chain state, updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago; re-checked before signing.`)}</div>
+            {needsUnverified ? <label className="ack"><input type="checkbox" data-testid="swap-unverified-ack" checked={unverifiedAck} onChange={(e) => setUnverifiedAck(e.target.checked)} /> {t('我了解中间资产未经验证,仍然继续', 'I understand the intermediate asset is unverified')}</label> : null}
+            <div className="small muted">{t(`报价按池子当前链上状态精确计算,${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新;确认时钱包会再次核对。`, `Exact quote from the pools' on-chain state, updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago; re-checked before signing.`)}</div>
           </>
         ) : null}
 
@@ -396,7 +451,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         <AssetPicker
           mode={picker}
           balances={balances}
-          counterparts={counterparts}
+          reachable={reachable}
           prices={prices}
           currency={currency}
           exclude={picker === 'from' ? toId : fromId}
@@ -409,9 +464,13 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   );
 }
 
-function PoolCard({ pool, data, explorer }: { pool: PoolObject; data: SwapPoolsView; explorer: (k: any, id: string) => string | null }) {
+function hopPool(h: SwapRouteView['hops'][number]): PoolObject {
+  return { id: h.poolId, asset_a: h.assetA, asset_b: h.assetB, balance_a: h.balanceA, balance_b: h.balanceB, share_asset: h.shareAsset, taker_fee_percent: h.takerFeePercent, withdrawal_fee_percent: h.withdrawalFeePercent, virtual_value: '0' };
+}
+
+function PoolCard({ pool, assets, explorer }: { pool: PoolObject; assets: Record<string, SwapAsset>; explorer: (k: any, id: string) => string | null }) {
   const t = useT();
-  const a = data.assets[pool.asset_a], b = data.assets[pool.asset_b], s = data.assets[pool.share_asset];
+  const a = assets[pool.asset_a], b = assets[pool.asset_b], s = assets[pool.share_asset];
   const url = explorer('pool', pool.id);
   return (
     <div className="pool-card" data-testid="swap-pool-card">
@@ -433,8 +492,8 @@ function fmtBts(v: number): string {
 
 type PickRow = AssetLite & { name?: string; verified?: boolean; unverified?: boolean; custom?: boolean; note?: string; warn?: string; tvl?: number; dim?: boolean };
 
-function AssetPicker({ mode, balances, counterparts, prices, currency, exclude, whitelist, onPick, onClose }: {
-  mode: 'from' | 'to'; balances: BalanceView[]; counterparts: AssetLite[]; prices: PriceMap | null; currency: string;
+function AssetPicker({ mode, balances, reachable, prices, currency, exclude, whitelist, onPick, onClose }: {
+  mode: 'from' | 'to'; balances: BalanceView[]; reachable: string[] | null; prices: PriceMap | null; currency: string;
   exclude: string | null; whitelist: WhitelistItem[]; onPick: (a: AssetLite) => void; onClose: () => void;
 }) {
   const t = useT();
@@ -457,15 +516,19 @@ function AssetPicker({ mode, balances, counterparts, prices, currency, exclude, 
   const raw = q.trim();
   const Q = raw.toUpperCase();
   const wlIds = new Set(whitelist.map((w) => w.id));
-  const counterIds = new Set(counterparts.map((c) => c.id));
+  const reachIds = reachable ? new Set(reachable) : null;
   const held = balances.filter((b) => b.amount !== '0');
   const heldIds = new Set(held.map((b) => b.asset_id));
+  const unreachable = (id: string) => mode === 'to' && reachIds != null && !reachIds.has(id) && id !== exclude;
   const wlRow = (w: WhitelistItem): PickRow => {
     const b = balances.find((x) => x.asset_id === w.id);
-    const noPool = mode === 'to' && !counterIds.has(w.id) && w.id !== exclude;
-    return { id: w.id, symbol: b?.symbol ?? w.symbol, precision: b?.precision ?? counterparts.find((c) => c.id === w.id)?.precision ?? 5, name: w.name, verified: true, note: noPool ? t('无流动池', 'no pool') : undefined, dim: noPool };
+    const noRoute = unreachable(w.id);
+    return { id: w.id, symbol: b?.symbol ?? w.symbol, precision: b?.precision ?? 5, name: w.name, verified: true, note: noRoute ? t('无兑换路径', 'no route') : undefined, dim: noRoute };
   };
-  const plainRow = (a: AssetLite, extra: Partial<PickRow> = {}): PickRow => ({ ...a, note: mode === 'to' && !counterIds.has(a.id) && extra.tvl == null ? t('无流动池', 'no pool') : undefined, ...extra });
+  const plainRow = (a: AssetLite, extra: Partial<PickRow> = {}): PickRow => {
+    const noRoute = unreachable(a.id);
+    return { ...a, ...extra, note: noRoute ? t('无兑换路径', 'no route') : extra.note, dim: noRoute || extra.dim };
+  };
   const matchW = (w: WhitelistItem) => !Q || w.symbol.includes(Q) || w.name.toUpperCase().includes(Q) || w.id === raw;
   const matchA = (a: AssetLite) => !Q || a.symbol.includes(Q) || a.id === raw;
 

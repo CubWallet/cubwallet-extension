@@ -6,6 +6,7 @@ import { OPS_BY_ID, type Operation } from './ops';
 import { historyIcon } from './history-icons';
 import { formatAmount, plainAmount } from './amount';
 import { historyTimeMs } from './pending';
+import type { HistoryEntry } from './messages';
 
 export interface HistoryGroup { id: string; zh: string; en: string; categories: string[] }
 
@@ -437,4 +438,66 @@ export function historyToCsv(rows: HistoryFilterInput[]): string {
 
 export function historyToJson(rows: HistoryFilterInput[]): string {
   return JSON.stringify(historyExportRecords(rows), null, 2);
+}
+
+function historyLeg(op: HistoryEntry['op'], key: 'amount_to_sell' | 'min_to_receive'): { asset: string; amount: string } | null {
+  const raw = op?.[1]?.[key];
+  if (!raw || typeof raw !== 'object') return null;
+  const row = raw as { asset_id?: unknown; amount?: unknown };
+  if (row.asset_id == null) return null;
+  return { asset: String(row.asset_id), amount: String(row.amount ?? '') };
+}
+
+function sameHistoryTx(a: HistoryEntry, b: HistoryEntry): boolean {
+  if (a.trx_id && b.trx_id) return a.trx_id === b.trx_id;
+  if (a.trx_id || b.trx_id) return false;
+  return a.block_num > 0 && a.block_num === b.block_num && a.trx_in_block != null && a.trx_in_block === b.trx_in_block;
+}
+
+/**
+ * Collapse two consecutive liquidity_pool_exchange ops from the same transaction
+ * into one row 「A → M → B」. `items` must be newest-first: the later hop comes first.
+ * A pair split across pages stays as two rows.
+ */
+export function groupRoutedSwaps(items: HistoryEntry[], symbols: Record<string, { symbol?: string } | undefined>): HistoryEntry[] {
+  const sym = (id: string) => symbols[id]?.symbol || id;
+  const out: HistoryEntry[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const newer = items[i]!;
+    const older = items[i + 1];
+    if (!older) { out.push(newer); break; }
+    const merged = mergeSwapHops(older, newer, sym);
+    if (merged) { out.push(merged); i++; }
+    else out.push(newer);
+  }
+  return out;
+}
+
+function mergeSwapHops(hop1: HistoryEntry, hop2: HistoryEntry, sym: (id: string) => string): HistoryEntry | null {
+  if (hop1.name !== 'liquidity_pool_exchange' || hop2.name !== 'liquidity_pool_exchange') return null;
+  if (!sameHistoryTx(hop1, hop2)) return null;
+  if (hop1.op_in_trx == null || hop2.op_in_trx == null || hop2.op_in_trx !== hop1.op_in_trx + 1) return null;
+  const account1 = String(hop1.op?.[1]?.account ?? '');
+  const account2 = String(hop2.op?.[1]?.account ?? '');
+  if (!account1 || account1 !== account2) return null;
+  const sell1 = historyLeg(hop1.op, 'amount_to_sell');
+  const recv1 = historyLeg(hop1.op, 'min_to_receive');
+  const sell2 = historyLeg(hop2.op, 'amount_to_sell');
+  const recv2 = historyLeg(hop2.op, 'min_to_receive');
+  if (!sell1 || !recv1 || !sell2 || !recv2) return null;
+  if (recv1.asset !== sell2.asset) return null;
+  const path = `${sym(sell1.asset)} → ${sym(recv1.asset)} → ${sym(recv2.asset)}`;
+  const feeText = hop1.feeText && hop2.feeText && hop1.feeText !== hop2.feeText ? `${hop1.feeText} + ${hop2.feeText}` : (hop2.feeText || hop1.feeText);
+  return {
+    ...hop2,
+    label: '两跳兑换',
+    labelEn: 'Two-hop swap',
+    brief: path,
+    briefEn: path,
+    summary: `兑换 ${path}`,
+    summaryEn: `Swap ${path}`,
+    assetIds: [...new Set([...(hop1.assetIds ?? []), ...(hop2.assetIds ?? []), sell1.asset, recv1.asset, recv2.asset])],
+    amountsText: path,
+    ...(feeText ? { feeText } : {}),
+  };
 }

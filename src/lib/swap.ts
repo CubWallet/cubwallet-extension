@@ -11,6 +11,8 @@ export interface SwapAssetOptions {
   extensions?: { taker_fee_percent?: number } | unknown[];
   whitelist_markets?: string[];
   blacklist_markets?: string[];
+  /** Account ids allowed to whitelist holders. Non-empty means the asset can restrict who may hold it. */
+  whitelist_authorities?: string[];
 }
 export interface SwapAsset { id: string; symbol: string; precision: number; options: SwapAssetOptions }
 export interface PoolObject {
