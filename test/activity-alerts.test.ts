@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName } from '../src/background/alerts';
 import {
-  ACTIVITY_BURST, activityEventLine, applyHistoryRead, collectActivityCandidates, describeActivity, hasTransferMemo, mergeActivityFeed, minimumRaw, needOlderHistory,
+  ACTIVITY_BURST, ACTIVITY_MAX_PAGES, activityEventLine, applyHistoryRead, collectActivityCandidates, describeActivity, hasTransferMemo, mergeActivityFeed, minimumRaw, needOlderHistory,
   normalizeActivityMemory, oldestOpInstance, packActivityNotes, pruneActivityMemory, rawMeetsMinimum, type ActivityCandidates, type ActivityNote, type ChainActivityOp,
 } from '../src/lib/activity-alerts';
 import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinError, transferMinFeedback, transferMinOnCommit, transferMinUnsavedNote } from '../src/lib/settings';
@@ -121,6 +122,34 @@ function noteSafe(instance: number, accountId: string, hasMemo: boolean): Activi
     en: false,
   };
 }
+
+describe('one-minute alert alarm', () => {
+  it('scans every minute and replaces a previous 5-minute alarm on worker start', () => {
+    expect(ALERT_SCAN_PERIOD_MINUTES).toBe(1);
+    expect(alertAlarmName()).toBe('bts-alerts');
+    const bg = readFileSync(join(__dirname, '../src/background/index.ts'), 'utf8');
+    const createLine = 'void chrome.alarms.create(alertAlarmName(), { periodInMinutes: ALERT_SCAN_PERIOD_MINUTES });';
+    const lines = bg.split('\n');
+    const at = lines.findIndex((line) => line === createLine);
+    expect(at).toBeGreaterThan(0);
+    // Module scope: a worker start runs this unconditionally, not only when the alarm is missing.
+    expect(lines.slice(Math.max(0, at - 12), at).join('\n')).not.toMatch(/alarms\.get\(|if\s*\(/);
+    expect(bg).not.toContain('periodInMinutes: 5');
+    // Same name replaces. An install that still has the old 5-minute period ends on 1 minute.
+    const table = new Map<string, { periodInMinutes: number }>();
+    const create = (name: string, info: { periodInMinutes: number }) => { table.set(name, info); };
+    create(alertAlarmName(), { periodInMinutes: 5 });
+    create(alertAlarmName(), { periodInMinutes: ALERT_SCAN_PERIOD_MINUTES });
+    expect([...table.entries()]).toEqual([['bts-alerts', { periodInMinutes: 1 }]]);
+    const alerts = readFileSync(join(__dirname, '../src/background/alerts.ts'), 'utf8');
+    expect(alerts).toContain('export const ALERT_SCAN_PERIOD_MINUTES = 1');
+    expect(alerts).toContain('if (!scanning)');
+    expect(ACTIVITY_MAX_PAGES).toBe(4);
+    expect(ACTIVITY_BURST).toBe(3);
+    expect(needOlderHistory(40, 40, 30)).toBe(false);
+    expect(needOlderHistory(50, 40, 30)).toBe(true);
+  });
+});
 
 describe('incoming transfer alerts', () => {
   it('shows amount, symbol, precision, and sender, and only flags a memo', () => {

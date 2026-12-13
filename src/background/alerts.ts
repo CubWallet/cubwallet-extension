@@ -1,9 +1,15 @@
 /**
  * Periodic (and unlock / account-switch) scan of proposals, debt positions,
  * incoming transfers, and limit-order fills.
- * Badge and proposal/debt notifications are decided by lib/alerts.ts.
- * Transfer and fill notifications are decided by lib/activity-alerts.ts.
+ * The repeating alarm is ALERT_SCAN_PERIOD_MINUTES. Badge and proposal/debt
+ * notifications are decided by lib/alerts.ts (persisted proposal ids and
+ * call-order levels). Transfer and fill notifications are decided by
+ * lib/activity-alerts.ts (one high-water operation id per account). Neither
+ * dedupe is a time window, so a one-minute scan does not announce the same
+ * event again.
  * History is read only (Elasticsearch when configured, otherwise the node history API).
+ * A caught-up account stops after the first history page; ACTIVITY_MAX_PAGES is
+ * only the catch-up cap after the worker has been asleep.
  */
 import type { ChainClient } from '../lib/chain';
 import { badgeForAlerts, capNotices, mergeAccountSlices, normalizeAlertMemory, planAlerts, type AccountAlertSlice, type AlertMemory } from '../lib/alerts';
@@ -23,11 +29,19 @@ import * as store from './store';
 const MEMORY_KEY = 'alertMemory';
 const ACTIVITY_MEMORY_KEY = 'activityAlertMemory';
 const CACHE_KEY = 'homeAlertsCache';
+/** Parallel account reads. Stays small so a one-minute pass does not open more node calls. */
 const SCAN_CONCURRENCY = 3;
 /** One account must not stall the whole home scan. */
 const ACCOUNT_TIMEOUT_MS = 8_000;
 const ACTIVITY_TIMEOUT_MS = 20_000;
 export const ALERT_ALARM = 'bts-alerts';
+/**
+ * Repeating scan period in minutes. One minute is above the packed-extension
+ * alarm floor (about 30 seconds), so Chrome and Firefox honor it.
+ * `chrome.alarms.create` with this same name cancels and replaces any previous
+ * alarm, including a 5-minute period from an older install.
+ */
+export const ALERT_SCAN_PERIOD_MINUTES = 1;
 export function alertAlarmName() { return ALERT_ALARM; }
 
 interface Deps {
@@ -81,6 +95,11 @@ const emptyAlerts = (): HomeAlerts => ({
 
 let scanning: Promise<HomeAlerts> | null = null;
 
+/**
+ * One node pass at a time. Worker start and the alarm event that woke the
+ * worker both call this; the second caller joins the in-flight promise, so a
+ * one-minute alarm does not read history twice for the same wake.
+ */
 export function runAlertScan(): Promise<HomeAlerts> {
   if (!scanning) {
     scanning = scanAlerts().finally(() => { scanning = null; });

@@ -2,14 +2,17 @@
  * Incoming-transfer and limit-order fill alerts.
  * Pure: the background stores one high-water operation id per account per network
  * and only notifies operations above it. The first successful read only records
- * that mark, so old history is not announced.
+ * that mark, so old history is not announced. Repeating the scan, including the
+ * one-minute alarm, does not announce a transfer or fill already at or below that mark.
  *
  * Memos are never decrypted or copied. A transfer with a memo is flagged only.
  */
 import { formatAmount } from './amount';
 
+/** Collapse this many new transfers, or fills, from one scan into one summary. A count, so a one-minute scan still summarizes a burst and still sends individual notes below it. */
 export const ACTIVITY_BURST = 3;
 export const ACTIVITY_PAGE_SIZE = 100;
+/** Pages of catch-up after the worker was asleep. A caught-up account stops after the first page. */
 export const ACTIVITY_MAX_PAGES = 4;
 
 const HEAD_KEY = /^(mainnet|testnet):1\.2\.\d+$/;
@@ -177,7 +180,10 @@ export function oldestOpInstance(ids: readonly string[]): number | null {
   return min;
 }
 
-/** Newest-first page. Fetch another page only while every op on this page is still above the mark. */
+/**
+ * Newest-first page. Fetch another page only while every op on this page is still above the mark.
+ * A one-minute scan of an account that is already caught up stops here, after a single page.
+ */
 export function needOlderHistory(oldest: number | null, head: number | null, next: number | null): boolean {
   if (head == null) return false;
   if (oldest == null || next == null) return false;
