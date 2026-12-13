@@ -12,7 +12,7 @@ export interface Route {
 export const TAB_ROUTES = new Set(['home', 'swap', 'defi', 'history']);
 
 /** DeFi subsections. `menu` is the DeFi tab itself (`#/defi`). */
-export const DEFI_SECTIONS = ['menu', 'lock', 'flash', 'ltm', 'smartcoin', 'pool', 'orders', 'voting', 'witness', 'proposals', 'security', 'credit', 'vesting', 'htlc'] as const;
+export const DEFI_SECTIONS = ['menu', 'lock', 'flash', 'ltm', 'smartcoin', 'pool', 'pool-create', 'orders', 'voting', 'witness', 'proposals', 'security', 'credit', 'vesting', 'htlc'] as const;
 export type DefiSection = (typeof DEFI_SECTIONS)[number];
 
 const DEFI_SET = new Set<string>(DEFI_SECTIONS);

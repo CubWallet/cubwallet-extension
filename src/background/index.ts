@@ -44,6 +44,7 @@ import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMateria
 import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
 import { humanPrice } from '../lib/order-update';
 import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
+import { loadCreatedPool, loadPoolCreateContext, loadPoolShare } from './pool-create-data';
 import { loadAccountTickets, loadCreditDeals, loadCreditOffers, loadHtlcs, loadPoolChoices, loadSametFunds, loadUnpaidOnOffer, loadVestingBalances, loadWorkers } from './extra-data';
 import { parseChainTime } from '../lib/credit';
 import { formatFlagSummary, marketFeePercent, parseAssetDescription } from '../lib/asset-info';
@@ -2331,6 +2332,31 @@ async function estimateTransferFee(req: Extract<import('../lib/messages').UiRequ
   };
 }
 
+/** Fee schedule lookup for a pool-creation transaction. Does not broadcast. */
+async function estimatePoolCreateFee(accountId: string, operations: unknown[]) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (!acct) throw new Error('账户不存在');
+  const ops = normalizeOperations(operations);
+  assertWalletDefiOps(ops, acct.id, NETWORKS[n].prefix);
+  const fees = await client(n).getRequiredFees(ops, '1.3.0');
+  const lines = ops.map((op, i) => {
+    const top = Array.isArray(fees[i]) ? fees[i][0] : fees[i];
+    return { name: opName(op), amount: String(top?.amount ?? 0), assetId: String(top?.asset_id ?? '1.3.0') };
+  });
+  const ids = new Set(lines.map((l) => l.assetId));
+  const total = lines.reduce((sum, line) => line.assetId === '1.3.0' ? sum + BigInt(line.amount) : sum, 0n);
+  return {
+    total: total.toString(),
+    assetId: '1.3.0',
+    symbol: NETWORKS[n].coreSymbol,
+    precision: 5,
+    lines,
+    mixed: ids.size > 1 || (ids.size === 1 && !ids.has('1.3.0')),
+  };
+}
+
 /** Network fee of one liquidity_pool_exchange (flat fee schedule entry), in BTS satoshis. */
 async function estimateSwapFee(account: string): Promise<{ amount: string; asset_id: string; symbol: string; precision: number }> {
   const fee = await estimateSwapRouteFee(account, 1);
@@ -3237,6 +3263,14 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return loadHtlcs(client((await store.getMeta()).network), req.accountId);
     case 'getPoolChoices':
       return loadPoolChoices(client((await store.getMeta()).network), req.accountId, req.assetId);
+    case 'getPoolCreateContext':
+      return loadPoolCreateContext(client((await store.getMeta()).network), req.accountId);
+    case 'inspectPoolShare':
+      return loadPoolShare(client((await store.getMeta()).network), req.accountId, req.query, req.assetA, req.assetB);
+    case 'estimatePoolCreateFee':
+      return estimatePoolCreateFee(req.accountId, req.operations);
+    case 'findCreatedPool':
+      return loadCreatedPool(client((await store.getMeta()).network), req.shareAssetId, req.symbol);
     case 'getAccountTickets':
       return loadAccountTickets(client((await store.getMeta()).network), req.accountId);
     case 'listSametFunds':

@@ -9,6 +9,7 @@ import { OPS_BY_ID, OPS_BY_NAME, MAX_OPS_PER_LEVEL, MAX_PROPOSAL_DEPTH } from '.
 import type { Operation } from './ops';
 import { assertWitnessPayload, isWitnessOpName } from './witness-ops';
 import { ASSET_OP_NAMES, assertAssetOpShape } from './asset-ops';
+import { assertPoolCreateBundle, assertPoolCreateShape } from './pool-create';
 
 export const WALLET_DEFI_OPS = [
   'ticket_create', 'ticket_update',
@@ -197,8 +198,10 @@ export function assertWalletDefiOps(ops: Operation[], accountId: string, prefix?
       const pool = String((op[1] as { pool?: string }).pool ?? '');
       if (!/^1\.19\.\d+$/.test(pool)) throw new Error('流动池 ID 格式不正确');
     }
+    if (opName(op) === 'liquidity_pool_create') assertPoolCreateShape(op[1] as Record<string, unknown>);
     if (isCreditOrHtlc(opName(op))) assertCreditOrHtlc(opName(op), op[1] as Record<string, unknown>);
   }
+  assertPoolCreateBundle(ops);
 }
 
 function signedInt(v: unknown, label: string): bigint {
@@ -320,7 +323,8 @@ function assertProposableOp(op: Operation, prefix: string | undefined, depth: nu
   else if (name === 'ticket_create' || name === 'ticket_update') {
     const t = Number(x.target_type);
     if (!Number.isInteger(t) || t < 0 || t > 4) throw new Error('锁仓类型无效');
-  } else if (name === 'liquidity_pool_deposit' || name === 'liquidity_pool_withdraw' || name === 'liquidity_pool_exchange' || name === 'liquidity_pool_update' || name === 'liquidity_pool_delete') {
+  } else if (name === 'liquidity_pool_create') assertPoolCreateShape(x);
+  else if (name === 'liquidity_pool_deposit' || name === 'liquidity_pool_withdraw' || name === 'liquidity_pool_exchange' || name === 'liquidity_pool_update' || name === 'liquidity_pool_delete') {
     if (!/^1\.19\.\d+$/.test(String(x.pool ?? ''))) throw new Error('流动池 ID 格式不正确');
   } else if (isWitnessOpName(name)) {
     if (!prefix) throw new Error('见证人操作需要网络前缀');
@@ -431,6 +435,7 @@ function assertProposalCreateShape(d: Record<string, unknown>, prefix?: string, 
     ops.push(op);
   }
   if (ops.some((o) => opName(o) === 'samet_fund_borrow' || opName(o) === 'samet_fund_repay')) assertFlashLoanPaired(ops);
+  assertPoolCreateBundle(ops);
 }
 
 function assertProposalUpdateShape(d: Record<string, unknown>, accountId: string): void {

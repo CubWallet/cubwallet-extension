@@ -10,7 +10,7 @@ import { usePropose } from './propose';
 import { ObjectPicker } from './id-picker';
 import { filterPoolChoices, type PoolChoice } from '../lib/pickers';
 
-export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded, initialPoolId }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean; initialPoolId?: string }) {
+export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded, initialPoolId, onCreate }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean; initialPoolId?: string; onCreate?: () => void }) {
   const t = useT();
   const explorer = useExplorer(state.network);
   const flow = useOpsFlow(accountId);
@@ -123,6 +123,7 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, embedded, in
     <div className="screen" data-testid="defi-pool-form">
       {embedded ? null : <PageHeader title={t('流动池注资 / 撤资', 'Pool deposit / withdraw')} onBack={onBack} />}
       <div className="screen-body">
+        {onCreate ? <button type="button" className="small-btn" data-testid="pool-create-entry" onClick={onCreate}>{t('创建流动池', 'Create liquidity pool')}</button> : null}
         <ObjectPicker
           testId="pool-picker"
           manualTestId="pool-id"
