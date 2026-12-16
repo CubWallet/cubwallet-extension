@@ -110,28 +110,94 @@ export async function lookupAccountNames(apiUrl: string, names: readonly string[
   });
 }
 
+export const ESCROW_COOLDOWN_SECS = 10 * 60;
+
 export async function loadEscrowCatalog(registrar: string, apiUrl: string, fetchFn: FetchLike = fetch): Promise<string[]> {
-  const rows = await nodeCall(apiUrl, 'custom_operations', 'get_storage_info', [registrar, ESCROW_CATALOG, null, 100, null], fetchFn) as { key?: string; value?: unknown }[];
-  if (!Array.isArray(rows)) return [];
-  return [...new Set(rows.flatMap((row) => parseEscrowPool(row?.value, row?.key)))];
-}
-
-export async function pickEscrow(registrar: string | null, apiUrl: string, orders: readonly OrderView[], fetchFn: FetchLike = fetch): Promise<{ id: string; controlled: boolean } | null> {
-  if (!registrar) return null;
-  const free = (await loadEscrowCatalog(registrar, apiUrl, fetchFn)).filter((id) => !usedEscrow(orders).has(id));
-  if (!free.length) return null;
-  const accounts = await loadAccounts(apiUrl, free.slice(0, 8), fetchFn);
-  for (const id of free) {
-    const account = accounts.get(id);
-    const owner = account?.owner as AuthorityView | undefined;
-    const active = account?.active as AuthorityView | undefined;
-    if (platformStillControls(owner, registrar) && platformStillControls(active, registrar)) return { id, controlled: true };
+  const ids: string[] = [];
+  let start: string | null = null;
+  for (let page = 0; page < 50; page++) {
+    const rows = await nodeCall(apiUrl, 'custom_operations', 'get_storage_info', [registrar, ESCROW_CATALOG, null, 100, start], fetchFn) as { id?: string; key?: string; value?: unknown }[];
+    if (!Array.isArray(rows) || !rows.length) break;
+    for (const row of rows) {
+      if (row?.id && row.id === start) continue;
+      ids.push(...parseEscrowPool(row?.value, row?.key));
+    }
+    if (rows.length < 100) break;
+    const last = rows[rows.length - 1]?.id;
+    if (!last) break;
+    start = nextStorageId(last);
   }
-  return { id: free[0]!, controlled: false };
+  return [...new Set(ids)];
 }
 
-function usedEscrow(orders: readonly OrderView[]): Set<string> {
-  return new Set(orders.filter((order) => !['done', 'expired', 'settled', 'nopay_dispute', 'nopay_refund'].includes(order.state)).map((order) => order.order.escrow));
+export function nextStorageId(id: string): string {
+  const parts = id.split('.');
+  return `${parts[0]}.${parts[1]}.${BigInt(parts[2] ?? '0') + 1n}`;
+}
+
+export async function pickEscrow(registrar: string | null, apiUrl: string, orders: readonly OrderView[], fetchFn: FetchLike = fetch, now = Math.floor(Date.now() / 1000), random: () => number = Math.random): Promise<{ id: string; controlled: boolean } | null> {
+  if (!registrar) return null;
+  const blocked = blockedEscrows(orders, now);
+  const free = (await loadEscrowCatalog(registrar, apiUrl, fetchFn)).filter((id) => !blocked.has(id));
+  if (!free.length) return null;
+  const accounts = await loadAccounts(apiUrl, free, fetchFn);
+  const ready = free.filter((id) => {
+    const account = accounts.get(id);
+    return platformStillControls(account?.owner as AuthorityView | undefined, registrar) && platformStillControls(account?.active as AuthorityView | undefined, registrar);
+  });
+  if (!ready.length) return null;
+  const index = Math.min(ready.length - 1, Math.floor(random() * ready.length));
+  return { id: ready[index]!, controlled: true };
+}
+
+/** 未结束的订单，以及保证金还没退回的账户，都不能再被选中。最近 10 分钟被引用过的也不选。 */
+export function blockedEscrows(orders: readonly OrderView[], now: number): Set<string> {
+  const blocked = new Set<string>();
+  for (const order of orders) {
+    const id = order.order.escrow;
+    const stuck = BigInt(order.userBond || '0') > BigInt(order.userBondOut || '0');
+    if (!order.terminal || stuck) blocked.add(id);
+    if (now - order.orderTime < ESCROW_COOLDOWN_SECS) blocked.add(id);
+  }
+  return blocked;
+}
+
+export function netStranded(ops: readonly ChainOp[], escrow: string): { from: string; asset: string; amount: string }[] {
+  const net = new Map<string, bigint>();
+  for (const op of ops) {
+    if (op.op.type !== 'transfer') continue;
+    const key = `${op.op.from}\n${op.op.asset}`;
+    const back = `${op.op.to}\n${op.op.asset}`;
+    if (op.op.to === escrow) net.set(key, (net.get(key) ?? 0n) + BigInt(op.op.amount));
+    if (op.op.from === escrow) net.set(back, (net.get(back) ?? 0n) - BigInt(op.op.amount));
+  }
+  return [...net.entries()].flatMap(([key, amount]) => {
+    if (amount <= 0n) return [];
+    const [from, asset] = key.split('\n') as [string, string];
+    if (from === escrow) return [];
+    return [{ from, asset, amount: amount.toString() }];
+  });
+}
+
+export function feeFromGlobal(props: unknown, opIndex: number): string | null {
+  if (!props || typeof props !== 'object') return null;
+  const fees = (props as { parameters?: { current_fees?: { scale?: unknown; parameters?: unknown } } }).parameters?.current_fees;
+  if (!fees || !Array.isArray(fees.parameters)) return null;
+  const scale = Number(fees.scale ?? 10000);
+  if (!Number.isFinite(scale) || scale < 0) return null;
+  for (const item of fees.parameters) {
+    if (!Array.isArray(item) || item[0] !== opIndex || !item[1] || typeof item[1] !== 'object') continue;
+    const body = item[1] as { fee?: unknown; basic_fee?: unknown };
+    const raw = Number(body.fee ?? body.basic_fee);
+    if (!Number.isFinite(raw) || raw < 0) return null;
+    return String(Math.ceil((raw * scale) / 10000));
+  }
+  return null;
+}
+
+export async function loadOperationFee(apiUrl: string, opIndex: number, fetchFn: FetchLike = fetch): Promise<string | null> {
+  const props = await nodeCall(apiUrl, 'database', 'get_global_properties', [], fetchFn);
+  return feeFromGlobal(props, opIndex);
 }
 
 async function loadEscrowTransfers(config: P2pConfig, escrows: readonly string[], fetchFn: FetchLike, now: Date): Promise<ChainOp[]> {

@@ -209,7 +209,7 @@ export function SoonPage({ page }: { page: string }) {
     <section className="page" data-testid="soon-page">
       <div className="page-head"><h1>{title}</h1></div>
       <div className="panel empty">
-        <p>{t('下单、接单、付款和放币留到后续。这一步只展示广告，不发起链上交易。', 'Ordering, accepting, paying and releasing come later. This step only lists ads and does not submit transactions.')}</p>
+        <p>{t('没有这个页面。', 'This page does not exist.')}</p>
       </div>
     </section>
   );

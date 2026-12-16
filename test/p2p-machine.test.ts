@@ -171,6 +171,49 @@ describe('订单状态机', () => {
     expect(adMatchesFilters(ad, { pay: 'wechat' })).toBe(false);
     expect(adMatchesFilters(ad, { pay: 'alipay' })).toBe(true);
   });
+
+  it('裁决执行后进入 ruled，买方胜和卖方胜、两种交易币去向都算结束', () => {
+    const split = [
+      { to: 'buyer', amount: BOND, asset: BTS, kind: 'bond_return' },
+      { to: 'buyer', amount: '25000000', asset: BTS, kind: 'loser_to_winner' },
+      { to: 'arbiter', amount: '5000000', asset: BTS, kind: 'loser_to_arbiter' },
+      { to: 'foundation', amount: '20000000', asset: BTS, kind: 'loser_to_foundation' },
+    ];
+    const sellerSplit = split.map((line) => ({ ...line, to: line.to === 'buyer' ? 'seller' : line.to }));
+    const base = [
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+      custom(1_300, USER, { p: 'cwp2p', v: 1, t: 'paid', o: orderId(), ref: 'REF1', ts: 1_300 }),
+      custom(1_500, USER, { p: 'cwp2p', v: 1, t: 'dispute', o: orderId(), reason: 'missing', ts: 1_500 }),
+    ];
+    resetSeq();
+    const buyerCoins = analyze([
+      ...base,
+      custom(1_600, ARBITER, { p: 'cwp2p', v: 1, t: 'ruling_split', o: orderId(), proposal: '1.10.9', winner: 'buyer', loser: 'seller', usd_to: 'buyer', split, ts: 1_600 }),
+      transfer(1_700, ESCROW, USER, USD_AMOUNT, USD),
+      transfer(1_700, ESCROW, USER, '75000000', BTS),
+      transfer(1_700, ESCROW, ARBITER, '5000000', BTS),
+      transfer(1_700, ESCROW, FOUNDATION, '20000000', BTS),
+    ], ctx(sampleAd(), 2_000));
+    expect(buyerCoins.orders[0]?.state).toBe('ruled');
+    expect(buyerCoins.orders[0]?.terminal).toBe(true);
+    resetSeq();
+    const sellerCoins = analyze([
+      ...base,
+      custom(1_600, ARBITER, { p: 'cwp2p', v: 1, t: 'ruling_split', o: orderId(), proposal: '1.10.9', winner: 'seller', loser: 'buyer', usd_to: 'seller', split: sellerSplit, ts: 1_600 }),
+      transfer(1_700, ESCROW, MERCHANT, USD_AMOUNT, USD),
+      transfer(1_700, ESCROW, MERCHANT, '75000000', BTS),
+      transfer(1_700, ESCROW, ARBITER, '5000000', BTS),
+      transfer(1_700, ESCROW, FOUNDATION, '20000000', BTS),
+    ], ctx(sampleAd(), 2_000));
+    expect(sellerCoins.orders[0]?.state).toBe('ruled');
+    expect(sellerCoins.orders[0]?.terminal).toBe(true);
+    const credit = merchantCredit([buyerCoins.orders[0]!], MERCHANT, 2_000);
+    expect(credit.trades).toBe(0);
+    expect(credit.rate).toBeNull();
+  });
 });
 
 function orderId() {
@@ -182,6 +225,6 @@ function view(state: 'done' | 'expired' | 'settled' | 'ordered', orderTime: numb
   return {
     id: state + String(orderTime), state, parties: { side: 'sell' as const, merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
     order, orderTime, acceptTime: null, lockTime: null, paidTime: null, settleStarted: null, offerBy: null, settleSecs: 7200, fundsSettled: state === 'done' || state === 'settled', terminal: state !== 'ordered',
-    userBond: BOND, merchantBond: '0', coinIn: '0', userBondOut: '0', disputeTime: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, acceptSecs: 900, transferSecs: 900, paySecs: 1800, releaseSecs: 1800, ignored: [],
+    userBond: BOND, merchantBond: '0', coinIn: '0', userBondOut: '0', disputeTime: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, credits: [], acceptSecs: 900, transferSecs: 900, paySecs: 1800, releaseSecs: 1800, ignored: [],
   };
 }

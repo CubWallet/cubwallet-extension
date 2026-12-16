@@ -43,6 +43,8 @@ export const DEFAULT_LIMITS = {
   displayDeposit: '1000000000',
   maxOrder: '50000000',
   displayRefundSecs: 28 * 24 * 60 * 60,
+  /** 托管账户留下的 BTS，用来支付之后提案执行时的链上费用。3.5 BTS。 */
+  escrowReserve: '350000',
 } as const;
 
 export interface Limits {
@@ -57,6 +59,7 @@ export interface Limits {
   displayDeposit: string;
   maxOrder: string;
   displayRefundSecs: number;
+  escrowReserve: string;
 }
 
 export const ACCOUNT_RE = /^1\.2\.(0|[1-9]\d*)$/;
@@ -215,7 +218,10 @@ export interface EscalateRecord {
 }
 export interface RulingSplitRecord {
   p: typeof PROTOCOL; v: 1; t: 'ruling_split';
-  o: string; proposal: string; winner: 'buyer' | 'seller'; loser: 'buyer' | 'seller'; split: SplitLine[]; ts: number;
+  o: string; proposal: string; winner: 'buyer' | 'seller'; loser: 'buyer' | 'seller';
+  /** 交易币给谁。旧记录没有这个字段时按 seller。 */
+  usd_to: 'buyer' | 'seller';
+  split: SplitLine[]; ts: number;
 }
 export interface ChatKeyRecord {
   p: typeof PROTOCOL; v: 1; t: 'chat_key';
@@ -244,6 +250,8 @@ export interface ParamsRecord {
   registrar?: string;
   /** 评级发布账户。可选。规则与 registrar 相同。 */
   rating_publisher?: string;
+  /** 托管账户留下的 BTS 最小单位。可选，缺省 350000。 */
+  escrow_reserve?: string;
 }
 
 export type P2pRecord =
@@ -394,6 +402,7 @@ export function limitsFromParams(params: ParamsRecord | null | undefined): Limit
     displayDeposit: params.display_deposit,
     maxOrder: params.max_order,
     displayRefundSecs: params.display_refund_secs,
+    escrowReserve: params.escrow_reserve && AMOUNT_RE.test(params.escrow_reserve) && BigInt(params.escrow_reserve) > 0n ? params.escrow_reserve : DEFAULT_LIMITS.escrowReserve,
   };
 }
 
@@ -725,8 +734,13 @@ function build(o: Record<string, unknown>, t: string, ctx: ValidateCtx, errors: 
       if (!winner) e('winner', '必须是 buyer 或 seller');
       if (!loser) e('loser', '必须是 buyer 或 seller');
       if (winner && loser && winner === loser) e('loser', '不能与胜诉方相同');
+      let usdTo: 'buyer' | 'seller' = 'seller';
+      if (o.usd_to !== undefined) {
+        if (o.usd_to !== 'buyer' && o.usd_to !== 'seller') e('usd_to', '必须是 buyer 或 seller');
+        else usdTo = o.usd_to;
+      }
       return errors.length ? null : {
-        ...head, t: 'ruling_split', o: order() ?? '', proposal: proposal('proposal', o, e) ?? '', winner: winner ?? 'buyer', loser: loser ?? 'seller', split: splitLines(o.split, e) ?? [], ts: ts() ?? 0,
+        ...head, t: 'ruling_split', o: order() ?? '', proposal: proposal('proposal', o, e) ?? '', winner: winner ?? 'buyer', loser: loser ?? 'seller', usd_to: usdTo, split: splitLines(o.split, e) ?? [], ts: ts() ?? 0,
       };
     }
     case 'chat_key':
@@ -771,6 +785,11 @@ function build(o: Record<string, unknown>, t: string, ctx: ValidateCtx, errors: 
       if (o.platform !== undefined) rec.platform = account('platform') ?? '';
       if (o.registrar !== undefined) rec.registrar = account('registrar') ?? '';
       if (o.rating_publisher !== undefined) rec.rating_publisher = account('rating_publisher') ?? '';
+      if (o.escrow_reserve !== undefined) {
+        const reserve = typeof o.escrow_reserve === 'string' && AMOUNT_RE.test(o.escrow_reserve) && BigInt(o.escrow_reserve) > 0n ? o.escrow_reserve : undefined;
+        if (!reserve) e('escrow_reserve', '必须是 BTS 最小单位的正整数字符串');
+        else rec.escrow_reserve = reserve;
+      }
       return errors.length ? null : rec;
     }
     default:

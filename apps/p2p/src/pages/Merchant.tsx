@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { p2pConfig, resolveConfig, type ResolvedConfig } from '../lib/config';
-import { acceptOp, adDraft, adStorageOp, declineOp, escrowInOps, merchantBondOp, proposalDeadline, releaseProposal, remainSecs, unescrowedSellUsd, usdToUnits } from '../lib/flow';
+import { acceptOp, adDraft, adStorageOp, declineOp, escrowInOps, extraRefunds, merchantBondOp, proposalDeadline, releaseProposal, remainSecs, reserveShort, unescrowedSellUsd, usdToUnits } from '../lib/flow';
+import { useReloadClock } from '../lib/refresh';
 import { fiatWords, formatRemain, STATUS_LABEL } from '../lib/labels';
 import { cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, remainingAmount, type ChainAuthority } from '../lib/listing';
 import type { OrderView } from '../lib/machine';
@@ -23,6 +24,7 @@ export function MerchantPage() {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [message, setMessage] = useState<string | null>(null);
   const me = wallet.account?.id ?? null;
+  const [tick, bump] = useReloadClock();
 
   useEffect(() => {
     const timer = setInterval(() => setNow((value) => value + 1), 1000);
@@ -47,7 +49,7 @@ export function MerchantPage() {
       if (next.node) loadAccounts(next.node, [...new Set([me, ...depositIds, ...escrowIds])]).then((found) => { if (alive) setAccounts(found); }).catch(() => {});
     }).catch((e: Error) => { if (alive) setMessage(e.message); });
     return () => { alive = false; };
-  }, [me]);
+  }, [me, tick]);
 
   const resolved = snap ? resolveConfig(p2pConfig, snap.published) : null;
   const mine = snap?.ads.filter((ad) => ad.account === me) ?? [];
@@ -59,7 +61,7 @@ export function MerchantPage() {
 
   async function send(ops: [string, Record<string, unknown>][]) {
     setMessage(null);
-    try { await wallet.sign(ops); setMessage(t('已提交给钱包。', 'Sent to the wallet.')); }
+    try { await wallet.sign(ops); setMessage(t('已提交给钱包。', 'Sent to the wallet.')); bump(); }
     catch (e) { setMessage((e as Error).message); }
   }
 
@@ -83,6 +85,7 @@ export function MerchantPage() {
                 const room = usd - reserved;
                 const escrow = accounts?.get(order.order.escrow);
                 const auth = order.state === 'ordered' ? authorityIssue(order, escrow?.owner, escrow?.active, resolved.registrar) : null;
+                const short = order.state === 'ordered' && reserveShort(escrow?.balances.find((item) => item.asset_id === '1.3.0')?.amount, resolved.limits.escrowReserve);
                 return (
                   <tr key={order.id}>
                     <td><a href={`#/order/${order.id}`}>{formatUsdAmount(order.order.amount.amount)} USD</a><div className="muted small">{t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price)}</div></td>
@@ -91,16 +94,17 @@ export function MerchantPage() {
                     <td className="trade-col">
                       {order.state === 'ordered' && (left ?? 0) > 0 ? (
                         <>
-                          <AuthorityNote code={auth} />
-                          <button type="button" className="trade-btn buy" disabled={Boolean(auth) || (order.parties.side === 'sell' && room < BigInt(order.order.amount.amount))} data-testid="accept-order" onClick={() => { if (!auth) void send([acceptOp(me, order.id, order.order.escrow, now)]); }}>{t('接受', 'Accept')}</button>
+                          <AuthorityNote code={short ? 'reserve' : auth} />
+                          <button type="button" className="trade-btn buy" disabled={Boolean(auth) || short || (order.parties.side === 'sell' && room < BigInt(order.order.amount.amount))} data-testid="accept-order" onClick={() => { if (!auth && !short) void send([acceptOp(me, order.id, order.order.escrow, now)]); }}>{t('接受', 'Accept')}</button>
                           <button type="button" className="ghost" data-testid="decline-order" onClick={() => void send([declineOp(me, order.id, now)])}>{t('拒绝', 'Decline')}</button>
                         </>
                       ) : null}
                       {order.state === 'accepted' && order.parties.side === 'sell' ? <button type="button" className="trade-btn sell" data-testid="merchant-escrow" onClick={() => void send(escrowInOps(me, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
                       {order.state === 'accepted' && order.parties.side === 'buy' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
-                      {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void send([releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
-                      <ProposalButtons order={order} me={me} onSign={send} />
-                      <CancelControls order={order} me={me} now={now} onSign={send} />
+                      {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void send([releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, resolved.registrar))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
+                      {extraRefunds(order, resolved.registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, resolved.registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
+                      <ProposalButtons order={order} me={me} registrar={resolved.registrar} onSign={send} />
+                      <CancelControls order={order} me={me} now={now} registrar={resolved.registrar} onSign={send} />
                       <RefundControl order={order} me={me} now={now} onSign={send} />
                     </td>
                   </tr>

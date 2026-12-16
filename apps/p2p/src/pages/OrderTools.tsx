@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig } from '../lib/config';
 import {
-  approveProposal, bondRefundProposal, escrowAuthorityIssue, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
+  approveProposal, bondRefundProposal, escrowAuthorityIssue, extraRefunds, proposalAgrees, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
   type AuthorityView,
 } from '../lib/flow';
 import { compensatedSettle, feeSplit, settleRejectOp } from '../lib/later';
@@ -25,6 +25,7 @@ const AUTH: Record<string, [string, string]> = {
   arbiter: ['所选仲裁人权重不是 1，暂时不能接受。', 'The chosen arbiter weight is not 1, so it cannot be accepted.'],
   backup: ['备用仲裁人权重不是 1，暂时不能接受。', 'The backup arbiter weight is not 1, so it cannot be accepted.'],
   extra: ['托管账户成员和订单不一致，暂时不能接受。', 'Escrow members do not match the order, so it cannot be accepted.'],
+  reserve: ['托管账户留下的 BTS 不够支付后续提案，暂时不能接受。', 'The escrow does not have enough BTS reserved for later proposals, so it cannot be accepted.'],
 };
 
 export function authorityIssue(order: OrderView, owner: unknown, active: unknown, registrar: string | null): string | null {
@@ -57,9 +58,10 @@ export function useProposals(escrow: string | null): EscrowProposal[] {
   return rows;
 }
 
-export function ProposalButtons({ order, me, onSign }: { order: OrderView; me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function ProposalButtons({ order, me, registrar = null, onSign }: { order: OrderView; me: string; registrar?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const proposals = useProposals(order.order.escrow);
+  const extras = extraRefunds(order, registrar);
   const matched = proposals.flatMap((item) => {
     const kind = proposalKind(item.transfers, order);
     return kind ? [{ ...item, kind }] : [];
@@ -71,10 +73,15 @@ export function ProposalButtons({ order, me, onSign }: { order: OrderView; me: s
       {matched.map((item) => {
         const label = item.kind === 'release' ? t('放币提案', 'Release') : item.kind === 'cancel' ? t('协商取消提案', 'Cancel') : t('退回保证金提案', 'Bond refund');
         const can = party && !item.approved.includes(me) && (item.kind === 'release' ? me === order.parties.coinBuyer || me === order.parties.coinSeller : true);
+        const agrees = proposalAgrees(order, item.kind, item.transfers, extras);
         return (
-          <div key={item.id} className="inline-form">
-            <span>{label} {item.id}</span>
-            {can ? <button type="button" className="trade-btn buy" data-testid={`approve-${item.kind}`} onClick={() => void onSign([approveProposal(me, item.id)])}>{t('批准', 'Approve')}</button> : <span className="muted small">{item.approved.length ? t('已有批准', 'Approved') : t('等待批准', 'Waiting')}</span>}
+          <div key={item.id}>
+            <div className="inline-form">
+              <span>{label} {item.id}</span>
+              {can ? <button type="button" className="trade-btn buy" data-testid={`approve-${item.kind}`} onClick={() => void onSign([approveProposal(me, item.id)])}>{t('批准', 'Approve')}</button> : <span className="muted small">{item.approved.length ? t('已有批准', 'Approved') : t('等待批准', 'Waiting')}</span>}
+            </div>
+            <ul className="muted small" data-testid="proposal-lines">{item.transfers.map((line, index) => <li key={`${item.id}-${index}`}>{line.from} → {line.to} {line.amount} {line.asset}</li>)}</ul>
+            {agrees ? null : <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p>}
           </div>
         );
       })}
@@ -83,7 +90,7 @@ export function ProposalButtons({ order, me, onSign }: { order: OrderView; me: s
   );
 }
 
-export function CancelControls({ order, me, now, onSign }: { order: OrderView; me: string; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function CancelControls({ order, me, now, registrar = null, onSign }: { order: OrderView; me: string; now: number; registrar?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const proposals = useProposals(order.order.escrow);
   const cancel = proposals.find((item) => proposalKind(item.transfers, order) === 'cancel');
@@ -94,7 +101,7 @@ export function CancelControls({ order, me, now, onSign }: { order: OrderView; m
   if (!open || !mine) return null;
   const payer = feeFrom === 'none' ? null : feeFrom;
   return (
-    <form className="ad-form" data-testid="settle-form" onSubmit={(e) => { e.preventDefault(); void onSign([compensatedSettle(me, order, payer, fee, now)]); }}>
+    <form className="ad-form" data-testid="settle-form" onSubmit={(e) => { e.preventDefault(); void onSign([compensatedSettle(me, order, payer, fee, now, extraRefunds(order, registrar))]); }}>
       <h2>{t('协商结算', 'Settlement')}</h2>
       <p className="muted small">{t('可以全额退回，也可以约定一方用保证金补偿对方。协商时限 2 小时，从协商记录上链起算。', 'You can return everything, or agree that one side compensates the other from the bond. The 2 hour window starts when the offer is recorded.')}</p>
       {order.settleStarted != null ? <p data-testid="settle-left">{t('协商剩余', 'Time left')} {formatRemain(remainSecs(order.settleStarted, order.settleSecs, now))}</p> : null}
@@ -123,7 +130,7 @@ export function RefundControl({ order, me, now, onSign }: { order: OrderView; me
   return (
     <div className="stack" data-testid="refund-box">
       <p className="muted small">{t('商家没有接受，订单已过期。退回 500 BTS 要由你发起提案，再由仲裁人、备用仲裁人或商家批准。链上不会自动退回。', 'The merchant did not accept and the order expired. You propose the refund, then an arbiter, the backup, or the merchant must approve. The chain does not refund it alone.')}</p>
-      <button type="button" className="ghost" data-testid="propose-refund" onClick={() => void onSign([bondRefundProposal(me, order.order.escrow, order.order.bond, now)])}>{t('申请退回保证金', 'Propose bond refund')}</button>
+      <button type="button" className="ghost" data-testid="propose-refund" onClick={() => void onSign([bondRefundProposal(me, order.order.escrow, order.order.bond, now, extraRefunds(order, null))])}>{t('申请退回保证金', 'Propose bond refund')}</button>
     </div>
   );
 }

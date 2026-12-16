@@ -15,7 +15,7 @@ import {
 
 export type OrderState =
   | 'unfunded' | 'ordered' | 'accepted' | 'locked' | 'paid' | 'negotiating'
-  | 'done' | 'settled' | 'expired' | 'nopay' | 'nopay_claim' | 'nopay_dispute' | 'nopay_refund';
+  | 'done' | 'settled' | 'ruled' | 'expired' | 'nopay' | 'nopay_claim' | 'nopay_dispute' | 'nopay_refund';
 
 export interface ChainCustom {
   type: 'custom';
@@ -55,6 +55,8 @@ export interface OrderLive {
   resolvedTime: number | null;
   resolvedWinner: 'buyer' | 'seller' | null;
   resolvedReason: string | null;
+  usdTo: 'buyer' | 'seller' | null;
+  rulingArbiter: string | null;
   escalated: boolean;
   offerOpen: boolean;
   offerBy: string | null;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { adDraft, adStorageOp, approveProposal, bondRefundProposal, cancelProposal, escrowAuthorityIssue, escrowInOps, parseEscrowPool, platformStillControls, prepareOrder, proposalDeadline, proposalKind, releaseProposal, settleOfferOp, PROPOSAL_LIFE_SECS, PROPOSAL_MAX_SECS } from '../apps/p2p/src/lib/flow';
 import { fiatWords } from '../apps/p2p/src/lib/labels';
 import { deadlineBlock, earliestPartyKey, openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
-import { depositSlashOp, escrowCreateOp, escrowDeskCanSign, poolRemoveOp, poolWriteOp } from '../apps/p2p/src/lib/later';
+import { ASSIGN_STEPS, assignEscrowTx, depositSlashOp, escrowCreateOp, escrowDeskCanSign, paramsPublishOp, poolRemoveOp, poolWriteOp, rulingLines, rulingProposal, rulingSplit } from '../apps/p2p/src/lib/later';
 import { decodeCustomData } from '../apps/p2p/src/lib/storage';
 import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
@@ -11,8 +11,10 @@ import type { OrderView } from '../apps/p2p/src/lib/machine';
 import { counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow } from '../apps/p2p/src/lib/orders';
 import { p2pConfig } from '../apps/p2p/src/lib/config';
 import { parseHash } from '../apps/p2p/src/lib/router';
-import { limitsFromParams } from '../apps/p2p/src/lib/protocol';
-import { ARBITER, BACKUP, BOND, ESCROW, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
+import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
+import { blockedEscrows, feeFromGlobal } from '../apps/p2p/src/lib/orders';
+import { extraRefunds, proposalAgrees, reserveShort } from '../apps/p2p/src/lib/flow';
+import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
 
 const base = {
   ad: sampleAd(),
@@ -38,6 +40,7 @@ describe('下单和放币操作', () => {
     if (!prepared.ok) return;
     expect(prepared.preview.fiatAmount).toBe('720.00');
     expect(prepared.preview.bond).toBe('50000000');
+    expect(prepared.preview.operations).toHaveLength(2);
     expect(prepared.preview.operations[0]).toEqual(['transfer', { from: USER, to: ESCROW, amount: { amount: '50000000', asset_id: '1.3.0' }, extensions: [] }]);
     expect(prepared.preview.operations[1]?.[0]).toBe('custom');
     expect(String((prepared.preview.operations[1]?.[1] as { data: string }).data)).toMatch(/^[0-9a-f]+$/);
@@ -232,6 +235,52 @@ describe('下单和放币操作', () => {
     expect(escrowDeskCanSign(null, REGISTRAR)).toBe(false);
     expect(escrowDeskCanSign(REGISTRAR, null)).toBe(false);
   });
+
+  it('分配交易先转入储备，再更新权限，再移出托管池', () => {
+    const ops = assignEscrowTx({ registrar: REGISTRAR, escrow: ESCROW, buyer: USER, seller: MERCHANT, arbiter: ARBITER, backup: BACKUP, accountUpdateFee: '200000', reserve: '350000' });
+    expect(ops.map((op) => op[0])).toEqual([...ASSIGN_STEPS]);
+    expect((ops[0]?.[1] as { amount: { amount: string } }).amount.amount).toBe('550000');
+    expect((ops[1]?.[1] as { account: string }).account).toBe(ESCROW);
+    expect((ops[2]?.[1] as { payer: string }).payer).toBe(REGISTRAR);
+    const release = releaseProposal(MERCHANT, ESCROW, USER, USER, MERCHANT, '1000000', '50000000', 2_000);
+    const bonds = ((release[1] as { proposed_ops: { 1: { amount: { amount: string } } }[] }).proposed_ops).slice(1).map((op) => op[1].amount.amount);
+    expect(bonds).toEqual(['50000000', '50000000']);
+  });
+
+  it('裁决可以选择交易币去向，保证金仍给胜诉方，仲裁人用实际签名人', () => {
+    const order = funded();
+    const buyer = rulingProposal(BACKUP, order, 'buyer', FOUNDATION, 2_000, 'buyer');
+    const usd = ((buyer[1] as { proposed_ops: [string, { to: string; amount: { asset_id: string } }][] }).proposed_ops)[0]?.[1];
+    expect(usd?.to).toBe(USER);
+    expect(usd?.amount.asset_id).toBe('1.3.121');
+    const seller = rulingProposal(ARBITER, order, 'seller', FOUNDATION, 2_000, 'seller');
+    expect(((seller[1] as { proposed_ops: [string, { to: string }][] }).proposed_ops)[0]?.[1].to).toBe(MERCHANT);
+    expect(rulingLines(order, 'buyer', FOUNDATION, BACKUP, 'buyer')[0]).toContain(USER);
+    expect(rulingLines(order, 'buyer', FOUNDATION, BACKUP, 'buyer')[3]).toContain(BACKUP);
+    const split = rulingSplit(BACKUP, order, 'buyer', '1.10.9', 2_000, 'buyer');
+    const decoded = decodeRecord(JSON.parse(new TextDecoder().decode(Uint8Array.from(((split[1] as { data: string }).data).match(/../g) ?? [], (hex) => Number.parseInt(hex, 16)))));
+    expect(decoded.ok && decoded.record.t === 'ruling_split' && decoded.record.usd_to).toBe('buyer');
+    const old = decodeRecord({ p: 'cwp2p', v: 1, t: 'ruling_split', o: TRX, proposal: '1.10.9', winner: 'seller', loser: 'buyer', split: [
+      { to: 'seller', amount: BOND, asset: '1.3.0', kind: 'bond_return' },
+      { to: 'seller', amount: '25000000', asset: '1.3.0', kind: 'loser_to_winner' },
+      { to: 'arbiter', amount: '5000000', asset: '1.3.0', kind: 'loser_to_arbiter' },
+      { to: 'foundation', amount: '20000000', asset: '1.3.0', kind: 'loser_to_foundation' },
+    ], ts: 1 });
+    expect(old.ok && old.record.t === 'ruling_split' && old.record.usd_to).toBe('seller');
+    const odd = [{ from: ESCROW, to: MERCHANT, amount: USD_AMOUNT, asset: '1.3.121' }, { from: ESCROW, to: ARBITER, amount: '5000000', asset: '1.3.0' }];
+    expect(proposalKind(odd, order)).toBeNull();
+    expect(reserveShort('1', '350000')).toBe(true);
+    expect(reserveShort('350000', '350000')).toBe(false);
+    expect(extraRefunds({ ...order, credits: [{ from: '1.2.777', asset: '1.3.121', amount: '5' }] }, REGISTRAR)).toEqual([{ to: '1.2.777', amount: '5', asset: '1.3.121' }]);
+    expect(proposalAgrees(order, 'bond_refund', [{ from: ESCROW, to: USER, amount: BOND, asset: '1.3.0' }])).toBe(true);
+    expect(feeFromGlobal({ parameters: { current_fees: { scale: 10000, parameters: [[6, { fee: 200000 }]] } } }, 6)).toBe('200000');
+    const params = paramsPublishOp(PLATFORM, { ...limitsFromParams(null), p: 'cwp2p', v: 1, t: 'params', accept_secs: 900, transfer_secs: 900, pay_secs: 1800, release_secs: 1800, settle_secs: 7200, statement_secs: 43200, arb_secs: 86400, bond: '50000000', bond_asset: '1.3.0', display_deposit: '1000000000', display_deposit_asset: '1.3.0', display_refund_secs: 2419200, max_order: '50000000', max_order_asset: '1.3.121', fiat: 'CNY', asset: '1.3.121', pay: ['alipay'], ts: 1, registrar: REGISTRAR, escrow_reserve: '350000' });
+    expect((params[1] as { payer: string }).payer).toBe(PLATFORM);
+    const again = decodeRecord(encodeRecord(decodeRecord({ p: 'cwp2p', v: 1, t: 'params', accept_secs: 900, transfer_secs: 900, pay_secs: 1800, release_secs: 1800, settle_secs: 7200, statement_secs: 43200, arb_secs: 86400, bond: '50000000', bond_asset: '1.3.0', display_deposit: '1000000000', display_deposit_asset: '1.3.0', display_refund_secs: 2419200, max_order: '50000000', max_order_asset: '1.3.121', fiat: 'CNY', asset: '1.3.121', pay: ['alipay'], ts: 1, escrow_reserve: '350000' }).ok ? (decodeRecord({ p: 'cwp2p', v: 1, t: 'params', accept_secs: 900, transfer_secs: 900, pay_secs: 1800, release_secs: 1800, settle_secs: 7200, statement_secs: 43200, arb_secs: 86400, bond: '50000000', bond_asset: '1.3.0', display_deposit: '1000000000', display_deposit_asset: '1.3.0', display_refund_secs: 2419200, max_order: '50000000', max_order_asset: '1.3.121', fiat: 'CNY', asset: '1.3.121', pay: ['alipay'], ts: 1, escrow_reserve: '350000' }) as { ok: true; record: never }).record : {} as never));
+    expect(again.ok && again.record.t === 'params' && again.record.escrow_reserve).toBe('350000');
+    expect(limitsFromParams(null).escrowReserve).toBe('350000');
+    expect(blockedEscrows([funded()], 1_700_000_000).has(ESCROW)).toBe(true);
+  });
 });
 
 function flipCipherByte(cipher: string): string {
@@ -248,7 +297,7 @@ function funded(): OrderView {
   return {
     id: TRX, state: 'locked', parties: { side: 'sell', merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
     order, orderTime: 1_000, acceptTime: 1_100, lockTime: 1_200, paidTime: null, settleStarted: null, offerBy: null, settleSecs: 7_200,
-    fundsSettled: false, terminal: false, userBond: BOND, merchantBond: BOND, coinIn: USD_AMOUNT, userBondOut: '0', disputeTime: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null,
+    fundsSettled: false, terminal: false, userBond: BOND, merchantBond: BOND, coinIn: USD_AMOUNT, userBondOut: '0', disputeTime: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, credits: [],
     acceptSecs: 900, transferSecs: 900, paySecs: 1_800, releaseSecs: 1_800, ignored: [],
   };
 }

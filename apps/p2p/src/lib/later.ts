@@ -3,9 +3,9 @@
  * 只构造操作，不签名。不包含自动签名程序。
  */
 import type { OrderView } from './machine';
-import { ACCOUNT_RE, BTS_ASSET, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, TRX_RE, USD_ASSET, type SplitLine } from './protocol';
-import { encodeEventData, encodeStorageData } from './storage';
-import { ESCROW_CATALOG, chainStamp, proposalDeadline, type FlowOp } from './flow';
+import { ACCOUNT_RE, BTS_ASSET, CATALOG, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, TRX_RE, USD_ASSET, type ArbiterListRecord, type ArbRulesRecord, type ParamsRecord, type SplitLine } from './protocol';
+import { encodeEventData, encodeStorageData, encodeStorageRecord } from './storage';
+import { ESCROW_CATALOG, chainStamp, proposalDeadline, type ExtraRefund, type FlowOp } from './flow';
 
 const DAY = 24 * 60 * 60;
 
@@ -84,7 +84,7 @@ export function depositRefundProposal(merchant: string, deposit: string, amount:
   }];
 }
 
-export function compensatedSettle(proposer: string, order: OrderView, feeFrom: 'buyer' | 'seller' | null, feeAmount: string, now: number): FlowOp {
+export function compensatedSettle(proposer: string, order: OrderView, feeFrom: 'buyer' | 'seller' | null, feeAmount: string, now: number, extras: readonly ExtraRefund[] = []): FlowOp {
   const escrow = order.order.escrow;
   const bond = BigInt(order.order.bond);
   const fee = feeFrom && /^[1-9]\d*$/.test(feeAmount) ? BigInt(feeAmount) : 0n;
@@ -97,6 +97,7 @@ export function compensatedSettle(proposer: string, order: OrderView, feeFrom: '
   if (buyerOut > 0n) ops.push(xfer(escrow, order.parties.coinBuyer, buyerOut.toString(), BTS_ASSET));
   if (sellerOut > 0n) ops.push(xfer(escrow, order.parties.coinSeller, sellerOut.toString(), BTS_ASSET));
   if (fee > 0n && feeFrom) ops.push(xfer(escrow, feeFrom === 'buyer' ? order.parties.coinSeller : order.parties.coinBuyer, fee.toString(), BTS_ASSET));
+  for (const extra of extras) ops.push(xfer(escrow, extra.to, extra.amount, extra.asset));
   return ['proposal_create', {
     fee_paying_account: proposer,
     expiration_time: chainStamp(proposalDeadline(now)),
@@ -112,19 +113,22 @@ export function feeSplit(order: OrderView, feeFrom: 'buyer' | 'seller' | null, f
   return lines;
 }
 
-/** 败诉方 500：250 给胜诉方，50 给仲裁人，200 给基金会。胜诉方拿回自己的 500。交易币退给卖币方。 */
-export function rulingProposal(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', foundation: string, now: number): FlowOp {
+/** 败诉方 500：250 给胜诉方，50 给实际签名的仲裁人，200 给基金会。胜诉方拿回自己的 500。交易币按 usdTo 给买币方或卖币方。链上费用从储备出，不从这 500 里扣。 */
+export function rulingProposal(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', foundation: string, now: number, usdTo: 'buyer' | 'seller' = 'seller', extras: readonly ExtraRefund[] = []): FlowOp {
   const escrow = order.order.escrow;
   const bond = BigInt(order.order.bond);
   const winnerId = winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
-  const loserId = winner === 'buyer' ? order.parties.coinSeller : order.parties.coinBuyer;
   const ops: FlowOp[] = [
     xfer(escrow, winnerId, bond.toString(), BTS_ASSET),
     xfer(escrow, winnerId, (bond / 2n).toString(), BTS_ASSET),
     xfer(escrow, arbiter, (bond / 10n).toString(), BTS_ASSET),
     xfer(escrow, foundation, ((bond * 2n) / 5n).toString(), BTS_ASSET),
   ];
-  if (BigInt(order.coinIn) > 0n) ops.unshift(xfer(escrow, order.parties.coinSeller, order.order.amount.amount, USD_ASSET));
+  if (BigInt(order.coinIn) > 0n) {
+    const usdWho = usdTo === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
+    ops.unshift(xfer(escrow, usdWho, order.order.amount.amount, USD_ASSET));
+  }
+  for (const extra of extras) ops.push(xfer(escrow, extra.to, extra.amount, extra.asset));
   return ['proposal_create', {
     fee_paying_account: arbiter,
     expiration_time: chainStamp(proposalDeadline(now)),
@@ -133,7 +137,7 @@ export function rulingProposal(arbiter: string, order: OrderView, winner: 'buyer
   }];
 }
 
-export function rulingSplit(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', proposal: string, now: number): FlowOp {
+export function rulingSplit(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', proposal: string, now: number, usdTo: 'buyer' | 'seller' = 'seller'): FlowOp {
   const bond = order.order.bond;
   const half = (BigInt(bond) / 2n).toString();
   const tenth = (BigInt(bond) / 10n).toString();
@@ -145,7 +149,7 @@ export function rulingSplit(arbiter: string, order: OrderView, winner: 'buyer' |
     { to: 'arbiter', amount: tenth, asset: BTS_ASSET, kind: 'loser_to_arbiter' },
     { to: 'foundation', amount: rest, asset: BTS_ASSET, kind: 'loser_to_foundation' },
   ];
-  return eventOp(arbiter, { p: 'cwp2p', v: 1, t: 'ruling_split', o: order.id, proposal, winner, loser, split, ts: now });
+  return eventOp(arbiter, { p: 'cwp2p', v: 1, t: 'ruling_split', o: order.id, proposal, winner, loser, usd_to: usdTo, split, ts: now });
 }
 
 export function resolvedOp(arbiter: string, orderId: string, winner: 'buyer' | 'seller', reason: string, now: number): FlowOp {
@@ -164,17 +168,60 @@ export function isRulingTransfer(transfers: readonly { to: string; asset: string
   return transfers.some((item) => item.to === foundation && item.asset === BTS_ASSET) && transfers.some((item) => item.to === arbiter && item.asset === BTS_ASSET);
 }
 
-export function rulingLines(order: OrderView, winner: 'buyer' | 'seller', foundation: string): string[] {
+export function rulingLines(order: OrderView, winner: 'buyer' | 'seller', foundation: string, arbiter: string, usdTo: 'buyer' | 'seller' = 'seller'): string[] {
   const bond = BigInt(order.order.bond);
   const winnerId = winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
-  const lines = [
-    `${order.order.amount.amount} USD → ${order.parties.coinSeller}`,
+  const usdWho = usdTo === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
+  return [
+    `${order.order.amount.amount} USD → ${usdWho}`,
     `${bond.toString()} BTS → ${winnerId}`,
     `${(bond / 2n).toString()} BTS → ${winnerId}`,
-    `${(bond / 10n).toString()} BTS → ${order.order.arbiter}`,
+    `${(bond / 10n).toString()} BTS → ${arbiter}`,
     `${((bond * 2n) / 5n).toString()} BTS → ${foundation}`,
   ];
-  return lines;
+}
+
+/** 分配交易的顺序：先转入链上费用和储备，再由托管账户支付账户更新，最后从托管池移除。登记账户签名。 */
+export const ASSIGN_STEPS = ['transfer', 'account_update', 'custom'] as const;
+
+export function assignEscrowTx(input: {
+  registrar: string; escrow: string; buyer: string; seller: string; arbiter: string; backup?: string;
+  accountUpdateFee: string; reserve: string;
+}): FlowOp[] {
+  const total = (BigInt(input.accountUpdateFee) + BigInt(input.reserve)).toString();
+  return [
+    ['transfer', { from: input.registrar, to: input.escrow, amount: { amount: total, asset_id: BTS_ASSET }, extensions: [] }],
+    assignEscrowOp(input.escrow, input.buyer, input.seller, input.arbiter, input.backup),
+    poolRemoveOp(input.registrar, [input.escrow]),
+  ];
+}
+
+/** 未分配账户上的转入原路退回。先由登记账户补上转账的链上费用，再按净额退给原转出人。 */
+export function refundUnassignedOps(registrar: string, escrow: string, rows: readonly ExtraRefund[], transferFee: string): FlowOp[] {
+  const ops: FlowOp[] = [];
+  if (rows.length && /^[1-9]\d*$/.test(transferFee)) {
+    ops.push(['transfer', { from: registrar, to: escrow, amount: { amount: (BigInt(transferFee) * BigInt(rows.length)).toString(), asset_id: BTS_ASSET }, extensions: [] }]);
+  }
+  for (const row of rows) ops.push(['transfer', { from: escrow, to: row.to, amount: { amount: row.amount, asset_id: row.asset }, extensions: [] }]);
+  return ops;
+}
+
+export const PUBLISH_KEY = 'current';
+
+export function paramsPublishOp(platform: string, record: ParamsRecord): FlowOp {
+  return storagePublish(platform, CATALOG.params, record);
+}
+
+export function arbiterListPublishOp(platform: string, record: ArbiterListRecord): FlowOp {
+  return storagePublish(platform, CATALOG.arbiters, record);
+}
+
+export function rulesPublishOp(platform: string, record: ArbRulesRecord): FlowOp {
+  return storagePublish(platform, CATALOG.rules, record);
+}
+
+function storagePublish(platform: string, catalog: string, record: ParamsRecord | ArbiterListRecord | ArbRulesRecord): FlowOp {
+  return ['custom', { payer: platform, required_auths: [platform], id: CUSTOM_OP_ID, data: encodeStorageRecord(catalog, PUBLISH_KEY, record) }];
 }
 
 /** 登记账户才能给托管池签名。平台账户登录时只读。 */

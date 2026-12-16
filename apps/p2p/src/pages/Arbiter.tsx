@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
 import { escalateOp, isRulingTransfer, resolvedOp, rulingLines, rulingProposal, rulingSplit } from '../lib/later';
+import { extraRefunds } from '../lib/flow';
+import { useReloadClock } from '../lib/refresh';
 import { useProposals } from './OrderTools';
 import type { ChainOp } from '../lib/events';
 import { openText, unpackBody } from '../lib/payinfo';
@@ -21,6 +23,7 @@ export function ArbiterPage() {
   const [foundation, setFoundation] = useState<string | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [message, setMessage] = useState<string | null>(null);
+  const [tick, bump] = useReloadClock();
 
   useEffect(() => {
     let alive = true;
@@ -33,7 +36,7 @@ export function ArbiterPage() {
       if (alive) setOrders(rows.filter((order) => order.order.arbiter === me || order.order.backup_arbiter === me));
     }).catch((e: Error) => { if (alive) setMessage(e.message); });
     return () => { alive = false; };
-  }, [me]);
+  }, [me, tick]);
 
   const open = orders.filter((order) => !order.terminal && (order.state === 'negotiating' || order.state === 'paid' || order.state === 'locked' || order.state === 'nopay' || order.state === 'nopay_claim'));
   const closed = orders.filter((order) => order.resolvedTime && order.disputeTime);
@@ -42,7 +45,7 @@ export function ArbiterPage() {
 
   async function send(ops: [string, Record<string, unknown>][]) {
     setMessage(null);
-    try { await wallet.sign(ops); setMessage(t('已提交给钱包。', 'Sent to the wallet.')); }
+    try { await wallet.sign(ops); setMessage(t('已提交给钱包。', 'Sent to the wallet.')); bump(); }
     catch (e) { setMessage((e as Error).message); }
   }
 
@@ -74,6 +77,7 @@ export function ArbiterPage() {
           })}
         </tbody>
       </table>
+      {me ? <RefundQueue orders={orders.filter((order) => order.state === 'expired' && BigInt(order.userBond || '0') > BigInt(order.userBondOut || '0'))} /> : null}
       {message ? <p className="hint">{message}</p> : null}
     </section>
   );
@@ -82,20 +86,36 @@ export function ArbiterPage() {
 export function RulingBox({ order, me, foundation, now, onSign }: { order: OrderView; me: string; foundation: string; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const [winner, setWinner] = useState<'buyer' | 'seller'>('seller');
+  const [usdTo, setUsdTo] = useState<'buyer' | 'seller'>('seller');
   const [fraud, setFraud] = useState(false);
   const proposals = useProposals(order.order.escrow);
-  const hit = proposals.find((item) => isRulingTransfer(item.transfers, order.order.arbiter, foundation));
+  const hit = proposals.find((item) => isRulingTransfer(item.transfers, me, foundation));
+  const extras = extraRefunds(order, null);
   return (
     <div data-testid="ruling-box">
-      <ul className="muted small" data-testid="ruling-lines">{rulingLines(order, winner, foundation).map((line) => <li key={line}>{line}</li>)}</ul>
+      <ul className="muted small" data-testid="ruling-lines">{rulingLines(order, winner, foundation, me, usdTo).map((line) => <li key={line}>{line}</li>)}</ul>
+      {extras.length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extras.map((row) => `${row.amount} → ${row.to}`).join('，')}</p> : null}
       <label><input type="checkbox" checked={fraud} onChange={(e) => setFraud(e.target.checked)} />{t('理由记为欺诈', 'Record the reason as fraud')}</label>
       <div className="inline-form">
-        <button type="button" className={winner === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="rule-buyer" onClick={() => setWinner('buyer')}>{t('裁决给买币方', 'Rule for the buyer')}</button>
-        <button type="button" className={winner === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="rule-seller" onClick={() => setWinner('seller')}>{t('裁决给卖币方', 'Rule for the seller')}</button>
-        <button type="button" className="ghost" data-testid="rule-sign" onClick={() => void onSign([rulingProposal(me, order, winner, foundation, now), resolvedOp(me, order.id, winner, fraud ? 'fraud' : 'ruling', now)])}>{t('签名裁决', 'Sign the ruling')}</button>
+        <button type="button" className={winner === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="rule-buyer" onClick={() => setWinner('buyer')}>{t('保证金给买币方', 'Bond to the buyer')}</button>
+        <button type="button" className={winner === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="rule-seller" onClick={() => setWinner('seller')}>{t('保证金给卖币方', 'Bond to the seller')}</button>
+        <button type="button" className={usdTo === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="usd-buyer" onClick={() => setUsdTo('buyer')}>{t('交易币给买币方', 'Coins to the buyer')}</button>
+        <button type="button" className={usdTo === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="usd-seller" onClick={() => setUsdTo('seller')}>{t('交易币退卖币方', 'Coins back to the seller')}</button>
+        <button type="button" className="ghost" data-testid="rule-sign" onClick={() => void onSign([rulingProposal(me, order, winner, foundation, now, usdTo, extras), resolvedOp(me, order.id, winner, fraud ? 'fraud' : 'ruling', now)])}>{t('签名裁决', 'Sign the ruling')}</button>
       </div>
-      {hit ? <button type="button" className="ghost" data-testid="write-split" onClick={() => void onSign([rulingSplit(me, order, winner, hit.id, now)])}>{t('写入分配记录', 'Write the split')} {hit.id}</button> : <p className="muted small">{t('提案上链后可以写入分配记录。', 'The split record can be written after the proposal is on chain.')}</p>}
+      {hit ? <button type="button" className="ghost" data-testid="write-split" onClick={() => void onSign([rulingSplit(me, order, winner, hit.id, now, usdTo)])}>{t('写入分配记录', 'Write the split')} {hit.id}</button> : <p className="muted small">{t('提案上链后可以写入分配记录。', 'The split record can be written after the proposal is on chain.')}</p>}
     </div>
+  );
+}
+
+function RefundQueue({ orders }: { orders: OrderView[] }) {
+  const t = useT();
+  if (!orders.length) return null;
+  return (
+    <section data-testid="arbiter-refunds">
+      <h2>{t('待批准的保证金退回', 'Bond refunds to approve')}</h2>
+      <ul>{orders.map((order) => <li key={order.id}><a href={`#/order/${order.id}`}>{order.id.slice(0, 10)}…</a> {t('打开订单后可以批准退回提案。', 'Open the order to approve the refund.')}</li>)}</ul>
+    </section>
   );
 }
 

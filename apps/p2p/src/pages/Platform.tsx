@@ -1,18 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { p2pConfig, resolveConfig } from '../lib/config';
+import { p2pConfig, resolveConfig, type PublishedConfig } from '../lib/config';
 import { cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, type ChainAuthority } from '../lib/listing';
 import { STATUS_LABEL } from '../lib/labels';
 import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
-import { assignEscrowOp, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, poolAccountIds, poolRemoveOp, poolWriteOp } from '../lib/later';
+import { arbiterListPublishOp, assignEscrowTx, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, paramsPublishOp, poolAccountIds, poolRemoveOp, poolWriteOp, PUBLISH_KEY, refundUnassignedOps, rulesPublishOp } from '../lib/later';
 import { platformStillControls, type AuthorityView } from '../lib/flow';
-import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, lookupAccountNames, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
+import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, netStranded, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
+import { useReloadClock } from '../lib/refresh';
+import { BTS_ASSET, DEFAULT_LIMITS, limitsFromParams, sha256Hex, type Limits, type PayMethod } from '../lib/protocol';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
 import { TRX_RE } from '../lib/protocol';
 import { useWallet } from '../lib/wallet-ctx';
 import { useT } from '../lib/i18n';
 
-const STATES: OrderState[] = ['ordered', 'accepted', 'locked', 'paid', 'negotiating', 'done', 'settled', 'expired', 'nopay', 'nopay_claim', 'nopay_dispute', 'nopay_refund', 'unfunded'];
+const STATES: OrderState[] = ['ordered', 'accepted', 'locked', 'paid', 'negotiating', 'done', 'settled', 'ruled', 'expired', 'nopay', 'nopay_claim', 'nopay_dispute', 'nopay_refund', 'unfunded'];
 
 export function PlatformPage({ id }: { id?: string }) {
   const t = useT();
@@ -28,6 +30,9 @@ export function PlatformPage({ id }: { id?: string }) {
   const [fiatMin, setFiatMin] = useState('');
   const [fiatMax, setFiatMax] = useState('');
   const me = wallet.account?.id ?? null;
+  const [tick, bump] = useReloadClock();
+  const [published, setPublished] = useState<PublishedConfig | null>(null);
+  const [limits, setLimits] = useState<Limits>(limitsFromParams(null));
 
   useEffect(() => {
     let alive = true;
@@ -36,6 +41,8 @@ export function PlatformPage({ id }: { id?: string }) {
       if (!alive) return;
       setPlatform(resolved.platform);
       setRegistrar(resolved.registrar);
+      setPublished(snap.published);
+      setLimits(resolved.limits);
       if (!resolved.platform || me !== resolved.platform) { setOrders([]); return; }
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
       const rows = await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits });
@@ -46,7 +53,7 @@ export function PlatformPage({ id }: { id?: string }) {
       if (snap.node) loadAccounts(snap.node, depositIds).then((found) => { if (alive) setAccounts(found); }).catch(() => {});
     }).catch((e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; }
-  }, [me]);
+  }, [me, tick]);
 
   const rows = useMemo(() => filterOrders(orders ?? [], { query, state, fiatMin, fiatMax }), [orders, query, state, fiatMin, fiatMax]);
   const selected = id ? (orders ?? []).find((order) => order.id === id) : undefined;
@@ -105,11 +112,12 @@ export function PlatformPage({ id }: { id?: string }) {
             </tbody>
           </table>
           <MerchantDesk ads={ads} orders={orders ?? []} accounts={accounts} now={Math.floor(Date.now() / 1000)} platform={platform} />
-          <ComplaintDesk me={me} onSign={async (ops) => { await wallet.sign(ops); }} />
+          <ComplaintDesk me={me} onSign={async (ops) => { await wallet.sign(ops); bump(); }} />
+          <PublishDesk me={me} published={published} limits={limits} onSign={async (ops) => { await wallet.sign(ops); bump(); }} />
           {registrar ? <PoolStatus registrar={registrar} /> : <p className="muted" data-testid="registrar-missing">{t('登记账户还没配置，托管账户暂不可用。', 'The registrar is not configured, so escrow is unavailable.')}</p>}
         </>
       ) : null}
-      {escrowDeskCanSign(me, registrar) ? <EscrowDesk me={me!} onSign={async (ops) => { await wallet.sign(ops); }} /> : null}
+      {escrowDeskCanSign(me, registrar) ? <EscrowDesk me={me!} reserve={limits.escrowReserve} onSign={async (ops) => { await wallet.sign(ops); bump(); }} /> : null}
     </section>
   );
 }
@@ -146,7 +154,7 @@ function PoolStatus({ registrar }: { registrar: string }) {
   );
 }
 
-export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function EscrowDesk({ me, reserve, onSign }: { me: string; reserve: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const [escrow, setEscrow] = useState('1.2.');
   const [buyer, setBuyer] = useState('1.2.');
@@ -170,7 +178,7 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
         <label>{t('卖家', 'Seller')}<input value={seller} onChange={(e) => setSeller(e.target.value)} /></label>
         <label>{t('仲裁人', 'Arbiter')}<input value={arbiter} onChange={(e) => setArbiter(e.target.value)} /></label>
         <label>{t('备用仲裁人', 'Backup')}<input value={backup} onChange={(e) => setBackup(e.target.value)} /></label>
-        <button type="submit" className="trade-btn buy" onClick={(e) => { e.preventDefault(); void onSign([assignEscrowOp(escrow, buyer, seller, arbiter, backup || undefined)]); }}>{t('设置最终权限并移除登记账户', 'Set the final authority')}</button>
+        <button type="submit" className="trade-btn buy" onClick={(e) => { e.preventDefault(); void assignNow(me, escrow, buyer, seller, arbiter, backup, reserve, onSign, setNote, t); }}>{t('设置最终权限并从托管池移除', 'Set the final authority and remove it from the pool')}</button>
       </form>
       <form className="ad-form" data-testid="escrow-create" onSubmit={(e) => { e.preventDefault(); void createEscrows(me, count, spare, memoKey, onSign, setNames, setPoolText, setNote, t); }}>
         <h2>{t('批量创建', 'Batch create')}</h2>
@@ -191,6 +199,123 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
           <button type="button" className="trade-btn buy" data-testid="pool-write" onClick={() => void writePool(me, poolText, false, onSign, setBlocked, setNote, t)}>{t('写入托管池', 'Write to the pool')}</button>
           <button type="button" className="ghost" data-testid="pool-remove" onClick={() => void writePool(me, poolText, true, onSign, setBlocked, setNote, t)}>{t('从托管池移除', 'Remove from the pool')}</button>
         </div>
+      </form>
+      <Stranded me={me} onSign={onSign} />
+    </section>
+  );
+}
+
+async function assignNow(me: string, escrow: string, buyer: string, seller: string, arbiter: string, backup: string, reserve: string, onSign: (ops: [string, Record<string, unknown>][]) => Promise<void>, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+  setNote(null);
+  const api = p2pConfig.apiUrls[0];
+  const fee = api ? await loadOperationFee(api, 6).catch(() => null) : null;
+  if (!fee) { setNote(t('读不到账户更新的链上费用，不能分配。', 'The account update cost could not be read, so nothing was assigned.')); return; }
+  try {
+    await onSign(assignEscrowTx({ registrar: me, escrow, buyer, seller, arbiter, backup: backup || undefined, accountUpdateFee: fee, reserve }));
+  } catch (e) { setNote((e as Error).message); }
+}
+
+function Stranded({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+  const t = useT();
+  const [rows, setRows] = useState<{ escrow: string; back: { from: string; asset: string; amount: string }[] }[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <section data-testid="stranded-refund">
+      <h2>{t('退回未分配的保证金', 'Return unassigned bonds')}</h2>
+      <p className="muted small">{t('仍由登记账户单独控制、并且有人转过币的账户。按净额退给原转出人。', 'Accounts still controlled by the registrar that received a transfer. The net amount goes back to the sender.')}</p>
+      <button type="button" className="ghost" onClick={() => void loadStranded(me, setRows, setNote, t)}>{t('读取', 'Load')}</button>
+      {note ? <p className="hint">{note}</p> : null}
+      <ul>
+        {rows.map((row) => (
+          <li key={row.escrow}>
+            {row.escrow} {row.back.map((item) => `${item.amount} ${item.asset} → ${item.from}`).join('，')}
+            <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back, onSign, setNote, t)}>{t('退回', 'Return')}</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+async function loadStranded(me: string, setRows: (rows: { escrow: string; back: { from: string; asset: string; amount: string }[] }[]) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+  const api = p2pConfig.apiUrls[0];
+  if (!api) return;
+  const ids = await loadEscrowCatalog(me, api).catch(() => []);
+  const accounts = await loadAccounts(api, ids).catch(() => new Map());
+  const held = ids.filter((id) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me));
+  const found = [];
+  for (const escrow of held.slice(0, 20)) {
+    const ops = await loadAccountTransfers(escrow).catch(() => []);
+    const back = netStranded(ops, escrow);
+    if (back.length) found.push({ escrow, back });
+  }
+  setRows(found);
+  if (!found.length) setNote(t('没有待退回的未分配账户。', 'No unassigned account is waiting for a return.'));
+}
+
+async function refundStranded(me: string, escrow: string, back: { from: string; asset: string; amount: string }[], onSign: (ops: [string, Record<string, unknown>][]) => Promise<void>, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+  const api = p2pConfig.apiUrls[0];
+  const fee = api ? await loadOperationFee(api, 0).catch(() => null) : null;
+  if (!fee) { setNote(t('读不到转账的链上费用，不能退回。', 'The transfer cost could not be read, so nothing was returned.')); return; }
+  try { await onSign(refundUnassignedOps(me, escrow, back.map((row) => ({ to: row.from, amount: row.amount, asset: row.asset })), fee)); }
+  catch (e) { setNote((e as Error).message); }
+}
+
+function PublishDesk({ me, published, limits, onSign }: { me: string; published: PublishedConfig | null; limits: Limits; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+  const t = useT();
+  const current = published?.params.filter((row) => row.payer === me).at(-1)?.record;
+  const arbiters = published?.arbiters.filter((row) => row.payer === me).at(-1)?.ids ?? [];
+  const rules = published?.rules.filter((row) => row.payer === me).at(-1)?.record;
+  const [reserve, setReserve] = useState(current?.escrow_reserve ?? limits.escrowReserve);
+  const [registrar, setRegistrar] = useState(current?.registrar ?? '');
+  const [rating, setRating] = useState(current?.rating_publisher ?? '');
+  const [arbiterText, setArbiterText] = useState(arbiters.join('\n'));
+  const [ruleText, setRuleText] = useState(rules?.text ?? '');
+  const [preview, setPreview] = useState('');
+  const [note, setNote] = useState<string | null>(null);
+  const paramsRecord = () => ({
+    p: 'cwp2p' as const, v: 1 as const, t: 'params' as const,
+    accept_secs: current?.accept_secs ?? DEFAULT_LIMITS.acceptSecs,
+    transfer_secs: current?.transfer_secs ?? DEFAULT_LIMITS.transferSecs,
+    pay_secs: current?.pay_secs ?? DEFAULT_LIMITS.paySecs,
+    release_secs: current?.release_secs ?? DEFAULT_LIMITS.releaseSecs,
+    settle_secs: current?.settle_secs ?? DEFAULT_LIMITS.settleSecs,
+    statement_secs: current?.statement_secs ?? DEFAULT_LIMITS.statementSecs,
+    arb_secs: current?.arb_secs ?? DEFAULT_LIMITS.arbSecs,
+    bond: current?.bond ?? DEFAULT_LIMITS.bond,
+    bond_asset: '1.3.0',
+    display_deposit: current?.display_deposit ?? DEFAULT_LIMITS.displayDeposit,
+    display_deposit_asset: '1.3.0',
+    display_refund_secs: current?.display_refund_secs ?? DEFAULT_LIMITS.displayRefundSecs,
+    max_order: current?.max_order ?? DEFAULT_LIMITS.maxOrder,
+    max_order_asset: '1.3.121',
+    fiat: 'CNY' as const,
+    asset: '1.3.121',
+    pay: (current?.pay ?? ['alipay', 'wechat', 'bank']) as PayMethod[],
+    ts: Math.floor(Date.now() / 1000),
+    ...(registrar ? { registrar } : {}),
+    ...(rating ? { rating_publisher: rating } : {}),
+    escrow_reserve: reserve,
+  });
+  return (
+    <section data-testid="publish-desk">
+      <h2>{t('发布', 'Publish')}</h2>
+      <p className="muted small">{t('只由平台账户签名。发布前可以预览。签名后页面会重新读取。', 'Only the platform account signs. Preview before publishing. The page reads the chain again after signing.')}</p>
+      <form className="ad-form" onSubmit={(e) => e.preventDefault()}>
+        <label>{t('登记账户', 'Registrar')}<input value={registrar} onChange={(e) => setRegistrar(e.target.value)} data-testid="publish-registrar" /></label>
+        <label>{t('评级发布账户', 'Rating publisher')}<input value={rating} onChange={(e) => setRating(e.target.value)} data-testid="publish-rating" /></label>
+        <label>{t('托管储备 BTS 最小单位', 'Escrow reserve in BTS units')}<input value={reserve} onChange={(e) => setReserve(e.target.value)} data-testid="publish-reserve" /></label>
+        <button type="button" className="ghost" onClick={() => setPreview(JSON.stringify(paramsRecord()))}>{t('预览参数', 'Preview params')}</button>
+        <button type="button" className="trade-btn buy" data-testid="publish-params" onClick={() => void onSign([paramsPublishOp(me, paramsRecord())]).catch((e: Error) => setNote(e.message))}>{t('签名发布参数', 'Sign params')}</button>
+        <label>{t('仲裁人，每行一个', 'Arbiters, one per line')}<textarea value={arbiterText} onChange={(e) => setArbiterText(e.target.value)} data-testid="publish-arbiters" /></label>
+        <button type="button" className="ghost" onClick={() => setPreview(JSON.stringify({ p: 'cwp2p', v: 1, t: 'arbiter_list', arbiters: arbiterText.split(/\s+/).filter(Boolean), updated: Math.floor(Date.now() / 1000) }))}>{t('预览名单', 'Preview list')}</button>
+        <button type="button" className="trade-btn buy" onClick={() => void onSign([arbiterListPublishOp(me, { p: 'cwp2p', v: 1, t: 'arbiter_list', arbiters: arbiterText.split(/\s+/).filter(Boolean), updated: Math.floor(Date.now() / 1000) })]).catch((e: Error) => setNote(e.message))}>{t('签名发布名单', 'Sign the list')}</button>
+        <label>{t('仲裁规则', 'Rules')}<textarea value={ruleText} onChange={(e) => setRuleText(e.target.value)} data-testid="publish-rules" /></label>
+        <button type="button" className="ghost" onClick={() => { const text = ruleText; setPreview(JSON.stringify({ p: 'cwp2p', v: 1, t: 'arb_rules', ver: (rules?.ver ?? 0) + 1, sha256: sha256Hex(text), text, ts: Math.floor(Date.now() / 1000) })); }}>{t('预览规则', 'Preview rules')}</button>
+        <button type="button" className="trade-btn buy" onClick={() => { const text = ruleText; void onSign([rulesPublishOp(me, { p: 'cwp2p', v: 1, t: 'arb_rules', ver: (rules?.ver ?? 0) + 1, sha256: sha256Hex(text), text, ts: Math.floor(Date.now() / 1000) })]).catch((e: Error) => setNote(e.message)); }}>{t('签名发布规则', 'Sign rules')}</button>
+        {preview ? <pre data-testid="publish-preview">{preview}</pre> : null}
+        {note ? <p className="hint warn-t">{note}</p> : null}
+        <p className="muted small">{t('存储键', 'Storage key')} {PUBLISH_KEY}</p>
       </form>
     </section>
   );

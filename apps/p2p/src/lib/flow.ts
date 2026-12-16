@@ -3,6 +3,7 @@
  * 这里只构造操作，不签名、不广播。
  * 托管账户必须已经由登记账户创建并写在它名下的目录 cwp2p.pool.v1 里，而且仍由登记账户单独控制。
  * 网页不创建账户，也不修改托管账户权限。登记账户没配置时不改用平台账户。
+ * 用户保证金转账和订单记录放在同一笔交易里，签名程序按这个顺序核对保证金到账。
  */
 import type { OrderView } from './machine';
 import {
@@ -171,17 +172,18 @@ export function merchantBondOp(merchant: string, escrow: string, bond: string): 
   return ['transfer', { from: merchant, to: escrow, amount: { amount: bond, asset_id: BTS_ASSET }, extensions: [] }];
 }
 
-export function releaseProposal(proposer: string, escrow: string, coinBuyer: string, user: string, merchant: string, usd: string, bond: string, expirationUnix: number): FlowOp {
+export function releaseProposal(proposer: string, escrow: string, coinBuyer: string, user: string, merchant: string, usd: string, bond: string, expirationUnix: number, extras: readonly ExtraRefund[] = []): FlowOp {
   const transfer = (to: string, amount: string, asset: string): FlowOp => ['transfer', { from: escrow, to, amount: { amount, asset_id: asset }, extensions: [] }];
+  const ops = [transfer(coinBuyer, usd, USD_ASSET), transfer(user, bond, BTS_ASSET), transfer(merchant, bond, BTS_ASSET), ...extraOps(escrow, extras)];
   return ['proposal_create', {
     fee_paying_account: proposer,
     expiration_time: chainStamp(expirationUnix),
-    proposed_ops: [transfer(coinBuyer, usd, USD_ASSET), transfer(user, bond, BTS_ASSET), transfer(merchant, bond, BTS_ASSET)],
+    proposed_ops: ops,
     extensions: [],
   }];
 }
 
-export function cancelProposal(proposer: string, order: OrderView, now: number): FlowOp {
+export function cancelProposal(proposer: string, order: OrderView, now: number, extras: readonly ExtraRefund[] = []): FlowOp {
   const escrow = order.order.escrow;
   const bond = BigInt(order.order.bond);
   const ops: FlowOp[] = [];
@@ -193,12 +195,13 @@ export function cancelProposal(proposer: string, order: OrderView, now: number):
   const merchantIn = BigInt(order.merchantBond);
   if (merchantIn > 0n) ops.push(xfer(escrow, order.parties.merchant, minAmount(merchantIn, bond), BTS_ASSET));
   if (!ops.length) ops.push(xfer(escrow, order.parties.user, order.order.bond, BTS_ASSET));
+  ops.push(...extraOps(escrow, extras));
   return proposalOf(proposer, ops, now);
 }
 
-/** 商家未接受而过期：只把用户的 500 BTS 退回用户。执行仍要第二个签名。 */
-export function bondRefundProposal(user: string, escrow: string, bond: string, now: number): FlowOp {
-  return proposalOf(user, [xfer(escrow, user, bond, BTS_ASSET)], now);
+/** 商家未接受而过期：只把用户的 500 BTS 退回用户。执行仍要第二个签名。链上费用从托管账户留下的余额出，不从这 500 里扣。 */
+export function bondRefundProposal(user: string, escrow: string, bond: string, now: number, extras: readonly ExtraRefund[] = []): FlowOp {
+  return proposalOf(user, [xfer(escrow, user, bond, BTS_ASSET), ...extraOps(escrow, extras)], now);
 }
 
 export function settleOfferOp(proposer: string, order: OrderView, proposalId: string, now: number): FlowOp {
@@ -235,19 +238,69 @@ export function transfersOf(ops: readonly unknown[]): ParsedTransfer[] {
   return out;
 }
 
+export interface ExtraRefund { to: string; amount: string; asset: string }
+
+/** 不属于订单双方、也不属于登记账户的转入，按来源退回。登记账户转入的储备留下支付链上费用。 */
+export function extraRefunds(order: OrderView, registrar: string | null): ExtraRefund[] {
+  const keep = new Set([order.parties.user, order.parties.merchant, order.parties.coinBuyer, order.parties.coinSeller]);
+  if (registrar) keep.add(registrar);
+  return (order.credits ?? []).flatMap((row) => {
+    if (keep.has(row.from) || !/^(0|[1-9]\d*)$/.test(row.amount) || BigInt(row.amount) <= 0n) return [];
+    return [{ to: row.from, amount: row.amount, asset: row.asset }];
+  });
+}
+
 export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView): 'release' | 'cancel' | 'bond_refund' | null {
   const fromEscrow = transfers.filter((item) => item.from === order.order.escrow);
   if (!fromEscrow.length) return null;
-  const usdToBuyer = fromEscrow.some((item) => item.asset === USD_ASSET && item.to === order.parties.coinBuyer && BigInt(item.amount) >= BigInt(order.order.amount.amount));
-  const bondToUser = fromEscrow.some((item) => item.asset === BTS_ASSET && item.to === order.parties.user);
-  const bondToMerchant = fromEscrow.some((item) => item.asset === BTS_ASSET && item.to === order.parties.merchant);
-  if (usdToBuyer && bondToUser && bondToMerchant) return 'release';
-  const onlyUserBond = fromEscrow.every((item) => item.asset === BTS_ASSET && item.to === order.parties.user);
-  if (onlyUserBond && bondToUser) return 'bond_refund';
-  const usdToSeller = fromEscrow.some((item) => item.asset === USD_ASSET && item.to === order.parties.coinSeller);
-  const usdElsewhere = fromEscrow.some((item) => item.asset === USD_ASSET && item.to !== order.parties.coinSeller);
-  if (!usdElsewhere && (usdToSeller || bondToUser || bondToMerchant)) return 'cancel';
+  const bond = BigInt(order.order.bond);
+  const amount = BigInt(order.order.amount.amount);
+  const userBts = sumTo(fromEscrow, order.parties.user, BTS_ASSET);
+  const merchantBts = sumTo(fromEscrow, order.parties.merchant, BTS_ASSET);
+  const usdBuyer = sumTo(fromEscrow, order.parties.coinBuyer, USD_ASSET);
+  const usdSeller = sumTo(fromEscrow, order.parties.coinSeller, USD_ASSET);
+  const usdOther = fromEscrow.some((item) => item.asset === USD_ASSET && item.to !== order.parties.coinBuyer && item.to !== order.parties.coinSeller);
+  if (usdOther) return null;
+  if (usdBuyer >= amount && userBts >= bond && merchantBts >= bond) return 'release';
+  const onlyUser = fromEscrow.every((item) => item.asset === BTS_ASSET && item.to === order.parties.user);
+  if (usdBuyer === 0n && usdSeller === 0n && onlyUser && userBts === bond) return 'bond_refund';
+  if (usdBuyer === 0n && userBts > 0n && userBts <= bond && merchantBts > 0n && merchantBts <= bond) return 'cancel';
   return null;
+}
+
+export function proposalAgrees(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = []): boolean {
+  const actual = transfers.filter((item) => item.from === order.order.escrow).map(lineKey).sort();
+  const expected = expectedTransfers(order, kind, extras).map(lineKey).sort();
+  return actual.length === expected.length && actual.every((line, index) => line === expected[index]);
+}
+
+function expectedTransfers(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund', extras: readonly ExtraRefund[]): ParsedTransfer[] {
+  const now = order.orderTime;
+  const op = kind === 'release'
+    ? releaseProposal(order.parties.merchant, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, now, extras)
+    : kind === 'cancel'
+      ? cancelProposal(order.parties.user, order, now, extras)
+      : bondRefundProposal(order.parties.user, order.order.escrow, order.order.bond, now, extras);
+  return transfersOf((op[1] as { proposed_ops: unknown[] }).proposed_ops);
+}
+
+function lineKey(item: ParsedTransfer): string {
+  return `${item.to}:${item.asset}:${item.amount}`;
+}
+
+function sumTo(rows: readonly ParsedTransfer[], to: string, asset: string): bigint {
+  return rows.reduce((sum, item) => sum + (item.to === to && item.asset === asset ? BigInt(item.amount) : 0n), 0n);
+}
+
+function extraOps(escrow: string, extras: readonly ExtraRefund[]): FlowOp[] {
+  return extras.flatMap((row) => {
+    if (!ACCOUNT_RE.test(row.to) || !/^(0|[1-9]\d*)$/.test(row.amount) || BigInt(row.amount) <= 0n) return [];
+    return [xfer(escrow, row.to, row.amount, row.asset)];
+  });
+}
+
+export function reserveShort(balance: string | null | undefined, reserve: string): boolean {
+  try { return BigInt(balance ?? '0') < BigInt(reserve); } catch { return true; }
 }
 
 export function approveProposal(account: string, proposalId: string): FlowOp {

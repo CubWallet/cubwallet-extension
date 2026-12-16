@@ -1,4 +1,4 @@
-import type { OrderState } from './machine';
+import type { OrderState, OrderView } from './machine';
 
 /** 看法币的人如果是付款方，写应付；如果是收法币的卖币方，写应收。 */
 export function fiatWords(viewer: string | null | undefined, fiatPayer: string, coinSeller: string): [string, string] {
@@ -16,12 +16,22 @@ export const STATUS_LABEL: Record<OrderState, [string, string]> = {
   negotiating: ['协商中', 'Negotiating'],
   done: ['已完成', 'Completed'],
   settled: ['协商取消', 'Settled'],
+  ruled: ['已裁决', 'Ruled'],
   expired: ['已过期', 'Expired'],
   nopay: ['未付款', 'Unpaid'],
   nopay_claim: ['未付款争议', 'Unpaid claim'],
   nopay_dispute: ['未付款争议结束', 'Unpaid claim closed'],
   nopay_refund: ['未付款已退回', 'Unpaid refund'],
 };
+
+/** 下单用户看到的分配进度。商家侧仍用「等待接受」。 */
+export function userOrderStatus(order: OrderView, viewer: string | null): [string, string] | null {
+  if (!viewer || viewer !== order.parties.user) return null;
+  if (order.state === 'ordered') return ['等待分配托管账户', 'Waiting for escrow assignment'];
+  const stuck = BigInt(order.userBond || '0') > BigInt(order.userBondOut || '0');
+  if (order.state === 'expired' && stuck) return ['未分配，可由登记账户退回保证金', 'Not assigned. The registrar can return the bond.'];
+  return null;
+}
 
 export function formatRemain(secs: number | null): string {
   if (secs == null) return '—';

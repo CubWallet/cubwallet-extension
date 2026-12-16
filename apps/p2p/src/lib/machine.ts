@@ -48,6 +48,8 @@ export interface OrderView {
   resolvedTime: number | null;
   resolvedWinner: 'buyer' | 'seller' | null;
   resolvedReason: string | null;
+  /** 转入托管账户的款项，按来源和资产合计。 */
+  credits: { from: string; asset: string; amount: string }[];
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
@@ -184,7 +186,7 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     id, parties, order, state: 'unfunded', terminal: false, orderTime: op.blockTime,
     acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, escalated: false,
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
-    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, ...windows,
+    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, ...windows,
   };
   books.set(id, { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: ctx.foundation });
   byEscrow.set(order.escrow, id);
@@ -269,6 +271,8 @@ function applyEvent(book: Book, record: P2pRecord, op: ChainOp) {
     case 'ruling_split':
       live.resolvedTime = time;
       live.resolvedWinner = record.winner;
+      live.usdTo = record.usd_to;
+      live.rulingArbiter = signer;
       break;
     default:
       break;
@@ -307,6 +311,7 @@ function refresh(book: Book, time: number, _ctx: ComputeContext | null) {
     return;
   }
   if (live.state === 'negotiating' && live.offerOpen && returned(book) && !released) finish(live, 'settled');
+  if (!live.terminal && rulingPaid(book)) finish(live, 'ruled');
 }
 
 function closeByTime(book: Book, now: number) {
@@ -337,6 +342,18 @@ function coinIn(book: Book): bigint {
   if (live.acceptTime == null) return 0n;
   const end = live.acceptTime + live.transferSecs;
   return inbound(book, live.parties.coinSeller, USD_ASSET, (t) => t <= end);
+}
+
+function creditsOf(book: Book): { from: string; asset: string; amount: string }[] {
+  const sums = new Map<string, bigint>();
+  for (const flow of book.inn) {
+    const key = `${flow.account}\n${flow.asset}`;
+    sums.set(key, (sums.get(key) ?? 0n) + flow.amount);
+  }
+  return [...sums.entries()].map(([key, amount]) => {
+    const [from, asset] = key.split('\n') as [string, string];
+    return { from, asset, amount: amount.toString() };
+  });
 }
 
 function inbound(book: Book, account: string, asset: string, pred: (t: number) => boolean): bigint {
@@ -374,6 +391,24 @@ function penaltyPaid(book: Book, foundation: string | null): boolean {
   return foundationReceived(book, foundationAmount(live), arbiter);
 }
 
+function rulingPaid(book: Book): boolean {
+  const live = book.live;
+  if (!live.resolvedWinner || !live.rulingArbiter) return false;
+  const winnerId = live.resolvedWinner === 'buyer' ? live.parties.coinBuyer : live.parties.coinSeller;
+  if (outbound(book, winnerId, BTS_ASSET) < live.bond + live.bond / 2n) return false;
+  if (outbound(book, live.rulingArbiter, BTS_ASSET) < live.bond / 10n) return false;
+  const need = (live.bond * 2n) / 5n;
+  if (book.foundation) {
+    if (outbound(book, book.foundation, BTS_ASSET) < need) return false;
+  } else if (!foundationReceived(book, need, live.rulingArbiter)) return false;
+  const coin = inbound(book, live.parties.coinSeller, USD_ASSET, () => true);
+  if (coin >= book.amount) {
+    const dest = (live.usdTo ?? 'seller') === 'buyer' ? live.parties.coinBuyer : live.parties.coinSeller;
+    if (outbound(book, dest, USD_ASSET) < book.amount) return false;
+  }
+  return true;
+}
+
 function foundationAmount(live: OrderLive): bigint {
   return (live.bond * 2n) / 5n;
 }
@@ -403,12 +438,13 @@ function toView(book: Book): OrderView {
     settleStarted: live.settleStarted,
     offerBy: live.offerBy,
     settleSecs: live.settleSecs,
-    fundsSettled: live.terminal && (live.state === 'done' || live.state === 'settled' || live.state === 'nopay_dispute' || live.state === 'nopay_refund'),
+    fundsSettled: live.terminal && (live.state === 'done' || live.state === 'settled' || live.state === 'ruled' || live.state === 'nopay_dispute' || live.state === 'nopay_refund'),
     terminal: live.terminal,
     userBond: inbound(book, live.parties.user, BTS_ASSET, () => true).toString(),
     merchantBond: inbound(book, live.parties.merchant, BTS_ASSET, () => true).toString(),
     coinIn: inbound(book, live.parties.coinSeller, USD_ASSET, () => true).toString(),
     userBondOut: outbound(book, live.parties.user, BTS_ASSET).toString(),
+    credits: creditsOf(book),
     disputeTime: live.disputeTime,
     resolvedTime: live.resolvedTime,
     resolvedWinner: live.resolvedWinner,
