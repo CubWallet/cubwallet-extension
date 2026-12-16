@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { p2pConfig, type ResolvedConfig } from '../lib/config';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
-import { pickEscrow } from '../lib/orders';
-import { prepareOrder, usdToUnits, type OrderPreview } from '../lib/flow';
+import { blockedEscrows, ordersFromSnapshot, pickEscrow } from '../lib/orders';
+import { prepareOrder, usdToUnits } from '../lib/flow';
+import { loadSnapshot } from '../lib/reader';
 import type { Limits, PayMethod } from '../lib/protocol';
 import type { ListedAd } from '../lib/reader';
 import type { OrderView } from '../lib/machine';
@@ -62,9 +63,40 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
   const preview = prepared.ok ? prepared.preview : null;
   const fiat = units ? cnyLimit(units, ad.ad.price) : null;
 
+  async function placeOrder() {
+    if (!preview || !user) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      let next = preview;
+      const api = p2pConfig.apiUrls[0];
+      if (api && resolved.registrar) {
+        const snap = await loadSnapshot(p2pConfig);
+        const clock = snap.headTime ?? now;
+        const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
+        const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : orders;
+        if (blockedEscrows(rows, clock).has(preview.escrow)) {
+          const again = await pickEscrow(resolved.registrar, api, rows);
+          const rebuilt = again?.controlled ? prepareOrder({
+            ad: ad.ad, adRef: ad.ref, user, escrow: again.id, escrowControlled: true, arbiter, usdAmount: units ?? '0', payMethod: pay, whitelistOk, merchantAvailable, now: clock,
+            limits: resolved.limits, arbiterList: resolved.arbiters, rulesHash: resolved.rules ? `sha256:${resolved.rules.sha256}` : null,
+          }) : null;
+          if (!rebuilt || !rebuilt.ok) { setMessage(t('这个托管账户刚被别的订单用了，请再试一次。', 'Another order just took this escrow account. Try again.')); return; }
+          next = rebuilt.preview;
+        }
+      }
+      const result = await sign(next.operations);
+      if (result.txid) location.hash = `#/order/${result.txid}`;
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="sheet-back" role="presentation" onMouseDown={onClose}>
-      <form className="sheet" data-testid="order-dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void submit(preview, user, sign, setBusy, setMessage); }}>
+      <form className="sheet" data-testid="order-dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void placeOrder(); }}>
         <h2>{t('下单确认', 'Confirm order')}</h2>
         <p className="muted">{ad.account}</p>
         <label>{t('数量 USD', 'Amount USD')}<input value={usd} onChange={(e) => setUsd(e.target.value)} data-testid="order-usd" /></label>
@@ -102,18 +134,4 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
 function btsLabel(limits: Limits): string {
   const whole = BigInt(limits.bond) / 100000n;
   return whole.toString();
-}
-
-async function submit(preview: OrderPreview | null, user: string | null, sign: (ops: Operation[]) => Promise<{ txid: string }>, setBusy: (v: boolean) => void, setMessage: (v: string | null) => void) {
-  if (!preview || !user) return;
-  setBusy(true);
-  setMessage(null);
-  try {
-    const result = await sign(preview.operations);
-    if (result.txid) location.hash = `#/order/${result.txid}`;
-  } catch (e) {
-    setMessage((e as Error).message);
-  } finally {
-    setBusy(false);
-  }
 }

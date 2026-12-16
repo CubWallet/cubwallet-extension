@@ -48,8 +48,14 @@ export interface OrderView {
   resolvedTime: number | null;
   resolvedWinner: 'buyer' | 'seller' | null;
   resolvedReason: string | null;
-  /** 转入托管账户的款项，按来源和资产合计。 */
+  /** 转入托管账户的款项，按来源和资产合计。退回看 payouts。 */
   credits: { from: string; asset: string; amount: string }[];
+  /** 托管账户转出的款项，按收款账户和资产合计。 */
+  payouts?: { to: string; asset: string; amount: string }[];
+  settleFeeFrom?: 'buyer' | 'seller' | null;
+  settleFeeAmount?: string | null;
+  usdTo?: 'buyer' | 'seller' | null;
+  rulingArbiter?: string | null;
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
@@ -186,7 +192,7 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     id, parties, order, state: 'unfunded', terminal: false, orderTime: op.blockTime,
     acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, escalated: false,
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
-    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, ...windows,
+    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, settleFeeFrom: null, settleFeeAmount: null, ...windows,
   };
   books.set(id, { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: ctx.foundation });
   byEscrow.set(order.escrow, id);
@@ -240,6 +246,9 @@ function applyEvent(book: Book, record: P2pRecord, op: ChainOp) {
       live.offerOpen = true;
       live.offerBy = signer;
       live.offerProposal = record.proposal;
+      const feeLine = record.split.find((line) => line.kind === 'fee');
+      live.settleFeeAmount = feeLine?.amount ?? null;
+      live.settleFeeFrom = feeLine ? (feeLine.to === 'seller' ? 'buyer' : 'seller') : null;
       break;
     case 'settle_reject':
       live.offerOpen = false;
@@ -345,14 +354,22 @@ function coinIn(book: Book): bigint {
 }
 
 function creditsOf(book: Book): { from: string; asset: string; amount: string }[] {
+  return grouped(book.inn.map((flow) => [flow.account, flow.asset, flow.amount])).map(([from, asset, amount]) => ({ from, asset, amount }));
+}
+
+function payoutsOf(book: Book): { to: string; asset: string; amount: string }[] {
+  return grouped(book.out.map((flow) => [flow.account, flow.asset, flow.amount])).map(([to, asset, amount]) => ({ to, asset, amount }));
+}
+
+function grouped(rows: [string, string, bigint][]): [string, string, string][] {
   const sums = new Map<string, bigint>();
-  for (const flow of book.inn) {
-    const key = `${flow.account}\n${flow.asset}`;
-    sums.set(key, (sums.get(key) ?? 0n) + flow.amount);
+  for (const [account, asset, amount] of rows) {
+    const key = `${account}\n${asset}`;
+    sums.set(key, (sums.get(key) ?? 0n) + amount);
   }
   return [...sums.entries()].map(([key, amount]) => {
-    const [from, asset] = key.split('\n') as [string, string];
-    return { from, asset, amount: amount.toString() };
+    const [account, asset] = key.split('\n') as [string, string];
+    return [account, asset, amount.toString()];
   });
 }
 
@@ -445,6 +462,11 @@ function toView(book: Book): OrderView {
     coinIn: inbound(book, live.parties.coinSeller, USD_ASSET, () => true).toString(),
     userBondOut: outbound(book, live.parties.user, BTS_ASSET).toString(),
     credits: creditsOf(book),
+    payouts: payoutsOf(book),
+    settleFeeFrom: live.settleFeeFrom,
+    settleFeeAmount: live.settleFeeAmount,
+    usdTo: live.usdTo,
+    rulingArbiter: live.rulingArbiter,
     disputeTime: live.disputeTime,
     resolvedTime: live.resolvedTime,
     resolvedWinner: live.resolvedWinner,
@@ -469,6 +491,12 @@ function asRecord(op: ChainOp, ctx: ComputeContext): { record: P2pRecord } | { e
 function parseAmount(amount: string): bigint | null {
   if (!/^(0|[1-9]\d*)$/.test(amount)) return null;
   return BigInt(amount);
+}
+
+export function orderWasTaken(ops: readonly ChainOp[], ctx: ComputeContext, orderId: string): boolean {
+  const result = analyze(ops, ctx);
+  if (result.orders.some((order) => order.id === orderId)) return false;
+  return result.ignored.some((item) => item.reason === 'escrow_taken' && ops.some((op) => op.trxId === orderId && opKey(op) === item.key));
 }
 
 export type { OrderState };

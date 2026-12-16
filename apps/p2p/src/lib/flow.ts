@@ -204,12 +204,13 @@ export function bondRefundProposal(user: string, escrow: string, bond: string, n
   return proposalOf(user, [xfer(escrow, user, bond, BTS_ASSET), ...extraOps(escrow, extras)], now);
 }
 
-export function settleOfferOp(proposer: string, order: OrderView, proposalId: string, now: number): FlowOp {
+export function settleOfferOp(proposer: string, order: OrderView, proposalId: string, now: number, feeFrom: 'buyer' | 'seller' | null = null, feeAmount = '0'): FlowOp {
   const bond = order.order.bond;
   const split: SplitLine[] = [];
   if (BigInt(order.coinIn) > 0n) split.push({ to: 'seller', amount: order.order.amount.amount, asset: USD_ASSET, kind: 'coin_return' });
   if (BigInt(order.userBond) > 0n) split.push({ to: order.parties.user === order.parties.coinBuyer ? 'buyer' : 'seller', amount: minAmount(BigInt(order.userBond), BigInt(bond)), asset: BTS_ASSET, kind: 'bond_return' });
   if (BigInt(order.merchantBond) > 0n) split.push({ to: order.parties.merchant === order.parties.coinBuyer ? 'buyer' : 'seller', amount: minAmount(BigInt(order.merchantBond), BigInt(bond)), asset: BTS_ASSET, kind: 'bond_return' });
+  if (feeFrom && /^[1-9]\d*$/.test(feeAmount)) split.push({ to: feeFrom === 'buyer' ? 'seller' : 'buyer', amount: feeAmount, asset: BTS_ASSET, kind: 'fee' });
   if (!split.length) split.push({ to: 'buyer', amount: bond, asset: BTS_ASSET, kind: 'bond_return' });
   const fee = proposer === order.parties.coinBuyer ? 'buyer' : 'seller';
   return customEvent(proposer, {
@@ -240,17 +241,28 @@ export function transfersOf(ops: readonly unknown[]): ParsedTransfer[] {
 
 export interface ExtraRefund { to: string; amount: string; asset: string }
 
-/** 不属于订单双方、也不属于登记账户的转入，按来源退回。登记账户转入的储备留下支付链上费用。 */
+/** 不属于订单双方、也不属于登记账户的净转入。净额是转入减去已经转回同一账户的金额。 */
 export function extraRefunds(order: OrderView, registrar: string | null): ExtraRefund[] {
   const keep = new Set([order.parties.user, order.parties.merchant, order.parties.coinBuyer, order.parties.coinSeller]);
   if (registrar) keep.add(registrar);
-  return (order.credits ?? []).flatMap((row) => {
-    if (keep.has(row.from) || !/^(0|[1-9]\d*)$/.test(row.amount) || BigInt(row.amount) <= 0n) return [];
-    return [{ to: row.from, amount: row.amount, asset: row.asset }];
+  const net = new Map<string, bigint>();
+  for (const row of order.credits ?? []) addNet(net, row.from, row.asset, row.amount);
+  for (const row of order.payouts ?? []) addNet(net, row.to, row.asset, `-${row.amount}`);
+  return [...net.entries()].flatMap(([key, amount]) => {
+    if (amount <= 0n) return [];
+    const [from, asset] = key.split('\n') as [string, string];
+    if (keep.has(from) || !ACCOUNT_RE.test(from)) return [];
+    return [{ to: from, amount: amount.toString(), asset }];
   });
 }
 
-export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView): 'release' | 'cancel' | 'bond_refund' | null {
+function addNet(net: Map<string, bigint>, account: string, asset: string, amount: string) {
+  if (!/^-?(0|[1-9]\d*)$/.test(amount)) return;
+  const key = `${account}\n${asset}`;
+  net.set(key, (net.get(key) ?? 0n) + BigInt(amount));
+}
+
+export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView): 'release' | 'cancel' | 'bond_refund' | 'ruling' | null {
   const fromEscrow = transfers.filter((item) => item.from === order.order.escrow);
   if (!fromEscrow.length) return null;
   const bond = BigInt(order.order.bond);
@@ -264,14 +276,31 @@ export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderV
   if (usdBuyer >= amount && userBts >= bond && merchantBts >= bond) return 'release';
   const onlyUser = fromEscrow.every((item) => item.asset === BTS_ASSET && item.to === order.parties.user);
   if (usdBuyer === 0n && usdSeller === 0n && onlyUser && userBts === bond) return 'bond_refund';
-  if (usdBuyer === 0n && userBts > 0n && userBts <= bond && merchantBts > 0n && merchantBts <= bond) return 'cancel';
+  if (looksLikeRuling(fromEscrow, order, bond)) return 'ruling';
+  const partyBts = userBts + merchantBts;
+  const btsOnlyParties = fromEscrow.filter((item) => item.asset === BTS_ASSET).every((item) => item.to === order.parties.user || item.to === order.parties.merchant);
+  if (usdBuyer === 0n && btsOnlyParties && partyBts > 0n && partyBts <= bond * 2n) return 'cancel';
   return null;
 }
 
-export function proposalAgrees(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = []): boolean {
-  const actual = transfers.filter((item) => item.from === order.order.escrow).map(lineKey).sort();
-  const expected = expectedTransfers(order, kind, extras).map(lineKey).sort();
-  return actual.length === expected.length && actual.every((line, index) => line === expected[index]);
+function looksLikeRuling(rows: readonly ParsedTransfer[], order: OrderView, bond: bigint): boolean {
+  const known = new Set([order.parties.user, order.parties.merchant, order.order.arbiter, order.order.backup_arbiter].filter((id): id is string => !!id));
+  const tenth = bond / 10n;
+  const share = (bond * 2n) / 5n;
+  const winnerAmt = bond + bond / 2n;
+  const arbiterPaid = [order.order.arbiter, order.order.backup_arbiter].filter((id): id is string => !!id).some((id) => sumTo(rows, id, BTS_ASSET) >= tenth);
+  const foundationPaid = rows.some((item) => item.asset === BTS_ASSET && !known.has(item.to) && BigInt(item.amount) >= share);
+  const winnerPaid = sumTo(rows, order.parties.user, BTS_ASSET) >= winnerAmt || sumTo(rows, order.parties.merchant, BTS_ASSET) >= winnerAmt;
+  return arbiterPaid && foundationPaid && winnerPaid;
+}
+
+export function proposalAgrees(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = []): boolean {
+  const fromEscrow = transfers.filter((item) => item.from === order.order.escrow);
+  const expected = kind === 'ruling' ? rulingExpected(order, fromEscrow, extras) : expectedTransfers(order, kind, extras);
+  if (!expected.length) return false;
+  const actual = fromEscrow.map(lineKey).sort();
+  const want = expected.map(lineKey).sort();
+  return actual.length === want.length && actual.every((line, index) => line === want[index]);
 }
 
 function expectedTransfers(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund', extras: readonly ExtraRefund[]): ParsedTransfer[] {
@@ -279,9 +308,64 @@ function expectedTransfers(order: OrderView, kind: 'release' | 'cancel' | 'bond_
   const op = kind === 'release'
     ? releaseProposal(order.parties.merchant, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, now, extras)
     : kind === 'cancel'
-      ? cancelProposal(order.parties.user, order, now, extras)
+      ? cancelLike(order, extras, now)
       : bondRefundProposal(order.parties.user, order.order.escrow, order.order.bond, now, extras);
   return transfersOf((op[1] as { proposed_ops: unknown[] }).proposed_ops);
+}
+
+function cancelLike(order: OrderView, extras: readonly ExtraRefund[], now: number): FlowOp {
+  const escrow = order.order.escrow;
+  const bond = BigInt(order.order.bond);
+  const fee = order.settleFeeFrom && order.settleFeeAmount && /^(0|[1-9]\d*)$/.test(order.settleFeeAmount) ? BigInt(order.settleFeeAmount) : 0n;
+  const ops: FlowOp[] = [];
+  if (BigInt(order.coinIn) > 0n) ops.push(xfer(escrow, order.parties.coinSeller, order.order.amount.amount, USD_ASSET));
+  const buyerOut = order.settleFeeFrom === 'buyer' ? bond - fee : bond;
+  const sellerOut = order.settleFeeFrom === 'seller' ? bond - fee : bond;
+  if (buyerOut > 0n) ops.push(xfer(escrow, order.parties.coinBuyer, buyerOut.toString(), BTS_ASSET));
+  if (sellerOut > 0n) ops.push(xfer(escrow, order.parties.coinSeller, sellerOut.toString(), BTS_ASSET));
+  if (fee > 0n && order.settleFeeFrom) ops.push(xfer(escrow, order.settleFeeFrom === 'buyer' ? order.parties.coinSeller : order.parties.coinBuyer, fee.toString(), BTS_ASSET));
+  ops.push(...extraOps(escrow, extras));
+  return proposalOf(order.parties.user, ops.length ? ops : [xfer(escrow, order.parties.user, order.order.bond, BTS_ASSET)], now);
+}
+
+function rulingExpected(order: OrderView, rows: readonly ParsedTransfer[], extras: readonly ExtraRefund[]): ParsedTransfer[] {
+  const inferred = inferRuling(rows, order);
+  if (!inferred) return [];
+  if (order.resolvedWinner && order.resolvedWinner !== inferred.winner) return [];
+  if (order.usdTo && order.usdTo !== inferred.usdTo) return [];
+  if (order.rulingArbiter && order.rulingArbiter !== inferred.arbiter) return [];
+  const bond = BigInt(order.order.bond);
+  const winnerId = inferred.winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
+  const lines: ParsedTransfer[] = [];
+  if (BigInt(order.coinIn) > 0n) {
+    const usdWho = inferred.usdTo === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
+    lines.push({ from: order.order.escrow, to: usdWho, amount: order.order.amount.amount, asset: USD_ASSET });
+  }
+  lines.push(
+    { from: order.order.escrow, to: winnerId, amount: bond.toString(), asset: BTS_ASSET },
+    { from: order.order.escrow, to: winnerId, amount: (bond / 2n).toString(), asset: BTS_ASSET },
+    { from: order.order.escrow, to: inferred.arbiter, amount: (bond / 10n).toString(), asset: BTS_ASSET },
+    { from: order.order.escrow, to: inferred.foundation, amount: ((bond * 2n) / 5n).toString(), asset: BTS_ASSET },
+  );
+  for (const extra of extras) lines.push({ from: order.order.escrow, to: extra.to, amount: extra.amount, asset: extra.asset });
+  return lines;
+}
+
+function inferRuling(rows: readonly ParsedTransfer[], order: OrderView): { winner: 'buyer' | 'seller'; usdTo: 'buyer' | 'seller'; arbiter: string; foundation: string } | null {
+  const bond = BigInt(order.order.bond);
+  const winnerAmt = bond + bond / 2n;
+  const userBts = sumTo(rows, order.parties.user, BTS_ASSET);
+  const merchantBts = sumTo(rows, order.parties.merchant, BTS_ASSET);
+  const winnerId = userBts >= winnerAmt ? order.parties.user : merchantBts >= winnerAmt ? order.parties.merchant : null;
+  if (!winnerId) return null;
+  const winner = winnerId === order.parties.coinBuyer ? 'buyer' : 'seller';
+  const arbiter = [order.order.arbiter, order.order.backup_arbiter].find((id) => !!id && sumTo(rows, id, BTS_ASSET) >= bond / 10n);
+  if (!arbiter) return null;
+  const known = new Set([order.parties.user, order.parties.merchant, order.order.arbiter, order.order.backup_arbiter, order.order.escrow].filter((id): id is string => !!id));
+  const foundation = rows.find((item) => item.asset === BTS_ASSET && !known.has(item.to) && BigInt(item.amount) >= (bond * 2n) / 5n)?.to;
+  if (!foundation) return null;
+  const usdTo = sumTo(rows, order.parties.coinBuyer, USD_ASSET) > 0n ? 'buyer' : 'seller';
+  return { winner, usdTo, arbiter, foundation };
 }
 
 function lineKey(item: ParsedTransfer): string {

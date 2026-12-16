@@ -105,7 +105,7 @@ export function MerchantPage() {
                       {extraRefunds(order, resolved.registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, resolved.registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
                       <ProposalButtons order={order} me={me} registrar={resolved.registrar} onSign={send} />
                       <CancelControls order={order} me={me} now={now} registrar={resolved.registrar} onSign={send} />
-                      <RefundControl order={order} me={me} now={now} onSign={send} />
+                      <RefundControl order={order} me={me} now={now} registrar={resolved.registrar} onSign={send} />
                     </td>
                   </tr>
                 );

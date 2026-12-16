@@ -208,6 +208,40 @@ export function refundUnassignedOps(registrar: string, escrow: string, rows: rea
 
 export const PUBLISH_KEY = 'current';
 
+/** 重新发布时保留已有的基金会和平台账户。基金会为空时不发布。 */
+export function paramsForPublish(current: ParamsRecord | null, input: { foundation: string; platform?: string; registrar?: string; rating?: string; reserve: string; now: number }): ParamsRecord | null {
+  if (!ACCOUNT_RE.test(input.foundation)) return null;
+  const reserve = /^[1-9]\d*$/.test(input.reserve) ? input.reserve : DEFAULT_RESERVE;
+  return {
+    p: 'cwp2p', v: 1, t: 'params',
+    accept_secs: current?.accept_secs ?? 900,
+    transfer_secs: current?.transfer_secs ?? 900,
+    pay_secs: current?.pay_secs ?? 1800,
+    release_secs: current?.release_secs ?? 1800,
+    settle_secs: current?.settle_secs ?? 7200,
+    statement_secs: current?.statement_secs ?? 43200,
+    arb_secs: current?.arb_secs ?? 86400,
+    bond: current?.bond ?? '50000000',
+    bond_asset: current?.bond_asset ?? BTS_ASSET,
+    display_deposit: current?.display_deposit ?? '1000000000',
+    display_deposit_asset: current?.display_deposit_asset ?? BTS_ASSET,
+    display_refund_secs: current?.display_refund_secs ?? 2419200,
+    max_order: current?.max_order ?? '50000000',
+    max_order_asset: current?.max_order_asset ?? USD_ASSET,
+    fiat: 'CNY',
+    asset: current?.asset ?? USD_ASSET,
+    pay: current?.pay?.length ? current.pay : ['alipay', 'wechat', 'bank'],
+    ts: input.now,
+    foundation: input.foundation,
+    ...(input.platform && ACCOUNT_RE.test(input.platform) ? { platform: input.platform } : current?.platform ? { platform: current.platform } : {}),
+    ...(input.registrar && ACCOUNT_RE.test(input.registrar) ? { registrar: input.registrar } : {}),
+    ...(input.rating && ACCOUNT_RE.test(input.rating) ? { rating_publisher: input.rating } : {}),
+    escrow_reserve: reserve,
+  };
+}
+
+const DEFAULT_RESERVE = '350000';
+
 export function paramsPublishOp(platform: string, record: ParamsRecord): FlowOp {
   return storagePublish(platform, CATALOG.params, record);
 }

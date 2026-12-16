@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { adDraft, adStorageOp, approveProposal, bondRefundProposal, cancelProposal, escrowAuthorityIssue, escrowInOps, parseEscrowPool, platformStillControls, prepareOrder, proposalDeadline, proposalKind, releaseProposal, settleOfferOp, PROPOSAL_LIFE_SECS, PROPOSAL_MAX_SECS } from '../apps/p2p/src/lib/flow';
-import { fiatWords } from '../apps/p2p/src/lib/labels';
+import { fiatWords, userOrderStatus } from '../apps/p2p/src/lib/labels';
 import { deadlineBlock, earliestPartyKey, openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
-import { ASSIGN_STEPS, assignEscrowTx, depositSlashOp, escrowCreateOp, escrowDeskCanSign, paramsPublishOp, poolRemoveOp, poolWriteOp, rulingLines, rulingProposal, rulingSplit } from '../apps/p2p/src/lib/later';
+import { ASSIGN_STEPS, assignEscrowTx, compensatedSettle, depositSlashOp, escrowCreateOp, escrowDeskCanSign, paramsForPublish, paramsPublishOp, poolRemoveOp, poolWriteOp, rulingLines, rulingProposal, rulingSplit } from '../apps/p2p/src/lib/later';
 import { decodeCustomData } from '../apps/p2p/src/lib/storage';
 import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
@@ -13,7 +13,7 @@ import { p2pConfig } from '../apps/p2p/src/lib/config';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
 import { blockedEscrows, feeFromGlobal } from '../apps/p2p/src/lib/orders';
-import { extraRefunds, proposalAgrees, reserveShort } from '../apps/p2p/src/lib/flow';
+import { extraRefunds, proposalAgrees, reserveShort, transfersOf } from '../apps/p2p/src/lib/flow';
 import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
 
 const base = {
@@ -280,6 +280,34 @@ describe('下单和放币操作', () => {
     expect(again.ok && again.record.t === 'params' && again.record.escrow_reserve).toBe('350000');
     expect(limitsFromParams(null).escrowReserve).toBe('350000');
     expect(blockedEscrows([funded()], 1_700_000_000).has(ESCROW)).toBe(true);
+  });
+
+  it('分配前后的用户提示、净额退回、补偿结算和裁决提案', () => {
+    const held = { weight_threshold: 1, account_auths: [[REGISTRAR, 1]] as [string, number][] };
+    const ready = { weight_threshold: 3, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1], [BACKUP, 1]] as [string, number][] };
+    const waiting = { ...funded(), state: 'ordered' as const };
+    expect(userOrderStatus(waiting, USER, { owner: held, active: held, registrar: REGISTRAR })?.[0]).toBe('等待分配托管账户');
+    expect(userOrderStatus(waiting, USER, { owner: ready, active: ready, registrar: REGISTRAR })).toBeNull();
+    const expired = { ...waiting, state: 'expired' as const, userBond: BOND, userBondOut: '0' };
+    expect(userOrderStatus(expired, USER, { owner: held, active: held, registrar: REGISTRAR })?.[0]).toContain('未分配');
+    expect(userOrderStatus(expired, USER, { owner: ready, active: ready, registrar: REGISTRAR })?.[0]).toContain('订单页');
+    const net = { ...funded(), credits: [{ from: REGISTRAR, asset: '1.3.0', amount: '350000' }, { from: '1.2.777', asset: '1.3.121', amount: '9' }], payouts: [{ to: '1.2.777', asset: '1.3.121', amount: '4' }] };
+    expect(extraRefunds(net, REGISTRAR)).toEqual([{ to: '1.2.777', amount: '5', asset: '1.3.121' }]);
+    expect(extraRefunds(net, null).some((row) => row.to === REGISTRAR)).toBe(true);
+    const order = funded();
+    const compensated = transfersOf((compensatedSettle(USER, order, 'buyer', '1000000', 2_000)[1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(proposalKind(compensated, order)).toBe('cancel');
+    expect(proposalAgrees({ ...order, settleFeeFrom: 'buyer', settleFeeAmount: '1000000' }, 'cancel', compensated)).toBe(true);
+    expect(proposalAgrees({ ...order, settleFeeFrom: 'seller', settleFeeAmount: '1000000' }, 'cancel', compensated)).toBe(false);
+    const ruling = transfersOf((rulingProposal(ARBITER, order, 'buyer', FOUNDATION, 2_000, 'buyer')[1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(proposalKind(ruling, order)).toBe('ruling');
+    expect(proposalAgrees({ ...order, resolvedWinner: 'buyer', usdTo: 'buyer', rulingArbiter: ARBITER }, 'ruling', ruling)).toBe(true);
+    expect(proposalAgrees({ ...order, resolvedWinner: 'seller', usdTo: 'buyer', rulingArbiter: ARBITER }, 'ruling', ruling)).toBe(false);
+    const current = { p: 'cwp2p' as const, v: 1 as const, t: 'params' as const, accept_secs: 900, transfer_secs: 900, pay_secs: 1800, release_secs: 1800, settle_secs: 7200, statement_secs: 43200, arb_secs: 86400, bond: BOND, bond_asset: '1.3.0', display_deposit: '1000000000', display_deposit_asset: '1.3.0', display_refund_secs: 2419200, max_order: '50000000', max_order_asset: '1.3.121', fiat: 'CNY' as const, asset: '1.3.121', pay: ['alipay' as const], ts: 1, foundation: FOUNDATION, platform: PLATFORM };
+    expect(paramsForPublish(current, { foundation: '', reserve: '350000', now: 2 })).toBeNull();
+    const again = paramsForPublish(current, { foundation: FOUNDATION, platform: PLATFORM, reserve: '350000', now: 2 });
+    expect(again?.foundation).toBe(FOUNDATION);
+    expect(again?.platform).toBe(PLATFORM);
   });
 });
 

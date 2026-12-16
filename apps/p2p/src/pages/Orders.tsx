@@ -3,10 +3,10 @@ import { p2pConfig, resolveConfig } from '../lib/config';
 import { fiatWords, formatRemain, STATUS_LABEL, userOrderStatus } from '../lib/labels';
 import { useReloadClock } from '../lib/refresh';
 import { cnyLimit } from '../lib/listing';
-import { remainSecs } from '../lib/flow';
+import { remainSecs, type AuthorityView } from '../lib/flow';
 import type { OrderView } from '../lib/machine';
 import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
-import { loadSnapshot } from '../lib/reader';
+import { loadAccounts, loadSnapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 
@@ -17,6 +17,8 @@ export function OrdersPage() {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [error, setError] = useState<string | null>(null);
   const [tick] = useReloadClock();
+  const [registrar, setRegistrar] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<Awaited<ReturnType<typeof loadAccounts>> | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -25,11 +27,13 @@ export function OrdersPage() {
     loadSnapshot(p2pConfig).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-      if (alive) setNow(clock);
+      if (alive) { setNow(clock); setRegistrar(resolved.registrar); }
       const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
       const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : await loadOrdersFor([wallet.account!.id], ctx);
       const mine = wallet.account!.id;
-      if (alive) setOrders(rows.filter((order) => order.parties.user === mine || order.parties.merchant === mine));
+      const mineRows = rows.filter((order) => order.parties.user === mine || order.parties.merchant === mine);
+      if (alive) setOrders(mineRows);
+      if (snap.node) loadAccounts(snap.node, [...new Set(mineRows.map((order) => order.order.escrow))]).then((found) => { if (alive) setAccounts(found); }).catch(() => {});
     }).catch((e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; };
   }, [wallet.account, tick]);
@@ -53,7 +57,7 @@ export function OrdersPage() {
                   <td><a href={`#/order/${order.id}`} data-testid="order-link">{order.id.slice(0, 10)}…</a></td>
                   <td>{mine}</td>
                   <td>{t(fiatWords(wallet.account?.id, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(wallet.account?.id, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price) ?? '—'}</td>
-                  <td>{(() => { const custom = userOrderStatus(order, wallet.account?.id ?? null); return custom ? t(custom[0], custom[1]) : t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1]); })()}</td>
+                  <td>{(() => { const account = accounts?.get(order.order.escrow); const custom = userOrderStatus(order, wallet.account?.id ?? null, { owner: account?.owner as AuthorityView | undefined, active: account?.active as AuthorityView | undefined, registrar }); return custom ? t(custom[0], custom[1]) : t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1]); })()}</td>
                   <td>{formatRemain(left)}</td>
                 </tr>
               );

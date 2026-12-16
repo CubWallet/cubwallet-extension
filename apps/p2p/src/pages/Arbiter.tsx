@@ -21,6 +21,7 @@ export function ArbiterPage() {
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [ops, setOps] = useState<ChainOp[]>([]);
   const [foundation, setFoundation] = useState<string | null>(null);
+  const [registrar, setRegistrar] = useState<string | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [message, setMessage] = useState<string | null>(null);
   const [tick, bump] = useReloadClock();
@@ -31,7 +32,7 @@ export function ArbiterPage() {
     loadSnapshot(p2pConfig).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-      if (alive) { setNow(clock); setFoundation(resolved.foundation); setOps(snap.customOps); }
+      if (alive) { setNow(clock); setFoundation(resolved.foundation); setRegistrar(resolved.registrar); setOps(snap.customOps); }
       const rows = await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits });
       if (alive) setOrders(rows.filter((order) => order.order.arbiter === me || order.order.backup_arbiter === me));
     }).catch((e: Error) => { if (alive) setMessage(e.message); });
@@ -68,7 +69,7 @@ export function ArbiterPage() {
                 <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
                 <td>{formatRemain(left)}</td>
                 <td className="trade-col">
-                  {foundation && me ? <RulingBox order={order} me={me} foundation={foundation} now={now} onSign={send} /> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
+                  {foundation && me ? <RulingBox order={order} me={me} foundation={foundation} registrar={registrar} now={now} onSign={send} /> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
                   {order.order.backup_arbiter && late && me ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
                   <Statements order={order} ops={ops} me={me} />
                 </td>
@@ -83,14 +84,14 @@ export function ArbiterPage() {
   );
 }
 
-export function RulingBox({ order, me, foundation, now, onSign }: { order: OrderView; me: string; foundation: string; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function RulingBox({ order, me, foundation, registrar, now, onSign }: { order: OrderView; me: string; foundation: string; registrar: string | null; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const [winner, setWinner] = useState<'buyer' | 'seller'>('seller');
   const [usdTo, setUsdTo] = useState<'buyer' | 'seller'>('seller');
   const [fraud, setFraud] = useState(false);
   const proposals = useProposals(order.order.escrow);
   const hit = proposals.find((item) => isRulingTransfer(item.transfers, me, foundation));
-  const extras = extraRefunds(order, null);
+  const extras = extraRefunds(order, registrar);
   return (
     <div data-testid="ruling-box">
       <ul className="muted small" data-testid="ruling-lines">{rulingLines(order, winner, foundation, me, usdTo).map((line) => <li key={line}>{line}</li>)}</ul>

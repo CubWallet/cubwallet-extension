@@ -4,11 +4,11 @@ import { cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, type Cha
 import { STATUS_LABEL } from '../lib/labels';
 import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
-import { arbiterListPublishOp, assignEscrowTx, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, paramsPublishOp, poolAccountIds, poolRemoveOp, poolWriteOp, PUBLISH_KEY, refundUnassignedOps, rulesPublishOp } from '../lib/later';
+import { arbiterListPublishOp, assignEscrowTx, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, paramsForPublish, paramsPublishOp, poolAccountIds, poolRemoveOp, poolWriteOp, PUBLISH_KEY, refundUnassignedOps, rulesPublishOp } from '../lib/later';
 import { platformStillControls, type AuthorityView } from '../lib/flow';
 import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, netStranded, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
 import { useReloadClock } from '../lib/refresh';
-import { BTS_ASSET, DEFAULT_LIMITS, limitsFromParams, sha256Hex, type Limits, type PayMethod } from '../lib/protocol';
+import { limitsFromParams, sha256Hex, type Limits } from '../lib/protocol';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
 import { TRX_RE } from '../lib/protocol';
 import { useWallet } from '../lib/wallet-ctx';
@@ -244,10 +244,14 @@ async function loadStranded(me: string, setRows: (rows: { escrow: string; back: 
   const accounts = await loadAccounts(api, ids).catch(() => new Map());
   const held = ids.filter((id) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me));
   const found = [];
-  for (const escrow of held.slice(0, 20)) {
-    const ops = await loadAccountTransfers(escrow).catch(() => []);
-    const back = netStranded(ops, escrow);
-    if (back.length) found.push({ escrow, back });
+  for (let index = 0; index < held.length; index += 10) {
+    const chunk = held.slice(index, index + 10);
+    const part = await Promise.all(chunk.map(async (escrow) => {
+      const ops = await loadAccountTransfers(escrow).catch(() => []);
+      const back = netStranded(ops, escrow);
+      return back.length ? { escrow, back } : null;
+    }));
+    for (const row of part) if (row) found.push(row);
   }
   setRows(found);
   if (!found.length) setNote(t('没有待退回的未分配账户。', 'No unassigned account is waiting for a return.'));
@@ -269,44 +273,23 @@ function PublishDesk({ me, published, limits, onSign }: { me: string; published:
   const [reserve, setReserve] = useState(current?.escrow_reserve ?? limits.escrowReserve);
   const [registrar, setRegistrar] = useState(current?.registrar ?? '');
   const [rating, setRating] = useState(current?.rating_publisher ?? '');
+  const [foundation, setFoundation] = useState(current?.foundation ?? '');
   const [arbiterText, setArbiterText] = useState(arbiters.join('\n'));
   const [ruleText, setRuleText] = useState(rules?.text ?? '');
   const [preview, setPreview] = useState('');
   const [note, setNote] = useState<string | null>(null);
-  const paramsRecord = () => ({
-    p: 'cwp2p' as const, v: 1 as const, t: 'params' as const,
-    accept_secs: current?.accept_secs ?? DEFAULT_LIMITS.acceptSecs,
-    transfer_secs: current?.transfer_secs ?? DEFAULT_LIMITS.transferSecs,
-    pay_secs: current?.pay_secs ?? DEFAULT_LIMITS.paySecs,
-    release_secs: current?.release_secs ?? DEFAULT_LIMITS.releaseSecs,
-    settle_secs: current?.settle_secs ?? DEFAULT_LIMITS.settleSecs,
-    statement_secs: current?.statement_secs ?? DEFAULT_LIMITS.statementSecs,
-    arb_secs: current?.arb_secs ?? DEFAULT_LIMITS.arbSecs,
-    bond: current?.bond ?? DEFAULT_LIMITS.bond,
-    bond_asset: '1.3.0',
-    display_deposit: current?.display_deposit ?? DEFAULT_LIMITS.displayDeposit,
-    display_deposit_asset: '1.3.0',
-    display_refund_secs: current?.display_refund_secs ?? DEFAULT_LIMITS.displayRefundSecs,
-    max_order: current?.max_order ?? DEFAULT_LIMITS.maxOrder,
-    max_order_asset: '1.3.121',
-    fiat: 'CNY' as const,
-    asset: '1.3.121',
-    pay: (current?.pay ?? ['alipay', 'wechat', 'bank']) as PayMethod[],
-    ts: Math.floor(Date.now() / 1000),
-    ...(registrar ? { registrar } : {}),
-    ...(rating ? { rating_publisher: rating } : {}),
-    escrow_reserve: reserve,
-  });
+  const paramsRecord = () => paramsForPublish(current ?? null, { foundation, platform: me, registrar, rating, reserve, now: Math.floor(Date.now() / 1000) });
   return (
     <section data-testid="publish-desk">
       <h2>{t('发布', 'Publish')}</h2>
       <p className="muted small">{t('只由平台账户签名。发布前可以预览。签名后页面会重新读取。', 'Only the platform account signs. Preview before publishing. The page reads the chain again after signing.')}</p>
       <form className="ad-form" onSubmit={(e) => e.preventDefault()}>
+        <label>{t('基金会账户', 'Foundation')}<input value={foundation} onChange={(e) => setFoundation(e.target.value)} data-testid="publish-foundation" /></label>
         <label>{t('登记账户', 'Registrar')}<input value={registrar} onChange={(e) => setRegistrar(e.target.value)} data-testid="publish-registrar" /></label>
         <label>{t('评级发布账户', 'Rating publisher')}<input value={rating} onChange={(e) => setRating(e.target.value)} data-testid="publish-rating" /></label>
         <label>{t('托管储备 BTS 最小单位', 'Escrow reserve in BTS units')}<input value={reserve} onChange={(e) => setReserve(e.target.value)} data-testid="publish-reserve" /></label>
-        <button type="button" className="ghost" onClick={() => setPreview(JSON.stringify(paramsRecord()))}>{t('预览参数', 'Preview params')}</button>
-        <button type="button" className="trade-btn buy" data-testid="publish-params" onClick={() => void onSign([paramsPublishOp(me, paramsRecord())]).catch((e: Error) => setNote(e.message))}>{t('签名发布参数', 'Sign params')}</button>
+        <button type="button" className="ghost" onClick={() => { const next = paramsRecord(); if (!next) { setNote(t('请先填写基金会账户。', 'Enter the foundation account before publishing.')); return; } setNote(null); setPreview(JSON.stringify(next)); }}>{t('预览参数', 'Preview params')}</button>
+        <button type="button" className="trade-btn buy" data-testid="publish-params" onClick={() => { const next = paramsRecord(); if (!next) { setNote(t('请先填写基金会账户。', 'Enter the foundation account before publishing.')); return; } setNote(null); void onSign([paramsPublishOp(me, next)]).catch((e: Error) => setNote(e.message)); }}>{t('签名发布参数', 'Sign params')}</button>
         <label>{t('仲裁人，每行一个', 'Arbiters, one per line')}<textarea value={arbiterText} onChange={(e) => setArbiterText(e.target.value)} data-testid="publish-arbiters" /></label>
         <button type="button" className="ghost" onClick={() => setPreview(JSON.stringify({ p: 'cwp2p', v: 1, t: 'arbiter_list', arbiters: arbiterText.split(/\s+/).filter(Boolean), updated: Math.floor(Date.now() / 1000) }))}>{t('预览名单', 'Preview list')}</button>
         <button type="button" className="trade-btn buy" onClick={() => void onSign([arbiterListPublishOp(me, { p: 'cwp2p', v: 1, t: 'arbiter_list', arbiters: arbiterText.split(/\s+/).filter(Boolean), updated: Math.floor(Date.now() / 1000) })]).catch((e: Error) => setNote(e.message))}>{t('签名发布名单', 'Sign the list')}</button>

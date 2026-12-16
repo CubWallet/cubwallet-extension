@@ -57,6 +57,8 @@ export interface OrderLive {
   resolvedReason: string | null;
   usdTo: 'buyer' | 'seller' | null;
   rulingArbiter: string | null;
+  settleFeeFrom: 'buyer' | 'seller' | null;
+  settleFeeAmount: string | null;
   escalated: boolean;
   offerOpen: boolean;
   offerBy: string | null;

@@ -9,6 +9,7 @@ import { loadAccounts, loadSnapshot, type ListedAd, type Snapshot } from '../lib
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 import { OrderDialog } from './OrderDialog';
+import { useReloadClock } from '../lib/refresh';
 
 /** 买入 = 商家出售 USD；卖出 = 商家收购 USD。 */
 type Intent = 'buy' | 'sell';
@@ -30,13 +31,14 @@ export function AdsPage() {
   const [orders, setOrders] = useState<OrderView[] | null>(null);
   const [ordering, setOrdering] = useState<ListedAd | null>(null);
   const wallet = useWallet();
+  const [tick] = useReloadClock();
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
     loadSnapshot(p2pConfig).then((next) => { if (alive) setSnap(next); }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, []);
+  }, [tick]);
 
   const resolved = useMemo(() => (snap ? resolveConfig(p2pConfig, snap.published) : null), [snap]);
   const adSide = intent === 'buy' ? 'sell' : 'buy';

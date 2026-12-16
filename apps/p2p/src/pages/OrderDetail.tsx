@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
-import { escrowInOps, extraRefunds, merchantBondOp, paidOp, proposalDeadline, releaseProposal, remainSecs } from '../lib/flow';
+import { escrowInOps, extraRefunds, merchantBondOp, paidOp, proposalDeadline, releaseProposal, remainSecs, type AuthorityView } from '../lib/flow';
 import { fiatWords, formatRemain, STATUS_LABEL, userOrderStatus } from '../lib/labels';
 import { useReloadClock } from '../lib/refresh';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
-import type { OrderView } from '../lib/machine';
+import { orderWasTaken, type OrderView } from '../lib/machine';
 import { loadHeadBlock, loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
-import { loadSnapshot, type Snapshot } from '../lib/reader';
+import { loadAccounts, loadSnapshot, type Snapshot } from '../lib/reader';
 import { CancelControls, PayInfoPanel, ProposalButtons, RefundControl } from './OrderTools';
 import { disputeOp, escalateOp, nopayClaimOp, nopayRefundProposal } from '../lib/later';
 import { chatKeyPeer, chatKeyRecords, deadlineBlock, earliestPartyKey } from '../lib/payinfo';
@@ -29,6 +29,8 @@ export function OrderDetail({ id }: { id: string }) {
   const [head, setHead] = useState<{ block: number; time: number } | null>(null);
   const [statement, setStatement] = useState('');
   const [registrar, setRegistrar] = useState<string | null>(null);
+  const [escrowAuth, setEscrowAuth] = useState<{ owner?: AuthorityView | null; active?: AuthorityView | null } | null>(null);
+  const [taken, setTaken] = useState(false);
   const [tick, bump] = useReloadClock();
 
   useEffect(() => {
@@ -47,7 +49,15 @@ export function OrderDetail({ id }: { id: string }) {
       if (alive) { setSnap(snap); setNow(clock); setRegistrar(resolved.registrar); }
       const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
       const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : await loadOrdersFor([who], ctx);
-      if (alive) setOrder(rows.find((item) => item.id === id && (item.parties.user === who || item.parties.merchant === who)) ?? null);
+      const found = rows.find((item) => item.id === id && (item.parties.user === who || item.parties.merchant === who)) ?? null;
+      if (alive) {
+        setOrder(found);
+        setTaken(!found && orderWasTaken(snap.customOps, ctx, id));
+      }
+      if (found && snap.node) {
+        const account = (await loadAccounts(snap.node, [found.order.escrow]).catch(() => null))?.get(found.order.escrow);
+        if (alive) setEscrowAuth(account ? { owner: account.owner as AuthorityView, active: account.active as AuthorityView } : null);
+      }
     }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoaded(true); });
     return () => { alive = false; };
   }, [id, wallet.account, tick]);
@@ -80,7 +90,7 @@ export function OrderDetail({ id }: { id: string }) {
         <div className="detail" data-testid="order-detail-body">
           <p className="muted">{order.id}</p>
           <div className="confirm-grid">
-            <span>{t('状态', 'Status')}</span><b>{(() => { const custom = userOrderStatus(order, me ?? null); return custom ? t(custom[0], custom[1]) : t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1]); })()}</b>
+            <span>{t('状态', 'Status')}</span><b>{(() => { const custom = userOrderStatus(order, me ?? null, { ...escrowAuth, registrar }); return custom ? t(custom[0], custom[1]) : t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1]); })()}</b>
             <span>{t('价格', 'Price')}</span><b>￥ {order.order.price}</b>
             <span>{t('数量', 'Amount')}</span><b>{formatUsdAmount(order.order.amount.amount)} USD</b>
             <span>{t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])}</span><b>{cnyLimit(order.order.amount.amount, order.order.price) ?? order.order.fiat_amount} CNY</b>
@@ -127,11 +137,11 @@ export function OrderDetail({ id }: { id: string }) {
           ) : null}
           {me && order.order.backup_arbiter && order.disputeTime != null && now > order.disputeTime + 86400 ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
           {me ? <CancelControls order={order} me={me} now={now} registrar={registrar} onSign={send} /> : null}
-          {me ? <RefundControl order={order} me={me} now={now} onSign={send} /> : null}
+          {me ? <RefundControl order={order} me={me} now={now} registrar={registrar} onSign={send} /> : null}
           <PayInfoPanel order={order} me={me ?? null} ops={snap?.customOps ?? []} onSign={send} />
           {message ? <p className="hint">{message}</p> : null}
         </div>
-      ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{t('没有找到这个订单。', 'This order was not found.')}</p> : null}
+      ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{taken ? t('这个托管账户刚被另一笔订单用了，保证金会按原路退回。', 'Another order just took this escrow account. The bond will be returned the same way it arrived.') : t('没有找到这个订单。', 'This order was not found.')}</p> : null}
     </section>
   );
 }
