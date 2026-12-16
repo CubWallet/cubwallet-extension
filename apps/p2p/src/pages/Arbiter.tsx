@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
 import { escalateOp, isRulingTransfer, resolvedOp, rulingLines, rulingProposal, rulingSplit } from '../lib/later';
-import { extraRefunds } from '../lib/flow';
+import { extraRefunds, remainSecs, rulingFromTransfers } from '../lib/flow';
 import { useReloadClock } from '../lib/refresh';
 import { useProposals } from './OrderTools';
 import type { ChainOp } from '../lib/events';
 import { openText, unpackBody } from '../lib/payinfo';
 import { formatRemain, STATUS_LABEL } from '../lib/labels';
-import { remainSecs } from '../lib/flow';
 import type { OrderView } from '../lib/machine';
 import { ordersFromSnapshot } from '../lib/orders';
 import { loadSnapshot } from '../lib/reader';
@@ -89,8 +88,10 @@ export function RulingBox({ order, me, foundation, registrar, now, onSign }: { o
   const [winner, setWinner] = useState<'buyer' | 'seller'>('seller');
   const [usdTo, setUsdTo] = useState<'buyer' | 'seller'>('seller');
   const [fraud, setFraud] = useState(false);
+  const [splitNote, setSplitNote] = useState<string | null>(null);
   const proposals = useProposals(order.order.escrow);
   const hit = proposals.find((item) => isRulingTransfer(item.transfers, me, foundation));
+  const derived = hit ? rulingFromTransfers(order, hit.transfers, registrar) : null;
   const extras = extraRefunds(order, registrar);
   return (
     <div data-testid="ruling-box">
@@ -104,7 +105,8 @@ export function RulingBox({ order, me, foundation, registrar, now, onSign }: { o
         <button type="button" className={usdTo === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="usd-seller" onClick={() => setUsdTo('seller')}>{t('交易币退卖币方', 'Coins back to the seller')}</button>
         <button type="button" className="ghost" data-testid="rule-sign" onClick={() => void onSign([rulingProposal(me, order, winner, foundation, now, usdTo, extras), resolvedOp(me, order.id, winner, fraud ? 'fraud' : 'ruling', now)])}>{t('签名裁决', 'Sign the ruling')}</button>
       </div>
-      {hit ? <button type="button" className="ghost" data-testid="write-split" onClick={() => void onSign([rulingSplit(me, order, winner, hit.id, now, usdTo)])}>{t('写入分配记录', 'Write the split')} {hit.id}</button> : <p className="muted small">{t('提案上链后可以写入分配记录。', 'The split record can be written after the proposal is on chain.')}</p>}
+      {hit ? <button type="button" className="ghost" data-testid="write-split" onClick={() => { if (!derived) { setSplitNote(t('从提案里读不出胜诉方或交易币去向，先不要写入分配记录。', 'The winner or coin destination could not be read from the proposal, so the split was not written.')); return; } setSplitNote(null); void onSign([rulingSplit(me, order, derived.winner, hit.id, now, derived.usdTo)]); }}>{t('写入分配记录', 'Write the split')} {hit.id}</button> : <p className="muted small">{t('提案上链后可以写入分配记录。', 'The split record can be written after the proposal is on chain.')}</p>}
+      {splitNote ? <p className="hint warn-t" data-testid="split-note">{splitNote}</p> : null}
     </div>
   );
 }

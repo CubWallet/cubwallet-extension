@@ -7,14 +7,14 @@ import { decodeCustomData } from '../apps/p2p/src/lib/storage';
 import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
-import type { OrderView } from '../apps/p2p/src/lib/machine';
-import { counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow } from '../apps/p2p/src/lib/orders';
+import { analyze, type OrderView } from '../apps/p2p/src/lib/machine';
+import { counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow, refundsForEscrow } from '../apps/p2p/src/lib/orders';
 import { p2pConfig } from '../apps/p2p/src/lib/config';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
 import { blockedEscrows, feeFromGlobal } from '../apps/p2p/src/lib/orders';
-import { compensationFromTransfers, extraRefunds, proposalAgrees, proposalCheck, reserveShort, transfersOf } from '../apps/p2p/src/lib/flow';
-import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
+import { compensationFromTransfers, extraRefunds, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf } from '../apps/p2p/src/lib/flow';
+import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
 const base = {
   ad: sampleAd(),
@@ -301,8 +301,9 @@ describe('下单和放币操作', () => {
     expect(proposalAgrees({ ...order, settleFeeFrom: 'seller', settleFeeAmount: '1000000' }, 'cancel', compensated)).toBe(false);
     const ruling = transfersOf((rulingProposal(ARBITER, order, 'buyer', FOUNDATION, 2_000, 'buyer')[1] as { proposed_ops: unknown[] }).proposed_ops);
     expect(proposalKind(ruling, order)).toBe('ruling');
-    expect(proposalAgrees({ ...order, resolvedWinner: 'buyer', usdTo: 'buyer', rulingArbiter: ARBITER }, 'ruling', ruling)).toBe(true);
-    expect(proposalAgrees({ ...order, resolvedWinner: 'seller', usdTo: 'buyer', rulingArbiter: ARBITER }, 'ruling', ruling)).toBe(false);
+    expect(proposalAgrees({ ...order, foundation: FOUNDATION, resolvedWinner: 'buyer', usdTo: 'buyer', rulingArbiter: ARBITER }, 'ruling', ruling)).toBe(true);
+    expect(proposalAgrees({ ...order, foundation: FOUNDATION, resolvedWinner: 'seller', usdTo: 'buyer', rulingArbiter: ARBITER }, 'ruling', ruling)).toBe(false);
+    expect(proposalAgrees({ ...order, resolvedWinner: 'buyer', usdTo: 'buyer', rulingArbiter: ARBITER }, 'ruling', ruling)).toBe(false);
     const current = { p: 'cwp2p' as const, v: 1 as const, t: 'params' as const, accept_secs: 900, transfer_secs: 900, pay_secs: 1800, release_secs: 1800, settle_secs: 7200, statement_secs: 43200, arb_secs: 86400, bond: BOND, bond_asset: '1.3.0', display_deposit: '1000000000', display_deposit_asset: '1.3.0', display_refund_secs: 2419200, max_order: '50000000', max_order_asset: '1.3.121', fiat: 'CNY' as const, asset: '1.3.121', pay: ['alipay' as const], ts: 1, foundation: FOUNDATION, platform: PLATFORM };
     expect(paramsForPublish(current, { foundation: '', reserve: '350000', now: 2 })).toBeNull();
     const again = paramsForPublish(current, { foundation: FOUNDATION, platform: PLATFORM, reserve: '350000', now: 2 });
@@ -338,6 +339,49 @@ describe('下单和放币操作', () => {
     const refunds = extraRefunds({ ...open, credits: [{ from: FOUNDATION, asset: '1.3.0', amount: '50' }, { from: third, asset: '1.3.0', amount: '8' }], payouts: [{ to: FOUNDATION, asset: '1.3.0', amount: '20000000' }] }, REGISTRAR);
     expect(refunds.find((row) => row.to === FOUNDATION)?.amount).toBe('50');
     expect(refunds.find((row) => row.to === third)?.amount).toBe('8');
+  });
+
+  it('分配记录从提案推导，没有基金会时不能声称已核对', () => {
+    const buyer = transfersOf((rulingProposal(ARBITER, funded(), 'buyer', FOUNDATION, 2_000, 'buyer')[1] as { proposed_ops: unknown[] }).proposed_ops);
+    const seller = transfersOf((rulingProposal(ARBITER, funded(), 'seller', FOUNDATION, 2_000, 'seller')[1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(rulingFromTransfers(funded(), buyer)).toEqual({ winner: 'buyer', usdTo: 'buyer' });
+    expect(rulingFromTransfers(funded(), seller)).toEqual({ winner: 'seller', usdTo: 'seller' });
+    const both = [...buyer, { from: ESCROW, to: MERCHANT, amount: '75000000', asset: '1.3.0' }];
+    expect(rulingFromTransfers(funded(), both)).toBeNull();
+    const bothUsd = [...buyer, { from: ESCROW, to: MERCHANT, amount: USD_AMOUNT, asset: '1.3.121' }];
+    expect(rulingFromTransfers(funded(), bothUsd)).toBeNull();
+    const bare = { ...funded(), foundation: null };
+    const wrong = buyer.map((item) => item.to === FOUNDATION ? { ...item, to: '1.2.888' } : item);
+    expect(proposalCheck(bare, 'ruling', wrong, [])).toBe('unconfigured');
+    expect(proposalCheck(bare, 'ruling', buyer, [])).toBe('unconfigured');
+    resetSeq();
+    const ad = sampleAd();
+    const record = sampleOrder(ad);
+    const placed = analyze([
+      custom(1_000, USER, record, { trxId: TRX }),
+      transfer(1_000, USER, ESCROW, BOND, '1.3.0'),
+    ], { ...ctx(ad, 2_000), foundation: null, ads: undefined, foundationAds: new Map([[record.ad, ad]]) });
+    const view = placed.orders[0];
+    expect(view?.foundation).toBe(FOUNDATION);
+    expect(proposalCheck({ ...view!, coinIn: USD_AMOUNT }, 'ruling', wrong, [])).toBe('mismatch');
+    const edited = sampleAd({ foundation: '1.2.777', ts: 9 });
+    const missed = analyze([
+      custom(1_000, USER, record, { trxId: TRX }),
+      transfer(1_000, USER, ESCROW, BOND, '1.3.0'),
+    ], { ...ctx(edited, 2_000), foundation: null, ads: undefined, foundationAds: new Map([[record.ad, edited]]) });
+    expect(missed.orders[0]?.foundation ?? null).toBeNull();
+  });
+
+  it('未结束订单的保证金不和被占用的保证金一起退', () => {
+    const other = '1.2.201';
+    const otherTrx = 'cd'.repeat(20);
+    const ops = [
+      { ...transfer(1_000, USER, ESCROW, BOND, '1.3.0'), trxId: TRX },
+      { ...transfer(1_010, other, ESCROW, BOND, '1.3.0'), trxId: otherTrx },
+    ];
+    const back = refundsForEscrow(ops, ESCROW, { id: TRX, user: USER, bond: BOND });
+    expect(back).toEqual([{ from: other, asset: '1.3.0', amount: BOND }]);
+    expect(refundsForEscrow(ops, ESCROW, null).map((row) => row.from).sort()).toEqual([USER, other].sort());
   });
 });
 

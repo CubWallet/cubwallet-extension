@@ -5,7 +5,7 @@
  * 放币没有单独的事件：币转给收币方并且双方保证金退回，才是完成。
  */
 import {
-  BTS_ASSET, USD_ASSET, decodeRecord, deriveParties, isOrderId, orderIdFromLoc, signersOf,
+  ACCOUNT_RE, BTS_ASSET, USD_ASSET, adHash, decodeRecord, deriveParties, isOrderId, orderIdFromLoc, signersOf,
   type AdRecord, type Limits, type OrderRecord, type Parties, type P2pRecord,
 } from './protocol';
 import {
@@ -22,6 +22,8 @@ export interface ComputeContext {
   ratingPublisher: string | null;
   limits: Limits;
   ads?: ReadonlyMap<string, AdRecord>;
+  /** 只在参数里没有基金会、且广告哈希与订单一致时，用广告里的基金会账户核对。不拿它拒绝订单。 */
+  foundationAds?: ReadonlyMap<string, AdRecord>;
 }
 
 export interface Ignored { key: string; reason: string; t?: string }
@@ -196,8 +198,15 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
     bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, settleFeeFrom: null, settleFeeAmount: null, ...windows,
   };
-  books.set(id, { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: ctx.foundation });
+  books.set(id, { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: foundationFor(order, ctx) });
   byEscrow.set(order.escrow, id);
+}
+
+function foundationFor(order: OrderRecord, ctx: ComputeContext): string | null {
+  if (ctx.foundation && ACCOUNT_RE.test(ctx.foundation)) return ctx.foundation;
+  const ad = ctx.foundationAds?.get(order.ad);
+  if (ad && adHash(ad) === order.ad_hash && ACCOUNT_RE.test(ad.foundation)) return ad.foundation;
+  return null;
 }
 
 function applyTransfer(op: ChainOp, byEscrow: Map<string, string>, books: Map<string, Book>) {

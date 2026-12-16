@@ -7,7 +7,7 @@ import { p2pConfig } from './config';
 import type { ChainOp } from './events';
 import { type AuthorityView, parseEscrowPool, platformStillControls, transfersOf, ESCROW_CATALOG, type ParsedTransfer } from './flow';
 import { analyze, type ComputeContext, type OrderView } from './machine';
-import { ACCOUNT_RE } from './protocol';
+import { ACCOUNT_RE, BTS_ASSET } from './protocol';
 import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, monthIndexes, nodeCall, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
 
 /**
@@ -16,10 +16,11 @@ import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, mont
  * 所以不能只查其中一方。不把当前广告表传给状态机，避免广告后来被修改后把旧订单丢掉。
  * ES 没有扫到事件时返回空数组，调用方再退回账户历史。
  */
-export async function ordersFromSnapshot(snap: Pick<Snapshot, 'customOps'>, ctx: ComputeContext, config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<OrderView[]> {
+export async function ordersFromSnapshot(snap: Pick<Snapshot, 'customOps'> & { ads?: { ref: string; ad: import('./protocol').AdRecord }[] }, ctx: ComputeContext, config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<OrderView[]> {
   if (!snap.customOps.length) return [];
   const transfers = await loadEscrowTransfers(config, escrowsOf(snap.customOps), fetchFn, now);
-  return analyze([...snap.customOps, ...transfers], withoutAds(ctx)).orders;
+  const foundationAds = snap.ads?.length ? new Map(snap.ads.map((row) => [row.ref, row.ad])) : undefined;
+  return analyze([...snap.customOps, ...transfers], { ...withoutAds(ctx), ...(foundationAds ? { foundationAds } : {}) }).orders;
 }
 
 export function escrowsOf(ops: readonly ChainOp[]): string[] {
@@ -160,6 +161,32 @@ export function blockedEscrows(orders: readonly OrderView[], now: number): Set<s
     if (now - order.orderTime < ESCROW_COOLDOWN_SECS) blocked.add(id);
   }
   return blocked;
+}
+
+/**
+ * 还有未结束订单时，不退这笔订单自己的保证金，只退其他人转入的净额。
+ * 没有未结束订单时，退全部净额。被后到订单占用的保证金因此能由登记账户退回，进行中的订单不受影响。
+ */
+export function refundsForEscrow(ops: readonly ChainOp[], escrow: string, live: { id: string; user: string; bond: string } | null): { from: string; asset: string; amount: string }[] {
+  if (!live) return netStranded(ops, escrow);
+  const net = new Map<string, bigint>();
+  for (const op of ops) {
+    if (op.op.type !== 'transfer') continue;
+    const inbound = op.op.to === escrow;
+    const outbound = op.op.from === escrow;
+    if (!inbound && !outbound) continue;
+    const liveBond = inbound && (op.trxId === live.id || (!op.trxId && op.op.from === live.user && op.op.asset === BTS_ASSET && op.op.amount === live.bond));
+    if (liveBond) continue;
+    const account = inbound ? op.op.from : op.op.to;
+    const key = `${account}\n${op.op.asset}`;
+    net.set(key, (net.get(key) ?? 0n) + (inbound ? BigInt(op.op.amount) : -BigInt(op.op.amount)));
+  }
+  return [...net.entries()].flatMap(([key, amount]) => {
+    if (amount <= 0n) return [];
+    const [from, asset] = key.split('\n') as [string, string];
+    if (from === escrow) return [];
+    return [{ from, asset, amount: amount.toString() }];
+  });
 }
 
 export function netStranded(ops: readonly ChainOp[], escrow: string): { from: string; asset: string; amount: string }[] {

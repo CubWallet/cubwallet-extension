@@ -6,7 +6,7 @@ import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
 import { arbiterListPublishOp, assignEscrowTx, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, paramsForPublish, paramsPublishOp, poolAccountIds, poolRemoveOp, poolWriteOp, PUBLISH_KEY, refundUnassignedOps, rulesPublishOp } from '../lib/later';
 import { platformStillControls, type AuthorityView } from '../lib/flow';
-import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, netStranded, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
+import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, ordersFromSnapshot, refundsForEscrow, type EscrowProposal } from '../lib/orders';
 import { useReloadClock } from '../lib/refresh';
 import { limitsFromParams, sha256Hex, type Limits } from '../lib/protocol';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
@@ -222,7 +222,7 @@ function Stranded({ me, onSign }: { me: string; onSign: (ops: [string, Record<st
   return (
     <section data-testid="stranded-refund">
       <h2>{t('退回未分配的保证金', 'Return unassigned bonds')}</h2>
-      <p className="muted small">{t('仍由登记账户单独控制、并且有人转过币的账户。按净额退给原转出人。', 'Accounts still controlled by the registrar that received a transfer. The net amount goes back to the sender.')}</p>
+      <p className="muted small">{t('仍由登记账户单独控制、并且有人转过币的账户。有未结束订单时，只退不属于这笔订单的转入，例如后到的订单被占用时的保证金。没有未结束订单时，按净额全部退回。', 'Accounts still controlled by the registrar that received a transfer. While an order is open, only amounts that do not belong to it are returned, such as a bond from a later order that lost the account. With no open order, the whole net amount is returned.')}</p>
       <button type="button" className="ghost" onClick={() => void loadStranded(me, setRows, setNote, t)}>{t('读取', 'Load')}</button>
       {note ? <p className="hint">{note}</p> : null}
       <ul>
@@ -243,12 +243,17 @@ async function loadStranded(me: string, setRows: (rows: { escrow: string; back: 
   const ids = await loadEscrowCatalog(me, api).catch(() => []);
   const accounts = await loadAccounts(api, ids).catch(() => new Map());
   const held = ids.filter((id) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me));
+  const snap = await loadSnapshot(p2pConfig).catch(() => null);
+  const clock = snap?.headTime ?? Math.floor(Date.now() / 1000);
+  const resolved = snap ? resolveConfig(p2pConfig, snap.published) : null;
+  const openOrders = snap?.customOps.length && resolved ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits }).catch(() => []) : [];
   const found = [];
   for (let index = 0; index < held.length; index += 10) {
     const chunk = held.slice(index, index + 10);
     const part = await Promise.all(chunk.map(async (escrow) => {
       const ops = await loadAccountTransfers(escrow).catch(() => []);
-      const back = netStranded(ops, escrow);
+      const live = openOrders.find((order) => order.order.escrow === escrow && !order.terminal);
+      const back = refundsForEscrow(ops, escrow, live ? { id: live.id, user: live.parties.user, bond: live.order.bond } : null);
       return back.length ? { escrow, back } : null;
     }));
     for (const row of part) if (row) found.push(row);

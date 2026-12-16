@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { p2pConfig, type ResolvedConfig } from '../lib/config';
+import { p2pConfig, resolveConfig, type ResolvedConfig } from '../lib/config';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
 import { blockedEscrows, ordersFromSnapshot, pickEscrow } from '../lib/orders';
 import { platformStillControls, prepareOrder, usdToUnits, type AuthorityView } from '../lib/flow';
@@ -77,21 +77,27 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
         let rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : orders;
         const exclude = new Set<string>();
         let chosen = preview.escrow;
-        let ok = await escrowStillFree(api, resolved.registrar, chosen, rows, clock);
+        let usedClock = clock;
+        let latestSnap = snap;
+        let latest = resolved;
+        let ok = await escrowStillFree(api, resolved.registrar, chosen, rows, usedClock);
         while (!ok) {
           exclude.add(chosen);
-          const again = await pickEscrow(resolved.registrar, api, rows, fetch, clock, Math.random, exclude);
+          const again = await pickEscrow(latest.registrar, api, rows, fetch, usedClock, Math.random, exclude);
           if (!again || exclude.has(again.id)) { setMessage(t('没有还能用的托管账户，请再试一次。', 'No escrow account is still free. Try again.')); return; }
           chosen = again.id;
-          const fresh = await loadSnapshot(p2pConfig);
-          const freshClock = fresh.headTime ?? clock;
-          rows = fresh.customOps.length ? await ordersFromSnapshot(fresh, { ...ctx, now: freshClock }) : rows;
-          ok = await escrowStillFree(api, resolved.registrar, chosen, rows, freshClock);
+          latestSnap = await loadSnapshot(p2pConfig);
+          usedClock = latestSnap.headTime ?? usedClock;
+          latest = resolveConfig(p2pConfig, latestSnap.published);
+          const latestCtx = { now: usedClock, platform: latest.platform, foundation: latest.foundation, arbiters: latest.arbiters, ratingPublisher: latest.ratingPublisher, limits: latest.limits };
+          rows = latestSnap.customOps.length ? await ordersFromSnapshot(latestSnap, latestCtx) : rows;
+          ok = await escrowStillFree(api, latest.registrar ?? resolved.registrar, chosen, rows, usedClock);
         }
         if (chosen !== preview.escrow) {
+          const freshAd = latestSnap.ads.find((item) => item.ref === ad.ref)?.ad ?? ad.ad;
           const rebuilt = prepareOrder({
-            ad: ad.ad, adRef: ad.ref, user, escrow: chosen, escrowControlled: true, arbiter, usdAmount: units ?? '0', payMethod: pay, whitelistOk, merchantAvailable, now: clock,
-            limits: resolved.limits, arbiterList: resolved.arbiters, rulesHash: resolved.rules ? `sha256:${resolved.rules.sha256}` : null,
+            ad: freshAd, adRef: ad.ref, user, escrow: chosen, escrowControlled: true, arbiter, usdAmount: units ?? '0', payMethod: pay, whitelistOk, merchantAvailable, now: usedClock,
+            limits: latest.limits, arbiterList: latest.arbiters, rulesHash: latest.rules ? `sha256:${latest.rules.sha256}` : null,
           });
           if (!rebuilt.ok) { setMessage(t('没有还能用的托管账户，请再试一次。', 'No escrow account is still free. Try again.')); return; }
           next = rebuilt.preview;
