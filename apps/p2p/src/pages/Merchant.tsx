@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { p2pConfig, resolveConfig, type ResolvedConfig } from '../lib/config';
-import { acceptOp, adDraft, adStorageOp, declineOp, escrowInOps, extraRefunds, merchantBondOp, proposalDeadline, releaseProposal, remainSecs, reserveShort, unescrowedSellUsd, usdToUnits } from '../lib/flow';
+import { acceptOp, adDraft, adStorageOp, declineOp, escrowInOps, extraRefunds, merchantBondOp, platformStillControls, proposalDeadline, releaseProposal, remainSecs, reserveShort, unescrowedSellUsd, usdToUnits, type AuthorityView } from '../lib/flow';
 import { useReloadClock } from '../lib/refresh';
 import { fiatWords, formatRemain, STATUS_LABEL } from '../lib/labels';
 import { cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, remainingAmount, type ChainAuthority } from '../lib/listing';
@@ -14,6 +14,11 @@ import { AuthorityNote, CancelControls, ProposalButtons, RefundControl, authorit
 import { delistAllOp, depositRefundProposal } from '../lib/later';
 
 const PAYS: PayMethod[] = ['alipay', 'wechat', 'bank'];
+
+function registrarControls(owner: unknown, active: unknown, registrar: string | null): boolean | null {
+  if (!registrar || !owner || !active) return null;
+  return platformStillControls(owner as AuthorityView, registrar) && platformStillControls(active as AuthorityView, registrar);
+}
 
 export function MerchantPage() {
   const t = useT();
@@ -103,9 +108,9 @@ export function MerchantPage() {
                       {order.state === 'accepted' && order.parties.side === 'buy' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
                       {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void guardEnding(resolved.archiveConflict ? null : resolved.archive, order.order.escrow, releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, resolved.registrar), resolved.archiveConflict ? null : resolved.archive), send, setMessage, t)}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
                       {extraRefunds(order, resolved.registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, resolved.registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
-                      <ProposalButtons order={order} me={me} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} onSign={send} />
+                      <ProposalButtons order={order} me={me} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} registrarControls={registrarControls(escrow?.owner, escrow?.active, resolved.registrar)} onSign={send} />
                       <CancelControls order={order} me={me} now={now} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} onSign={send} />
-                      <RefundControl order={order} me={me} now={now} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} onSign={send} />
+                      <RefundControl order={order} me={me} now={now} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} registrarControls={registrarControls(escrow?.owner, escrow?.active, resolved.registrar)} onSign={send} />
                     </td>
                   </tr>
                 );

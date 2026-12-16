@@ -6,7 +6,7 @@ import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
 import { arbiterListPublishOp, assignEscrowTx, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, paramsForPublish, paramsPublishOp, poolAccountIds, poolRemoveOp, poolWriteOp, PUBLISH_KEY, refundUnassignedOps, rulesPublishOp } from '../lib/later';
 import { platformStillControls, type AuthorityView } from '../lib/flow';
-import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, ordersFromSnapshot, refundsForHeld, type EscrowProposal } from '../lib/orders';
+import { archiveLedger, loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, ordersFromSnapshot, refundsForHeld, type ArchiveRow, type EscrowProposal } from '../lib/orders';
 import { useReloadClock } from '../lib/refresh';
 import { limitsFromParams, sha256Hex, type Limits } from '../lib/protocol';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
@@ -223,19 +223,19 @@ async function assignNow(me: string, escrow: string, buyer: string, seller: stri
 
 function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
-  const [rows, setRows] = useState<{ escrow: string; back: { from: string; asset: string; amount: string }[] }[]>([]);
+  const [rows, setRows] = useState<{ escrow: string; back: ArchiveRow[] }[]>([]);
   const [note, setNote] = useState<string | null>(null);
   return (
     <section data-testid="archive-desk">
-      <h2>{t('待退回的转入', 'Amounts to return')}</h2>
-      <p className="muted small">{t('这里只处理已经结束、权限在存档账户上的托管账户。按净额退给原转出人。登记账户自己转入的不退。', 'This only handles finished escrow accounts now controlled by the archive account. The net amount goes back to the sender. Amounts sent by the registrar are not returned.')}</p>
+      <h2>{t('待处理的余额', 'Balances to clear')}</h2>
+      <p className="muted small">{t('已经结束、权限在存档账户上的托管账户。第三方净额退给原转出人。登记账户留下的 BTS 转给存档账户，不退给登记账户。', 'Finished escrow accounts now controlled by the archive account. Third-party net amounts go back to the sender. BTS left by the registrar is sent to the archive account, not back to the registrar.')}</p>
       <button type="button" className="ghost" data-testid="archive-load" onClick={() => void loadArchiveRefunds(me, registrar, setRows, setNote, t)}>{t('读取', 'Load')}</button>
       {note ? <p className="hint">{note}</p> : null}
       <ul>
         {rows.map((row) => (
           <li key={row.escrow}>
-            {row.escrow} {row.back.map((item) => `${item.amount} ${item.asset} → ${item.from}`).join('，')}
-            <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back, onSign, setNote, t)}>{t('退回', 'Return')}</button>
+            {row.escrow} {row.back.map((item) => `${item.kind === 'reserve' ? t('剩余储备', 'Reserve left') : t('退回', 'Return')} ${item.amount} ${item.asset} → ${item.to}`).join('，')}
+            <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back.map((item) => ({ from: item.to, amount: item.amount, asset: item.asset })), onSign, setNote, t)}>{t('签名处理', 'Sign')}</button>
           </li>
         ))}
       </ul>
@@ -243,7 +243,7 @@ function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string 
   );
 }
 
-async function loadArchiveRefunds(me: string, registrar: string | null, setRows: (rows: { escrow: string; back: { from: string; asset: string; amount: string }[] }[]) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+async function loadArchiveRefunds(me: string, registrar: string | null, setRows: (rows: { escrow: string; back: ArchiveRow[] }[]) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
   const api = p2pConfig.apiUrls[0];
   if (!api) return;
   try {
@@ -256,9 +256,9 @@ async function loadArchiveRefunds(me: string, registrar: string | null, setRows:
     const held = escrows.filter((id) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me));
     const found = [];
     for (const escrow of held) {
-      const ops = await loadAccountTransfers(escrow).catch(() => []);
-      const back = refundsForHeld(orders, ops, escrow, registrar);
-      if (back.ok && back.rows.length) found.push({ escrow, back: back.rows });
+      const ops = await loadAccountTransfers(escrow);
+      const back = archiveLedger(ops, escrow, registrar, me);
+      if (back.length) found.push({ escrow, back });
     }
     setRows(found);
     if (!found.length) setNote(t('没有待退回的转入。', 'Nothing is waiting to be returned.'));

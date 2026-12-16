@@ -71,6 +71,7 @@ export interface EscrowProposal {
   expiration: string;
   transfers: ParsedTransfer[];
   updates: AuthorityUpdate[];
+  operations: unknown[];
   approved: string[];
 }
 
@@ -100,6 +101,7 @@ export async function loadEscrowProposals(apiUrl: string, escrow: string, fetchF
       expiration: row.expiration_time ?? '',
       transfers: transfersOf(row.proposed_transaction?.operations ?? []),
       updates: updatesOf(row.proposed_transaction?.operations ?? []),
+      operations: row.proposed_transaction?.operations ?? [],
       approved: row.available_active_approvals ?? [],
     }];
   });
@@ -222,6 +224,25 @@ function isLiveBond(op: ChainOp, escrow: string, live: LiveBond): boolean {
   const blockNum = live.blockNum ?? (fromId ? Number(fromId[1]) : undefined);
   const trxInBlock = live.trxInBlock ?? (fromId ? Number(fromId[2]) : undefined);
   return blockNum != null && trxInBlock != null && op.blockNum === blockNum && op.trxInBlock === trxInBlock;
+}
+
+export interface ArchiveRow { to: string; amount: string; asset: string; kind: 'refund' | 'reserve' }
+
+/** 第三方净额退给原转出人。登记账户留下的 BTS 储备转给存档账户，不退给登记账户。 */
+export function archiveLedger(ops: readonly ChainOp[], escrow: string, registrar: string | null, archive: string): ArchiveRow[] {
+  const rows: ArchiveRow[] = netStranded(ops, escrow, registrar)
+    .filter((row) => row.from !== archive)
+    .map((row) => ({ to: row.from, amount: row.amount, asset: row.asset, kind: 'refund' }));
+  let reserve = 0n;
+  if (registrar) {
+    for (const op of ops) {
+      if (op.op.type !== 'transfer' || op.op.asset !== BTS_ASSET) continue;
+      if (op.op.to === escrow && op.op.from === registrar) reserve += BigInt(op.op.amount);
+      if (op.op.from === escrow && op.op.to === registrar) reserve -= BigInt(op.op.amount);
+    }
+  }
+  if (reserve > 0n) rows.push({ to: archive, amount: reserve.toString(), asset: BTS_ASSET, kind: 'reserve' });
+  return rows;
 }
 
 export function netStranded(ops: readonly ChainOp[], escrow: string, registrar: string | null = null): { from: string; asset: string; amount: string }[] {

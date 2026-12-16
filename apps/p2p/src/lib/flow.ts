@@ -1,8 +1,10 @@
 /**
  * 用户下单和商家处理订单要交给 CubWallet 签名的操作。
  * 这里只构造操作，不签名、不广播。
- * 托管账户必须已经由登记账户创建并写在它名下的目录 cwp2p.pool.v1 里，而且仍由登记账户单独控制。
- * 网页不创建账户，也不修改托管账户权限。登记账户没配置时不改用平台账户。
+ * 托管账户由登记账户创建并写入托管池。分配后变成买卖双方和仲裁人的多签。
+ * 已分配订单的结束提案，最后一条把 owner 和 active 交给存档账户单独控制。
+ * 还没分配、仍由登记账户单独控制的退回不带这次权限变更。
+ * 存档账户没配置时不改用登记账户或平台账户。网页不创建账户。
  * 用户保证金转账和订单记录放在同一笔交易里，签名程序按这个顺序核对保证金到账。
  */
 import type { OrderView } from './machine';
@@ -77,14 +79,30 @@ function asAuthority(raw: unknown): AuthorityView | null {
 
 export type Handoff = 'ok' | 'missing' | 'wrong';
 
-/** 新权限必须是存档账户单独控制，而且不改备注公钥等其它字段。没有这条时记为 missing，旧提案仍能认出转账。 */
-export function handoffOf(updates: readonly AuthorityUpdate[], escrow: string, archive: string | null): Handoff {
+/** 结束提案的最后一条必须是交给存档账户单独控制，而且不改备注公钥等其它字段。没有这条时是 missing。 */
+export function handoffOf(updates: readonly AuthorityUpdate[], escrow: string, archive: string | null, ops?: readonly unknown[]): Handoff {
   if (!updates.length) return 'missing';
+  if (ops && !lastIsAccountUpdate(ops)) return 'wrong';
   if (!archive || updates.length !== 1) return 'wrong';
   const update = updates[0]!;
   if (update.account !== escrow || update.changesOptions) return 'wrong';
   if (!platformStillControls(update.owner, archive) || !platformStillControls(update.active, archive)) return 'wrong';
   return 'ok';
+}
+
+function lastIsAccountUpdate(ops: readonly unknown[]): boolean {
+  const last = ops[ops.length - 1];
+  const pair = Array.isArray(last) && last.length === 2 && last[1] && typeof last[1] === 'object' && !Array.isArray(last[1]) && 'op' in (last[1] as object)
+    ? (last[1] as { op?: unknown }).op
+    : last;
+  return Array.isArray(pair) && (pair[0] === 'account_update' || pair[0] === 6);
+}
+
+/** 已分配的结束提案必须移交。仍由登记账户控制时，提案不能带移交。权限还没读到时不能批准。 */
+export function endingCanApprove(hand: Handoff, registrarControls: boolean | null): boolean {
+  if (registrarControls == null) return false;
+  if (registrarControls) return hand === 'missing';
+  return hand === 'ok';
 }
 
 /** 转账付完之后，剩下的 BTS 要够付每笔转账费和账户更新费。不够时为 true。 */

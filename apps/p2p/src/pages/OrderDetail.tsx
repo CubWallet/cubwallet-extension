@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
-import { escrowInOps, extraRefunds, merchantBondOp, paidOp, proposalDeadline, releaseProposal, remainSecs, type AuthorityView } from '../lib/flow';
+import { escrowInOps, extraRefunds, merchantBondOp, paidOp, platformStillControls, proposalDeadline, releaseProposal, remainSecs, type AuthorityView } from '../lib/flow';
 import { fiatWords, formatRemain, STATUS_LABEL, userOrderStatus } from '../lib/labels';
 import { useReloadClock } from '../lib/refresh';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
@@ -115,7 +115,7 @@ export function OrderDetail({ id }: { id: string }) {
           ) : null}
           {coinSeller && order.state === 'accepted' ? <button type="button" className="trade-btn sell" data-testid="escrow-in" onClick={() => void send(escrowInOps(me!, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
           {merchant && order.parties.side === 'buy' && order.state === 'accepted' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me!, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
-          {me ? <ProposalButtons order={order} me={me} registrar={registrar} archive={archive} onSign={send} /> : null}
+          {me ? <ProposalButtons order={order} me={me} registrar={registrar} archive={archive} registrarControls={registrarControls(escrowAuth?.owner, escrowAuth?.active, registrar)} onSign={send} /> : null}
           {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void guardEnding(archive, order.order.escrow, releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, registrar), archive), send, setMessage, t)}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
           {extraRefunds(order, registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
           {me && (order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating') ? (
@@ -127,7 +127,7 @@ export function OrderDetail({ id }: { id: string }) {
           {coinSeller && order.lockTime != null && now > order.lockTime + order.paySecs && (order.state === 'nopay' || order.state === 'locked') ? (
             <div className="inline-form" data-testid="nopay-box">
               <button type="button" className="ghost" data-testid="nopay-claim" onClick={() => void send([nopayClaimOp(me!, order.id, order.parties.fiatPayer, head ? deadlineBlock(head.block, head.time, order.lockTime! + order.paySecs) : 1, now)])}>{t('未付款争议', 'Unpaid claim')}</button>
-              <button type="button" className="ghost" data-testid="nopay-refund" onClick={() => void send([nopayRefundProposal(me!, order, now)])}>{t('全额退回', 'Full refund')}</button>
+              <button type="button" className="ghost" data-testid="nopay-refund" onClick={() => void guardEnding(archive, order.order.escrow, nopayRefundProposal(me!, order, now, archive), send, setMessage, t)}>{t('全额退回', 'Full refund')}</button>
             </div>
           ) : null}
           {me && order.disputeTime != null ? (
@@ -138,13 +138,18 @@ export function OrderDetail({ id }: { id: string }) {
           ) : null}
           {me && order.order.backup_arbiter && order.disputeTime != null && now > order.disputeTime + 86400 ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
           {me ? <CancelControls order={order} me={me} now={now} registrar={registrar} archive={archive} onSign={send} /> : null}
-          {me ? <RefundControl order={order} me={me} now={now} registrar={registrar} archive={archive} onSign={send} /> : null}
+          {me ? <RefundControl order={order} me={me} now={now} registrar={registrar} archive={archive} registrarControls={registrarControls(escrowAuth?.owner, escrowAuth?.active, registrar)} onSign={send} /> : null}
           <PayInfoPanel order={order} me={me ?? null} ops={snap?.customOps ?? []} onSign={send} />
           {message ? <p className="hint">{message}</p> : null}
         </div>
       ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{taken ? t('这个托管账户刚被另一笔订单用了。保证金会由登记账户按原路退回，可能需要一点时间。', 'Another order just took this escrow account. The registrar will return the bond the same way it arrived. That can take a while.') : t('没有找到这个订单。', 'This order was not found.')}</p> : null}
     </section>
   );
+}
+
+function registrarControls(owner: AuthorityView | null | undefined, active: AuthorityView | null | undefined, registrar: string | null): boolean | null {
+  if (!registrar || !owner || !active) return null;
+  return platformStillControls(owner, registrar) && platformStillControls(active, registrar);
 }
 
 async function submitStatement(me: string, order: OrderView, text: string, ops: Parameters<typeof chatKeyRecords>[0], wallet: ReturnType<typeof useWallet>, now: number, send: (ops: [string, Record<string, unknown>][]) => Promise<void>, setMessage: (v: string | null) => void) {

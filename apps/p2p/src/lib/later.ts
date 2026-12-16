@@ -159,8 +159,8 @@ export function resolvedOp(arbiter: string, orderId: string, winner: 'buyer' | '
   return eventOp(arbiter, { p: 'cwp2p', v: 1, t: 'resolved', o: orderId, winner, by: arbiter, reason, ts: now });
 }
 
-export function nopayRefundProposal(seller: string, order: OrderView, now: number): FlowOp {
-  return compensatedSettle(seller, order, null, '0', now);
+export function nopayRefundProposal(seller: string, order: OrderView, now: number, archive: string | null = null): FlowOp {
+  return compensatedSettle(seller, order, null, '0', now, [], archive);
 }
 
 export function nopayRefundEvent(seller: string, orderId: string, proposal: string, payer: string, now: number): FlowOp {
