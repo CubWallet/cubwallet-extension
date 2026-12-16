@@ -52,6 +52,7 @@ export interface OrderLive {
   lockTime: number | null;
   paidTime: number | null;
   disputeTime: number | null;
+  resolvedTime: number | null;
   escalated: boolean;
   offerOpen: boolean;
   offerBy: string | null;

@@ -3,10 +3,11 @@ import { p2pConfig, resolveConfig } from '../lib/config';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
 import { STATUS_LABEL } from '../lib/labels';
 import type { OrderState, OrderView } from '../lib/machine';
+import { assignEscrowOp, depositSlashOp } from '../lib/later';
 import { ordersFromSnapshot } from '../lib/orders';
+import { useWallet } from '../lib/wallet-ctx';
 import { loadSnapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
-import { useWallet } from '../lib/wallet-ctx';
 
 const STATES: OrderState[] = ['ordered', 'accepted', 'locked', 'paid', 'negotiating', 'done', 'settled', 'expired', 'nopay', 'nopay_claim', 'nopay_dispute', 'nopay_refund', 'unfunded'];
 
@@ -92,8 +93,47 @@ export function PlatformPage({ id }: { id?: string }) {
               ))}
             </tbody>
           </table>
+          <h2>{t('商家', 'Merchants')}</h2>
+          <ul data-testid="platform-merchants">
+            {[...new Set((orders ?? []).map((order) => order.parties.merchant))].map((merchant) => (
+              <li key={merchant}><a href={`#/m/${merchant}`}>{merchant}</a></li>
+            ))}
+          </ul>
+          <EscrowDesk me={me} onSign={async (ops) => { await wallet.sign(ops); }} />
         </>
       ) : null}
+    </section>
+  );
+}
+
+function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+  const t = useT();
+  const [escrow, setEscrow] = useState('1.2.');
+  const [buyer, setBuyer] = useState('1.2.');
+  const [seller, setSeller] = useState('1.2.');
+  const [arbiter, setArbiter] = useState('1.2.');
+  const [backup, setBackup] = useState('');
+  const [deposit, setDeposit] = useState('1.2.');
+  const [merchant, setMerchant] = useState('1.2.');
+  return (
+    <section data-testid="escrow-desk">
+      <h2>{t('托管账户', 'Escrow accounts')}</h2>
+      <p className="muted small">{t('由平台账户在钱包里签名。这里不自动签名，也不创建持有密钥的程序。批量读取账户时按 100 个一组。', 'The platform account signs in the wallet. This page does not sign by itself. Account reads are batched in groups of 100.')}</p>
+      <form className="ad-form" onSubmit={(e) => e.preventDefault()}>
+        <label>{t('托管账户', 'Escrow')}<input value={escrow} onChange={(e) => setEscrow(e.target.value)} /></label>
+        <label>{t('买家', 'Buyer')}<input value={buyer} onChange={(e) => setBuyer(e.target.value)} /></label>
+        <label>{t('卖家', 'Seller')}<input value={seller} onChange={(e) => setSeller(e.target.value)} /></label>
+        <label>{t('仲裁人', 'Arbiter')}<input value={arbiter} onChange={(e) => setArbiter(e.target.value)} /></label>
+        <label>{t('备用仲裁人', 'Backup')}<input value={backup} onChange={(e) => setBackup(e.target.value)} /></label>
+        <button type="submit" className="trade-btn buy" onClick={(e) => { e.preventDefault(); void onSign([assignEscrowOp(escrow, buyer, seller, arbiter, backup || undefined)]); }}>{t('设置最终权限并移除平台', 'Set the final authority')}</button>
+      </form>
+      <form className="ad-form" onSubmit={(e) => { e.preventDefault(); void onSign([depositSlashOp(me, merchant, deposit, '50000000', me, 'complaint', Math.floor(Date.now() / 1000))]); }}>
+        <h2>{t('投诉与扣除', 'Complaints')}</h2>
+        <p className="muted small">{t('投诉没有单独的链上类型。确认违规后，由平台签名扣除展示保证金，原因写在扣除记录里。委员会仍需另行批准动用资金。', 'Complaints are not a separate chain record. After a violation is confirmed, the platform signs a display-deposit deduction. The committee still has to approve moving the funds.')}</p>
+        <label>{t('商家', 'Merchant')}<input value={merchant} onChange={(e) => setMerchant(e.target.value)} /></label>
+        <label>{t('展示保证金账户', 'Deposit')}<input value={deposit} onChange={(e) => setDeposit(e.target.value)} /></label>
+        <button type="submit" className="ghost">{t('扣除 500 BTS', 'Deduct 500 BTS')}</button>
+      </form>
     </section>
   );
 }

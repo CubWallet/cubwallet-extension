@@ -7,6 +7,7 @@ import type { OrderView } from '../lib/machine';
 import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
 import { loadSnapshot, type Snapshot } from '../lib/reader';
 import { CancelControls, PayInfoPanel, ProposalButtons, RefundControl } from './OrderTools';
+import { disputeOp, escalateOp, nopayClaimOp } from '../lib/later';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 
@@ -90,9 +91,12 @@ export function OrderDetail({ id }: { id: string }) {
           {merchant && order.parties.side === 'buy' && order.state === 'accepted' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me!, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
           {me ? <ProposalButtons order={order} me={me} onSign={send} /> : null}
           {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void send([releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
+          {me && (order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating') ? <button type="button" className="ghost" data-testid="open-dispute" onClick={() => void send([disputeOp(me, order.id, 'need_arbiter', now)])}>{t('申诉', 'Open a dispute')}</button> : null}
+          {coinSeller && (order.state === 'nopay' || order.state === 'locked') && order.lockTime != null && now > order.lockTime + order.paySecs ? <button type="button" className="ghost" data-testid="nopay-claim" onClick={() => void send([nopayClaimOp(me!, order.id, order.parties.fiatPayer, 1, now)])}>{t('未付款争议', 'Unpaid claim')}</button> : null}
+          {me && order.order.backup_arbiter && order.disputeTime != null && now > order.disputeTime + 86400 ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
           {me ? <CancelControls order={order} me={me} now={now} onSign={send} /> : null}
           {me ? <RefundControl order={order} me={me} now={now} onSign={send} /> : null}
-          <PayInfoPanel order={order} me={me ?? null} ops={snap?.customOps ?? []} />
+          <PayInfoPanel order={order} me={me ?? null} ops={snap?.customOps ?? []} onSign={send} />
           {message ? <p className="hint">{message}</p> : null}
         </div>
       ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{t('没有找到这个订单。', 'This order was not found.')}</p> : null}

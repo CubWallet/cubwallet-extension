@@ -7,7 +7,10 @@ import {
 import { formatRemain } from '../lib/labels';
 import type { OrderView } from '../lib/machine';
 import { loadEscrowProposals, type EscrowProposal } from '../lib/orders';
-import { MEMO_UNAVAILABLE, paymentMessages, type PaymentMessage } from '../lib/payinfo';
+import { MEMO_UNAVAILABLE, chatKeyRecords, openText, paymentMessages, rememberChatKey, rememberedChatKey, sealText, type PaymentMessage } from '../lib/payinfo';
+import { encodeEventData } from '../lib/storage';
+import { CUSTOM_OP_ID } from '../lib/protocol';
+import { useWallet } from '../lib/wallet-ctx';
 import type { ChainOp } from '../lib/events';
 import { useT } from '../lib/i18n';
 
@@ -110,28 +113,127 @@ export function RefundControl({ order, me, now, onSign }: { order: OrderView; me
   );
 }
 
-export function PayInfoPanel({ order, me, ops }: { order: OrderView; me: string | null; ops: readonly ChainOp[] }) {
+export function PayInfoPanel({ order, me, ops, onSign }: { order: OrderView; me: string | null; ops: readonly ChainOp[]; onSign?: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
+  const wallet = useWallet();
   const messages = paymentMessages(ops, order.id);
+  const keys = chatKeyRecords(ops, order.id);
   const payee = me != null && me === order.parties.coinSeller;
   const established = order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating';
   const [text, setText] = useState('');
+  const [plain, setPlain] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const unsupported = note === MEMO_UNAVAILABLE;
+
+  async function withMemo<T>(run: () => Promise<T>): Promise<T | null> {
+    try { return await run(); }
+    catch (e) {
+      const message = (e as Error).message || '';
+      setNote(message.includes('不支持的方法') ? MEMO_UNAVAILABLE : message);
+      return null;
+    }
+  }
+
+  async function ensureKey(): Promise<Uint8Array | null> {
+    const have = rememberedChatKey(order.id);
+    if (have) return have;
+    const mine = keys.find((item) => item.to === me || item.payer === me);
+    if (mine && me) {
+      const opened = await withMemo(() => wallet.memo({ action: 'openChatKey', account: me, peer: mine.from_key, purpose: `解开订单 ${order.id.slice(0, 10)} 的聊天密钥`, nonce: mine.nonce, cipher: mine.cipher }));
+      if (!opened?.chatKey) return null;
+      rememberChatKey(order.id, opened.chatKey);
+      return rememberedChatKey(order.id) ?? null;
+    }
+    if (!me || !payee) return null;
+    const sealed = await withMemo(() => wallet.memo({ action: 'sealChatKey', account: me, peer: order.parties.fiatPayer, purpose: `订单 ${order.id.slice(0, 10)} 的聊天密钥` }));
+    if (!sealed?.chatKey || !sealed.from_key || !sealed.to_key || !sealed.nonce || !sealed.cipher) return null;
+    rememberChatKey(order.id, sealed.chatKey);
+    const record = { p: 'cwp2p', v: 1, t: 'chat_key', o: order.id, to: order.parties.fiatPayer, from_key: sealed.from_key, to_key: sealed.to_key, nonce: sealed.nonce, cipher: sealed.cipher };
+    await onSign?.([['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(record as never) }]]);
+    return rememberedChatKey(order.id) ?? null;
+  }
+
   return (
     <section data-testid="pay-info">
       <h2>{t('收款信息', 'Payment details')}</h2>
-      {messages.length === 0 ? <p className="muted small">{t('还没有加密收款信息。', 'No encrypted payment details yet.')}</p> : messages.map((item) => <MessageLine key={`${item.time}-${item.nonce}`} item={item} />)}
+      {messages.length === 0 ? <p className="muted small">{t('还没有加密收款信息。', 'No encrypted payment details yet.')}</p> : messages.map((item) => <MessageLine key={`${item.time}-${item.nonce}`} item={item} plain={plain} />)}
+      {plain ? <p data-testid="pay-info-plain">{plain}</p> : null}
+      {me && messages.length > 0 ? <button type="button" className="ghost" data-testid="open-pay-info" disabled={busy || unsupported} onClick={() => void (async () => {
+        setBusy(true);
+        const key = await ensureKey();
+        if (key && messages[0]) setPlain(await openText(key, messages[0].nonce, messages[0].cipher).catch(() => null));
+        setBusy(false);
+      })()}>{t('解密收款信息', 'Decrypt payment details')}</button> : null}
       {payee && established ? (
-        <form className="ad-form" onSubmit={(e) => { e.preventDefault(); setText(text); }}>
+        <form className="ad-form" onSubmit={(e) => { e.preventDefault(); void (async () => {
+          if (!text.trim() || !me) return;
+          setBusy(true);
+          setNote(null);
+          const key = await ensureKey();
+          if (key) {
+            const sealed = await sealText(key, text.trim());
+            const record = { p: 'cwp2p', v: 1, t: 'msg', o: order.id, nonce: sealed.nonce, cipher: sealed.cipher };
+            await onSign?.([['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(record as never) }]]);
+            setText('');
+          }
+          setBusy(false);
+        })(); }}>
           <label>{t('收款账号', 'Payment account')}<textarea value={text} onChange={(e) => setText(e.target.value)} data-testid="pay-info-text" placeholder={t('支付宝、微信或银行卡', 'Alipay, WeChat, or bank')} /></label>
-          <p className="hint warn-t" data-testid="memo-unavailable">{MEMO_UNAVAILABLE}</p>
-          <button type="button" className="trade-btn buy" disabled data-testid="send-pay-info">{t('加密发送', 'Encrypt and send')}</button>
+          {note ? <p className="hint warn-t" data-testid="memo-unavailable">{note}</p> : null}
+          <button type="submit" className="trade-btn buy" disabled={busy || unsupported || !text.trim()} data-testid="send-pay-info">{t('加密发送', 'Encrypt and send')}</button>
         </form>
       ) : null}
+      <ChatBox order={order} me={me} ops={ops} onSign={onSign} />
     </section>
   );
 }
 
-function MessageLine({ item }: { item: PaymentMessage }) {
+function ChatBox({ order, me, ops, onSign }: { order: OrderView; me: string | null; ops: readonly ChainOp[]; onSign?: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+  const t = useT();
+  const wallet = useWallet();
+  const [text, setText] = useState('');
+  const [lines, setLines] = useState<string[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const open = me && (me === order.parties.user || me === order.parties.merchant) && order.state !== 'expired' && !order.terminal;
+  if (!open) return null;
+  return (
+    <div data-testid="order-chat">
+      <h2>{t('订单消息', 'Order messages')}</h2>
+      {paymentMessages(ops, order.id).map((item) => <p key={item.nonce} className="muted small">{item.payer}: {lines.find((line) => line.startsWith(item.nonce))?.slice(item.nonce.length + 1) ?? t('加密消息', 'Encrypted')}</p>)}
+      <form className="inline-form" onSubmit={(e) => { e.preventDefault(); void (async () => {
+        if (!text.trim() || !me) return;
+        try {
+          const peer = me === order.parties.user ? order.parties.merchant : order.parties.user;
+          let key = rememberedChatKey(order.id);
+          if (!key) {
+            const sealed = await wallet.memo({ action: 'sealChatKey', account: me, peer, purpose: `订单 ${order.id.slice(0, 10)} 的聊天密钥` });
+            if (!sealed.chatKey || !sealed.from_key || !sealed.to_key || !sealed.nonce || !sealed.cipher) return;
+            rememberChatKey(order.id, sealed.chatKey);
+            key = rememberedChatKey(order.id);
+            const keyRecord = { p: 'cwp2p', v: 1, t: 'chat_key', o: order.id, to: peer, from_key: sealed.from_key, to_key: sealed.to_key, nonce: sealed.nonce, cipher: sealed.cipher };
+            await onSign?.([['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(keyRecord as never) }]]);
+          }
+          if (!key) return;
+          const msg = await sealText(key, text.trim());
+          const record = { p: 'cwp2p', v: 1, t: 'msg', o: order.id, nonce: msg.nonce, cipher: msg.cipher };
+          await onSign?.([['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(record as never) }]]);
+          setLines((cur) => [...cur, `${msg.nonce}:${text.trim()}`]);
+          setText('');
+        } catch (err) {
+          const message = (err as Error).message || '';
+          setNote(message.includes('不支持的方法') ? MEMO_UNAVAILABLE : message);
+        }
+      })(); }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t('发给对方', 'Message')} data-testid="chat-text" />
+        <button type="submit" className="ghost" disabled={!text.trim()} data-testid="chat-send">{t('发送', 'Send')}</button>
+      </form>
+      {note ? <p className="hint warn-t">{note}</p> : null}
+    </div>
+  );
+}
+
+function MessageLine({ item }: { item: PaymentMessage; plain?: string | null }) {
   const t = useT();
   return <p className="muted small" data-testid="pay-info-cipher">{t('加密消息', 'Encrypted')} · {item.payer} · {item.cipher.slice(0, 12)}…</p>;
 }

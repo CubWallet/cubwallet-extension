@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { chainInfo, connectedAccounts, requestAccounts, signAndBroadcast, waitForProvider, type Account, type Operation, type Provider } from './wallet';
+import { chainInfo, connectedAccounts, memoCrypt, requestAccounts, signAndBroadcast, waitForProvider, type Account, type MemoCryptResult, type Operation, type Provider } from './wallet';
 
 interface WalletState {
   status: 'detecting' | 'none' | 'ready';
@@ -11,6 +11,7 @@ interface WalletState {
   connect: () => Promise<void>;
   disconnect: () => void;
   sign: (ops: Operation[]) => Promise<{ txid: string; broadcasted: boolean }>;
+  memo: (params: { action: 'encrypt' | 'decrypt' | 'sealChatKey' | 'openChatKey'; account?: string; peer: string; purpose: string; text?: string; nonce?: string; cipher?: string }) => Promise<MemoCryptResult>;
 }
 const Ctx = createContext<WalletState | null>(null);
 export const useWallet = () => {
@@ -79,6 +80,10 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     if (wrongNetwork) throw new Error(`钱包在 ${wrongNetwork}，请切换到主网`);
     return signAndBroadcast(provider, ops);
   }, [provider, wrongNetwork]);
+  const memo = useCallback(async (params: Parameters<WalletState['memo']>[0]) => {
+    if (!provider) throw new Error('没有检测到小熊钱包');
+    return memoCrypt(provider, params);
+  }, [provider]);
 
-  return <Ctx.Provider value={{ status, provider, account, wrongNetwork, connecting, error, connect, disconnect, sign }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ status, provider, account, wrongNetwork, connecting, error, connect, disconnect, sign, memo }}>{children}</Ctx.Provider>;
 }

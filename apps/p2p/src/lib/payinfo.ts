@@ -16,7 +16,29 @@ export const WALLET_PAGE_METHODS = [
   'bts_signMessage',
 ] as const;
 
-export const MEMO_UNAVAILABLE = '小熊钱包的页面接口目前不能用备注私钥做 ECDH。可用的方法只有 bts_chainId、bts_accounts、bts_requestAccounts、bts_signTransaction、bts_signAndBroadcast 和 bts_signMessage。这一页不会要求粘贴私钥，所以还不能加密或解密收款信息。';
+export const MEMO_UNAVAILABLE = '当前钱包没有 bts_memoCrypt，不能用备注私钥做 ECDH。请换用带这个接口的小熊钱包。这一页不会要求粘贴私钥。';
+
+const chatKeys = new Map<string, Uint8Array>();
+
+export function rememberChatKey(orderId: string, hex: string) {
+  chatKeys.set(orderId, hexToBytes(hex));
+}
+
+export function rememberedChatKey(orderId: string): Uint8Array | undefined {
+  return chatKeys.get(orderId);
+}
+
+export function chatKeyRecords(ops: readonly ChainOp[], orderId: string): { payer: string; to: string; from_key: string; nonce: string; cipher: string }[] {
+  const out: { payer: string; to: string; from_key: string; nonce: string; cipher: string }[] = [];
+  for (const op of ops) {
+    if (op.op.type !== 'custom' || !op.op.data || typeof op.op.data !== 'object') continue;
+    const data = op.op.data as { t?: unknown; o?: unknown; to?: unknown; from_key?: unknown; nonce?: unknown; cipher?: unknown };
+    if (data.t !== 'chat_key' || data.o !== orderId) continue;
+    if (typeof data.to !== 'string' || typeof data.from_key !== 'string' || typeof data.nonce !== 'string' || typeof data.cipher !== 'string') continue;
+    out.push({ payer: op.op.payer, to: data.to, from_key: data.from_key, nonce: data.nonce, cipher: data.cipher });
+  }
+  return out;
+}
 
 export interface PaymentMessage { time: number; payer: string; nonce: string; cipher: string }
 
@@ -31,7 +53,7 @@ export function paymentMessages(ops: readonly ChainOp[], orderId: string): Payme
   return out;
 }
 
-/** 测试和将来的钱包接口用。页面本身不调用，因为没有备注私钥。 */
+/** 单元测试用。页面走 bts_memoCrypt，不把备注私钥交给这里。 */
 export async function sealChatKey(priv: Uint8Array, toMemoPub: string, prefix = 'BTS'): Promise<{ from_key: string; to_key: string; nonce: string; cipher: string; chatKey: Uint8Array }> {
   const chatKey = crypto.getRandomValues(new Uint8Array(32));
   const from = publicKeyToString(publicKeyFromPrivate(priv), prefix);

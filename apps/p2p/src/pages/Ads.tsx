@@ -132,7 +132,7 @@ export function AdsPage() {
                   <div className="who">
                     <span className="avatar" aria-hidden="true">{avatarChar(name)}</span>
                     <div>
-                      <div className="who-name">{name}</div>
+                      <div className="who-name"><a href={`#/m/${ad.account}`}>{name}</a></div>
                       <div className="muted small">{credit ? credit.trades : '—'} {t('成交量', 'trades')} | {credit?.rate == null ? '—' : `${(credit.rate * 100).toFixed(2)}%`} {t('成交率', 'completion')}</div>
                       <div className="muted small">{t('仲裁人', 'Arbiters')} {arbiterLine(ad, accounts)}</div>
                     </div>

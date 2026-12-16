@@ -43,6 +43,8 @@ export interface OrderView {
   merchantBond: string;
   coinIn: string;
   userBondOut: string;
+  disputeTime: number | null;
+  resolvedTime: number | null;
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
@@ -179,7 +181,7 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     id, parties, order, state: 'unfunded', terminal: false, orderTime: op.blockTime,
     acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, escalated: false,
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
-    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, ...windows,
+    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, ...windows,
   };
   books.set(id, { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: ctx.foundation });
   byEscrow.set(order.escrow, id);
@@ -255,6 +257,10 @@ function applyEvent(book: Book, record: P2pRecord, op: ChainOp) {
       break;
     case 'statement':
       live.statements[record.role] = true;
+      break;
+    case 'resolved':
+    case 'ruling_split':
+      live.resolvedTime = time;
       break;
     default:
       break;
@@ -394,6 +400,8 @@ function toView(book: Book): OrderView {
     merchantBond: inbound(book, live.parties.merchant, BTS_ASSET, () => true).toString(),
     coinIn: inbound(book, live.parties.coinSeller, USD_ASSET, () => true).toString(),
     userBondOut: outbound(book, live.parties.user, BTS_ASSET).toString(),
+    disputeTime: live.disputeTime,
+    resolvedTime: live.resolvedTime,
     acceptSecs: live.acceptSecs,
     transferSecs: live.transferSecs,
     paySecs: live.paySecs,

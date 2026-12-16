@@ -142,7 +142,7 @@ function funded(): OrderView {
   return {
     id: TRX, state: 'locked', parties: { side: 'sell', merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
     order, orderTime: 1_000, acceptTime: 1_100, lockTime: 1_200, paidTime: null, settleStarted: null, settleSecs: 7_200,
-    fundsSettled: false, terminal: false, userBond: BOND, merchantBond: BOND, coinIn: USD_AMOUNT, userBondOut: '0',
+    fundsSettled: false, terminal: false, userBond: BOND, merchantBond: BOND, coinIn: USD_AMOUNT, userBondOut: '0', disputeTime: null, resolvedTime: null,
     acceptSecs: 900, transferSecs: 900, paySecs: 1_800, releaseSecs: 1_800, ignored: [],
   };
 }

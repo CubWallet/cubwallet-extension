@@ -456,7 +456,11 @@ export async function rpc(url: string, api: string, method: string, params: unkn
 export async function loadAccounts(url: string, ids: string[], fetchFn: FetchLike = fetch): Promise<Map<string, { name: string; owner: unknown; active: unknown; balances: { asset_id: string; amount: string }[] }>> {
   const out = new Map<string, { name: string; owner: unknown; active: unknown; balances: { asset_id: string; amount: string }[] }>();
   if (!ids.length) return out;
-  const rows = await nodeCall(url, 'database', 'get_full_accounts', [ids, false], fetchFn) as [string, { account?: { name?: string; owner?: unknown; active?: unknown }; balances?: { asset_type?: string; balance?: string | number }[] }][];
+  const rows: [string, { account?: { name?: string; owner?: unknown; active?: unknown }; balances?: { asset_type?: string; balance?: string | number }[] }][] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = await nodeCall(url, 'database', 'get_full_accounts', [ids.slice(i, i + 100), false], fetchFn) as typeof rows;
+    rows.push(...(part ?? []));
+  }
   for (const row of rows ?? []) {
     const full = row?.[1];
     if (!full?.account) continue;

@@ -10,6 +10,7 @@ import { loadAccounts, loadSnapshot, type ListedAd, type Snapshot } from '../lib
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 import { AuthorityNote, CancelControls, ProposalButtons, RefundControl, authorityIssue } from './OrderTools';
+import { delistAllOp, depositRefundProposal } from '../lib/later';
 
 const PAYS: PayMethod[] = ['alipay', 'wechat', 'bank'];
 
@@ -186,6 +187,7 @@ export function AdDesk({ me, ads, resolved, now, onSign }: { me: string; ads: Li
         {!resolved.foundation ? <p className="hint warn-t">{t('基金会账户还没配置，暂时不能发布广告。', 'The foundation account is not configured, so ads cannot be published yet.')}</p> : null}
         {!resolved.rules ? <p className="hint warn-t">{t('仲裁规则还没发布，暂时不能发布广告。', 'Arbitration rules are not published yet, so ads cannot be published.')}</p> : null}
         <button type="submit" className="trade-btn buy" disabled={!built.ok} data-testid="save-ad">{ads.some((ad) => ad.key === keyName) ? t('修改广告', 'Update ad') : t('创建广告', 'Create ad')}</button>
+        {deposit ? <button type="button" className="ghost" data-testid="delist-all" onClick={() => void onSign([delistAllOp(me, deposit, now), depositRefundProposal(me, deposit, resolved.limits.displayDeposit, now)])}>{t('下架全部并申请 28 天退回', 'Delist all and request the 28-day return')}</button> : null}
       </form>
     </section>
   );

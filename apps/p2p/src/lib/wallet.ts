@@ -39,3 +39,19 @@ export const requestAccounts = (provider: Provider): Promise<Account[]> => provi
 export async function signAndBroadcast(provider: Provider, operations: Operation[]): Promise<{ txid: string; broadcasted: boolean }> {
   return provider.request({ method: 'bts_signAndBroadcast', params: { operations } }) as Promise<{ txid: string; broadcasted: boolean }>;
 }
+
+export interface MemoCryptResult {
+  from?: string;
+  to?: string;
+  from_key?: string;
+  to_key?: string;
+  nonce?: string;
+  cipher?: string;
+  text?: string;
+  chatKey?: string;
+}
+
+/** 旧钱包没有这个方法时抛出带「不支持的方法」的错误。私钥不会出现在返回值里。 */
+export async function memoCrypt(provider: Provider, params: { action: 'encrypt' | 'decrypt' | 'sealChatKey' | 'openChatKey'; account?: string; peer: string; purpose: string; text?: string; nonce?: string; cipher?: string }): Promise<MemoCryptResult> {
+  return provider.request({ method: 'bts_memoCrypt', params }) as Promise<MemoCryptResult>;
+}

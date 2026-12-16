@@ -182,6 +182,6 @@ function view(state: 'done' | 'expired' | 'settled' | 'ordered', orderTime: numb
   return {
     id: state + String(orderTime), state, parties: { side: 'sell' as const, merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
     order, orderTime, acceptTime: null, lockTime: null, paidTime: null, settleStarted: null, settleSecs: 7200, fundsSettled: state === 'done' || state === 'settled', terminal: state !== 'ordered',
-    userBond: BOND, merchantBond: '0', coinIn: '0', userBondOut: '0', acceptSecs: 900, transferSecs: 900, paySecs: 1800, releaseSecs: 1800, ignored: [],
+    userBond: BOND, merchantBond: '0', coinIn: '0', userBondOut: '0', disputeTime: null, resolvedTime: null, acceptSecs: 900, transferSecs: 900, paySecs: 1800, releaseSecs: 1800, ignored: [],
   };
 }
