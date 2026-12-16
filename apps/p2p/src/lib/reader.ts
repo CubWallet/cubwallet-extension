@@ -1,13 +1,20 @@
 /**
  * 只读数据层。主数据源是 ES（https://es.bitshares.dev），公共 API 节点作备用。
- * 广告当前状态优先从 ES 里的 custom_operation 重放；ES 不可用时改读节点的 account_storage。
- * 全局通配跨全部月份会超时，所以按月索引查询协议标记。
+ *
+ * 广告、参数、仲裁人名单和仲裁规则的当前内容以节点 custom_operations.get_storage_info
+ * 为准，和 account_storage 的当前索引一致。按月重放 ES 只用来给这些记录补区块时间，
+ * 以及读取订单事件。account_history 被节点裁剪时，存储索引里的当前值仍然在。
+ *
+ * 订单号优先用交易 ID。ES 命中的 block_data.trx_id 会传下去。节点历史对象本身没有
+ * trx_id，读取订单事件时用 get_transaction 算出同一个 ID。
  */
 import { p2pConfig, type P2pConfig, type PublishedConfig } from './config';
+import type { ChainOp } from './events';
 import {
-  CATALOG, decodeRecord, type AdRecord, type ArbiterListRecord, type ArbRulesRecord, type P2pRecord,
+  CATALOG, TRX_RE, decodeRecord, orderIdFromLoc, type AdRecord, type ArbiterListRecord, type ArbRulesRecord, type P2pRecord,
 } from './protocol';
 import { decodeCustomData } from './storage';
+import { transactionIdOfNodeTransaction } from './trx';
 
 export interface ListedAd {
   account: string;
@@ -23,6 +30,8 @@ export interface Snapshot {
   ads: ListedAd[];
   published: PublishedConfig;
   delistAt: Record<string, number>;
+  /** ES 扫到的 JSON 事件。订单号用其中的 trxId。 */
+  customOps: ChainOp[];
   headTime: number | null;
   node: string | null;
 }
@@ -52,21 +61,36 @@ export function chainTime(value: unknown): number | null {
 
 export async function loadSnapshot(config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<Snapshot> {
   const head = await readHead(config.apiUrls, fetchFn).catch(() => ({ headTime: null, node: null }));
+  let esError: string | undefined;
+  let replay: ReturnType<typeof applyOps> | null = null;
+  let customOps: ChainOp[] = [];
   try {
     const ops = await readEs(config.esUrl, monthIndexes(now, config.esLookbackMonths), fetchFn);
-    return { source: 'es', ...applyOps(ops), ...head };
+    replay = applyOps(ops);
+    customOps = chainOpsFromRaw(ops);
   } catch (e) {
-    const esError = (e as Error).message || String(e);
-    try {
-      const node = await readNode(config.apiUrls, fetchFn);
-      return { source: 'node', esError, ...node, headTime: node.headTime ?? head.headTime, node: node.node ?? head.node };
-    } catch (nodeError) {
-      throw new Error(`${esError}；${(nodeError as Error).message}`);
-    }
+    esError = (e as Error).message || String(e);
+  }
+  try {
+    const node = await readNode(config.apiUrls, fetchFn);
+    const base = {
+      ads: replay ? overlayUpdated(node.ads, replay.ads) : node.ads,
+      published: node.published,
+      delistAt: replay?.delistAt ?? {},
+      customOps,
+      headTime: node.headTime ?? head.headTime,
+      node: node.node ?? head.node,
+    };
+    // 当前目录来自 account_storage。ES 失败时来源记为节点；ES 成功时仍用存储里的当前记录，避免只扫最近几个月把旧广告丢掉。
+    return esError && !replay ? { source: 'node', esError, ...base } : { source: 'es', esError, ...base };
+  } catch (nodeError) {
+    const storageError = (nodeError as Error).message;
+    if (replay) throw new Error(`当前广告存储读取失败：${storageError}`);
+    throw new Error(`${esError}；${storageError}`);
   }
 }
 
-interface RawOp {
+export interface RawOp {
   payer: string;
   requiredAuths: string[];
   dataHex: string;
@@ -74,6 +98,41 @@ interface RawOp {
   blockNum: number;
   trxInBlock: number;
   opInTrx: number;
+  /** 下单事件所在交易的 ID。没有时订单号退回 b区块.序号。 */
+  trxId?: string;
+  /**
+   * 没有交易 ID 的原因。
+   * absent：ES 文档没有 block_data.trx_id（当前主网 custom_operation 索引里这个字段都有）。
+   * virtual：虚拟操作不是用户提交的交易，节点历史也不附带 trx_id，并且取不到触发它的那笔交易。
+   */
+  trxMissing?: 'absent' | 'virtual';
+}
+
+export function chainOpFromRaw(raw: RawOp): ChainOp {
+  const decoded = decodeCustomData(raw.dataHex);
+  return {
+    blockNum: raw.blockNum,
+    trxInBlock: raw.trxInBlock,
+    opInTrx: raw.opInTrx,
+    blockTime: raw.blockTime,
+    trxId: raw.trxId,
+    trxMissing: raw.trxId ? undefined : raw.trxMissing,
+    op: {
+      type: 'custom',
+      payer: raw.payer,
+      requiredAuths: raw.requiredAuths,
+      data: decoded.kind === 'json' ? decoded.value : raw.dataHex,
+    },
+  };
+}
+
+export function chainOpsFromRaw(ops: readonly RawOp[]): ChainOp[] {
+  return ops.filter((op) => decodeCustomData(op.dataHex).kind === 'json').map(chainOpFromRaw);
+}
+
+/** 订单号。有交易 ID 时用交易 ID。 */
+export function orderIdOf(op: Pick<RawOp, 'trxId' | 'blockNum' | 'trxInBlock'>): string {
+  return orderIdFromLoc(op);
 }
 
 export function applyOps(ops: readonly RawOp[]): Pick<Snapshot, 'ads' | 'published' | 'delistAt'> {
@@ -163,11 +222,11 @@ async function readEs(esUrl: string, indexes: string[], fetchFn: FetchLike): Pro
 }
 
 interface EsSource {
-  operation_history?: { op?: unknown; trx_in_block?: number; op_in_trx?: number };
+  operation_history?: { op?: unknown; trx_in_block?: number; op_in_trx?: number; is_virtual?: boolean; virtual_op?: number };
   block_data?: { block_num?: number; block_time?: string; trx_id?: string };
 }
 
-function parseEsHit(source: EsSource | undefined): RawOp | null {
+export function parseEsHit(source: EsSource | undefined): RawOp | null {
   if (!source) return null;
   const opText = source.operation_history?.op;
   const op = typeof opText === 'string' ? JSON.parse(opText) as unknown : opText;
@@ -175,6 +234,8 @@ function parseEsHit(source: EsSource | undefined): RawOp | null {
   const data = op[1] as { payer?: string; required_auths?: string[]; data?: string };
   if (typeof data.payer !== 'string' || typeof data.data !== 'string') return null;
   const blockTime = chainTime(source.block_data?.block_time) ?? 0;
+  const trxId = normalizeTrxId(source.block_data?.trx_id);
+  const virtual = source.operation_history?.is_virtual === true || (source.operation_history?.virtual_op ?? 0) !== 0;
   return {
     payer: data.payer,
     requiredAuths: Array.isArray(data.required_auths) ? data.required_auths.filter((id) => typeof id === 'string') : [],
@@ -183,7 +244,14 @@ function parseEsHit(source: EsSource | undefined): RawOp | null {
     blockNum: Number(source.block_data?.block_num ?? 0),
     trxInBlock: Number(source.operation_history?.trx_in_block ?? 0),
     opInTrx: Number(source.operation_history?.op_in_trx ?? 0),
+    ...(trxId ? { trxId } : { trxMissing: virtual ? 'virtual' as const : 'absent' as const }),
   };
+}
+
+function normalizeTrxId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const id = value.toLowerCase();
+  return TRX_RE.test(id) ? id : undefined;
 }
 
 async function readNode(urls: readonly string[], fetchFn: FetchLike): Promise<Pick<Snapshot, 'ads' | 'published' | 'delistAt' | 'headTime' | 'node'>> {
@@ -222,6 +290,10 @@ async function readNode(urls: readonly string[], fetchFn: FetchLike): Promise<Pi
 
 interface StorageRow { id: string; account: string; catalog: string; key: string; value: unknown }
 
+/**
+ * account_storage 的当前索引，不是 account_history。
+ * 节点按账户裁剪操作历史时，这里的广告和已发布记录仍然保留。
+ */
 async function listCatalog(call: (api: string, method: string, params: unknown[]) => Promise<unknown>, catalog: string): Promise<StorageRow[]> {
   const out: StorageRow[] = [];
   let start: string | null = null;
@@ -236,6 +308,64 @@ async function listCatalog(call: (api: string, method: string, params: unknown[]
     start = nextId(rows[rows.length - 1]!.id);
   }
   return out;
+}
+
+function overlayUpdated(storageAds: ListedAd[], replayed: ListedAd[]): ListedAd[] {
+  const times = new Map(replayed.map((ad) => [ad.ref, ad.updated]));
+  return storageAds.map((ad) => {
+    const updated = times.get(ad.ref);
+    return updated ? { ...ad, updated } : ad;
+  });
+}
+
+export interface NodeHistoryItem {
+  block_num: number;
+  trx_in_block: number;
+  op_in_trx: number;
+  block_time?: string;
+  virtual_op?: number;
+  is_virtual?: boolean;
+  op: [number, { payer?: string; required_auths?: string[]; data?: string }];
+}
+
+export type NodeCaller = (api: string, method: string, params: unknown[]) => Promise<unknown>;
+
+/**
+ * 把节点 account_history 里的 custom_operation 变成带交易 ID 的链上操作。
+ * 历史对象没有 trx_id。非虚拟操作用 get_transaction(block_num, trx_in_block) 计算。
+ * 虚拟操作不是用户提交的交易；取不到触发交易时订单号只能退回 b区块.序号。
+ * 下单事件是用户发出的 custom_operation，不是虚拟操作。
+ * 节点裁剪 account_history 只会让这里少看到旧操作，不会改变 get_storage_info 里的当前广告。
+ */
+export async function customOpsFromNodeHistory(items: readonly NodeHistoryItem[], call: NodeCaller): Promise<ChainOp[]> {
+  const out: ChainOp[] = [];
+  for (const item of items) {
+    if (item.op?.[0] !== 35 || typeof item.op[1]?.data !== 'string' || typeof item.op[1]?.payer !== 'string') continue;
+    const resolved = await trxIdForHistoryItem(item, call);
+    const raw: RawOp = {
+      payer: item.op[1].payer,
+      requiredAuths: Array.isArray(item.op[1].required_auths) ? item.op[1].required_auths.filter((id) => typeof id === 'string') : [],
+      dataHex: item.op[1].data,
+      blockTime: chainTime(item.block_time) ?? 0,
+      blockNum: item.block_num,
+      trxInBlock: item.trx_in_block,
+      opInTrx: item.op_in_trx,
+      ...(resolved.trxId ? { trxId: resolved.trxId } : { trxMissing: resolved.missing }),
+    };
+    out.push(chainOpFromRaw(raw));
+  }
+  return out;
+}
+
+async function trxIdForHistoryItem(item: NodeHistoryItem, call: NodeCaller): Promise<{ trxId?: string; missing: 'absent' | 'virtual' }> {
+  try {
+    const tx = await call('database', 'get_transaction', [item.block_num, item.trx_in_block]);
+    if (!tx || typeof tx !== 'object') throw new Error('没有交易');
+    return { trxId: await transactionIdOfNodeTransaction(tx as Record<string, unknown>), missing: 'absent' };
+  } catch {
+    const virtual = item.is_virtual === true || (item.virtual_op ?? 0) !== 0;
+    return { missing: virtual ? 'virtual' : 'absent' };
+  }
 }
 
 function nextId(id: string): string {

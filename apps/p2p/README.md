@@ -15,8 +15,9 @@ npm run p2p:preview   # http://127.0.0.1:5191/p2p/
 
 ## 数据
 
-- 主数据源：`https://es.bitshares.dev`（按月索引重放 `custom_operation`）。
-- 备用：`https://api.bts.mobi` 的 `custom_operations.get_storage_info`。
+- 订单事件：主数据源 `https://es.bitshares.dev`。订单号用命中里的 `block_data.trx_id`。
+- 广告和已发布记录：节点 `custom_operations.get_storage_info` 的当前索引，和 account_storage 一致。节点裁剪账户历史不会删掉这些当前记录。
+- 备用节点的账户历史本身不带交易 ID。读取订单事件时用 `get_transaction` 计算，算法与 ES 的 trx_id 相同。虚拟操作不是用户提交的交易；下单事件不是虚拟操作。
 - 只读。订单状态以操作历史和托管账户转账为准，计算在 `src/lib/machine.ts`。
 
 ## 尚未确定的账户

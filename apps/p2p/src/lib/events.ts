@@ -36,6 +36,8 @@ export interface ChainOp {
   opInTrx: number;
   blockTime: number;
   trxId?: string;
+  /** 没有交易 ID 时的原因。absent：来源没给；virtual：虚拟操作，不是用户提交的交易。 */
+  trxMissing?: 'absent' | 'virtual';
   op: ChainCustom | ChainTransfer;
 }
 
