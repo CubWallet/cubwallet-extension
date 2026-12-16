@@ -13,7 +13,7 @@ import { p2pConfig } from '../apps/p2p/src/lib/config';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
 import { blockedEscrows, feeFromGlobal } from '../apps/p2p/src/lib/orders';
-import { extraRefunds, proposalAgrees, reserveShort, transfersOf } from '../apps/p2p/src/lib/flow';
+import { compensationFromTransfers, extraRefunds, proposalAgrees, proposalCheck, reserveShort, transfersOf } from '../apps/p2p/src/lib/flow';
 import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
 
 const base = {
@@ -308,6 +308,36 @@ describe('下单和放币操作', () => {
     const again = paramsForPublish(current, { foundation: FOUNDATION, platform: PLATFORM, reserve: '350000', now: 2 });
     expect(again?.foundation).toBe(FOUNDATION);
     expect(again?.platform).toBe(PLATFORM);
+    const kept = paramsForPublish(current, { foundation: FOUNDATION, platform: '', registrar: '', rating: '', reserve: '350000', now: 3, signer: PLATFORM });
+    expect(kept?.registrar).toBeUndefined();
+    const withAccounts = paramsForPublish({ ...current, registrar: REGISTRAR, rating_publisher: '1.2.611' }, { foundation: FOUNDATION, platform: '', registrar: '', rating: '', reserve: '350000', now: 3, signer: PLATFORM });
+    expect(withAccounts?.registrar).toBe(REGISTRAR);
+    expect(withAccounts?.rating_publisher).toBe('1.2.611');
+    expect(withAccounts?.platform).toBe(PLATFORM);
+    expect(paramsForPublish({ ...current, registrar: REGISTRAR }, { foundation: FOUNDATION, registrar: '', clearRegistrar: true, reserve: '350000', now: 4 })?.registrar).toBeUndefined();
+  });
+
+  it('带额外退款的提案仍能识别，裁决付款不算退回', () => {
+    const third = '1.2.777';
+    const usdOrder = { ...funded(), credits: [{ from: third, asset: '1.3.121', amount: '3' }] };
+    const btsOrder = { ...funded(), credits: [{ from: third, asset: '1.3.0', amount: '8' }] };
+    const cancel = transfersOf((cancelProposal(USER, funded(), 2_000)[1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(proposalKind([...cancel, { from: ESCROW, to: third, amount: '3', asset: '1.3.121' }], usdOrder, REGISTRAR)).toBe('cancel');
+    expect(proposalKind([...cancel, { from: ESCROW, to: third, amount: '8', asset: '1.3.0' }], btsOrder, REGISTRAR)).toBe('cancel');
+    const feeOrder = { ...btsOrder, settleFeeFrom: 'buyer' as const, settleFeeAmount: '1000000' };
+    const compensated = transfersOf((compensatedSettle(USER, feeOrder, 'buyer', '1000000', 2_000, extraRefunds(feeOrder, REGISTRAR))[1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(proposalKind(compensated, feeOrder, REGISTRAR)).toBe('cancel');
+    expect(proposalAgrees(feeOrder, 'cancel', compensated, extraRefunds(feeOrder, REGISTRAR))).toBe(true);
+    expect(compensationFromTransfers(feeOrder, compensated, REGISTRAR)).toEqual({ feeFrom: 'buyer', feeAmount: '1000000' });
+    const ruling = transfersOf((rulingProposal(ARBITER, funded(), 'buyer', FOUNDATION, 2_000, 'buyer')[1] as { proposed_ops: unknown[] }).proposed_ops);
+    const open = { ...funded(), foundation: FOUNDATION };
+    expect(proposalCheck(open, 'ruling', ruling, [])).toBe('pending');
+    expect(proposalAgrees(open, 'ruling', ruling, [])).toBe(false);
+    const wrong = ruling.map((item) => item.to === FOUNDATION ? { ...item, to: '1.2.888' } : item);
+    expect(proposalCheck(open, 'ruling', wrong, [])).toBe('mismatch');
+    const refunds = extraRefunds({ ...open, credits: [{ from: FOUNDATION, asset: '1.3.0', amount: '50' }, { from: third, asset: '1.3.0', amount: '8' }], payouts: [{ to: FOUNDATION, asset: '1.3.0', amount: '20000000' }] }, REGISTRAR);
+    expect(refunds.find((row) => row.to === FOUNDATION)?.amount).toBe('50');
+    expect(refunds.find((row) => row.to === third)?.amount).toBe('8');
   });
 });
 

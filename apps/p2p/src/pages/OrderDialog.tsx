@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { p2pConfig, type ResolvedConfig } from '../lib/config';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
 import { blockedEscrows, ordersFromSnapshot, pickEscrow } from '../lib/orders';
-import { prepareOrder, usdToUnits } from '../lib/flow';
-import { loadSnapshot } from '../lib/reader';
+import { platformStillControls, prepareOrder, usdToUnits, type AuthorityView } from '../lib/flow';
+import { loadAccounts, loadSnapshot } from '../lib/reader';
 import type { Limits, PayMethod } from '../lib/protocol';
 import type { ListedAd } from '../lib/reader';
 import type { OrderView } from '../lib/machine';
@@ -74,14 +74,26 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
         const snap = await loadSnapshot(p2pConfig);
         const clock = snap.headTime ?? now;
         const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
-        const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : orders;
-        if (blockedEscrows(rows, clock).has(preview.escrow)) {
-          const again = await pickEscrow(resolved.registrar, api, rows);
-          const rebuilt = again?.controlled ? prepareOrder({
-            ad: ad.ad, adRef: ad.ref, user, escrow: again.id, escrowControlled: true, arbiter, usdAmount: units ?? '0', payMethod: pay, whitelistOk, merchantAvailable, now: clock,
+        let rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : orders;
+        const exclude = new Set<string>();
+        let chosen = preview.escrow;
+        let ok = await escrowStillFree(api, resolved.registrar, chosen, rows, clock);
+        while (!ok) {
+          exclude.add(chosen);
+          const again = await pickEscrow(resolved.registrar, api, rows, fetch, clock, Math.random, exclude);
+          if (!again || exclude.has(again.id)) { setMessage(t('没有还能用的托管账户，请再试一次。', 'No escrow account is still free. Try again.')); return; }
+          chosen = again.id;
+          const fresh = await loadSnapshot(p2pConfig);
+          const freshClock = fresh.headTime ?? clock;
+          rows = fresh.customOps.length ? await ordersFromSnapshot(fresh, { ...ctx, now: freshClock }) : rows;
+          ok = await escrowStillFree(api, resolved.registrar, chosen, rows, freshClock);
+        }
+        if (chosen !== preview.escrow) {
+          const rebuilt = prepareOrder({
+            ad: ad.ad, adRef: ad.ref, user, escrow: chosen, escrowControlled: true, arbiter, usdAmount: units ?? '0', payMethod: pay, whitelistOk, merchantAvailable, now: clock,
             limits: resolved.limits, arbiterList: resolved.arbiters, rulesHash: resolved.rules ? `sha256:${resolved.rules.sha256}` : null,
-          }) : null;
-          if (!rebuilt || !rebuilt.ok) { setMessage(t('这个托管账户刚被别的订单用了，请再试一次。', 'Another order just took this escrow account. Try again.')); return; }
+          });
+          if (!rebuilt.ok) { setMessage(t('没有还能用的托管账户，请再试一次。', 'No escrow account is still free. Try again.')); return; }
           next = rebuilt.preview;
         }
       }
@@ -129,6 +141,13 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
       </form>
     </div>
   );
+}
+
+async function escrowStillFree(api: string, registrar: string, id: string, orders: readonly import('../lib/machine').OrderView[], now: number): Promise<boolean> {
+  if (blockedEscrows(orders, now).has(id)) return false;
+  const accounts = await loadAccounts(api, [id]).catch(() => null);
+  const account = accounts?.get(id);
+  return platformStillControls(account?.owner as AuthorityView | undefined, registrar) && platformStillControls(account?.active as AuthorityView | undefined, registrar);
 }
 
 function btsLabel(limits: Limits): string {

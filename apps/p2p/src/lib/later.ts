@@ -209,9 +209,12 @@ export function refundUnassignedOps(registrar: string, escrow: string, rows: rea
 export const PUBLISH_KEY = 'current';
 
 /** 重新发布时保留已有的基金会和平台账户。基金会为空时不发布。 */
-export function paramsForPublish(current: ParamsRecord | null, input: { foundation: string; platform?: string; registrar?: string; rating?: string; reserve: string; now: number }): ParamsRecord | null {
+export function paramsForPublish(current: ParamsRecord | null, input: { foundation: string; platform?: string; registrar?: string; rating?: string; reserve: string; now: number; signer?: string; clearRegistrar?: boolean; clearRating?: boolean }): ParamsRecord | null {
   if (!ACCOUNT_RE.test(input.foundation)) return null;
   const reserve = /^[1-9]\d*$/.test(input.reserve) ? input.reserve : DEFAULT_RESERVE;
+  const platform = input.platform && ACCOUNT_RE.test(input.platform) ? input.platform : current?.platform && ACCOUNT_RE.test(current.platform) ? current.platform : input.signer && ACCOUNT_RE.test(input.signer) ? input.signer : '';
+  const registrar = input.clearRegistrar ? '' : input.registrar && ACCOUNT_RE.test(input.registrar) ? input.registrar : current?.registrar ?? '';
+  const rating = input.clearRating ? '' : input.rating && ACCOUNT_RE.test(input.rating) ? input.rating : current?.rating_publisher ?? '';
   return {
     p: 'cwp2p', v: 1, t: 'params',
     accept_secs: current?.accept_secs ?? 900,
@@ -233,9 +236,9 @@ export function paramsForPublish(current: ParamsRecord | null, input: { foundati
     pay: current?.pay?.length ? current.pay : ['alipay', 'wechat', 'bank'],
     ts: input.now,
     foundation: input.foundation,
-    ...(input.platform && ACCOUNT_RE.test(input.platform) ? { platform: input.platform } : current?.platform ? { platform: current.platform } : {}),
-    ...(input.registrar && ACCOUNT_RE.test(input.registrar) ? { registrar: input.registrar } : {}),
-    ...(input.rating && ACCOUNT_RE.test(input.rating) ? { rating_publisher: input.rating } : {}),
+    ...(platform ? { platform } : {}),
+    ...(registrar ? { registrar } : {}),
+    ...(rating ? { rating_publisher: rating } : {}),
     escrow_reserve: reserve,
   };
 }

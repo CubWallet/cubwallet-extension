@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig } from '../lib/config';
 import {
-  approveProposal, bondRefundProposal, escrowAuthorityIssue, extraRefunds, proposalAgrees, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
+  approveProposal, bondRefundProposal, compensationFromTransfers, escrowAuthorityIssue, extraRefunds, proposalCheck, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
   type AuthorityView,
 } from '../lib/flow';
 import { compensatedSettle, feeSplit, settleRejectOp } from '../lib/later';
@@ -63,7 +63,7 @@ export function ProposalButtons({ order, me, registrar = null, onSign }: { order
   const proposals = useProposals(order.order.escrow);
   const extras = extraRefunds(order, registrar);
   const matched = proposals.flatMap((item) => {
-    const kind = proposalKind(item.transfers, order);
+    const kind = proposalKind(item.transfers, order, registrar);
     return kind ? [{ ...item, kind }] : [];
   });
   if (!matched.length) return null;
@@ -74,7 +74,7 @@ export function ProposalButtons({ order, me, registrar = null, onSign }: { order
         const label = item.kind === 'release' ? t('放币提案', 'Release') : item.kind === 'cancel' ? t('协商取消提案', 'Cancel') : item.kind === 'ruling' ? t('裁决提案', 'Ruling') : t('退回保证金提案', 'Bond refund');
         const buyerSide = me === order.parties.user || me === order.parties.merchant;
         const can = !item.approved.includes(me) && (item.kind === 'ruling' ? buyerSide : party && (item.kind === 'release' ? me === order.parties.coinBuyer || me === order.parties.coinSeller : true));
-        const agrees = proposalAgrees(order, item.kind, item.transfers, extras);
+        const check = proposalCheck(order, item.kind, item.transfers, extras);
         return (
           <div key={item.id}>
             <div className="inline-form">
@@ -82,7 +82,8 @@ export function ProposalButtons({ order, me, registrar = null, onSign }: { order
               {can ? <button type="button" className="trade-btn buy" data-testid={`approve-${item.kind}`} onClick={() => void onSign([approveProposal(me, item.id)])}>{t('批准', 'Approve')}</button> : <span className="muted small">{item.approved.length ? t('已有批准', 'Approved') : t('等待批准', 'Waiting')}</span>}
             </div>
             <ul className="muted small" data-testid="proposal-lines">{item.transfers.map((line, index) => <li key={`${item.id}-${index}`}>{line.from} → {line.to} {line.amount} {line.asset}</li>)}</ul>
-            {agrees ? null : <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p>}
+            {check === 'mismatch' ? <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p> : null}
+            {check === 'pending' ? <p className="muted small" data-testid="proposal-pending">{t('胜诉方和交易币去向还没有链上记录，这两项尚未核对。基金会收款已经按已发布的账户核对。', 'The winner and coin destination are not on chain yet, so those two are not checked. The foundation receipt is checked against the published account.')}</p> : null}
           </div>
         );
       })}
@@ -94,9 +95,11 @@ export function ProposalButtons({ order, me, registrar = null, onSign }: { order
 export function CancelControls({ order, me, now, registrar = null, onSign }: { order: OrderView; me: string; now: number; registrar?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const proposals = useProposals(order.order.escrow);
-  const cancel = proposals.find((item) => proposalKind(item.transfers, order) === 'cancel');
+  const cancel = proposals.find((item) => proposalKind(item.transfers, order, registrar) === 'cancel');
+  const derived = cancel ? compensationFromTransfers(order, cancel.transfers, registrar) : null;
   const [feeFrom, setFeeFrom] = useState<'none' | 'buyer' | 'seller'>('none');
   const [fee, setFee] = useState('0');
+  const [note, setNote] = useState<string | null>(null);
   const open = order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating';
   const mine = me === order.parties.user || me === order.parties.merchant;
   if (!open || !mine) return null;
@@ -117,7 +120,8 @@ export function CancelControls({ order, me, now, registrar = null, onSign }: { o
       <ul className="muted small">{feeSplit(order, payer, fee).map((line, i) => <li key={i}>{line.kind} {line.amount} → {line.to}</li>)}</ul>
       <div className="inline-form">
         <button type="submit" className="ghost" data-testid="propose-cancel">{t('提出结算', 'Propose settlement')}</button>
-        {cancel ? <button type="button" className="ghost" data-testid="record-cancel" onClick={() => void onSign([settleOfferOp(me, order, cancel.id, now, payer, fee)])}>{t('写入协商记录', 'Record the offer')}</button> : null}
+        {cancel ? <button type="button" className="ghost" data-testid="record-cancel" onClick={() => { if (!derived) { setNote(t('从提案里读不出补偿金额，先不要写入协商记录。', 'The compensation could not be read from the proposal, so the record was not written.')); return; } setNote(null); void onSign([settleOfferOp(me, order, cancel.id, now, derived.feeFrom, derived.feeAmount)]); }}>{t('写入协商记录', 'Record the offer')}</button> : null}
+        {note ? <p className="hint warn-t" data-testid="record-note">{note}</p> : null}
         {cancel && order.offerBy && order.offerBy !== me ? <button type="button" className="ghost" data-testid="reject-settle" onClick={() => void onSign([settleRejectOp(me, order.id, cancel.id, now)])}>{t('拒绝', 'Reject')}</button> : null}
       </div>
     </form>

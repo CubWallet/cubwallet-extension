@@ -241,13 +241,22 @@ export function transfersOf(ops: readonly unknown[]): ParsedTransfer[] {
 
 export interface ExtraRefund { to: string; amount: string; asset: string }
 
-/** 不属于订单双方、也不属于登记账户的净转入。净额是转入减去已经转回同一账户的金额。 */
+/**
+ * 不属于订单双方、也不属于登记账户的净转入。
+ * 只扣已经退回的部分。放币、结算、裁决和保证金支付不算退回。
+ */
 export function extraRefunds(order: OrderView, registrar: string | null): ExtraRefund[] {
   const keep = new Set([order.parties.user, order.parties.merchant, order.parties.coinBuyer, order.parties.coinSeller]);
   if (registrar) keep.add(registrar);
   const net = new Map<string, bigint>();
   for (const row of order.credits ?? []) addNet(net, row.from, row.asset, row.amount);
-  for (const row of order.payouts ?? []) addNet(net, row.to, row.asset, `-${row.amount}`);
+  for (const row of order.payouts ?? []) {
+    if (keep.has(row.to) || !/^(0|[1-9]\d*)$/.test(row.amount)) continue;
+    const protocol = protocolPayment(order, row.to, row.asset);
+    const paid = BigInt(row.amount);
+    const refunded = protocol > 0n && paid >= protocol ? paid - protocol : paid;
+    if (refunded > 0n) addNet(net, row.to, row.asset, `-${refunded.toString()}`);
+  }
   return [...net.entries()].flatMap(([key, amount]) => {
     if (amount <= 0n) return [];
     const [from, asset] = key.split('\n') as [string, string];
@@ -256,14 +265,25 @@ export function extraRefunds(order: OrderView, registrar: string | null): ExtraR
   });
 }
 
+/** 裁决、放币、结算里本来就要付的金额。超出的部分才是退回。 */
+function protocolPayment(order: OrderView, account: string, asset: string): bigint {
+  const bond = /^(0|[1-9]\d*)$/.test(order.order.bond) ? BigInt(order.order.bond) : 0n;
+  if (asset === USD_ASSET && (account === order.parties.coinBuyer || account === order.parties.coinSeller)) return BigInt(order.order.amount.amount);
+  if (asset !== BTS_ASSET) return 0n;
+  if (account === order.parties.user || account === order.parties.merchant) return bond * 2n;
+  if (account === order.order.arbiter || (order.order.backup_arbiter && account === order.order.backup_arbiter)) return bond / 10n;
+  if (order.foundation && account === order.foundation) return (bond * 2n) / 5n;
+  return 0n;
+}
+
 function addNet(net: Map<string, bigint>, account: string, asset: string, amount: string) {
   if (!/^-?(0|[1-9]\d*)$/.test(amount)) return;
   const key = `${account}\n${asset}`;
   net.set(key, (net.get(key) ?? 0n) + BigInt(amount));
 }
 
-export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView): 'release' | 'cancel' | 'bond_refund' | 'ruling' | null {
-  const fromEscrow = transfers.filter((item) => item.from === order.order.escrow);
+export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView, registrar: string | null = null): 'release' | 'cancel' | 'bond_refund' | 'ruling' | null {
+  const fromEscrow = stripExtras(transfers.filter((item) => item.from === order.order.escrow), extraRefunds(order, registrar));
   if (!fromEscrow.length) return null;
   const bond = BigInt(order.order.bond);
   const amount = BigInt(order.order.amount.amount);
@@ -292,6 +312,30 @@ function looksLikeRuling(rows: readonly ParsedTransfer[], order: OrderView, bond
   const foundationPaid = rows.some((item) => item.asset === BTS_ASSET && !known.has(item.to) && BigInt(item.amount) >= share);
   const winnerPaid = sumTo(rows, order.parties.user, BTS_ASSET) >= winnerAmt || sumTo(rows, order.parties.merchant, BTS_ASSET) >= winnerAmt;
   return arbiterPaid && foundationPaid && winnerPaid;
+}
+
+export function compensationFromTransfers(order: OrderView, transfers: readonly ParsedTransfer[], registrar: string | null = null): { feeFrom: 'buyer' | 'seller' | null; feeAmount: string } | null {
+  const core = stripExtras(transfers.filter((item) => item.from === order.order.escrow), extraRefunds(order, registrar));
+  const bond = BigInt(order.order.bond);
+  const buyerGot = sumTo(core, order.parties.coinBuyer, BTS_ASSET);
+  const sellerGot = sumTo(core, order.parties.coinSeller, BTS_ASSET);
+  if (buyerGot + sellerGot !== bond * 2n) return null;
+  if (buyerGot === bond && sellerGot === bond) return { feeFrom: null, feeAmount: '0' };
+  if (buyerGot < bond && sellerGot === bond * 2n - buyerGot) return { feeFrom: 'buyer', feeAmount: (bond - buyerGot).toString() };
+  if (sellerGot < bond && buyerGot === bond * 2n - sellerGot) return { feeFrom: 'seller', feeAmount: (bond - sellerGot).toString() };
+  return null;
+}
+
+export type ProposalCheck = 'ok' | 'mismatch' | 'pending';
+
+export function proposalCheck(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = []): ProposalCheck {
+  if (kind !== 'ruling') return proposalAgrees(order, kind, transfers, extras) ? 'ok' : 'mismatch';
+  const core = stripExtras(transfers.filter((item) => item.from === order.order.escrow), extras);
+  const inferred = inferRuling(core, order);
+  if (!inferred) return 'mismatch';
+  if (order.foundation && inferred.foundation !== order.foundation) return 'mismatch';
+  if (!order.resolvedWinner || !order.usdTo || !order.rulingArbiter) return 'pending';
+  return proposalAgrees(order, kind, transfers, extras) ? 'ok' : 'mismatch';
 }
 
 export function proposalAgrees(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = []): boolean {
@@ -328,12 +372,26 @@ function cancelLike(order: OrderView, extras: readonly ExtraRefund[], now: numbe
   return proposalOf(order.parties.user, ops.length ? ops : [xfer(escrow, order.parties.user, order.order.bond, BTS_ASSET)], now);
 }
 
+function stripExtras(rows: readonly ParsedTransfer[], extras: readonly ExtraRefund[]): ParsedTransfer[] {
+  const left = extras.map((item) => ({ ...item, left: BigInt(item.amount) }));
+  const core: ParsedTransfer[] = [];
+  for (const row of rows) {
+    const hit = left.find((item) => item.to === row.to && item.asset === row.asset && item.left > 0n);
+    if (!hit) { core.push(row); continue; }
+    const amount = BigInt(row.amount);
+    const used = amount < hit.left ? amount : hit.left;
+    hit.left -= used;
+    if (amount > used) core.push({ ...row, amount: (amount - used).toString() });
+  }
+  return core.filter((row) => BigInt(row.amount) > 0n);
+}
+
 function rulingExpected(order: OrderView, rows: readonly ParsedTransfer[], extras: readonly ExtraRefund[]): ParsedTransfer[] {
-  const inferred = inferRuling(rows, order);
+  const inferred = inferRuling(stripExtras(rows, extras), order);
   if (!inferred) return [];
-  if (order.resolvedWinner && order.resolvedWinner !== inferred.winner) return [];
-  if (order.usdTo && order.usdTo !== inferred.usdTo) return [];
-  if (order.rulingArbiter && order.rulingArbiter !== inferred.arbiter) return [];
+  if (order.foundation && inferred.foundation !== order.foundation) return [];
+  if (!order.resolvedWinner || !order.usdTo || !order.rulingArbiter) return [];
+  if (order.resolvedWinner !== inferred.winner || order.usdTo !== inferred.usdTo || order.rulingArbiter !== inferred.arbiter) return [];
   const bond = BigInt(order.order.bond);
   const winnerId = inferred.winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
   const lines: ParsedTransfer[] = [];

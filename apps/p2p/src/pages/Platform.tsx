@@ -274,19 +274,26 @@ function PublishDesk({ me, published, limits, onSign }: { me: string; published:
   const [registrar, setRegistrar] = useState(current?.registrar ?? '');
   const [rating, setRating] = useState(current?.rating_publisher ?? '');
   const [foundation, setFoundation] = useState(current?.foundation ?? '');
+  const [platformId, setPlatformId] = useState(current?.platform ?? me);
+  const [clearRegistrar, setClearRegistrar] = useState(false);
+  const [clearRating, setClearRating] = useState(false);
   const [arbiterText, setArbiterText] = useState(arbiters.join('\n'));
   const [ruleText, setRuleText] = useState(rules?.text ?? '');
   const [preview, setPreview] = useState('');
   const [note, setNote] = useState<string | null>(null);
-  const paramsRecord = () => paramsForPublish(current ?? null, { foundation, platform: me, registrar, rating, reserve, now: Math.floor(Date.now() / 1000) });
+  const paramsRecord = () => paramsForPublish(current ?? null, { foundation, platform: platformId, registrar, rating, reserve, now: Math.floor(Date.now() / 1000), signer: me, clearRegistrar, clearRating });
   return (
     <section data-testid="publish-desk">
       <h2>{t('发布', 'Publish')}</h2>
       <p className="muted small">{t('只由平台账户签名。发布前可以预览。签名后页面会重新读取。', 'Only the platform account signs. Preview before publishing. The page reads the chain again after signing.')}</p>
       <form className="ad-form" onSubmit={(e) => e.preventDefault()}>
         <label>{t('基金会账户', 'Foundation')}<input value={foundation} onChange={(e) => setFoundation(e.target.value)} data-testid="publish-foundation" /></label>
+        <label>{t('平台账户', 'Platform')}<input value={platformId} onChange={(e) => setPlatformId(e.target.value)} data-testid="publish-platform" /></label>
         <label>{t('登记账户', 'Registrar')}<input value={registrar} onChange={(e) => setRegistrar(e.target.value)} data-testid="publish-registrar" /></label>
+        <label><input type="checkbox" checked={clearRegistrar} onChange={(e) => setClearRegistrar(e.target.checked)} />{t('清除已发布的登记账户', 'Clear the published registrar')}</label>
         <label>{t('评级发布账户', 'Rating publisher')}<input value={rating} onChange={(e) => setRating(e.target.value)} data-testid="publish-rating" /></label>
+        <label><input type="checkbox" checked={clearRating} onChange={(e) => setClearRating(e.target.checked)} />{t('清除已发布的评级发布账户', 'Clear the published rating account')}</label>
+        <p className="muted small">{t('输入框留空会保留当前已发布的登记账户和评级发布账户。只有勾选清除才会删掉。', 'An empty field keeps the published registrar and rating account. They are removed only when clear is checked.')}</p>
         <label>{t('托管储备 BTS 最小单位', 'Escrow reserve in BTS units')}<input value={reserve} onChange={(e) => setReserve(e.target.value)} data-testid="publish-reserve" /></label>
         <button type="button" className="ghost" onClick={() => { const next = paramsRecord(); if (!next) { setNote(t('请先填写基金会账户。', 'Enter the foundation account before publishing.')); return; } setNote(null); setPreview(JSON.stringify(next)); }}>{t('预览参数', 'Preview params')}</button>
         <button type="button" className="trade-btn buy" data-testid="publish-params" onClick={() => { const next = paramsRecord(); if (!next) { setNote(t('请先填写基金会账户。', 'Enter the foundation account before publishing.')); return; } setNote(null); void onSign([paramsPublishOp(me, next)]).catch((e: Error) => setNote(e.message)); }}>{t('签名发布参数', 'Sign params')}</button>

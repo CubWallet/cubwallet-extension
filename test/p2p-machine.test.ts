@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyze } from '../apps/p2p/src/lib/machine';
+import { proposalAgrees, transfersOf } from '../apps/p2p/src/lib/flow';
+import { compensatedSettle } from '../apps/p2p/src/lib/later';
 import { adMatchesFilters, cnyLimit, formatUsdAmount, merchantCredit, sortAds } from '../apps/p2p/src/lib/listing';
 import { ARBITER, BOND, ESCROW, FOUNDATION, MERCHANT, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
@@ -213,6 +215,38 @@ describe('订单状态机', () => {
     const credit = merchantCredit([buyerCoins.orders[0]!], MERCHANT, 2_000);
     expect(credit.trades).toBe(0);
     expect(credit.rate).toBeNull();
+  });
+
+  it('拒绝协商后不再沿用旧的补偿金额', () => {
+    resetSeq();
+    const offered = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+      custom(1_300, USER, {
+        p: 'cwp2p', v: 1, t: 'settle_offer', o: orderId(), proposal: '1.10.9', fee_payer: 'buyer', reason: 'mutual_cancel', ts: 1_300,
+        split: [{ to: 'seller', amount: '1000000', asset: BTS, kind: 'fee' }],
+      }),
+    ], ctx(sampleAd(), 1_400));
+    expect(offered.orders[0]?.settleFeeFrom).toBe('buyer');
+    resetSeq();
+    const rejected = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+      custom(1_300, USER, {
+        p: 'cwp2p', v: 1, t: 'settle_offer', o: orderId(), proposal: '1.10.9', fee_payer: 'buyer', reason: 'mutual_cancel', ts: 1_300,
+        split: [{ to: 'seller', amount: '1000000', asset: BTS, kind: 'fee' }],
+      }),
+      custom(1_400, MERCHANT, { p: 'cwp2p', v: 1, t: 'settle_reject', o: orderId(), proposal: '1.10.9', reason: 'disagree', ts: 1_400 }),
+    ], ctx(sampleAd(), 1_500));
+    const order = rejected.orders[0];
+    expect(order?.settleFeeFrom ?? null).toBeNull();
+    expect(order?.settleFeeAmount ?? null).toBeNull();
+    const full = transfersOf((compensatedSettle(USER, order!, null, '0', 1_500)[1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(proposalAgrees(order!, 'cancel', full)).toBe(true);
   });
 });
 

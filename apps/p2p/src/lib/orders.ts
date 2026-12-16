@@ -135,10 +135,10 @@ export function nextStorageId(id: string): string {
   return `${parts[0]}.${parts[1]}.${BigInt(parts[2] ?? '0') + 1n}`;
 }
 
-export async function pickEscrow(registrar: string | null, apiUrl: string, orders: readonly OrderView[], fetchFn: FetchLike = fetch, now = Math.floor(Date.now() / 1000), random: () => number = Math.random): Promise<{ id: string; controlled: boolean } | null> {
+export async function pickEscrow(registrar: string | null, apiUrl: string, orders: readonly OrderView[], fetchFn: FetchLike = fetch, now = Math.floor(Date.now() / 1000), random: () => number = Math.random, exclude?: ReadonlySet<string>): Promise<{ id: string; controlled: boolean } | null> {
   if (!registrar) return null;
   const blocked = blockedEscrows(orders, now);
-  const free = (await loadEscrowCatalog(registrar, apiUrl, fetchFn)).filter((id) => !blocked.has(id));
+  const free = (await loadEscrowCatalog(registrar, apiUrl, fetchFn)).filter((id) => !blocked.has(id) && !exclude?.has(id));
   if (!free.length) return null;
   const accounts = await loadAccounts(apiUrl, free, fetchFn);
   const ready = free.filter((id) => {

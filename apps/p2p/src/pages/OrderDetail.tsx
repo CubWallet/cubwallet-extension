@@ -141,7 +141,7 @@ export function OrderDetail({ id }: { id: string }) {
           <PayInfoPanel order={order} me={me ?? null} ops={snap?.customOps ?? []} onSign={send} />
           {message ? <p className="hint">{message}</p> : null}
         </div>
-      ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{taken ? t('这个托管账户刚被另一笔订单用了，保证金会按原路退回。', 'Another order just took this escrow account. The bond will be returned the same way it arrived.') : t('没有找到这个订单。', 'This order was not found.')}</p> : null}
+      ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{taken ? t('这个托管账户刚被另一笔订单用了。保证金会由登记账户按原路退回，可能需要一点时间。', 'Another order just took this escrow account. The registrar will return the bond the same way it arrived. That can take a while.') : t('没有找到这个订单。', 'This order was not found.')}</p> : null}
     </section>
   );
 }

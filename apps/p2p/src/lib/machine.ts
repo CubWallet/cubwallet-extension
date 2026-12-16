@@ -56,6 +56,8 @@ export interface OrderView {
   settleFeeAmount?: string | null;
   usdTo?: 'buyer' | 'seller' | null;
   rulingArbiter?: string | null;
+  /** 已解析的基金会账户。用来核对裁决提案，不从提案本身猜测。 */
+  foundation?: string | null;
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
@@ -253,6 +255,8 @@ function applyEvent(book: Book, record: P2pRecord, op: ChainOp) {
     case 'settle_reject':
       live.offerOpen = false;
       live.offerProposal = null;
+      live.settleFeeFrom = null;
+      live.settleFeeAmount = null;
       live.state = book.base === 'unfunded' ? 'accepted' : book.base;
       break;
     case 'nopay_claim':
@@ -467,6 +471,7 @@ function toView(book: Book): OrderView {
     settleFeeAmount: live.settleFeeAmount,
     usdTo: live.usdTo,
     rulingArbiter: live.rulingArbiter,
+    foundation: book.foundation,
     disputeTime: live.disputeTime,
     resolvedTime: live.resolvedTime,
     resolvedWinner: live.resolvedWinner,
