@@ -28,14 +28,48 @@ export function rememberedChatKey(orderId: string): Uint8Array | undefined {
   return chatKeys.get(orderId);
 }
 
-export function chatKeyRecords(ops: readonly ChainOp[], orderId: string): { payer: string; to: string; from_key: string; nonce: string; cipher: string }[] {
-  const out: { payer: string; to: string; from_key: string; nonce: string; cipher: string }[] = [];
+export interface ChatKeyHit { time: number; payer: string; to: string; from_key: string; to_key: string; nonce: string; cipher: string }
+
+/** 同一订单若几乎同时出现两把密钥，双方都用更早的那把；时间相同则按发送账户排序，结果稳定。 */
+export function chatKeyPeer(hit: ChatKeyHit, me: string): string {
+  return hit.payer === me ? hit.to_key : hit.from_key;
+}
+
+export function earliestPartyKey(records: readonly ChatKeyHit[], me: string, counterparty: string): ChatKeyHit | null {
+  const mine = records.filter((item) => (item.payer === me || item.payer === counterparty) && (item.to === me || item.to === counterparty));
+  return earliestChatKey(mine);
+}
+
+export function earliestChatKey(records: readonly ChatKeyHit[]): ChatKeyHit | null {
+  if (!records.length) return null;
+  return [...records].sort((a, b) => a.time - b.time || (a.payer < b.payer ? -1 : a.payer > b.payer ? 1 : 0))[0] ?? null;
+}
+
+export function packBody(kind: 'pay' | 'chat', text: string): string {
+  return `${kind}\n${text}`;
+}
+
+export function unpackBody(text: string): { kind: 'pay' | 'chat'; text: string } {
+  if (text.startsWith('pay\n')) return { kind: 'pay', text: text.slice(4) };
+  if (text.startsWith('chat\n')) return { kind: 'chat', text: text.slice(5) };
+  return { kind: 'chat', text };
+}
+
+/** 付款截止区块。用链头区块和链头时间，按 3 秒一块回推或前推。 */
+export function deadlineBlock(headBlock: number, headTime: number, deadlineTime: number, interval = 3): number {
+  if (!Number.isFinite(headBlock) || headBlock < 1) return 1;
+  const steps = Math.round((deadlineTime - headTime) / interval);
+  return Math.max(1, headBlock + steps);
+}
+
+export function chatKeyRecords(ops: readonly ChainOp[], orderId: string): ChatKeyHit[] {
+  const out: ChatKeyHit[] = [];
   for (const op of ops) {
     if (op.op.type !== 'custom' || !op.op.data || typeof op.op.data !== 'object') continue;
-    const data = op.op.data as { t?: unknown; o?: unknown; to?: unknown; from_key?: unknown; nonce?: unknown; cipher?: unknown };
+    const data = op.op.data as { t?: unknown; o?: unknown; to?: unknown; from_key?: unknown; to_key?: unknown; nonce?: unknown; cipher?: unknown };
     if (data.t !== 'chat_key' || data.o !== orderId) continue;
-    if (typeof data.to !== 'string' || typeof data.from_key !== 'string' || typeof data.nonce !== 'string' || typeof data.cipher !== 'string') continue;
-    out.push({ payer: op.op.payer, to: data.to, from_key: data.from_key, nonce: data.nonce, cipher: data.cipher });
+    if (typeof data.to !== 'string' || typeof data.from_key !== 'string' || typeof data.to_key !== 'string' || typeof data.nonce !== 'string' || typeof data.cipher !== 'string') continue;
+    out.push({ time: op.blockTime, payer: op.op.payer, to: data.to, from_key: data.from_key, to_key: data.to_key, nonce: data.nonce, cipher: data.cipher });
   }
   return out;
 }

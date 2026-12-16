@@ -9,7 +9,7 @@ function live(over: Partial<OrderLive> = {}): OrderLive {
   return {
     id: TRX, parties: { side: 'sell', merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
     order: sampleOrder(ad), state: 'ordered', terminal: false, orderTime: 1000,
-    acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, resolvedTime: null, escalated: false,
+    acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, escalated: false,
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
     bond: 50_000_000n, paid: false, disputeOpen: false,
     acceptSecs: 900, transferSecs: 900, paySecs: 1800, settleSecs: 7200, statementSecs: 43_200, arbSecs: 86_400,

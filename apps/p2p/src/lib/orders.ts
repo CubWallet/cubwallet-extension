@@ -70,6 +70,13 @@ export interface EscrowProposal {
   approved: string[];
 }
 
+export async function loadHeadBlock(apiUrl: string, fetchFn: FetchLike = fetch): Promise<{ block: number; time: number } | null> {
+  const head = await nodeCall(apiUrl, 'database', 'get_dynamic_global_properties', [], fetchFn) as { head_block_number?: number; time?: string };
+  const time = chainTime(head?.time);
+  if (!head?.head_block_number || time == null) return null;
+  return { block: Number(head.head_block_number), time };
+}
+
 export async function loadEscrowProposals(apiUrl: string, escrow: string, fetchFn: FetchLike = fetch): Promise<EscrowProposal[]> {
   const rows = await nodeCall(apiUrl, 'database', 'get_proposed_transactions', [escrow], fetchFn) as {
     id?: string;

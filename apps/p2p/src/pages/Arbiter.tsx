@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
-import { escalateOp, rulingProposal } from '../lib/later';
+import { escalateOp, isRulingTransfer, resolvedOp, rulingLines, rulingProposal, rulingSplit } from '../lib/later';
+import { useProposals } from './OrderTools';
+import type { ChainOp } from '../lib/events';
 import { formatRemain, STATUS_LABEL } from '../lib/labels';
 import { remainSecs } from '../lib/flow';
 import type { OrderView } from '../lib/machine';
@@ -14,6 +16,7 @@ export function ArbiterPage() {
   const wallet = useWallet();
   const me = wallet.account?.id ?? null;
   const [orders, setOrders] = useState<OrderView[]>([]);
+  const [ops, setOps] = useState<ChainOp[]>([]);
   const [foundation, setFoundation] = useState<string | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [message, setMessage] = useState<string | null>(null);
@@ -24,7 +27,7 @@ export function ArbiterPage() {
     loadSnapshot(p2pConfig).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-      if (alive) { setNow(clock); setFoundation(resolved.foundation); }
+      if (alive) { setNow(clock); setFoundation(resolved.foundation); setOps(snap.customOps); }
       const rows = await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits });
       if (alive) setOrders(rows.filter((order) => order.order.arbiter === me || order.order.backup_arbiter === me));
     }).catch((e: Error) => { if (alive) setMessage(e.message); });
@@ -61,8 +64,9 @@ export function ArbiterPage() {
                 <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
                 <td>{formatRemain(left)}</td>
                 <td className="trade-col">
-                  {foundation && me ? <button type="button" className="trade-btn sell" onClick={() => void send([rulingProposal(me, order, 'seller', foundation, now)])}>{t('裁决给卖币方', 'Rule for the seller')}</button> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
+                  {foundation && me ? <RulingBox order={order} me={me} foundation={foundation} now={now} onSign={send} /> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
                   {order.order.backup_arbiter && late && me ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
+                  <Statements order={order} ops={ops} me={me} />
                 </td>
               </tr>
             );
@@ -71,5 +75,50 @@ export function ArbiterPage() {
       </table>
       {message ? <p className="hint">{message}</p> : null}
     </section>
+  );
+}
+
+export function RulingBox({ order, me, foundation, now, onSign }: { order: OrderView; me: string; foundation: string; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+  const t = useT();
+  const [winner, setWinner] = useState<'buyer' | 'seller'>('seller');
+  const [fraud, setFraud] = useState(false);
+  const proposals = useProposals(order.order.escrow);
+  const hit = proposals.find((item) => isRulingTransfer(item.transfers, order.order.arbiter, foundation));
+  return (
+    <div data-testid="ruling-box">
+      <ul className="muted small" data-testid="ruling-lines">{rulingLines(order, winner, foundation).map((line) => <li key={line}>{line}</li>)}</ul>
+      <label><input type="checkbox" checked={fraud} onChange={(e) => setFraud(e.target.checked)} />{t('理由记为欺诈', 'Record the reason as fraud')}</label>
+      <div className="inline-form">
+        <button type="button" className={winner === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="rule-buyer" onClick={() => setWinner('buyer')}>{t('裁决给买币方', 'Rule for the buyer')}</button>
+        <button type="button" className={winner === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="rule-seller" onClick={() => setWinner('seller')}>{t('裁决给卖币方', 'Rule for the seller')}</button>
+        <button type="button" className="ghost" data-testid="rule-sign" onClick={() => void onSign([rulingProposal(me, order, winner, foundation, now), resolvedOp(me, order.id, winner, fraud ? 'fraud' : 'ruling', now)])}>{t('签名裁决', 'Sign the ruling')}</button>
+      </div>
+      {hit ? <button type="button" className="ghost" data-testid="write-split" onClick={() => void onSign([rulingSplit(me, order, winner, hit.id, now)])}>{t('写入分配记录', 'Write the split')} {hit.id}</button> : <p className="muted small">{t('提案上链后可以写入分配记录。', 'The split record can be written after the proposal is on chain.')}</p>}
+    </div>
+  );
+}
+
+function Statements({ order, ops, me }: { order: OrderView; ops: readonly ChainOp[]; me: string | null }) {
+  const t = useT();
+  const wallet = useWallet();
+  const [text, setText] = useState<string | null>(null);
+  const rows = ops.flatMap((op) => {
+    if (op.op.type !== 'custom' || !op.op.data || typeof op.op.data !== 'object') return [];
+    const data = op.op.data as { t?: string; o?: string; from_key?: string; nonce?: string; cipher?: string; role?: string };
+    if (data.t !== 'statement' || data.o !== order.id || !data.from_key || !data.nonce || !data.cipher) return [];
+    return [{ role: data.role, from: data.from_key, nonce: data.nonce, cipher: data.cipher }];
+  });
+  if (!rows.length) return null;
+  return (
+    <div data-testid="arbiter-statements">
+      <p>{t('陈述', 'Statements')} {rows.length}</p>
+      {rows.map((row) => <p key={row.nonce} className="muted small">{row.role}: {text ?? t('加密陈述', 'Encrypted statement')}</p>)}
+      {me ? <button type="button" className="ghost" onClick={() => void (async () => {
+        const row = rows[0];
+        if (!row) return;
+        const opened = await wallet.memo({ action: 'decrypt', account: me, peer: row.from, purpose: `解开订单 ${order.id.slice(0, 10)} 的陈述`, nonce: row.nonce, cipher: row.cipher });
+        if (opened.text) setText(opened.text);
+      })()}>{t('查看陈述', 'Read statement')}</button> : null}
+    </div>
   );
 }

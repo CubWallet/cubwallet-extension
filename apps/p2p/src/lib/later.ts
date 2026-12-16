@@ -3,7 +3,7 @@
  * 只构造操作，不签名。不包含自动签名程序。
  */
 import type { OrderView } from './machine';
-import { BTS_ASSET, CUSTOM_OP_ID, USD_ASSET, type SplitLine } from './protocol';
+import { BTS_ASSET, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, TRX_RE, USD_ASSET, type SplitLine } from './protocol';
 import { encodeEventData } from './storage';
 import { chainStamp, proposalDeadline, type FlowOp } from './flow';
 
@@ -33,8 +33,33 @@ export function delistAllOp(merchant: string, deposit: string, now: number): Flo
   return eventOp(merchant, { p: 'cwp2p', v: 1, t: 'delist_all', merchant, deposit_account: deposit, ts: now });
 }
 
-export function depositSlashOp(platform: string, merchant: string, deposit: string, amount: string, to: string, orderId: string, now: number): FlowOp {
-  return eventOp(platform, { p: 'cwp2p', v: 1, t: 'deposit_slash', merchant, deposit_account: deposit, amount, asset: BTS_ASSET, to, reason: orderId || 'fraud', tx: '0'.repeat(40), ts: now });
+export function depositSlashProposal(platform: string, deposit: string, to: string, amount: string, now: number): FlowOp {
+  return ['proposal_create', {
+    fee_paying_account: platform,
+    expiration_time: chainStamp(proposalDeadline(now)),
+    proposed_ops: [xfer(deposit, to, amount, BTS_ASSET)],
+    extensions: [],
+  }];
+}
+
+/** 扣除记录必须引用已经发生的转账。转账还没上链时不要写这条记录。 */
+export function depositSlashOp(platform: string, merchant: string, deposit: string, amount: string, to: string, orderId: string, tx: string, now: number): FlowOp {
+  if (!TRX_RE.test(tx) || /^0+$/.test(tx)) throw new Error('扣除记录要引用真实转账的 40 位交易 ID');
+  return eventOp(platform, { p: 'cwp2p', v: 1, t: 'deposit_slash', merchant, deposit_account: deposit, amount, asset: BTS_ASSET, to, reason: orderId || 'fraud', tx, ts: now });
+}
+
+export function committeeApprove(proposalId: string): FlowOp {
+  return ['proposal_update', {
+    fee_paying_account: COMMITTEE_ACCOUNT,
+    proposal: proposalId,
+    active_approvals_to_add: [COMMITTEE_ACCOUNT],
+    active_approvals_to_remove: [],
+    owner_approvals_to_add: [],
+    owner_approvals_to_remove: [],
+    key_approvals_to_add: [],
+    key_approvals_to_remove: [],
+    extensions: [],
+  }];
 }
 
 /** 展示保证金 28 天定时退回。到期取下架时刻加 28 天，审查期略短于这段时间。 */
@@ -111,6 +136,50 @@ export function rulingSplit(arbiter: string, order: OrderView, winner: 'buyer' |
     { to: 'foundation', amount: rest, asset: BTS_ASSET, kind: 'loser_to_foundation' },
   ];
   return eventOp(arbiter, { p: 'cwp2p', v: 1, t: 'ruling_split', o: order.id, proposal, winner, loser, split, ts: now });
+}
+
+export function resolvedOp(arbiter: string, orderId: string, winner: 'buyer' | 'seller', reason: string, now: number): FlowOp {
+  return eventOp(arbiter, { p: 'cwp2p', v: 1, t: 'resolved', o: orderId, winner, by: arbiter, reason, ts: now });
+}
+
+export function nopayRefundProposal(seller: string, order: OrderView, now: number): FlowOp {
+  return compensatedSettle(seller, order, null, '0', now);
+}
+
+export function nopayRefundEvent(seller: string, orderId: string, proposal: string, payer: string, now: number): FlowOp {
+  return eventOp(seller, { p: 'cwp2p', v: 1, t: 'nopay_refund', o: orderId, proposal, payer, reason: 'nopay', ts: now });
+}
+
+export function isRulingTransfer(transfers: readonly { to: string; asset: string }[], arbiter: string, foundation: string): boolean {
+  return transfers.some((item) => item.to === foundation && item.asset === BTS_ASSET) && transfers.some((item) => item.to === arbiter && item.asset === BTS_ASSET);
+}
+
+export function rulingLines(order: OrderView, winner: 'buyer' | 'seller', foundation: string): string[] {
+  const bond = BigInt(order.order.bond);
+  const winnerId = winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
+  const lines = [
+    `${order.order.amount.amount} USD → ${order.parties.coinSeller}`,
+    `${bond.toString()} BTS → ${winnerId}`,
+    `${(bond / 2n).toString()} BTS → ${winnerId}`,
+    `${(bond / 10n).toString()} BTS → ${order.order.arbiter}`,
+    `${((bond * 2n) / 5n).toString()} BTS → ${foundation}`,
+  ];
+  return lines;
+}
+
+/** 平台账户本人签名创建托管账户。名字带数字。权限先只交给平台，分配时再改成最终多签。 */
+export function escrowCreateOp(platform: string, name: string, memoKey: string): FlowOp {
+  const auth = { weight_threshold: 1, account_auths: [[platform, 1]] as [string, number][], key_auths: [] as [string, number][], address_auths: [] as [string, number][] };
+  return ['account_create', {
+    registrar: platform,
+    referrer: platform,
+    referrer_percent: 0,
+    name,
+    owner: auth,
+    active: auth,
+    options: { memo_key: memoKey, voting_account: '1.2.5', num_witness: 0, num_committee: 0, votes: [], extensions: [] },
+    extensions: {},
+  }];
 }
 
 export function assignEscrowOp(escrow: string, buyer: string, seller: string, arbiter: string, backup?: string): FlowOp {

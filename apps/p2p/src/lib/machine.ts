@@ -36,6 +36,7 @@ export interface OrderView {
   lockTime: number | null;
   paidTime: number | null;
   settleStarted: number | null;
+  offerBy: string | null;
   settleSecs: number;
   fundsSettled: boolean;
   terminal: boolean;
@@ -45,6 +46,8 @@ export interface OrderView {
   userBondOut: string;
   disputeTime: number | null;
   resolvedTime: number | null;
+  resolvedWinner: 'buyer' | 'seller' | null;
+  resolvedReason: string | null;
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
@@ -181,7 +184,7 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     id, parties, order, state: 'unfunded', terminal: false, orderTime: op.blockTime,
     acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, escalated: false,
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
-    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, ...windows,
+    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, ...windows,
   };
   books.set(id, { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: ctx.foundation });
   byEscrow.set(order.escrow, id);
@@ -259,8 +262,13 @@ function applyEvent(book: Book, record: P2pRecord, op: ChainOp) {
       live.statements[record.role] = true;
       break;
     case 'resolved':
+      live.resolvedTime = time;
+      live.resolvedWinner = record.winner;
+      live.resolvedReason = record.reason;
+      break;
     case 'ruling_split':
       live.resolvedTime = time;
+      live.resolvedWinner = record.winner;
       break;
     default:
       break;
@@ -393,6 +401,7 @@ function toView(book: Book): OrderView {
     lockTime: live.lockTime,
     paidTime: live.paidTime,
     settleStarted: live.settleStarted,
+    offerBy: live.offerBy,
     settleSecs: live.settleSecs,
     fundsSettled: live.terminal && (live.state === 'done' || live.state === 'settled' || live.state === 'nopay_dispute' || live.state === 'nopay_refund'),
     terminal: live.terminal,
@@ -402,6 +411,8 @@ function toView(book: Book): OrderView {
     userBondOut: outbound(book, live.parties.user, BTS_ASSET).toString(),
     disputeTime: live.disputeTime,
     resolvedTime: live.resolvedTime,
+    resolvedWinner: live.resolvedWinner,
+    resolvedReason: live.resolvedReason,
     acceptSecs: live.acceptSecs,
     transferSecs: live.transferSecs,
     paySecs: live.paySecs,

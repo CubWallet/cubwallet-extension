@@ -3,7 +3,9 @@ import { p2pConfig, resolveConfig } from '../lib/config';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
 import { STATUS_LABEL } from '../lib/labels';
 import type { OrderState, OrderView } from '../lib/machine';
-import { assignEscrowOp, depositSlashOp } from '../lib/later';
+import { approveProposal } from '../lib/flow';
+import { assignEscrowOp, committeeApprove, depositSlashOp, depositSlashProposal, escrowCreateOp } from '../lib/later';
+import { TRX_RE } from '../lib/protocol';
 import { ordersFromSnapshot } from '../lib/orders';
 import { useWallet } from '../lib/wallet-ctx';
 import { loadSnapshot } from '../lib/reader';
@@ -106,7 +108,7 @@ export function PlatformPage({ id }: { id?: string }) {
   );
 }
 
-function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const [escrow, setEscrow] = useState('1.2.');
   const [buyer, setBuyer] = useState('1.2.');
@@ -115,6 +117,12 @@ function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<
   const [backup, setBackup] = useState('');
   const [deposit, setDeposit] = useState('1.2.');
   const [merchant, setMerchant] = useState('1.2.');
+  const [slashTx, setSlashTx] = useState('');
+  const [proposal, setProposal] = useState('');
+  const [memoKey, setMemoKey] = useState('BTS');
+  const [count, setCount] = useState('2');
+  const [spare, setSpare] = useState('1');
+  const [names, setNames] = useState<string[]>([]);
   return (
     <section data-testid="escrow-desk">
       <h2>{t('托管账户', 'Escrow accounts')}</h2>
@@ -127,15 +135,43 @@ function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<
         <label>{t('备用仲裁人', 'Backup')}<input value={backup} onChange={(e) => setBackup(e.target.value)} /></label>
         <button type="submit" className="trade-btn buy" onClick={(e) => { e.preventDefault(); void onSign([assignEscrowOp(escrow, buyer, seller, arbiter, backup || undefined)]); }}>{t('设置最终权限并移除平台', 'Set the final authority')}</button>
       </form>
-      <form className="ad-form" onSubmit={(e) => { e.preventDefault(); void onSign([depositSlashOp(me, merchant, deposit, '50000000', me, 'complaint', Math.floor(Date.now() / 1000))]); }}>
+      <form className="ad-form" data-testid="escrow-create" onSubmit={(e) => {
+        e.preventDefault();
+        const made = namesFor('cwp2p-esc', Number(count));
+        const extra = namesFor('cwp2p-bak', Number(spare));
+        const all = [...made, ...extra];
+        setNames(all);
+        void onSign(all.map((name) => escrowCreateOp(me, name, memoKey)));
+      }}>
+        <h2>{t('批量创建', 'Batch create')}</h2>
+        <p className="muted small">{t('由平台账户签名。登记人是平台自己。协议要求的关联账户和百分比都设成平台自己和 0。名字带数字。创建后权限仍由平台持有，分配时再改成最终多签。', 'The platform account signs. The registrar is the platform account. The protocol account and percent fields are the platform itself and 0. Names contain digits. The platform keeps control until assignment.')}</p>
+        <label>{t('托管数量', 'Escrow count')}<input value={count} onChange={(e) => setCount(e.target.value)} data-testid="escrow-count" /></label>
+        <label>{t('备用数量', 'Spare count')}<input value={spare} onChange={(e) => setSpare(e.target.value)} data-testid="spare-count" /></label>
+        <label>{t('备注公钥', 'Memo public key')}<input value={memoKey} onChange={(e) => setMemoKey(e.target.value)} data-testid="escrow-memo" /></label>
+        <button type="submit" className="trade-btn buy" data-testid="create-escrow">{t('签名创建', 'Sign and create')}</button>
+        <ul>{names.map((name) => <li key={name}>{name}</li>)}</ul>
+      </form>
+      <form className="ad-form" data-testid="slash-form" onSubmit={(e) => { e.preventDefault(); void onSign([depositSlashProposal(me, deposit, me, '50000000', Math.floor(Date.now() / 1000))]); }}>
         <h2>{t('投诉与扣除', 'Complaints')}</h2>
-        <p className="muted small">{t('投诉没有单独的链上类型。确认违规后，由平台签名扣除展示保证金，原因写在扣除记录里。委员会仍需另行批准动用资金。', 'Complaints are not a separate chain record. After a violation is confirmed, the platform signs a display-deposit deduction. The committee still has to approve moving the funds.')}</p>
+        <p className="muted small">{t('先由平台创建扣除提案。平台和委员会都批准后提案才执行。扣除记录要等转账上链，填那笔交易的 40 位 ID，不能先写空交易号。', 'The platform creates the deduction proposal first. Both the platform and the committee must approve it. The slash record waits for the transfer and uses that 40-character transaction id.')}</p>
         <label>{t('商家', 'Merchant')}<input value={merchant} onChange={(e) => setMerchant(e.target.value)} /></label>
         <label>{t('展示保证金账户', 'Deposit')}<input value={deposit} onChange={(e) => setDeposit(e.target.value)} /></label>
-        <button type="submit" className="ghost">{t('扣除 500 BTS', 'Deduct 500 BTS')}</button>
+        <button type="submit" className="ghost">{t('创建扣除提案', 'Create deduction proposal')}</button>
+        <label>{t('提案', 'Proposal')}<input value={proposal} onChange={(e) => setProposal(e.target.value)} placeholder="1.10.x" data-testid="slash-proposal" /></label>
+        <div className="inline-form">
+          <button type="button" className="ghost" onClick={() => { if (/^1\.10\.\d+$/.test(proposal)) void onSign([approveProposal(me, proposal)]); }}>{t('平台批准', 'Platform approves')}</button>
+          <button type="button" className="ghost" onClick={() => { if (/^1\.10\.\d+$/.test(proposal)) void onSign([committeeApprove(proposal)]); }}>{t('委员会批准', 'Committee approves')}</button>
+        </div>
+        <label>{t('转账交易', 'Transfer id')}<input value={slashTx} onChange={(e) => setSlashTx(e.target.value)} data-testid="slash-tx" /></label>
+        <button type="button" className="ghost" disabled={!TRX_RE.test(slashTx)} onClick={() => void onSign([depositSlashOp(me, merchant, deposit, '50000000', me, 'complaint', slashTx, Math.floor(Date.now() / 1000))])}>{t('写入扣除记录', 'Write the slash record')}</button>
       </form>
     </section>
   );
+}
+
+function namesFor(prefix: string, count: number): string[] {
+  if (!Number.isFinite(count) || count < 1) return [];
+  return Array.from({ length: Math.min(20, Math.floor(count)) }, (_, i) => `${prefix}-${String(i + 1).padStart(4, '0')}`);
 }
 
 function PlatformDetail({ order }: { order: OrderView }) {

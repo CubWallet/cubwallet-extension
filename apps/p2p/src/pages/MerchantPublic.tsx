@@ -54,6 +54,14 @@ export function MerchantPublic({ id }: { id: string }) {
       <p>{credit.trades} {t('成交量', 'trades')} | {credit.rate == null ? '—' : `${(credit.rate * 100).toFixed(2)}%`} {t('成交率', 'completion')}</p>
       <p>{t('展示保证金', 'Display deposit')} {deposit ?? t('还没有', 'None')}</p>
       <p>{t('未付款争议结束', 'Unpaid disputes')} {losses}</p>
+      <h2>{t('公开纠纷', 'Public disputes')}</h2>
+      <ul data-testid="public-disputes">
+        {orders.filter((order) => order.state === 'nopay_dispute' || order.resolvedReason === 'fraud' || order.resolvedWinner).map((order) => {
+          const winnerId = order.resolvedWinner === 'buyer' ? order.parties.coinBuyer : order.resolvedWinner === 'seller' ? order.parties.coinSeller : '';
+          const fraud = order.resolvedReason === 'fraud' && winnerId && winnerId !== id;
+          return <li key={order.id}>{order.id.slice(0, 10)}… {fraud ? t('欺诈败诉', 'Fraud loss') : t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</li>;
+        })}
+      </ul>
       <h2>{t('广告', 'Ads')}</h2>
       <ul className="ad-mine">
         {ads.filter((ad) => ad.ad.status === 'open').map((ad) => <li key={ad.ref}>{ad.ad.side === 'sell' ? t('出售', 'Sell') : t('收购', 'Buy')} ￥ {ad.ad.price}</li>)}

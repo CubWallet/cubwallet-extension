@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { adDraft, adStorageOp, approveProposal, bondRefundProposal, cancelProposal, escrowAuthorityIssue, escrowInOps, parseEscrowPool, platformStillControls, prepareOrder, proposalDeadline, proposalKind, releaseProposal, settleOfferOp, PROPOSAL_LIFE_SECS, PROPOSAL_MAX_SECS } from '../apps/p2p/src/lib/flow';
 import { fiatWords } from '../apps/p2p/src/lib/labels';
-import { openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
+import { deadlineBlock, earliestPartyKey, openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
+import { depositSlashOp } from '../apps/p2p/src/lib/later';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import type { OrderView } from '../apps/p2p/src/lib/machine';
 import { counterpartiesOf, escrowsOf, ordersFromSnapshot } from '../apps/p2p/src/lib/orders';
@@ -133,16 +134,34 @@ describe('下单和放币操作', () => {
     const key = await openChatKey(buyer, sealed.from_key, sealed.nonce, sealed.cipher);
     const msg = await sealText(key, 'alipay-13800001111');
     expect(await openText(key, msg.nonce, msg.cipher)).toBe('alipay-13800001111');
-    await expect(openText(key, msg.nonce, msg.cipher.slice(0, -2) + (msg.cipher.endsWith('A') ? 'B=' : 'A='))).rejects.toThrow();
+    await expect(openText(key, msg.nonce, flipCipherByte(msg.cipher))).rejects.toThrow();
+  });
+
+  it('双方选用更早的同一把聊天密钥，付款截止区块按 3 秒计算', () => {
+    const later = { time: 20, payer: USER, to: MERCHANT, from_key: 'BTS1', to_key: 'BTS2', nonce: '2', cipher: 'bb' };
+    const earlier = { time: 10, payer: MERCHANT, to: USER, from_key: 'BTS2', to_key: 'BTS1', nonce: '1', cipher: 'aa' };
+    expect(earliestPartyKey([later, earlier], USER, MERCHANT)?.payer).toBe(MERCHANT);
+    expect(deadlineBlock(1_000_000, 3_000_000, 3_000_030)).toBe(1_000_010);
+    expect(deadlineBlock(1_000_000, 3_000_000, 2_999_970)).toBe(999_990);
+    expect(() => depositSlashOp(PLATFORM, MERCHANT, '1.2.9', '1', PLATFORM, 'x', '0'.repeat(40), 1)).toThrow(/40/);
   });
 });
+
+function flipCipherByte(cipher: string): string {
+  const raw = Uint8Array.from(atob(cipher), (ch) => ch.charCodeAt(0));
+  const index = Math.floor(raw.length / 2);
+  raw[index] = (raw[index] ?? 0) ^ 0xff;
+  let text = '';
+  for (const byte of raw) text += String.fromCharCode(byte);
+  return btoa(text);
+}
 
 function funded(): OrderView {
   const order = sampleOrder();
   return {
     id: TRX, state: 'locked', parties: { side: 'sell', merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
-    order, orderTime: 1_000, acceptTime: 1_100, lockTime: 1_200, paidTime: null, settleStarted: null, settleSecs: 7_200,
-    fundsSettled: false, terminal: false, userBond: BOND, merchantBond: BOND, coinIn: USD_AMOUNT, userBondOut: '0', disputeTime: null, resolvedTime: null,
+    order, orderTime: 1_000, acceptTime: 1_100, lockTime: 1_200, paidTime: null, settleStarted: null, offerBy: null, settleSecs: 7_200,
+    fundsSettled: false, terminal: false, userBond: BOND, merchantBond: BOND, coinIn: USD_AMOUNT, userBondOut: '0', disputeTime: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null,
     acceptSecs: 900, transferSecs: 900, paySecs: 1_800, releaseSecs: 1_800, ignored: [],
   };
 }

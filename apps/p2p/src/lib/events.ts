@@ -53,6 +53,8 @@ export interface OrderLive {
   paidTime: number | null;
   disputeTime: number | null;
   resolvedTime: number | null;
+  resolvedWinner: 'buyer' | 'seller' | null;
+  resolvedReason: string | null;
   escalated: boolean;
   offerOpen: boolean;
   offerBy: string | null;

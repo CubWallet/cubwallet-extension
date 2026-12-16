@@ -173,6 +173,7 @@ const EXACT: Record<string, string> = {
   "text 要是 1 到 4000 字的明文": "text must be plaintext of 1 to 4000 characters",
   "nonce 格式不正确": "The nonce format is invalid",
   "cipher 必须是 base64": "cipher must be base64",
+  "扣除记录要引用真实转账的 40 位交易 ID": "The slash record must cite the 40-character id of a real transfer",
   "未还数量无效": "The unpaid amount is invalid",
   "本钱包没有该账户的 owner 私钥,无法以 owner 批准": "This wallet has no owner key for the account, so it cannot approve as owner",
   "没有任何修改": "Nothing was changed",

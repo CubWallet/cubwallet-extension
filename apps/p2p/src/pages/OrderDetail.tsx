@@ -4,10 +4,13 @@ import { escrowInOps, merchantBondOp, paidOp, proposalDeadline, releaseProposal,
 import { fiatWords, formatRemain, STATUS_LABEL } from '../lib/labels';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
 import type { OrderView } from '../lib/machine';
-import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
+import { loadHeadBlock, loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
 import { loadSnapshot, type Snapshot } from '../lib/reader';
 import { CancelControls, PayInfoPanel, ProposalButtons, RefundControl } from './OrderTools';
-import { disputeOp, escalateOp, nopayClaimOp } from '../lib/later';
+import { disputeOp, escalateOp, nopayClaimOp, nopayRefundProposal } from '../lib/later';
+import { deadlineBlock } from '../lib/payinfo';
+import { CUSTOM_OP_ID } from '../lib/protocol';
+import { encodeEventData } from '../lib/storage';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 
@@ -21,6 +24,9 @@ export function OrderDetail({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [refNo, setRefNo] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [fraud, setFraud] = useState(false);
+  const [head, setHead] = useState<{ block: number; time: number } | null>(null);
+  const [statement, setStatement] = useState('');
 
   useEffect(() => {
     const timer = setInterval(() => setNow((value) => value + 1), 1000);
@@ -42,6 +48,12 @@ export function OrderDetail({ id }: { id: string }) {
     }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoaded(true); });
     return () => { alive = false; };
   }, [id, wallet.account]);
+
+  useEffect(() => {
+    const api = p2pConfig.apiUrls[0];
+    if (!api) return;
+    loadHeadBlock(api).then(setHead).catch(() => setHead(null));
+  }, []);
 
   const me = wallet.account?.id;
   const buyer = order?.parties.fiatPayer === me;
@@ -91,8 +103,24 @@ export function OrderDetail({ id }: { id: string }) {
           {merchant && order.parties.side === 'buy' && order.state === 'accepted' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me!, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
           {me ? <ProposalButtons order={order} me={me} onSign={send} /> : null}
           {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void send([releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
-          {me && (order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating') ? <button type="button" className="ghost" data-testid="open-dispute" onClick={() => void send([disputeOp(me, order.id, 'need_arbiter', now)])}>{t('申诉', 'Open a dispute')}</button> : null}
-          {coinSeller && (order.state === 'nopay' || order.state === 'locked') && order.lockTime != null && now > order.lockTime + order.paySecs ? <button type="button" className="ghost" data-testid="nopay-claim" onClick={() => void send([nopayClaimOp(me!, order.id, order.parties.fiatPayer, 1, now)])}>{t('未付款争议', 'Unpaid claim')}</button> : null}
+          {me && (order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating') ? (
+            <form className="inline-form" data-testid="dispute-form" onSubmit={(e) => { e.preventDefault(); void send([disputeOp(me, order.id, fraud ? 'fraud' : 'need_arbiter', now)]); }}>
+              {order.state === 'paid' ? <label><input type="checkbox" checked={fraud} onChange={(e) => setFraud(e.target.checked)} data-testid="fraud-flag" />{t('已点付款但未到账，记为欺诈', 'Marked paid but not received; record as fraud')}</label> : null}
+              <button type="submit" className="ghost" data-testid="open-dispute">{t('申诉', 'Open a dispute')}</button>
+            </form>
+          ) : null}
+          {coinSeller && order.lockTime != null && now > order.lockTime + order.paySecs && (order.state === 'nopay' || order.state === 'locked') ? (
+            <div className="inline-form" data-testid="nopay-box">
+              <button type="button" className="ghost" data-testid="nopay-claim" onClick={() => void send([nopayClaimOp(me!, order.id, order.parties.fiatPayer, head ? deadlineBlock(head.block, head.time, order.lockTime! + order.paySecs) : 1, now)])}>{t('未付款争议', 'Unpaid claim')}</button>
+              <button type="button" className="ghost" data-testid="nopay-refund" onClick={() => void send([nopayRefundProposal(me!, order, now)])}>{t('全额退回', 'Full refund')}</button>
+            </div>
+          ) : null}
+          {me && order.disputeTime != null ? (
+            <form className="ad-form" data-testid="statement-form" onSubmit={(e) => { e.preventDefault(); void submitStatement(me, order, statement, wallet, now, send, setMessage); }}>
+              <label>{t('陈述', 'Statement')}<textarea value={statement} onChange={(e) => setStatement(e.target.value)} data-testid="statement-text" /></label>
+              <button type="submit" className="ghost">{t('加密提交陈述', 'Submit encrypted statement')}</button>
+            </form>
+          ) : null}
           {me && order.order.backup_arbiter && order.disputeTime != null && now > order.disputeTime + 86400 ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
           {me ? <CancelControls order={order} me={me} now={now} onSign={send} /> : null}
           {me ? <RefundControl order={order} me={me} now={now} onSign={send} /> : null}
@@ -102,4 +130,23 @@ export function OrderDetail({ id }: { id: string }) {
       ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{t('没有找到这个订单。', 'This order was not found.')}</p> : null}
     </section>
   );
+}
+
+async function submitStatement(me: string, order: OrderView, text: string, wallet: ReturnType<typeof useWallet>, now: number, send: (ops: [string, Record<string, unknown>][]) => Promise<void>, setMessage: (v: string | null) => void) {
+  if (!text.trim()) return;
+  const arbiter = order.order.arbiter;
+  const role: 'buyer' | 'seller' = me === order.parties.coinBuyer ? 'buyer' : 'seller';
+  try {
+    const sealed = await wallet.memo({ action: 'encrypt', account: me, peer: arbiter, purpose: `订单 ${order.id.slice(0, 10)} 的陈述`, text: text.trim() });
+    const shared = await wallet.memo({ action: 'sealChatKey', account: me, peer: arbiter, purpose: `把订单 ${order.id.slice(0, 10)} 的聊天密钥交给仲裁人` });
+    if (!sealed.from || !sealed.to || !sealed.nonce || !sealed.cipher || !shared.from_key || !shared.to_key || !shared.nonce || !shared.cipher) return;
+    const statement = { p: 'cwp2p' as const, v: 1 as const, t: 'statement' as const, o: order.id, to: arbiter, role, proof: text.trim().slice(0, 200), refs: [] as string[], from_key: sealed.from, to_key: sealed.to, nonce: sealed.nonce, cipher: sealed.cipher, ts: now };
+    const key = { p: 'cwp2p' as const, v: 1 as const, t: 'chat_key' as const, o: order.id, to: arbiter, from_key: shared.from_key, to_key: shared.to_key, nonce: shared.nonce, cipher: shared.cipher };
+    await send([
+      ['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(statement) }],
+      ['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(key) }],
+    ]);
+  } catch (e) {
+    setMessage((e as Error).message);
+  }
 }
