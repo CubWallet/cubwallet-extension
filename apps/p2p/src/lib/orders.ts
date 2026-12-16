@@ -74,11 +74,34 @@ function orderPartiesFailed(order: OrderView, failed: ReadonlySet<string>): bool
   return failed.has(order.parties.user) || failed.has(order.parties.merchant) || failed.has(order.parties.coinSeller) || failed.has(order.parties.coinBuyer) || failed.has(order.order.seller) || (ad !== '' && failed.has(ad));
 }
 
-/** 快照里没有自定义记录时，要分清确实没有订单，还是读取失败。 */
-export function snapshotOrderRead(snap: { customOps: readonly unknown[]; esError?: string }): 'ready' | 'empty' | 'failed' {
+/**
+ * 快照里已有记录就用快照。ES 失败、快照是空的，就改向节点读。
+ * ES 成功而且确实没有记录，才是空。
+ */
+export function snapshotOrderRead(snap: { customOps: readonly unknown[]; esError?: string }): 'ready' | 'empty' | 'node' {
   if (snap.customOps.length) return 'ready';
-  if (snap.esError) return 'failed';
+  if (snap.esError) return 'node';
   return 'empty';
+}
+
+/** 节点读完且没有缺口，才采用。失败或不完整都不能当成没有订单。 */
+export function nodeDeskOrders(result: { ok: false } | { ok: true; partyGap: boolean; orders: readonly unknown[] }): 'failed' | 'empty' | 'ready' {
+  if (!result.ok || result.partyGap) return 'failed';
+  if (!result.orders.length) return 'empty';
+  return 'ready';
+}
+
+export async function ordersForDesk(snap: Pick<Snapshot, 'customOps' | 'esError'> & { ads?: { ref: string; ad: import('./protocol').AdRecord }[] }, ctx: ComputeContext, account: string, config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<{ orders: OrderView[]; failed: boolean }> {
+  const plan = snapshotOrderRead(snap);
+  if (plan === 'empty') return { orders: [], failed: false };
+  if (plan === 'ready') return { orders: await ordersFromSnapshot(snap, ctx, config, fetchFn, now), failed: false };
+  try {
+    const loaded = await loadOrdersFor([account], ctx, config, fetchFn, now);
+    if (nodeDeskOrders({ ok: true, partyGap: loaded.partyGap, orders: loaded.orders }) === 'failed') return { orders: [], failed: true };
+    return { orders: loaded.orders, failed: false };
+  } catch {
+    return { orders: [], failed: true };
+  }
 }
 
 /** 下单记录里的对方账户。节点历史里一方看不到另一方签的事件，所以要再读这些账户。 */
@@ -339,13 +362,14 @@ function archiveNets(ops: readonly ChainOp[], escrow: string, registrar: string 
     }
     windows.push({ order, skipIn, skipOut });
   }
+  const nextStart = nextOrderStart(orders);
   const net = new Map<string, bigint>();
   const sorted = [...ops].sort((a, b) => a.blockNum - b.blockNum || a.trxInBlock - b.trxInBlock || a.opInTrx - b.opInTrx);
   for (const op of sorted) {
     if (op.op.type !== 'transfer') continue;
     if (registrar && op.op.to === escrow && op.op.from === registrar) continue;
-    if (op.op.to === escrow) addCounted(net, op.op.from, op.op.asset, BigInt(op.op.amount), windows, op, 1n);
-    if (op.op.from === escrow) addCounted(net, op.op.to, op.op.asset, BigInt(op.op.amount), windows, op, -1n);
+    if (op.op.to === escrow) addCounted(net, op.op.from, op.op.asset, BigInt(op.op.amount), windows, op, 1n, nextStart);
+    if (op.op.from === escrow) addCounted(net, op.op.to, op.op.asset, BigInt(op.op.amount), windows, op, -1n, nextStart);
   }
   return [...net.entries()].flatMap(([key, amount]) => {
     if (amount <= 0n) return [];
@@ -361,24 +385,55 @@ function addSkip(map: Map<string, bigint>, account: string, asset: string, amoun
   map.set(key, (map.get(key) ?? 0n) + amount);
 }
 
-/** 没有结束位置时，不设上限，兼容还没记下终态位置的订单。有结束位置时，只扣到那一笔为止。 */
-function inOrder(op: ChainOp, order: OrderView): boolean {
-  if (order.blockNum != null && order.trxInBlock != null) {
-    if (op.blockNum < order.blockNum) return false;
-    if (op.blockNum === order.blockNum && op.trxInBlock < order.trxInBlock) return false;
-  }
-  const end = order.ended;
-  if (!end) return true;
-  if (op.blockNum !== end.blockNum) return op.blockNum < end.blockNum;
-  if (op.trxInBlock !== end.trxInBlock) return op.trxInBlock < end.trxInBlock;
-  return op.opInTrx <= end.opInTrx;
+function orderStart(order: OrderView): { blockNum: number; trxInBlock: number; opInTrx: number } | null {
+  if (order.blockNum == null || order.trxInBlock == null) return null;
+  return { blockNum: order.blockNum, trxInBlock: order.trxInBlock, opInTrx: order.opInTrx ?? 0 };
 }
 
-function addCounted(net: Map<string, bigint>, account: string, asset: string, amount: bigint, windows: readonly SkipWindow[], op: ChainOp, sign: 1n | -1n) {
+function posCmp(a: { blockNum: number; trxInBlock: number; opInTrx: number }, b: { blockNum: number; trxInBlock: number; opInTrx: number }): number {
+  return a.blockNum - b.blockNum || a.trxInBlock - b.trxInBlock || a.opInTrx - b.opInTrx;
+}
+
+/** 同一托管账户上，按链上位置排在后面的下一笔订单。 */
+function nextOrderStart(orders: readonly OrderView[] | undefined): Map<string, { blockNum: number; trxInBlock: number; opInTrx: number }> {
+  const groups = new Map<string, OrderView[]>();
+  for (const order of orders ?? []) {
+    if (!orderStart(order)) continue;
+    const rows = groups.get(order.order.escrow) ?? [];
+    rows.push(order);
+    groups.set(order.order.escrow, rows);
+  }
+  const out = new Map<string, { blockNum: number; trxInBlock: number; opInTrx: number }>();
+  for (const rows of groups.values()) {
+    rows.sort((a, b) => posCmp(orderStart(a)!, orderStart(b)!));
+    for (let index = 0; index < rows.length - 1; index += 1) {
+      const next = orderStart(rows[index + 1]!);
+      if (next) out.set(rows[index]!.id, next);
+    }
+  }
+  return out;
+}
+
+/**
+ * 下单操作之前的转账不算这笔订单。结束边界取终态位置、过期时刻，以及下一笔订单的开始位置。
+ * 三者都没有时，不把之后的转入算进这笔订单。
+ */
+function inOrder(op: ChainOp, order: OrderView, nextStart: { blockNum: number; trxInBlock: number; opInTrx: number } | undefined): boolean {
+  const start = orderStart(order);
+  if (start && posCmp({ blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx }, start) < 0) return false;
+  const before = order.endedBefore ?? nextStart;
+  if (!order.ended && !before && order.endedTime == null) return false;
+  if (order.ended && posCmp({ blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx }, order.ended) > 0) return false;
+  if (before && posCmp({ blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx }, before) >= 0) return false;
+  if (order.endedTime != null && op.blockTime > order.endedTime) return false;
+  return true;
+}
+
+function addCounted(net: Map<string, bigint>, account: string, asset: string, amount: bigint, windows: readonly SkipWindow[], op: ChainOp, sign: 1n | -1n, nextStart: Map<string, { blockNum: number; trxInBlock: number; opInTrx: number }>) {
   const key = `${account}\n${asset}`;
   let remain = amount;
   for (const window of windows) {
-    if (remain <= 0n || !inOrder(op, window.order)) continue;
+    if (remain <= 0n || !inOrder(op, window.order, nextStart.get(window.order.id))) continue;
     const skip = sign > 0n ? window.skipIn : window.skipOut;
     const budget = skip.get(key) ?? 0n;
     const used = budget < remain ? budget : remain;

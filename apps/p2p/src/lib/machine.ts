@@ -66,8 +66,13 @@ export interface OrderView {
   foundation?: string | null;
   blockNum?: number;
   trxInBlock?: number;
+  opInTrx?: number;
   /** 订单第一次变成终态时的链上位置。这之后的转入是迟到转入。 */
   ended?: { blockNum: number; trxInBlock: number; opInTrx: number };
+  /** 同一托管账户上下一笔订单的开始位置。到这里为止，不含这笔。 */
+  endedBefore?: { blockNum: number; trxInBlock: number; opInTrx: number };
+  /** 按时间过期的截止时刻。这之后的转入是迟到转入。 */
+  endedTime?: number;
   /** 这笔订单的托管转账历史没读全。订单仍列出，保证金和放币数字可能不准。 */
   transferGap?: boolean;
   acceptSecs: number;
@@ -178,7 +183,35 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
     orders.push(toView(book));
   }
   orders.sort((a, b) => a.orderTime - b.orderTime || (a.id < b.id ? -1 : 1));
+  capWithNextOrder(orders);
   return { orders, globals, ignored };
+}
+
+/** 同一托管账户的下一笔订单开始处，就是上一笔的位置上限。 */
+function capWithNextOrder(orders: OrderView[]) {
+  const groups = new Map<string, OrderView[]>();
+  for (const order of orders) {
+    const rows = groups.get(order.order.escrow) ?? [];
+    rows.push(order);
+    groups.set(order.order.escrow, rows);
+  }
+  for (const rows of groups.values()) {
+    rows.sort((a, b) => comparePos(startPos(a), startPos(b)) || a.orderTime - b.orderTime);
+    for (let index = 0; index < rows.length - 1; index += 1) {
+      const next = startPos(rows[index + 1]!);
+      if (next) rows[index]!.endedBefore = next;
+    }
+  }
+}
+
+function startPos(order: OrderView): { blockNum: number; trxInBlock: number; opInTrx: number } | null {
+  if (order.blockNum == null || order.trxInBlock == null) return null;
+  return { blockNum: order.blockNum, trxInBlock: order.trxInBlock, opInTrx: order.opInTrx ?? 0 };
+}
+
+function comparePos(a: { blockNum: number; trxInBlock: number; opInTrx: number } | null, b: { blockNum: number; trxInBlock: number; opInTrx: number } | null): number {
+  if (!a || !b) return a ? -1 : b ? 1 : 0;
+  return a.blockNum - b.blockNum || a.trxInBlock - b.trxInBlock || a.opInTrx - b.opInTrx;
 }
 
 type ParkedFlow = Flow & { dir: 'inn' | 'out'; blockNum: number; trxInBlock: number; opInTrx: number };
@@ -212,7 +245,7 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     id, parties, order, state: 'unfunded', terminal: false, orderTime: op.blockTime,
     acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, escalated: false,
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
-    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, settleFeeFrom: null, settleFeeAmount: null, blockNum: op.blockNum, trxInBlock: op.trxInBlock, ...windows,
+    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, settleFeeFrom: null, settleFeeAmount: null, blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx, ...windows,
   };
   const queued = parked.get(order.escrow) ?? [];
   parked.delete(order.escrow);
@@ -421,6 +454,7 @@ function closeByTime(book: Book, now: number) {
   if (live.state === 'ordered' && isLate(now, live.orderTime, live.acceptSecs)) {
     live.state = 'expired';
     live.terminal = true;
+    if (live.endedTime == null) live.endedTime = live.orderTime + live.acceptSecs;
     return;
   }
   if (live.state === 'locked' && live.lockTime != null && isLate(now, live.lockTime, live.paySecs)) live.state = 'nopay';
@@ -564,7 +598,9 @@ function toView(book: Book): OrderView {
     foundation: book.foundation,
     blockNum: live.blockNum,
     trxInBlock: live.trxInBlock,
+    opInTrx: live.opInTrx,
     ended: live.ended,
+    endedTime: live.endedTime,
     disputeTime: live.disputeTime,
     resolvedTime: live.resolvedTime,
     resolvedWinner: live.resolvedWinner,

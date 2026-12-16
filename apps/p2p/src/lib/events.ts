@@ -80,8 +80,11 @@ export interface OrderLive {
   offerProposal: string | null;
   blockNum: number;
   trxInBlock: number;
+  opInTrx: number;
   /** 订单第一次变成终态时的链上位置。这之后的转入是迟到转入。 */
   ended?: { blockNum: number; trxInBlock: number; opInTrx: number };
+  /** 按时间过期时的截止时刻。这之后的转入是迟到转入。 */
+  endedTime?: number;
 }
 
 export type ClassifyResult = { ok: true; record: P2pRecord } | { ok: false; reason: string };

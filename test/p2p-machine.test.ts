@@ -322,6 +322,14 @@ describe('订单状态机', () => {
     expect(next?.userBond).toBe(BOND);
     expect(next?.stray?.find((row) => row.from === late)?.amount).toBe('1000');
   });
+
+  it('按时间过期时记下截止时刻', () => {
+    resetSeq();
+    const result = analyze(place(), ctx(sampleAd(), 10_000));
+    expect(result.orders[0]?.state).toBe('expired');
+    expect(result.orders[0]?.endedTime).toBe(1_900);
+    expect(result.orders[0]?.ended).toBeUndefined();
+  });
 });
 
 function orderId() {
