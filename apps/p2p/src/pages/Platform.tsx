@@ -4,9 +4,9 @@ import { cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, type Cha
 import { STATUS_LABEL } from '../lib/labels';
 import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
-import { assignEscrowOp, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp } from '../lib/later';
+import { assignEscrowOp, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, poolAccountIds, poolRemoveOp, poolWriteOp } from '../lib/later';
 import { platformStillControls, type AuthorityView } from '../lib/flow';
-import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
+import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, lookupAccountNames, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
 import { TRX_RE } from '../lib/protocol';
 import { useWallet } from '../lib/wallet-ctx';
@@ -109,7 +109,7 @@ export function PlatformPage({ id }: { id?: string }) {
           {registrar ? <PoolStatus registrar={registrar} /> : <p className="muted" data-testid="registrar-missing">{t('登记账户还没配置，托管账户暂不可用。', 'The registrar is not configured, so escrow is unavailable.')}</p>}
         </>
       ) : null}
-      {registrar && me === registrar ? <EscrowDesk me={me} onSign={async (ops) => { await wallet.sign(ops); }} /> : null}
+      {escrowDeskCanSign(me, registrar) ? <EscrowDesk me={me!} onSign={async (ops) => { await wallet.sign(ops); }} /> : null}
     </section>
   );
 }
@@ -136,7 +136,7 @@ function PoolStatus({ registrar }: { registrar: string }) {
   return (
     <section data-testid="escrow-pool">
       <h2>{t('托管池', 'Escrow pool')}</h2>
-      <p className="muted small">{t('只读。池子记在登记账户名下，平台账户不能在这里签名。', 'Read only. The pool is stored on the registrar. The platform account cannot sign it here.')}</p>
+      <p className="muted small">{t('只读。每个托管账户一条，记在登记账户名下：键是账户号，值是这个账户号的 JSON 字符串。创建后还要由登记账户写入，平台账户不能在这里签名。', 'Read only. Each escrow account is one entry on the registrar: the key is the account id, and the value is that id as a JSON string. Creating an account does not publish it. The platform account cannot sign here.')}</p>
       <ul>
         {rows === null ? <li className="muted">{t('正在读取…', 'Reading…')}</li> : null}
         {rows && rows.length === 0 ? <li className="muted">{t('登记账户还没有公布托管账户。', 'The registrar has not published an escrow account.')}</li> : null}
@@ -157,6 +157,9 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
   const [count, setCount] = useState('2');
   const [spare, setSpare] = useState('1');
   const [names, setNames] = useState<string[]>([]);
+  const [poolText, setPoolText] = useState('');
+  const [blocked, setBlocked] = useState<string[]>([]);
+  const [note, setNote] = useState<string | null>(null);
   return (
     <section data-testid="escrow-desk">
       <h2>{t('托管账户', 'Escrow accounts')}</h2>
@@ -169,24 +172,68 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
         <label>{t('备用仲裁人', 'Backup')}<input value={backup} onChange={(e) => setBackup(e.target.value)} /></label>
         <button type="submit" className="trade-btn buy" onClick={(e) => { e.preventDefault(); void onSign([assignEscrowOp(escrow, buyer, seller, arbiter, backup || undefined)]); }}>{t('设置最终权限并移除登记账户', 'Set the final authority')}</button>
       </form>
-      <form className="ad-form" data-testid="escrow-create" onSubmit={(e) => {
-        e.preventDefault();
-        const made = namesFor('cwp2p-esc', Number(count));
-        const extra = namesFor('cwp2p-bak', Number(spare));
-        const all = [...made, ...extra];
-        setNames(all);
-        void onSign(all.map((name) => escrowCreateOp(me, name, memoKey)));
-      }}>
+      <form className="ad-form" data-testid="escrow-create" onSubmit={(e) => { e.preventDefault(); void createEscrows(me, count, spare, memoKey, onSign, setNames, setPoolText, setNote, t); }}>
         <h2>{t('批量创建', 'Batch create')}</h2>
-        <p className="muted small">{t('由登记账户在钱包里签名。名字带数字。创建后权限只由登记账户持有，分配给订单时再改成最终多签。', 'The registrar signs in the wallet. Names contain digits. The registrar keeps sole control until an account is assigned to an order.')}</p>
+        <p className="muted small">{t('由登记账户在钱包里签名。名字带数字。创建后权限只由登记账户持有。签名后按名字查询账户号，填进下面的托管池。还没写入托管池之前，下单找不到这些账户。', 'The registrar signs in the wallet. Names contain digits. The registrar keeps sole control. After signing, account ids are looked up by name and filled in below. Orders cannot see them until they are written into the pool.')}</p>
         <label>{t('托管数量', 'Escrow count')}<input value={count} onChange={(e) => setCount(e.target.value)} data-testid="escrow-count" /></label>
         <label>{t('备用数量', 'Spare count')}<input value={spare} onChange={(e) => setSpare(e.target.value)} data-testid="spare-count" /></label>
         <label>{t('备注公钥', 'Memo public key')}<input value={memoKey} onChange={(e) => setMemoKey(e.target.value)} data-testid="escrow-memo" /></label>
         <button type="submit" className="trade-btn buy" data-testid="create-escrow">{t('签名创建', 'Sign and create')}</button>
         <ul>{names.map((name) => <li key={name}>{name}</li>)}</ul>
       </form>
+      <form className="ad-form" data-testid="pool-form" onSubmit={(e) => e.preventDefault()}>
+        <h2>{t('托管池', 'Escrow pool')}</h2>
+        <p className="muted small">{t('每行一个账户号。写入前会核对 owner 和 active 都只由登记账户单独控制。不满足的不会写入。', 'One account id per line. Before writing, owner and active must both be controlled by the registrar alone. Accounts that fail are not written.')}</p>
+        <label>{t('账户号', 'Account ids')}<textarea value={poolText} onChange={(e) => setPoolText(e.target.value)} data-testid="pool-ids" /></label>
+        {blocked.length ? <p className="hint warn-t" data-testid="pool-blocked">{t('这些账户不是由登记账户单独控制，没有写入：', 'These accounts are not controlled by the registrar alone, so nothing was written:')} {blocked.join(' ')}</p> : null}
+        {note ? <p className="hint" data-testid="pool-note">{note}</p> : null}
+        <div className="inline-form">
+          <button type="button" className="trade-btn buy" data-testid="pool-write" onClick={() => void writePool(me, poolText, false, onSign, setBlocked, setNote, t)}>{t('写入托管池', 'Write to the pool')}</button>
+          <button type="button" className="ghost" data-testid="pool-remove" onClick={() => void writePool(me, poolText, true, onSign, setBlocked, setNote, t)}>{t('从托管池移除', 'Remove from the pool')}</button>
+        </div>
+      </form>
     </section>
   );
+}
+
+async function createEscrows(me: string, count: string, spare: string, memoKey: string, onSign: (ops: [string, Record<string, unknown>][]) => Promise<void>, setNames: (names: string[]) => void, setPoolText: (text: string) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+  const all = [...namesFor('cwp2p-esc', Number(count)), ...namesFor('cwp2p-bak', Number(spare))];
+  setNames(all);
+  setNote(null);
+  if (!all.length) return;
+  try {
+    await onSign(all.map((name) => escrowCreateOp(me, name, memoKey)));
+    const api = p2pConfig.apiUrls[0];
+    if (!api) return;
+    const found = await lookupAccountNames(api, all);
+    const ids = found.filter((id): id is string => !!id);
+    if (ids.length) setPoolText(ids.join('\n'));
+    const missing = all.filter((_, index) => !found[index]);
+    if (missing.length) setNote(`${t('还没查到这些名字，确认上链后可以再填账户号：', 'These names are not on chain yet. Fill the ids after they confirm:')} ${missing.join(' ')}`);
+  } catch (e) {
+    setNote((e as Error).message);
+  }
+}
+
+async function writePool(me: string, text: string, remove: boolean, onSign: (ops: [string, Record<string, unknown>][]) => Promise<void>, setBlocked: (ids: string[]) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+  setNote(null);
+  setBlocked([]);
+  let ids: string[];
+  try { ids = poolAccountIds(text.split(/[\s,，]+/)); } catch (e) { setNote((e as Error).message); return; }
+  if (!remove) {
+    const api = p2pConfig.apiUrls[0];
+    if (!api) { setNote(t('读不到节点，没有核对权限，不能写入。', 'No node is configured, so authority was not checked and nothing was written.')); return; }
+    const accounts = await loadAccounts(api, ids).catch(() => null);
+    if (!accounts) { setNote(t('读不到账户权限，不能写入。', 'Account authority could not be read, so nothing was written.')); return; }
+    const blocked = ids.filter((id) => {
+      const account = accounts.get(id);
+      const owner = account?.owner as AuthorityView | undefined;
+      const active = account?.active as AuthorityView | undefined;
+      return !(platformStillControls(owner, me) && platformStillControls(active, me));
+    });
+    if (blocked.length) { setBlocked(blocked); return; }
+  }
+  try { await onSign([remove ? poolRemoveOp(me, ids) : poolWriteOp(me, ids)]); } catch (e) { setNote((e as Error).message); }
 }
 
 function ComplaintDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {

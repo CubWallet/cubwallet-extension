@@ -3,9 +3,9 @@
  * 只构造操作，不签名。不包含自动签名程序。
  */
 import type { OrderView } from './machine';
-import { BTS_ASSET, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, TRX_RE, USD_ASSET, type SplitLine } from './protocol';
-import { encodeEventData } from './storage';
-import { chainStamp, proposalDeadline, type FlowOp } from './flow';
+import { ACCOUNT_RE, BTS_ASSET, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, TRX_RE, USD_ASSET, type SplitLine } from './protocol';
+import { encodeEventData, encodeStorageData } from './storage';
+import { ESCROW_CATALOG, chainStamp, proposalDeadline, type FlowOp } from './flow';
 
 const DAY = 24 * 60 * 60;
 
@@ -175,6 +175,50 @@ export function rulingLines(order: OrderView, winner: 'buyer' | 'seller', founda
     `${((bond * 2n) / 5n).toString()} BTS → ${foundation}`,
   ];
   return lines;
+}
+
+/** 登记账户才能给托管池签名。平台账户登录时只读。 */
+export function escrowDeskCanSign(me: string | null, registrar: string | null): boolean {
+  return !!me && !!registrar && me === registrar;
+}
+
+/** 去掉空白和重复。非法账户号直接拒绝。 */
+export function poolAccountIds(ids: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    const id = raw.trim();
+    if (!id) continue;
+    if (!ACCOUNT_RE.test(id)) throw new Error(`账户号无效: ${id}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  if (!out.length) throw new Error('至少填写一个账户号');
+  return out;
+}
+
+function poolStorageOp(registrar: string, ids: readonly string[], remove: boolean): FlowOp {
+  if (!ACCOUNT_RE.test(registrar)) throw new Error('登记账户无效');
+  const unique = poolAccountIds(ids);
+  const values: Record<string, string | null> = {};
+  for (const id of unique) values[id] = remove ? null : JSON.stringify(id);
+  return ['custom', {
+    payer: registrar,
+    required_auths: [registrar],
+    id: CUSTOM_OP_ID,
+    data: encodeStorageData(ESCROW_CATALOG, values, remove),
+  }];
+}
+
+/** 每个托管账户一条。键是账户号，值是 JSON.stringify(账户号)。 */
+export function poolWriteOp(registrar: string, ids: readonly string[]): FlowOp {
+  return poolStorageOp(registrar, ids, false);
+}
+
+/** 从登记账户名下的托管池删掉这些键。value 为空。 */
+export function poolRemoveOp(registrar: string, ids: readonly string[]): FlowOp {
+  return poolStorageOp(registrar, ids, true);
 }
 
 /** 登记账户签名创建托管账户。名字带数字。创建后 owner 和 active 只由登记账户持有，分配时再改成最终多签。 */

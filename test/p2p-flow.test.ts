@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { adDraft, adStorageOp, approveProposal, bondRefundProposal, cancelProposal, escrowAuthorityIssue, escrowInOps, parseEscrowPool, platformStillControls, prepareOrder, proposalDeadline, proposalKind, releaseProposal, settleOfferOp, PROPOSAL_LIFE_SECS, PROPOSAL_MAX_SECS } from '../apps/p2p/src/lib/flow';
 import { fiatWords } from '../apps/p2p/src/lib/labels';
 import { deadlineBlock, earliestPartyKey, openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
-import { depositSlashOp, escrowCreateOp } from '../apps/p2p/src/lib/later';
+import { depositSlashOp, escrowCreateOp, escrowDeskCanSign, poolRemoveOp, poolWriteOp } from '../apps/p2p/src/lib/later';
+import { decodeCustomData } from '../apps/p2p/src/lib/storage';
 import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
@@ -195,6 +196,41 @@ describe('下单和放币操作', () => {
     };
     expect(await pickEscrow(null, 'https://node.example', [], fetchFn)).toBeNull();
     expect(await pickEscrow(REGISTRAR, 'https://node.example', [], fetchFn)).toEqual({ id: ESCROW, controlled: true });
+  });
+
+  it('托管池按账户号逐条写入，非法账户号会被拒绝', () => {
+    const op = poolWriteOp(REGISTRAR, [ESCROW, ESCROW, '1.2.401', ' 1.2.401 ']);
+    const body = op[1] as { payer: string; required_auths: string[]; id: number; data: string };
+    expect(op[0]).toBe('custom');
+    expect(body.payer).toBe(REGISTRAR);
+    expect(body.required_auths).toEqual([REGISTRAR]);
+    expect(body.id).toBe(0);
+    const decoded = decodeCustomData(body.data);
+    expect(decoded.kind).toBe('storage');
+    if (decoded.kind !== 'storage') return;
+    expect(decoded.map.remove).toBe(false);
+    expect(decoded.map.catalog).toBe('cwp2p.pool.v1');
+    expect(decoded.map.entries).toHaveLength(2);
+    for (const entry of decoded.map.entries) {
+      expect(entry.value).toBe(JSON.stringify(entry.key));
+      expect(parseEscrowPool(entry.value, entry.key)).toEqual([entry.key]);
+    }
+    const remove = poolRemoveOp(REGISTRAR, [ESCROW, ESCROW]);
+    const removed = decodeCustomData((remove[1] as { data: string }).data);
+    expect(removed.kind).toBe('storage');
+    if (removed.kind !== 'storage') return;
+    expect(removed.map.remove).toBe(true);
+    expect(removed.map.catalog).toBe('cwp2p.pool.v1');
+    expect(removed.map.entries).toEqual([{ key: ESCROW, value: null }]);
+    expect((remove[1] as { payer: string; required_auths: string[] }).payer).toBe(REGISTRAR);
+    expect((remove[1] as { required_auths: string[] }).required_auths).toEqual([REGISTRAR]);
+    expect(() => poolWriteOp(REGISTRAR, ['not-an-id'])).toThrow(/账户号无效/);
+    expect(() => poolWriteOp(REGISTRAR, [])).toThrow(/至少填写一个/);
+    expect(() => poolRemoveOp('bad', [ESCROW])).toThrow(/登记账户无效/);
+    expect(escrowDeskCanSign(REGISTRAR, REGISTRAR)).toBe(true);
+    expect(escrowDeskCanSign(PLATFORM, REGISTRAR)).toBe(false);
+    expect(escrowDeskCanSign(null, REGISTRAR)).toBe(false);
+    expect(escrowDeskCanSign(REGISTRAR, null)).toBe(false);
   });
 });
 

@@ -7,6 +7,7 @@ import { p2pConfig } from './config';
 import type { ChainOp } from './events';
 import { type AuthorityView, parseEscrowPool, platformStillControls, transfersOf, ESCROW_CATALOG, type ParsedTransfer } from './flow';
 import { analyze, type ComputeContext, type OrderView } from './machine';
+import { ACCOUNT_RE } from './protocol';
 import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, monthIndexes, nodeCall, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
 
 /**
@@ -97,6 +98,15 @@ export async function loadEscrowProposals(apiUrl: string, escrow: string, fetchF
       transfers: transfersOf(row.proposed_transaction?.operations ?? []),
       approved: row.available_active_approvals ?? [],
     }];
+  });
+}
+
+export async function lookupAccountNames(apiUrl: string, names: readonly string[], fetchFn: FetchLike = fetch): Promise<(string | null)[]> {
+  if (!names.length) return [];
+  const rows = await nodeCall(apiUrl, 'database', 'lookup_account_names', [names], fetchFn) as ({ id?: string } | null)[] | null;
+  return names.map((_, index) => {
+    const id = rows?.[index]?.id;
+    return typeof id === 'string' && ACCOUNT_RE.test(id) ? id : null;
   });
 }
 
