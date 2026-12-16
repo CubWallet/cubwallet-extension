@@ -70,6 +70,10 @@ export interface EscrowProposal {
   approved: string[];
 }
 
+export async function loadAccountTransfers(account: string, fetchFn: FetchLike = fetch): Promise<ChainOp[]> {
+  return loadTransfers(p2pConfig, account, fetchFn, new Date());
+}
+
 export async function loadHeadBlock(apiUrl: string, fetchFn: FetchLike = fetch): Promise<{ block: number; time: number } | null> {
   const head = await nodeCall(apiUrl, 'database', 'get_dynamic_global_properties', [], fetchFn) as { head_block_number?: number; time?: string };
   const time = chainTime(head?.time);

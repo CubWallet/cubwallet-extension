@@ -3,6 +3,7 @@ import { adDraft, adStorageOp, approveProposal, bondRefundProposal, cancelPropos
 import { fiatWords } from '../apps/p2p/src/lib/labels';
 import { deadlineBlock, earliestPartyKey, openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
 import { depositSlashOp } from '../apps/p2p/src/lib/later';
+import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import type { OrderView } from '../apps/p2p/src/lib/machine';
 import { counterpartiesOf, escrowsOf, ordersFromSnapshot } from '../apps/p2p/src/lib/orders';
@@ -144,6 +145,18 @@ describe('下单和放币操作', () => {
     expect(deadlineBlock(1_000_000, 3_000_000, 3_000_030)).toBe(1_000_010);
     expect(deadlineBlock(1_000_000, 3_000_000, 2_999_970)).toBe(999_990);
     expect(() => depositSlashOp(PLATFORM, MERCHANT, '1.2.9', '1', PLATFORM, 'x', '0'.repeat(40), 1)).toThrow(/40/);
+  });
+
+  it('陈述正文只在密文里，公开字段是空的', () => {
+    const secret = '只有仲裁人该看到这句话';
+    const key = `BTS${'A'.repeat(50)}`;
+    const encoded = encodeEventData({
+      p: 'cwp2p', v: 1, t: 'statement', o: TRX, to: ARBITER, role: 'buyer', proof: '', refs: [],
+      from_key: key, to_key: key, nonce: '11', cipher: 'QWxpcGF5', ts: 10,
+    });
+    const text = new TextDecoder().decode(Uint8Array.from(encoded.match(/../g) ?? [], (hex) => Number.parseInt(hex, 16)));
+    expect(text).toContain('"proof":""');
+    expect(text.includes(secret)).toBe(false);
   });
 });
 

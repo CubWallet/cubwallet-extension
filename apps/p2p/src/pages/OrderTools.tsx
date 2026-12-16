@@ -185,6 +185,7 @@ export function PayInfoPanel({ order, me, ops, onSign, seed }: { order: OrderVie
     <section data-testid="pay-info">
       <h2>{t('收款信息', 'Payment details')}</h2>
       {messages.filter((item) => !opened[item.nonce] || opened[item.nonce]?.kind === 'pay').length === 0 ? <p className="muted small">{t('还没有加密收款信息。', 'No encrypted payment details yet.')}</p> : messages.filter((item) => !opened[item.nonce] || opened[item.nonce]?.kind === 'pay').map((item) => <MessageLine key={`${item.time}-${item.nonce}`} item={item} text={opened[item.nonce]?.kind === 'pay' ? opened[item.nonce]?.text : null} />)}
+      {me && messages.length > 0 ? <p className="muted small" data-testid="decrypt-hint">{t('收到的内容在解密前只显示「加密」。点「解密」后，钱包会再确认一次，然后显示明文。', 'Received text stays encrypted until you click Decrypt. The wallet asks you to confirm, then the text is shown.')}</p> : null}
       {me && messages.length > 0 ? <button type="button" className="ghost" data-testid="open-pay-info" disabled={busy || unsupported} onClick={() => void (async () => { setBusy(true); await decryptAll(); setBusy(false); })()}>{t('解密', 'Decrypt')}</button> : null}
       {payee && established ? (
         <form className="ad-form" onSubmit={(e) => { e.preventDefault(); void (async () => {

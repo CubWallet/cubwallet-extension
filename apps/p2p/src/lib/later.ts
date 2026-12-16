@@ -48,16 +48,26 @@ export function depositSlashOp(platform: string, merchant: string, deposit: stri
   return eventOp(platform, { p: 'cwp2p', v: 1, t: 'deposit_slash', merchant, deposit_account: deposit, amount, asset: BTS_ASSET, to, reason: orderId || 'fraud', tx, ts: now });
 }
 
-export function committeeApprove(proposalId: string): FlowOp {
-  return ['proposal_update', {
+/** 委员会账户不能直接发交易。成员用自己的账户再套一层提案，里面替 1.2.0 批准原提案。审核期用链上默认下限。 */
+export const COMMITTEE_REVIEW_SECS = 3600;
+
+export function committeeWrap(member: string, targetProposal: string, now: number): FlowOp {
+  const update: FlowOp = ['proposal_update', {
     fee_paying_account: COMMITTEE_ACCOUNT,
-    proposal: proposalId,
+    proposal: targetProposal,
     active_approvals_to_add: [COMMITTEE_ACCOUNT],
     active_approvals_to_remove: [],
     owner_approvals_to_add: [],
     owner_approvals_to_remove: [],
     key_approvals_to_add: [],
     key_approvals_to_remove: [],
+    extensions: [],
+  }];
+  return ['proposal_create', {
+    fee_paying_account: member,
+    expiration_time: chainStamp(proposalDeadline(now)),
+    review_period_seconds: COMMITTEE_REVIEW_SECS,
+    proposed_ops: [update],
     extensions: [],
   }];
 }

@@ -1,14 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
-import { cnyLimit, formatUsdAmount } from '../lib/listing';
+import { cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, type ChainAuthority } from '../lib/listing';
 import { STATUS_LABEL } from '../lib/labels';
 import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
-import { assignEscrowOp, committeeApprove, depositSlashOp, depositSlashProposal, escrowCreateOp } from '../lib/later';
+import { assignEscrowOp, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp } from '../lib/later';
+import { loadAccountTransfers, loadEscrowProposals, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
+import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
 import { TRX_RE } from '../lib/protocol';
-import { ordersFromSnapshot } from '../lib/orders';
 import { useWallet } from '../lib/wallet-ctx';
-import { loadSnapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
 
 const STATES: OrderState[] = ['ordered', 'accepted', 'locked', 'paid', 'negotiating', 'done', 'settled', 'expired', 'nopay', 'nopay_claim', 'nopay_dispute', 'nopay_refund', 'unfunded'];
@@ -17,6 +17,8 @@ export function PlatformPage({ id }: { id?: string }) {
   const t = useT();
   const wallet = useWallet();
   const [orders, setOrders] = useState<OrderView[] | null>(null);
+  const [ads, setAds] = useState<ListedAd[]>([]);
+  const [accounts, setAccounts] = useState<Awaited<ReturnType<typeof loadAccounts>> | null>(null);
   const [platform, setPlatform] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -34,7 +36,11 @@ export function PlatformPage({ id }: { id?: string }) {
       if (!resolved.platform || me !== resolved.platform) { setOrders([]); return; }
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
       const rows = await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits });
-      if (alive) setOrders(rows);
+      if (!alive) return;
+      setOrders(rows);
+      setAds(snap.ads);
+      const depositIds = [...new Set([...snap.ads.map((ad) => ad.account), ...snap.ads.map((ad) => ad.ad.deposit_account)])];
+      if (snap.node) loadAccounts(snap.node, depositIds).then((found) => { if (alive) setAccounts(found); }).catch(() => {});
     }).catch((e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; }
   }, [me]);
@@ -95,12 +101,7 @@ export function PlatformPage({ id }: { id?: string }) {
               ))}
             </tbody>
           </table>
-          <h2>{t('商家', 'Merchants')}</h2>
-          <ul data-testid="platform-merchants">
-            {[...new Set((orders ?? []).map((order) => order.parties.merchant))].map((merchant) => (
-              <li key={merchant}><a href={`#/m/${merchant}`}>{merchant}</a></li>
-            ))}
-          </ul>
+          <MerchantDesk ads={ads} orders={orders ?? []} accounts={accounts} now={Math.floor(Date.now() / 1000)} platform={platform} />
           <EscrowDesk me={me} onSign={async (ops) => { await wallet.sign(ops); }} />
         </>
       ) : null}
@@ -158,12 +159,14 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
         <label>{t('展示保证金账户', 'Deposit')}<input value={deposit} onChange={(e) => setDeposit(e.target.value)} /></label>
         <button type="submit" className="ghost">{t('创建扣除提案', 'Create deduction proposal')}</button>
         <label>{t('提案', 'Proposal')}<input value={proposal} onChange={(e) => setProposal(e.target.value)} placeholder="1.10.x" data-testid="slash-proposal" /></label>
+        <SlashFinder deposit={deposit} onPick={(id, tx) => { setProposal(id); if (tx) setSlashTx(tx); }} />
         <div className="inline-form">
-          <button type="button" className="ghost" onClick={() => { if (/^1\.10\.\d+$/.test(proposal)) void onSign([approveProposal(me, proposal)]); }}>{t('平台批准', 'Platform approves')}</button>
-          <button type="button" className="ghost" onClick={() => { if (/^1\.10\.\d+$/.test(proposal)) void onSign([committeeApprove(proposal)]); }}>{t('委员会批准', 'Committee approves')}</button>
+          <button type="button" className="ghost" disabled={!proposal} onClick={() => void onSign([approveProposal(me, proposal)])}>{t('平台批准', 'Platform approves')} {proposal}</button>
+          <button type="button" className="ghost" data-testid="committee-wrap" disabled={!proposal} onClick={() => void onSign([committeeWrap(me, proposal, Math.floor(Date.now() / 1000))])}>{t('发起委员会提案', 'Open a committee proposal')}</button>
         </div>
+        <p className="muted small">{t('委员会账户不能直接发交易。当前账户再套一层提案，里面替委员会账户批准上面的扣除提案，审核期 3600 秒。其他在任委员用自己的账户批准这层提案，到期后才会执行。这会多一笔提案费用。', 'The committee account cannot send a normal transaction. This account opens another proposal that approves the deduction for the committee, with a 3600 second review. Other sitting members approve that proposal with their own accounts. It costs an extra proposal fee.')}</p>
         <label>{t('转账交易', 'Transfer id')}<input value={slashTx} onChange={(e) => setSlashTx(e.target.value)} data-testid="slash-tx" /></label>
-        <button type="button" className="ghost" disabled={!TRX_RE.test(slashTx)} onClick={() => void onSign([depositSlashOp(me, merchant, deposit, '50000000', me, 'complaint', slashTx, Math.floor(Date.now() / 1000))])}>{t('写入扣除记录', 'Write the slash record')}</button>
+        <button type="button" className="ghost" disabled={!TRX_RE.test(slashTx) || /^0+$/.test(slashTx)} onClick={() => void onSign([depositSlashOp(me, merchant, deposit, '50000000', me, 'complaint', slashTx, Math.floor(Date.now() / 1000))])}>{t('写入扣除记录', 'Write the slash record')}</button>
       </form>
     </section>
   );
@@ -172,6 +175,67 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
 function namesFor(prefix: string, count: number): string[] {
   if (!Number.isFinite(count) || count < 1) return [];
   return Array.from({ length: Math.min(20, Math.floor(count)) }, (_, i) => `${prefix}-${String(i + 1).padStart(4, '0')}`);
+}
+
+function MerchantDesk({ ads, orders, accounts, now, platform }: { ads: ListedAd[]; orders: readonly OrderView[]; accounts: Awaited<ReturnType<typeof loadAccounts>> | null; now: number; platform: string }) {
+  const t = useT();
+  const ids = [...new Set(ads.map((ad) => ad.account))];
+  const openAds = ads.filter((ad) => ad.ad.status === 'open').length;
+  const disputes = orders.filter((order) => order.state === 'nopay_dispute' || order.resolvedReason === 'fraud').length;
+  return (
+    <section data-testid="platform-merchants">
+      <h2>{t('商家', 'Merchants')}</h2>
+      <p data-testid="platform-stats">{t('统计', 'Stats')} {ids.length} {t('商家', 'merchants')} · {openAds} {t('在售广告', 'open ads')} · {disputes} {t('公开纠纷', 'disputes')}</p>
+      <table className="ads">
+        <thead><tr><th>{t('商家', 'Merchant')}</th><th>{t('展示保证金', 'Deposit')}</th><th>{t('30 日', '30 days')}</th><th>{t('纠纷', 'Disputes')}</th></tr></thead>
+        <tbody>
+          {ids.map((id) => {
+            const mine = ads.filter((ad) => ad.account === id);
+            const deposit = mine[0]?.ad.deposit_account;
+            const account = deposit ? accounts?.get(deposit) : undefined;
+            const ok = Boolean(account && isDisplayAuthority(account.owner as ChainAuthority, id, platform) && isDisplayAuthority(account.active as ChainAuthority, id, platform));
+            const credit = merchantCredit(orders, id, now);
+            const bad = orders.filter((order) => order.parties.merchant === id && (order.state === 'nopay_dispute' || order.resolvedReason === 'fraud')).length;
+            return (
+              <tr key={id}>
+                <td><a href={`#/m/${id}`}>{accounts?.get(id)?.name || id}</a></td>
+                <td>{deposit ?? '—'} · {ok ? t('通过', 'Ok') : t('未通过', 'Not verified')}</td>
+                <td>{credit.trades} · {credit.rate == null ? '—' : `${(credit.rate * 100).toFixed(0)}%`}</td>
+                <td>{bad}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function SlashFinder({ deposit, onPick }: { deposit: string; onPick: (proposal: string, tx: string | null) => void }) {
+  const t = useT();
+  const [rows, setRows] = useState<EscrowProposal[]>([]);
+  useEffect(() => {
+    const api = p2pConfig.apiUrls[0];
+    if (!api || !/^1\.2\.\d+$/.test(deposit)) { setRows([]); return; }
+    let alive = true;
+    loadEscrowProposals(api, deposit).then(async (found) => {
+      if (!alive) return;
+      setRows(found);
+      const transfers = await loadAccountTransfers(deposit).catch(() => []);
+      const tx = transfers.find((op) => op.op.type === 'transfer' && op.op.from === deposit && op.trxId && !/^0+$/.test(op.trxId))?.trxId ?? null;
+      const first = found[0];
+      if (first) onPick(first.id, tx);
+    }).catch(() => { if (alive) setRows([]); });
+    return () => { alive = false; };
+  }, [deposit]);
+  if (!rows.length) return <p className="muted small">{t('这个保证金账户上还没有待处理提案。', 'This deposit account has no open proposal.')}</p>;
+  return (
+    <ul data-testid="slash-found">
+      {rows.map((row) => (
+        <li key={row.id}><button type="button" className="ghost" onClick={() => onPick(row.id, null)}>{row.id}</button> {row.transfers.map((item) => `${item.amount} ${item.asset} → ${item.to}`).join('，')}</li>
+      ))}
+    </ul>
+  );
 }
 
 function PlatformDetail({ order }: { order: OrderView }) {

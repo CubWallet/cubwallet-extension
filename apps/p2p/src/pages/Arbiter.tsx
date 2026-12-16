@@ -3,6 +3,7 @@ import { p2pConfig, resolveConfig } from '../lib/config';
 import { escalateOp, isRulingTransfer, resolvedOp, rulingLines, rulingProposal, rulingSplit } from '../lib/later';
 import { useProposals } from './OrderTools';
 import type { ChainOp } from '../lib/events';
+import { openText, unpackBody } from '../lib/payinfo';
 import { formatRemain, STATUS_LABEL } from '../lib/labels';
 import { remainSecs } from '../lib/flow';
 import type { OrderView } from '../lib/machine';
@@ -101,24 +102,43 @@ export function RulingBox({ order, me, foundation, now, onSign }: { order: Order
 function Statements({ order, ops, me }: { order: OrderView; ops: readonly ChainOp[]; me: string | null }) {
   const t = useT();
   const wallet = useWallet();
-  const [text, setText] = useState<string | null>(null);
-  const rows = ops.flatMap((op) => {
-    if (op.op.type !== 'custom' || !op.op.data || typeof op.op.data !== 'object') return [];
-    const data = op.op.data as { t?: string; o?: string; from_key?: string; nonce?: string; cipher?: string; role?: string };
-    if (data.t !== 'statement' || data.o !== order.id || !data.from_key || !data.nonce || !data.cipher) return [];
-    return [{ role: data.role, from: data.from_key, nonce: data.nonce, cipher: data.cipher }];
-  });
-  if (!rows.length) return null;
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const [chat, setChat] = useState<string[]>([]);
+  const rows: { kind: 'statement' | 'key' | 'msg'; role: string; from: string; nonce: string; cipher: string; payer: string }[] = [];
+  for (const op of ops) {
+    if (op.op.type !== 'custom' || !op.op.data || typeof op.op.data !== 'object') continue;
+    const data = op.op.data as { t?: string; o?: string; from_key?: string; nonce?: string; cipher?: string; role?: string; to?: string };
+    if (data.o !== order.id || !data.nonce || !data.cipher) continue;
+    if (data.t === 'statement' && data.from_key) rows.push({ kind: 'statement', role: data.role ?? '', from: data.from_key, nonce: data.nonce, cipher: data.cipher, payer: op.op.payer });
+    else if (data.t === 'chat_key' && data.to === me && data.from_key) rows.push({ kind: 'key', role: '', from: data.from_key, nonce: data.nonce, cipher: data.cipher, payer: op.op.payer });
+    else if (data.t === 'msg') rows.push({ kind: 'msg', role: '', from: '', nonce: data.nonce, cipher: data.cipher, payer: op.op.payer });
+  }
+  const statements = rows.filter((row) => row.kind === 'statement');
+  if (!statements.length && !rows.some((row) => row.kind === 'msg')) return null;
   return (
     <div data-testid="arbiter-statements">
-      <p>{t('陈述', 'Statements')} {rows.length}</p>
-      {rows.map((row) => <p key={row.nonce} className="muted small">{row.role}: {text ?? t('加密陈述', 'Encrypted statement')}</p>)}
-      {me ? <button type="button" className="ghost" onClick={() => void (async () => {
-        const row = rows[0];
-        if (!row) return;
-        const opened = await wallet.memo({ action: 'decrypt', account: me, peer: row.from, purpose: `解开订单 ${order.id.slice(0, 10)} 的陈述`, nonce: row.nonce, cipher: row.cipher });
-        if (opened.text) setText(opened.text);
-      })()}>{t('查看陈述', 'Read statement')}</button> : null}
+      <p>{t('点下面的按钮后，钱包会逐条确认解密。每一方的陈述分开显示。', 'After you click, the wallet confirms each decryption. Each side’s statement is shown separately.')}</p>
+      {statements.map((row) => <p key={row.nonce} data-testid="statement-line">{row.role}: {texts[row.nonce] ?? t('加密陈述', 'Encrypted statement')}</p>)}
+      {chat.map((line) => <p key={line} data-testid="arbiter-chat">{line}</p>)}
+      {me ? <button type="button" className="ghost" data-testid="read-statements" onClick={() => void (async () => {
+        const next: Record<string, string> = {};
+        for (const row of statements) {
+          const opened = await wallet.memo({ action: 'decrypt', account: me, peer: row.from, purpose: `解开 ${row.role} 的陈述`, nonce: row.nonce, cipher: row.cipher });
+          if (opened.text) next[row.nonce] = opened.text;
+        }
+        setTexts(next);
+        const keyRow = rows.find((row) => row.kind === 'key');
+        if (!keyRow) return;
+        const key = await wallet.memo({ action: 'decrypt', account: me, peer: keyRow.from, purpose: `解开订单 ${order.id.slice(0, 10)} 的聊天密钥`, nonce: keyRow.nonce, cipher: keyRow.cipher });
+        if (!key.text || !/^[0-9a-f]{64}$/i.test(key.text)) return;
+        const bytes = Uint8Array.from(key.text.match(/../g) ?? [], (hex) => Number.parseInt(hex, 16));
+        const lines: string[] = [];
+        for (const row of rows.filter((item) => item.kind === 'msg')) {
+          const body = await openText(bytes, row.nonce, row.cipher).catch(() => null);
+          if (body) lines.push(`${row.payer}: ${unpackBody(body).text}`);
+        }
+        setChat(lines);
+      })()}>{t('查看各方陈述和聊天', 'Read each statement and the chat')}</button> : null}
     </div>
   );
 }

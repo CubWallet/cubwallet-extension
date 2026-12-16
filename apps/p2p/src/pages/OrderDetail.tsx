@@ -8,7 +8,7 @@ import { loadHeadBlock, loadOrdersFor, ordersFromSnapshot } from '../lib/orders'
 import { loadSnapshot, type Snapshot } from '../lib/reader';
 import { CancelControls, PayInfoPanel, ProposalButtons, RefundControl } from './OrderTools';
 import { disputeOp, escalateOp, nopayClaimOp, nopayRefundProposal } from '../lib/later';
-import { deadlineBlock } from '../lib/payinfo';
+import { chatKeyPeer, chatKeyRecords, deadlineBlock, earliestPartyKey } from '../lib/payinfo';
 import { CUSTOM_OP_ID } from '../lib/protocol';
 import { encodeEventData } from '../lib/storage';
 import { useT } from '../lib/i18n';
@@ -116,7 +116,7 @@ export function OrderDetail({ id }: { id: string }) {
             </div>
           ) : null}
           {me && order.disputeTime != null ? (
-            <form className="ad-form" data-testid="statement-form" onSubmit={(e) => { e.preventDefault(); void submitStatement(me, order, statement, wallet, now, send, setMessage); }}>
+            <form className="ad-form" data-testid="statement-form" onSubmit={(e) => { e.preventDefault(); void submitStatement(me, order, statement, snap?.customOps ?? [], wallet, now, send, setMessage); }}>
               <label>{t('陈述', 'Statement')}<textarea value={statement} onChange={(e) => setStatement(e.target.value)} data-testid="statement-text" /></label>
               <button type="submit" className="ghost">{t('加密提交陈述', 'Submit encrypted statement')}</button>
             </form>
@@ -132,16 +132,21 @@ export function OrderDetail({ id }: { id: string }) {
   );
 }
 
-async function submitStatement(me: string, order: OrderView, text: string, wallet: ReturnType<typeof useWallet>, now: number, send: (ops: [string, Record<string, unknown>][]) => Promise<void>, setMessage: (v: string | null) => void) {
+async function submitStatement(me: string, order: OrderView, text: string, ops: Parameters<typeof chatKeyRecords>[0], wallet: ReturnType<typeof useWallet>, now: number, send: (ops: [string, Record<string, unknown>][]) => Promise<void>, setMessage: (v: string | null) => void) {
   if (!text.trim()) return;
   const arbiter = order.order.arbiter;
   const role: 'buyer' | 'seller' = me === order.parties.coinBuyer ? 'buyer' : 'seller';
+  const other = me === order.parties.user ? order.parties.merchant : order.parties.user;
+  const hit = earliestPartyKey(chatKeyRecords(ops, order.id), me, other);
+  if (!hit) { setMessage('还没有双方共用的订单聊天密钥，不能提交陈述。'); return; }
   try {
+    const existing = await wallet.memo({ action: 'openChatKey', account: me, peer: chatKeyPeer(hit, me), purpose: `读取订单 ${order.id.slice(0, 10)} 已有的聊天密钥`, nonce: hit.nonce, cipher: hit.cipher });
+    if (!existing.chatKey) return;
     const sealed = await wallet.memo({ action: 'encrypt', account: me, peer: arbiter, purpose: `订单 ${order.id.slice(0, 10)} 的陈述`, text: text.trim() });
-    const shared = await wallet.memo({ action: 'sealChatKey', account: me, peer: arbiter, purpose: `把订单 ${order.id.slice(0, 10)} 的聊天密钥交给仲裁人` });
-    if (!sealed.from || !sealed.to || !sealed.nonce || !sealed.cipher || !shared.from_key || !shared.to_key || !shared.nonce || !shared.cipher) return;
-    const statement = { p: 'cwp2p' as const, v: 1 as const, t: 'statement' as const, o: order.id, to: arbiter, role, proof: text.trim().slice(0, 200), refs: [] as string[], from_key: sealed.from, to_key: sealed.to, nonce: sealed.nonce, cipher: sealed.cipher, ts: now };
-    const key = { p: 'cwp2p' as const, v: 1 as const, t: 'chat_key' as const, o: order.id, to: arbiter, from_key: shared.from_key, to_key: shared.to_key, nonce: shared.nonce, cipher: shared.cipher };
+    const shared = await wallet.memo({ action: 'encrypt', account: me, peer: arbiter, purpose: `把订单 ${order.id.slice(0, 10)} 已有的聊天密钥交给仲裁人`, text: existing.chatKey });
+    if (!sealed.from || !sealed.to || !sealed.nonce || !sealed.cipher || !shared.from || !shared.to || !shared.nonce || !shared.cipher) return;
+    const statement = { p: 'cwp2p' as const, v: 1 as const, t: 'statement' as const, o: order.id, to: arbiter, role, proof: '', refs: [] as string[], from_key: sealed.from, to_key: sealed.to, nonce: sealed.nonce, cipher: sealed.cipher, ts: now };
+    const key = { p: 'cwp2p' as const, v: 1 as const, t: 'chat_key' as const, o: order.id, to: arbiter, from_key: shared.from, to_key: shared.to, nonce: shared.nonce, cipher: shared.cipher };
     await send([
       ['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(statement) }],
       ['custom', { payer: me, required_auths: [me], id: CUSTOM_OP_ID, data: encodeEventData(key) }],
