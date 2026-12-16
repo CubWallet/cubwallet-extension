@@ -538,6 +538,40 @@ describe('下单和放币操作', () => {
     expect(listed.ok && listed.rows.find((row) => row.kind === 'refund')?.amount).toBe(refunded);
   });
 
+  it('过期后的保证金退回仍算这笔订单，迟到转入退给用户', () => {
+    const archive = '1.2.640';
+    const expired = {
+      ...funded(), id: 'old', state: 'expired' as const, terminal: true, merchantBond: '0', userBond: BOND, userBondOut: BOND,
+      orderTime: 1_000, acceptSecs: 900, endedTime: 1_900, blockNum: 5, trxInBlock: 0, opInTrx: 0,
+    };
+    const late = '7000';
+    const bondBack = { blockNum: 8, trxInBlock: 0, opInTrx: 0, blockTime: 2_500, op: { type: 'transfer' as const, from: ESCROW, to: USER, amount: BOND, asset: '1.3.0' } };
+    const lateIn = { blockNum: 9, trxInBlock: 0, opInTrx: 0, blockTime: 2_600, op: { type: 'transfer' as const, from: USER, to: ESCROW, amount: late, asset: '1.3.0' } };
+    const listed = archiveLedger({
+      ops: [
+        { blockNum: 5, trxInBlock: 0, opInTrx: 1, blockTime: 1_200, op: { type: 'transfer', from: USER, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+        bondBack,
+        lateIn,
+      ],
+      escrow: ESCROW, registrar: REGISTRAR, archive, balance: '357000', transferFee: '200', orders: [expired],
+    });
+    expect(listed.ok && listed.rows).toEqual([
+      { to: USER, amount: late, asset: '1.3.0', kind: 'refund' },
+      { to: archive, amount: '349800', asset: '1.3.0', kind: 'reserve' },
+    ]);
+    const next = { ...expired, id: 'next', state: 'ordered' as const, terminal: false, blockNum: 12, trxInBlock: 0, opInTrx: 0, endedTime: undefined, userBondOut: '0' };
+    const again = archiveLedger({
+      ops: [
+        { blockNum: 5, trxInBlock: 0, opInTrx: 1, blockTime: 1_200, op: { type: 'transfer', from: USER, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+        bondBack,
+        lateIn,
+        { blockNum: 12, trxInBlock: 0, opInTrx: 1, blockTime: 3_000, op: { type: 'transfer', from: USER, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+      ],
+      escrow: ESCROW, registrar: REGISTRAR, archive, balance: (357_000n + BigInt(BOND)).toString(), transferFee: '200', orders: [expired, next],
+    });
+    expect(again.ok && again.rows.find((row) => row.kind === 'refund')).toEqual({ to: USER, amount: (BigInt(BOND) + BigInt(late)).toString(), asset: '1.3.0', kind: 'refund' });
+  });
+
   it('从新到旧的历史里，订单结束后的迟到转入仍退回', () => {
     const archive = '1.2.640';
     const settled = {
@@ -574,18 +608,37 @@ describe('下单和放币操作', () => {
     ]);
   });
 
-  it('ES 失败时改向节点读订单，节点失败不当成没有订单', async () => {
-    const failed = await ordersForDesk({ customOps: [], esError: 'ES HTTP 500' }, ctx(sampleAd(), 2_000), USER, p2pConfig, async (url) => {
+  it('ES 失败时按存档或登记账户读出全部订单，不按当事方筛选', async () => {
+    const archive = '1.2.640';
+    const json = (result: unknown) => new Response(JSON.stringify({ result }), { status: 200, headers: { 'content-type': 'application/json' } });
+    const orderOp = { id: '1.11.5', block_num: 2, trx_in_block: 0, op_in_trx: 1, block_time: '1970-01-01T00:00:02', op: [35, { payer: USER, required_auths: [], data: encodeEventData(sampleOrder()) }] };
+    const bondOp = { id: '1.11.4', block_num: 2, trx_in_block: 0, op_in_trx: 0, block_time: '1970-01-01T00:00:02', op: [0, { from: USER, to: ESCROW, amount: { amount: '1', asset_id: '1.3.0' } }] };
+    const deskFetch = (login: string, brokenUser = false) => async (url: string, init?: { body?: string }) => {
       if (String(url).includes('_search')) return new Response('no', { status: 500 });
-      return new Response(JSON.stringify({ result: null }), { status: 200, headers: { 'content-type': 'application/json' } });
+      const body = JSON.parse(String(init?.body ?? '{}')) as { params?: [string, string, unknown[]] };
+      const method = body.params?.[1];
+      const args = body.params?.[2] ?? [];
+      if (method === 'get_account_references') return json(args[0] === login ? [ESCROW] : []);
+      if (method === 'get_account_history_operations') {
+        const [account, opType] = args;
+        if (account === ESCROW && opType === 0) return json([bondOp]);
+        if (account === USER && opType === 35) return json(brokenUser ? null : [orderOp]);
+        return json([]);
+      }
+      return json(null);
+    };
+    for (const login of [archive, REGISTRAR]) {
+      const found = await ordersForDesk({ customOps: [], esError: 'ES HTTP 500' }, ctx(sampleAd(), 10_000), login, p2pConfig, deskFetch(login));
+      expect(found.failed).toBe(false);
+      expect(found.orders.some((order) => order.parties.user === USER && order.order.escrow === ESCROW)).toBe(true);
+    }
+    const failed = await ordersForDesk({ customOps: [], esError: 'ES HTTP 500' }, ctx(sampleAd(), 10_000), archive, p2pConfig, async (url) => {
+      if (String(url).includes('_search')) return new Response('no', { status: 500 });
+      return json(null);
     });
     expect(failed).toEqual({ orders: [], failed: true });
-    const empty = await ordersForDesk({ customOps: [], esError: 'ES HTTP 500' }, ctx(sampleAd(), 2_000), USER, p2pConfig, async (url) => {
-      if (String(url).includes('_search')) return new Response('no', { status: 500 });
-      return new Response(JSON.stringify({ result: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
-    });
-    expect(empty.failed).toBe(false);
-    expect(empty.orders).toEqual([]);
+    const incomplete = await ordersForDesk({ customOps: [], esError: 'ES HTTP 500' }, ctx(sampleAd(), 10_000), REGISTRAR, p2pConfig, deskFetch(REGISTRAR, true));
+    expect(incomplete).toEqual({ orders: [], failed: true });
   });
 
   it('节点历史翻到读完，正好满页再确认一页，一个账户失败不影响其它订单', async () => {

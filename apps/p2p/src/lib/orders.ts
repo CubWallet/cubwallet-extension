@@ -96,12 +96,49 @@ export async function ordersForDesk(snap: Pick<Snapshot, 'customOps' | 'esError'
   if (plan === 'empty') return { orders: [], failed: false };
   if (plan === 'ready') return { orders: await ordersFromSnapshot(snap, ctx, config, fetchFn, now), failed: false };
   try {
-    const loaded = await loadOrdersFor([account], ctx, config, fetchFn, now);
+    const loaded = await loadAllOrders(account, ctx, config, fetchFn, now);
     if (nodeDeskOrders({ ok: true, partyGap: loaded.partyGap, orders: loaded.orders }) === 'failed') return { orders: [], failed: true };
     return { orders: loaded.orders, failed: false };
   } catch {
     return { orders: [], failed: true };
   }
+}
+
+/**
+ * 存档账户和登记账户不是订单当事方。从引用它们的托管账户出发，再读转账对方的自定义记录。
+ * 不按登录账户筛选订单。任一页历史失败或不完整就抛出。
+ */
+export async function loadAllOrders(account: string, ctx: ComputeContext, config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<LoadedOrders> {
+  const api = config.apiUrls[0];
+  if (!api || !ACCOUNT_RE.test(account)) throw new Error('history failed');
+  const refs = await accountReferences(api, account, fetchFn);
+  const transfers: ChainOp[] = [];
+  const parties = new Set<string>();
+  for (const escrow of refs) {
+    const ops = await loadTransfers(config, escrow, fetchFn, now);
+    transfers.push(...ops);
+    for (const op of ops) {
+      if (op.op.type !== 'transfer') continue;
+      if (op.op.from !== escrow && ACCOUNT_RE.test(op.op.from)) parties.add(op.op.from);
+      if (op.op.to !== escrow && ACCOUNT_RE.test(op.op.to)) parties.add(op.op.to);
+    }
+  }
+  const custom: ChainOp[] = [];
+  const seen = new Set<string>();
+  const pull = async (id: string) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    custom.push(...await loadCustom(config, id, fetchFn));
+  };
+  for (const id of [...parties, ...refs]) await pull(id);
+  for (const id of counterpartiesOf(custom)) await pull(id);
+  return { orders: analyze([...custom, ...transfers], withoutAds(ctx)).orders, partyGap: false };
+}
+
+async function accountReferences(api: string, account: string, fetchFn: FetchLike): Promise<string[]> {
+  const rows = await rpc(api, 'database', 'get_account_references', [account], fetchFn);
+  if (!Array.isArray(rows)) throw new Error('history failed');
+  return rows.filter((id): id is string => typeof id === 'string' && ACCOUNT_RE.test(id));
 }
 
 /** 下单记录里的对方账户。节点历史里一方看不到另一方签的事件，所以要再读这些账户。 */
@@ -415,17 +452,19 @@ function nextOrderStart(orders: readonly OrderView[] | undefined): Map<string, {
 }
 
 /**
- * 下单操作之前的转账不算这笔订单。结束边界取终态位置、过期时刻，以及下一笔订单的开始位置。
- * 三者都没有时，不把之后的转入算进这笔订单。
+ * 下单操作之前的转账不算这笔订单。
+ * 截止时刻只限制转入托管的转账。托管转出的退回和结算仍归这笔订单，直到下一笔订单开始或终态位置。
+ * 没有任何结束边界时，不把之后的转入算进这笔订单。
  */
-function inOrder(op: ChainOp, order: OrderView, nextStart: { blockNum: number; trxInBlock: number; opInTrx: number } | undefined): boolean {
+function inOrder(op: ChainOp, order: OrderView, nextStart: { blockNum: number; trxInBlock: number; opInTrx: number } | undefined, inbound: boolean): boolean {
+  const here = { blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx };
   const start = orderStart(order);
-  if (start && posCmp({ blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx }, start) < 0) return false;
+  if (start && posCmp(here, start) < 0) return false;
   const before = order.endedBefore ?? nextStart;
   if (!order.ended && !before && order.endedTime == null) return false;
-  if (order.ended && posCmp({ blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx }, order.ended) > 0) return false;
-  if (before && posCmp({ blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx }, before) >= 0) return false;
-  if (order.endedTime != null && op.blockTime > order.endedTime) return false;
+  if (order.ended && posCmp(here, order.ended) > 0) return false;
+  if (before && posCmp(here, before) >= 0) return false;
+  if (inbound && order.endedTime != null && op.blockTime > order.endedTime) return false;
   return true;
 }
 
@@ -433,7 +472,7 @@ function addCounted(net: Map<string, bigint>, account: string, asset: string, am
   const key = `${account}\n${asset}`;
   let remain = amount;
   for (const window of windows) {
-    if (remain <= 0n || !inOrder(op, window.order, nextStart.get(window.order.id))) continue;
+    if (remain <= 0n || !inOrder(op, window.order, nextStart.get(window.order.id), sign > 0n)) continue;
     const skip = sign > 0n ? window.skipIn : window.skipOut;
     const budget = skip.get(key) ?? 0n;
     const used = budget < remain ? budget : remain;
