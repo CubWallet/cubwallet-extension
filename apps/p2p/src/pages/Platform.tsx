@@ -6,7 +6,7 @@ import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
 import { arbiterListPublishOp, assignEscrowTx, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, paramsForPublish, paramsPublishOp, poolAccountIds, poolRemoveOp, poolWriteOp, PUBLISH_KEY, refundUnassignedOps, rulesPublishOp } from '../lib/later';
 import { platformStillControls, type AuthorityView } from '../lib/flow';
-import { archiveLedger, archiveSignShort, loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, ordersFromSnapshot, refundsForHeld, type ArchiveRow, type ArchiveShort, type EscrowProposal } from '../lib/orders';
+import { archiveLedger, archiveSignShort, loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, ordersFromSnapshot, refundsForHeld, snapshotOrderRead, type ArchiveRow, type ArchiveShort, type EscrowProposal } from '../lib/orders';
 import { useReloadClock } from '../lib/refresh';
 import { limitsFromParams, sha256Hex, type Limits } from '../lib/protocol';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
@@ -251,7 +251,13 @@ async function loadArchiveRefunds(me: string, registrar: string | null, setRows:
     const snap = await loadSnapshot(p2pConfig);
     const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
     const resolved = resolveConfig(p2pConfig, snap.published);
-    const orders = snap.customOps.length ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits, archive: me }) : [];
+    const read = snapshotOrderRead(snap);
+    if (read === 'failed') {
+      setRows([]);
+      setNote(t('订单读取失败，稍后再试。这次没有生成退回。', 'Orders could not be read. Try again. Nothing was listed for return.'));
+      return;
+    }
+    const orders = read === 'ready' ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits, archive: me }) : [];
     const gapped = new Set(orders.filter((order) => order.transferGap).map((order) => order.order.escrow));
     const escrows = [...new Set(orders.filter((order) => order.terminal && !order.transferGap).map((order) => order.order.escrow))];
     const accounts = await loadAccounts(api, [...escrows, ...gapped]);
@@ -315,7 +321,13 @@ async function loadStranded(me: string, setRows: (rows: { escrow: string; back: 
     const snap = await loadSnapshot(p2pConfig);
     const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
     const resolved = resolveConfig(p2pConfig, snap.published);
-    openOrders = snap.customOps.length ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits }) : [];
+    const read = snapshotOrderRead(snap);
+    if (read === 'failed') {
+      setRows([]);
+      setNote(t('订单读取失败，稍后再试。这次没有生成退回。', 'Orders could not be read. Try again. Nothing was listed for return.'));
+      return;
+    }
+    openOrders = read === 'ready' ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits }) : [];
   } catch {
     setRows([]);
     setNote(t('订单读取失败，稍后再试。这次没有生成退回。', 'Orders could not be read. Try again. Nothing was listed for return.'));

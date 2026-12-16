@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig } from '../lib/config';
 import {
-  approveProposal, assignedByState, bondRefundProposal, compensationFromTransfers, endingCanApprove, endingReserveShort, escrowAuthorityIssue, extraRefunds, handoffOf, proposalAgrees, proposalCheck, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
+  approveProposal, bondRefundProposal, compensationFromTransfers, endingCanApprove, endingReserveShort, escrowAuthorityIssue, extraRefunds, handoffOf, proposalAgrees, proposalCheck, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
   type EscrowControl,
   type AuthorityView,
 } from '../lib/flow';
@@ -81,13 +81,12 @@ export function ProposalButtons({ order, me, registrar = null, archive = null, c
         const check = proposalCheck(order, item.kind, item.transfers, extras);
         const blocked = item.kind === 'ruling' ? check === 'mismatch' : !proposalAgrees(order, item.kind, item.transfers, extras);
         const registrarHolds = control === 'registrar';
-        const knownAssigned = control === 'assigned' || assignedByState(order.state);
         const controlFlag = registrarHolds ? true : control === 'assigned' ? false : null;
-        const uncertainRefund = item.kind === 'bond_refund' && controlFlag == null && !knownAssigned;
-        const allow = can && !blocked && endingCanApprove(hand, controlFlag, item.kind, knownAssigned);
+        const uncertain = controlFlag == null;
+        const allow = can && !blocked && endingCanApprove(hand, controlFlag, item.kind);
         const uncertainText = control === 'unread'
-          ? t('权限还没读到，不能判断托管账户是否仍由登记账户控制，先不批准退回。', 'Escrow authority is not loaded yet, so it is not clear whether the registrar still controls it. The refund was not approved.')
-          : t('登记账户未配置，又不能从订单状态确定已经分配，先不批准退回。', 'The registrar is not configured, and the order state does not show that the escrow was assigned. The refund was not approved.');
+          ? t('权限还没读到，先不批准。读到托管账户权限后再判断，避免仍由登记账户控制的账户被交给存档账户。', 'Escrow authority is not loaded yet, so this was not approved. It will be checked after the authority is read, so an account still controlled by the registrar is not handed to the archive.')
+          : t('登记账户未配置，当前权限也看不出是否仍由登记账户控制，先不批准移交。', 'The registrar is not configured, and the current authority does not show whether the registrar still controls the escrow. The handoff was not approved.');
         return (
           <div key={item.id}>
             <div className="inline-form">
@@ -95,11 +94,11 @@ export function ProposalButtons({ order, me, registrar = null, archive = null, c
               {allow ? <button type="button" className="trade-btn buy" data-testid={`approve-${item.kind}`} onClick={() => void onSign([approveProposal(me, item.id)])}>{t('批准', 'Approve')}</button> : <span className="muted small">{item.approved.length && hand === 'ok' ? t('已有批准', 'Approved') : t('等待批准', 'Waiting')}</span>}
             </div>
             <ul className="muted small" data-testid="proposal-lines">{item.transfers.map((line, index) => <li key={`${item.id}-${index}`}>{line.from} → {line.to} {line.amount} {line.asset}</li>)}</ul>
-            {uncertainRefund ? <p className="hint warn-t" data-testid="refund-approve-block">{uncertainText}</p> : null}
-            {hand === 'ok' && !registrarHolds && !uncertainRefund ? <p className="muted small" data-testid="handoff-line">{t('权限移交存档账户', 'Hand authority to the archive account')} {archive}</p> : null}
-            {hand === 'missing' && !registrarHolds && !uncertainRefund ? <p className="hint warn-t" data-testid="handoff-missing">{t('这份提案没有回收托管账户，请对方重新发起。', 'This proposal does not reclaim the escrow account. Ask the other side to propose it again.')}</p> : null}
+            {uncertain ? <p className="hint warn-t" data-testid="refund-approve-block">{uncertainText}</p> : null}
+            {hand === 'ok' && !registrarHolds && !uncertain ? <p className="muted small" data-testid="handoff-line">{t('权限移交存档账户', 'Hand authority to the archive account')} {archive}</p> : null}
+            {hand === 'missing' && !registrarHolds && !uncertain ? <p className="hint warn-t" data-testid="handoff-missing">{t('这份提案没有回收托管账户，请对方重新发起。', 'This proposal does not reclaim the escrow account. Ask the other side to propose it again.')}</p> : null}
             {registrarHolds && hand !== 'missing' ? <p className="hint warn-t" data-testid="handoff-unassigned">{t('托管账户仍由登记账户控制，退回提案不能移交权限。', 'The escrow is still controlled by the registrar, so a refund proposal cannot hand the authority away.')}</p> : null}
-            {hand === 'wrong' && !registrarHolds && !uncertainRefund ? <p className="hint warn-t" data-testid="handoff-wrong">{t('权限不是交给存档账户单独控制，不能当作结算提案。', 'The authority change is not sole control by the archive account, so this is not a settlement proposal.')}</p> : null}
+            {hand === 'wrong' && !registrarHolds && !uncertain ? <p className="hint warn-t" data-testid="handoff-wrong">{t('权限不是交给存档账户单独控制，不能当作结算提案。', 'The authority change is not sole control by the archive account, so this is not a settlement proposal.')}</p> : null}
             {blocked ? <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p> : null}
             {check === 'pending' ? <p className="muted small" data-testid="proposal-pending">{t('胜诉方和交易币去向还没有链上记录，这两项尚未核对。基金会收款已经按已确定的账户核对。', 'The winner and coin destination are not on chain yet, so those two are not checked. The foundation receipt is checked against the known account.')}</p> : null}
             {check === 'unconfigured' ? <p className="hint warn-t" data-testid="proposal-unconfigured">{t('基金会账户尚未配置，基金会收款无法核对。胜诉方和交易币去向还没有链上记录，这两项尚未核对。', 'The foundation account is not configured, so its receipt cannot be checked. The winner and coin destination are not on chain yet, so those two are not checked.')}</p> : null}
@@ -183,11 +182,10 @@ export function RefundControl({ order, me, now, registrar = null, archive = null
   const [note, setNote] = useState<string | null>(null);
   if (order.state !== 'expired' || me !== order.parties.user) return null;
   if (BigInt(order.userBondOut || '0') >= BigInt(order.order.bond)) return <p className="muted small">{t('用户保证金已经退回。', 'The user bond is already back.')}</p>;
-  const knownAssigned = control === 'assigned' || assignedByState(order.state);
-  const uncertain = control !== 'registrar' && control !== 'assigned' && !knownAssigned;
+  const uncertain = control !== 'registrar' && control !== 'assigned';
   const reason = control === 'unread'
-    ? t('权限还没读到，不能判断托管账户是否仍由登记账户控制，先不提交退回。', 'Escrow authority is not loaded yet, so it is not clear whether the registrar still controls it. The refund was not submitted.')
-    : t('登记账户未配置，又不能从订单状态确定已经分配，先不提交退回。', 'The registrar is not configured, and the order state does not show that the escrow was assigned. The refund was not submitted.');
+    ? t('权限还没读到，先不提交。读到托管账户权限后再判断，避免仍由登记账户控制的账户被交给存档账户。', 'Escrow authority is not loaded yet, so this was not submitted. It will be checked after the authority is read, so an account still controlled by the registrar is not handed to the archive.')
+    : t('登记账户未配置，当前权限也看不出是否仍由登记账户控制，先不提交移交。', 'The registrar is not configured, and the current authority does not show whether the registrar still controls the escrow. The handoff was not submitted.');
   const withHandoff = control !== 'registrar';
   return (
     <div className="stack" data-testid="refund-box">

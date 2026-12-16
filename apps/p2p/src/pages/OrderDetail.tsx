@@ -49,8 +49,10 @@ export function OrderDetail({ id }: { id: string }) {
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
       if (alive) { setSnap(snap); setNow(clock); setRegistrar(resolved.registrar); setArchive(resolved.archiveConflict ? null : resolved.archive); }
       const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
-      const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : await loadOrdersFor([who], ctx);
-      const found = rows.find((item) => item.id === id && (item.parties.user === who || item.parties.merchant === who)) ?? null;
+      const loaded = snap.customOps.length ? { orders: await ordersFromSnapshot(snap, ctx), partyGap: false } : await loadOrdersFor([who], ctx);
+      const found = loaded.orders.find((item) => item.id === id && (item.parties.user === who || item.parties.merchant === who)) ?? null;
+      if (alive && !found && loaded.partyGap) setError(t('对方账户的记录没读全，这次不能确认有没有这笔订单。', 'The other account’s records could not be read, so this order could not be confirmed.'));
+      else if (alive && found) setError(null);
       if (alive) {
         setOrder(found);
         setTaken(!found && orderWasTaken(snap.customOps, ctx, id));

@@ -8,7 +8,7 @@ import type { ChainOp } from './events';
 import { type AuthorityView, parseEscrowPool, platformStillControls, transfersOf, updatesOf, ESCROW_CATALOG, type AuthorityUpdate, type ParsedTransfer } from './flow';
 import { BOND_SETTLED_STATES } from './events';
 import { analyze, type ComputeContext, type OrderView } from './machine';
-import { ACCOUNT_RE, BTS_ASSET } from './protocol';
+import { ACCOUNT_RE, BTS_ASSET, USD_ASSET } from './protocol';
 import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, monthIndexes, nodeCall, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
 
 /**
@@ -36,7 +36,13 @@ export function escrowsOf(ops: readonly ChainOp[]): string[] {
   return [...ids];
 }
 
-export async function loadOrdersFor(accounts: readonly string[], ctx: ComputeContext, config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<OrderView[]> {
+export interface LoadedOrders {
+  orders: OrderView[];
+  /** 有账户的自定义记录没读全。只写在这些账户上的订单可能不在 orders 里。 */
+  partyGap: boolean;
+}
+
+export async function loadOrdersFor(accounts: readonly string[], ctx: ComputeContext, config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<LoadedOrders> {
   const ids = [...new Set(accounts.filter(Boolean))];
   const custom: ChainOp[] = [];
   const seen = new Set<string>();
@@ -55,10 +61,24 @@ export async function loadOrdersFor(accounts: readonly string[], ctx: ComputeCon
   for (const account of counterpartiesOf(custom)) await pull(account);
   const transfers = await loadEscrowTransfers(config, escrowsOf(custom), fetchFn, now);
   const wanted = new Set(ids);
-  return analyze([...custom, ...transfers.ops], withoutAds(ctx)).orders.filter((order) => wanted.has(order.parties.user) || wanted.has(order.parties.merchant)).map((order) => {
-    const gap = transfers.gaps.has(order.order.escrow) || failed.has(order.parties.user) || failed.has(order.parties.merchant);
+  const orders = analyze([...custom, ...transfers.ops], withoutAds(ctx)).orders.filter((order) => wanted.has(order.parties.user) || wanted.has(order.parties.merchant)).map((order) => {
+    const gap = transfers.gaps.has(order.order.escrow) || orderPartiesFailed(order, failed);
     return gap ? { ...order, transferGap: true } : order;
   });
+  return { orders, partyGap: failed.size > 0 };
+}
+
+/** 自定义记录失败会影响这笔订单的状态：用户、商家、卖家或广告账户没读到，都要标出来。 */
+function orderPartiesFailed(order: OrderView, failed: ReadonlySet<string>): boolean {
+  const ad = order.order.ad.split('/')[0] ?? '';
+  return failed.has(order.parties.user) || failed.has(order.parties.merchant) || failed.has(order.parties.coinSeller) || failed.has(order.parties.coinBuyer) || failed.has(order.order.seller) || (ad !== '' && failed.has(ad));
+}
+
+/** 快照里没有自定义记录时，要分清确实没有订单，还是读取失败。 */
+export function snapshotOrderRead(snap: { customOps: readonly unknown[]; esError?: string }): 'ready' | 'empty' | 'failed' {
+  if (snap.customOps.length) return 'ready';
+  if (snap.esError) return 'failed';
+  return 'empty';
 }
 
 /** 下单记录里的对方账户。节点历史里一方看不到另一方签的事件，所以要再读这些账户。 */
@@ -242,7 +262,7 @@ export interface ArchiveShort { to: string; amount: string; asset: string }
 
 /**
  * 第三方净额里，还在当前余额中的才列为可退。已经不在账户里的单独标出，不拿去减剩余储备。
- * 已结算订单双方的保证金进出不算第三方退回。
+ * 已结算订单双方在订单期间的保证金和交易币进出不算第三方退回。扣减按链上顺序从旧到新，订单结束后的转入仍按原路退。
  * 剩余储备按扣掉实际可退的 BTS 之后的余额，再留出一笔转账费。存档账户会先垫付各笔链上费用，所以退回的费用不从余额里扣。
  * 结果不大于 0 时不列出收回。BTS 余额读不到时整份不列出。
  */
@@ -295,24 +315,37 @@ export function archiveSignShort(rows: readonly { amount: string; asset: string 
   return null;
 }
 
+interface SkipWindow { order: OrderView; skipIn: Map<string, bigint>; skipOut: Map<string, bigint> }
+
 function archiveNets(ops: readonly ChainOp[], escrow: string, registrar: string | null, orders: readonly OrderView[] | undefined): { from: string; asset: string; amount: string }[] {
-  const skipIn = new Map<string, bigint>();
-  const skipOut = new Map<string, bigint>();
+  const windows: SkipWindow[] = [];
   for (const order of orders ?? []) {
     if (order.order.escrow !== escrow || !escrowReusable(order)) continue;
+    const skipIn = new Map<string, bigint>();
+    const skipOut = new Map<string, bigint>();
     const bond = /^(0|[1-9]\d*)$/.test(order.order.bond) ? BigInt(order.order.bond) : 0n;
-    addSkip(skipIn, order.parties.user, minBig(BigInt(order.userBond || '0'), bond));
-    addSkip(skipOut, order.parties.user, minBig(BigInt(order.userBondOut || '0'), bond));
+    addSkip(skipIn, order.parties.user, BTS_ASSET, minBig(BigInt(order.userBond || '0'), bond));
+    addSkip(skipOut, order.parties.user, BTS_ASSET, minBig(BigInt(order.userBondOut || '0'), bond));
     const merchantOut = (order.payouts ?? []).reduce((sum, row) => sum + (row.to === order.parties.merchant && row.asset === BTS_ASSET ? BigInt(row.amount) : 0n), 0n);
-    addSkip(skipIn, order.parties.merchant, minBig(BigInt(order.merchantBond || '0'), bond));
-    addSkip(skipOut, order.parties.merchant, minBig(merchantOut, bond));
+    addSkip(skipIn, order.parties.merchant, BTS_ASSET, minBig(BigInt(order.merchantBond || '0'), bond));
+    addSkip(skipOut, order.parties.merchant, BTS_ASSET, minBig(merchantOut, bond));
+    const usdCap = /^(0|[1-9]\d*)$/.test(order.order.amount.amount) ? BigInt(order.order.amount.amount) : 0n;
+    const coinIn = minBig(BigInt(order.coinIn || '0'), usdCap);
+    addSkip(skipIn, order.parties.coinSeller, USD_ASSET, coinIn);
+    for (const row of order.payouts ?? []) {
+      if (row.asset !== USD_ASSET || !/^(0|[1-9]\d*)$/.test(row.amount)) continue;
+      if (row.to !== order.parties.coinBuyer && row.to !== order.parties.coinSeller) continue;
+      addSkip(skipOut, row.to, USD_ASSET, minBig(BigInt(row.amount), usdCap));
+    }
+    windows.push({ order, skipIn, skipOut });
   }
   const net = new Map<string, bigint>();
-  for (const op of ops) {
+  const sorted = [...ops].sort((a, b) => a.blockNum - b.blockNum || a.trxInBlock - b.trxInBlock || a.opInTrx - b.opInTrx);
+  for (const op of sorted) {
     if (op.op.type !== 'transfer') continue;
     if (registrar && op.op.to === escrow && op.op.from === registrar) continue;
-    if (op.op.to === escrow) addCounted(net, op.op.from, op.op.asset, BigInt(op.op.amount), skipIn, 1n);
-    if (op.op.from === escrow) addCounted(net, op.op.to, op.op.asset, BigInt(op.op.amount), skipOut, -1n);
+    if (op.op.to === escrow) addCounted(net, op.op.from, op.op.asset, BigInt(op.op.amount), windows, op, 1n);
+    if (op.op.from === escrow) addCounted(net, op.op.to, op.op.asset, BigInt(op.op.amount), windows, op, -1n);
   }
   return [...net.entries()].flatMap(([key, amount]) => {
     if (amount <= 0n) return [];
@@ -322,19 +355,37 @@ function archiveNets(ops: readonly ChainOp[], escrow: string, registrar: string 
   });
 }
 
-function addSkip(map: Map<string, bigint>, account: string, amount: bigint) {
+function addSkip(map: Map<string, bigint>, account: string, asset: string, amount: bigint) {
   if (amount <= 0n) return;
-  const key = `${account}\n${BTS_ASSET}`;
+  const key = `${account}\n${asset}`;
   map.set(key, (map.get(key) ?? 0n) + amount);
 }
 
-function addCounted(net: Map<string, bigint>, account: string, asset: string, amount: bigint, skip: Map<string, bigint>, sign: 1n | -1n) {
+/** 没有结束位置时，不设上限，兼容还没记下终态位置的订单。有结束位置时，只扣到那一笔为止。 */
+function inOrder(op: ChainOp, order: OrderView): boolean {
+  if (order.blockNum != null && order.trxInBlock != null) {
+    if (op.blockNum < order.blockNum) return false;
+    if (op.blockNum === order.blockNum && op.trxInBlock < order.trxInBlock) return false;
+  }
+  const end = order.ended;
+  if (!end) return true;
+  if (op.blockNum !== end.blockNum) return op.blockNum < end.blockNum;
+  if (op.trxInBlock !== end.trxInBlock) return op.trxInBlock < end.trxInBlock;
+  return op.opInTrx <= end.opInTrx;
+}
+
+function addCounted(net: Map<string, bigint>, account: string, asset: string, amount: bigint, windows: readonly SkipWindow[], op: ChainOp, sign: 1n | -1n) {
   const key = `${account}\n${asset}`;
-  const budget = skip.get(key) ?? 0n;
-  const used = budget < amount ? budget : amount;
-  if (used > 0n) skip.set(key, budget - used);
-  const counted = amount - used;
-  if (counted > 0n) net.set(key, (net.get(key) ?? 0n) + sign * counted);
+  let remain = amount;
+  for (const window of windows) {
+    if (remain <= 0n || !inOrder(op, window.order)) continue;
+    const skip = sign > 0n ? window.skipIn : window.skipOut;
+    const budget = skip.get(key) ?? 0n;
+    const used = budget < remain ? budget : remain;
+    if (used > 0n) skip.set(key, budget - used);
+    remain -= used;
+  }
+  if (remain > 0n) net.set(key, (net.get(key) ?? 0n) + sign * remain);
 }
 
 function minBig(left: bigint, right: bigint): bigint {

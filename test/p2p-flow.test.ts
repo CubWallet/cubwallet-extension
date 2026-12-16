@@ -8,13 +8,13 @@ import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import { analyze, type OrderView } from '../apps/p2p/src/lib/machine';
-import { archiveLedger, archiveSignShort, blockedEscrows, counterpartiesOf, esReadDecision, escrowsOf, historyPageComplete, historyStartBefore, nodeHistoryList, ordersFromSnapshot, pickEscrow, readPagedHistory, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
+import { archiveLedger, archiveSignShort, blockedEscrows, counterpartiesOf, esReadDecision, escrowsOf, historyPageComplete, historyStartBefore, nodeHistoryList, ordersFromSnapshot, pickEscrow, readPagedHistory, refundsForEscrow, refundsForHeld, snapshotOrderRead } from '../apps/p2p/src/lib/orders';
 import { p2pConfig, resolveConfig } from '../apps/p2p/src/lib/config';
 import { globalSignerOk } from '../apps/p2p/src/lib/events';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
 import { feeFromGlobal } from '../apps/p2p/src/lib/orders';
-import { assignedByState, compensationFromTransfers, endingCanApprove, endingReserveShort, escrowControl, extraRefunds, handoffOf, orderFoundation, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf, updatesOf } from '../apps/p2p/src/lib/flow';
+import { compensationFromTransfers, endingCanApprove, endingReserveShort, escrowControl, extraRefunds, handoffOf, orderFoundation, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf, updatesOf } from '../apps/p2p/src/lib/flow';
 import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
 const base = {
@@ -434,7 +434,7 @@ describe('下单和放币操作', () => {
     expect(proposalAgrees(order, 'release', release, [], { updates: [], archive })).toBe(false);
     expect(endingCanApprove('missing', false, 'release')).toBe(false);
     expect(endingCanApprove('ok', false, 'ruling')).toBe(true);
-    expect(endingCanApprove('ok', null, 'ruling')).toBe(true);
+    expect(endingCanApprove('ok', null, 'ruling')).toBe(false);
     expect(endingCanApprove('missing', null, 'bond_refund')).toBe(false);
     const notLast = [...(built[0]![1] as { proposed_ops: unknown[] }).proposed_ops];
     notLast.unshift(notLast.pop());
@@ -501,12 +501,50 @@ describe('下单和放币操作', () => {
     expect(escrowControl(archived, archived, null, '1.2.640')).toBe('assigned');
     expect(escrowControl(sole, sole, null, null)).toBe('unconfigured');
     expect(escrowControl(undefined, undefined, null, null)).toBe('unread');
-    expect(assignedByState('expired')).toBe(false);
-    expect(assignedByState('accepted')).toBe(true);
-    expect(endingCanApprove('ok', null, 'bond_refund', true)).toBe(true);
-    expect(endingCanApprove('missing', null, 'bond_refund', true)).toBe(false);
+    expect(endingCanApprove('ok', null, 'bond_refund')).toBe(false);
+    expect(endingCanApprove('ok', null, 'release')).toBe(false);
     expect(endingCanApprove('ok', false, 'bond_refund')).toBe(true);
-    expect(endingCanApprove('missing', null, 'release', false)).toBe(false);
+    expect(endingCanApprove('ok', false, 'release')).toBe(true);
+    expect(endingCanApprove('missing', false, 'release')).toBe(false);
+    expect(snapshotOrderRead({ customOps: [], esError: 'ES HTTP 500' })).toBe('failed');
+    expect(snapshotOrderRead({ customOps: [] })).toBe('empty');
+    expect(snapshotOrderRead({ customOps: [{}] })).toBe('ready');
+  });
+
+  it('从新到旧的历史里，订单结束后的迟到转入仍退回', () => {
+    const archive = '1.2.640';
+    const settled = {
+      ...funded(), state: 'done' as const, terminal: true, fundsSettled: true, userBondOut: BOND, coinIn: USD_AMOUNT,
+      blockNum: 2, trxInBlock: 0, ended: { blockNum: 5, trxInBlock: 0, opInTrx: 2 },
+      payouts: [
+        { to: USER, asset: '1.3.0', amount: BOND },
+        { to: MERCHANT, asset: '1.3.0', amount: BOND },
+        { to: USER, asset: '1.3.121', amount: USD_AMOUNT },
+      ],
+    };
+    const lateBts = '8000';
+    const lateUsd = '5000';
+    const listed = archiveLedger({
+      ops: [
+        { blockNum: 9, trxInBlock: 0, opInTrx: 0, blockTime: 9, op: { type: 'transfer', from: MERCHANT, to: ESCROW, amount: lateUsd, asset: '1.3.121' } },
+        { blockNum: 8, trxInBlock: 0, opInTrx: 0, blockTime: 8, op: { type: 'transfer', from: USER, to: ESCROW, amount: lateBts, asset: '1.3.0' } },
+        { blockNum: 5, trxInBlock: 0, opInTrx: 2, blockTime: 5, op: { type: 'transfer', from: ESCROW, to: USER, amount: USD_AMOUNT, asset: '1.3.121' } },
+        { blockNum: 5, trxInBlock: 0, opInTrx: 1, blockTime: 5, op: { type: 'transfer', from: ESCROW, to: USER, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 5, trxInBlock: 0, opInTrx: 0, blockTime: 5, op: { type: 'transfer', from: ESCROW, to: MERCHANT, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 4, trxInBlock: 0, opInTrx: 1, blockTime: 4, op: { type: 'transfer', from: MERCHANT, to: ESCROW, amount: USD_AMOUNT, asset: '1.3.121' } },
+        { blockNum: 4, trxInBlock: 0, opInTrx: 0, blockTime: 4, op: { type: 'transfer', from: MERCHANT, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 2, trxInBlock: 0, opInTrx: 0, blockTime: 2, op: { type: 'transfer', from: USER, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+      ],
+      escrow: ESCROW, registrar: REGISTRAR, archive, balance: '358000', transferFee: '200',
+      balances: [{ asset: '1.3.121', amount: lateUsd }],
+      orders: [settled],
+    });
+    expect(listed.ok && listed.short).toEqual([]);
+    expect(listed.ok && listed.rows).toEqual([
+      { to: USER, amount: lateBts, asset: '1.3.0', kind: 'refund' },
+      { to: MERCHANT, amount: lateUsd, asset: '1.3.121', kind: 'refund' },
+      { to: archive, amount: '349800', asset: '1.3.0', kind: 'reserve' },
+    ]);
   });
 
   it('节点历史翻到读完，正好满页再确认一页，一个账户失败不影响其它订单', async () => {

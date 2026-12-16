@@ -41,8 +41,9 @@ export function MerchantPage() {
       const clock = next.headTime ?? Math.floor(Date.now() / 1000);
       setNow(clock);
       const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
-      const rows = next.customOps.length ? await ordersFromSnapshot(next, ctx) : await loadOrdersFor([me], ctx);
-      const mineOrders = rows.filter((order) => order.parties.merchant === me);
+      const loaded = next.customOps.length ? { orders: await ordersFromSnapshot(next, ctx), partyGap: false } : await loadOrdersFor([me], ctx);
+      const mineOrders = loaded.orders.filter((order) => order.parties.merchant === me);
+      if (alive && loaded.partyGap) setMessage(t('对方账户的记录没读全。只写在那些账户上的订单可能没列出来。', 'The other account’s records could not be read. Orders that exist only on those accounts may be missing.'));
       if (alive) setOrders(mineOrders);
       const depositIds = next.ads.filter((ad) => ad.account === me).map((ad) => ad.ad.deposit_account);
       const escrowIds = mineOrders.map((order) => order.order.escrow);

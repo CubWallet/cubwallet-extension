@@ -101,21 +101,16 @@ function lastIsAccountUpdate(ops: readonly unknown[]): boolean {
 /**
  * 已分配的结束提案必须移交存档账户。
  * 仍由登记账户控制时，只有不带移交的退保证金可以批准。
- * 登记账户没配置、或权限还没读到时，能从订单状态确定已分配的，仍按移交规则判断。
- * 只有退保证金在两种情况都分不清时先不批准。其它结束提案不受这条例外影响。
+ * 权限还没读到，或登记账户未配置且当前权限看不出是否仍由它控制时，先不批准。
+ * 不凭订单状态猜测已经分配，避免池里仍由登记账户控制的账户被交给存档账户。
  */
-export function endingCanApprove(hand: Handoff, registrarControls: boolean | null, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling' = 'release', assigned = false): boolean {
+export function endingCanApprove(hand: Handoff, registrarControls: boolean | null, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling' = 'release'): boolean {
   if (registrarControls === true) return kind === 'bond_refund' && hand === 'missing';
-  if (kind === 'bond_refund' && registrarControls == null && !assigned) return false;
+  if (registrarControls == null) return false;
   return hand === 'ok';
 }
 
 export type EscrowControl = 'registrar' | 'assigned' | 'unread' | 'unconfigured';
-
-/** 已进入接受及之后的状态，就可以确定托管账户分配过。仅过期还看不出。 */
-export function assignedByState(state: OrderView['state']): boolean {
-  return state !== 'unfunded' && state !== 'ordered' && state !== 'expired';
-}
 
 /**
  * 登记账户未配置，和权限还没读到，是两件事。

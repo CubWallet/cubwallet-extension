@@ -66,6 +66,8 @@ export interface OrderView {
   foundation?: string | null;
   blockNum?: number;
   trxInBlock?: number;
+  /** 订单第一次变成终态时的链上位置。这之后的转入是迟到转入。 */
+  ended?: { blockNum: number; trxInBlock: number; opInTrx: number };
   /** 这笔订单的托管转账历史没读全。订单仍列出，保证金和放币数字可能不准。 */
   transferGap?: boolean;
   acceptSecs: number;
@@ -166,6 +168,7 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
     seen.add(key);
     applyEvent(book, record, op);
     refresh(book, op.blockTime, ctx);
+    if (book.live.terminal && !book.live.ended) book.live.ended = { blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx };
   }
 
   const orders: OrderView[] = [];
@@ -178,7 +181,7 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
   return { orders, globals, ignored };
 }
 
-type ParkedFlow = Flow & { dir: 'inn' | 'out'; blockNum: number; trxInBlock: number };
+type ParkedFlow = Flow & { dir: 'inn' | 'out'; blockNum: number; trxInBlock: number; opInTrx: number };
 type Parked = Map<string, ParkedFlow[]>;
 
 function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>, byEscrow: Map<string, string>, ctx: ComputeContext, ignored: Ignored[], parked: Parked) {
@@ -224,6 +227,7 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
   books.set(id, book);
   byEscrow.set(order.escrow, id);
   refresh(book, op.blockTime, ctx);
+  if (book.live.terminal && !book.live.ended) book.live.ended = { blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx };
   if (escrowSettled(book)) byEscrow.delete(order.escrow);
 }
 
@@ -238,7 +242,7 @@ function applyTransfer(op: ChainOp, byEscrow: Map<string, string>, books: Map<st
   if (op.op.type !== 'transfer') return;
   const amount = parseAmount(op.op.amount);
   if (amount == null || amount <= 0n) return;
-  const loc = { blockNum: op.blockNum, trxInBlock: op.trxInBlock };
+  const loc = { blockNum: op.blockNum, trxInBlock: op.trxInBlock, opInTrx: op.opInTrx };
   noteFlow(op.op.to, op.blockTime, 'inn', { t: op.blockTime, account: op.op.from, asset: op.op.asset, amount, dir: 'inn', ...loc }, byEscrow, books, parked);
   noteFlow(op.op.from, op.blockTime, 'out', { t: op.blockTime, account: op.op.to, asset: op.op.asset, amount, dir: 'out', ...loc }, byEscrow, books, parked);
 }
@@ -281,6 +285,9 @@ function noteFlow(escrow: string, time: number, dir: 'inn' | 'out', flow: Parked
   if (dir === 'inn') book.inn.push(flow);
   else book.out.push(flow);
   if (!book.live.terminal) refresh(book, time, null);
+  if (book.live.terminal && !book.live.ended) {
+    book.live.ended = { blockNum: flow.blockNum, trxInBlock: flow.trxInBlock, opInTrx: flow.opInTrx };
+  }
   if (escrowSettled(book)) byEscrow.delete(escrow);
 }
 
@@ -557,6 +564,7 @@ function toView(book: Book): OrderView {
     foundation: book.foundation,
     blockNum: live.blockNum,
     trxInBlock: live.trxInBlock,
+    ended: live.ended,
     disputeTime: live.disputeTime,
     resolvedTime: live.resolvedTime,
     resolvedWinner: live.resolvedWinner,
