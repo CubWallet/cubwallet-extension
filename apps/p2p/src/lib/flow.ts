@@ -101,12 +101,40 @@ function lastIsAccountUpdate(ops: readonly unknown[]): boolean {
 /**
  * 已分配的结束提案必须移交存档账户。
  * 仍由登记账户控制时，只有不带移交的退保证金可以批准。
- * 登记账户没配置、或还分不清是否仍由它控制时，退保证金先不批准；其它结束提案仍按移交规则判断。
+ * 登记账户没配置、或权限还没读到时，能从订单状态确定已分配的，仍按移交规则判断。
+ * 只有退保证金在两种情况都分不清时先不批准。其它结束提案不受这条例外影响。
  */
-export function endingCanApprove(hand: Handoff, registrarControls: boolean | null, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling' = 'release'): boolean {
+export function endingCanApprove(hand: Handoff, registrarControls: boolean | null, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling' = 'release', assigned = false): boolean {
   if (registrarControls === true) return kind === 'bond_refund' && hand === 'missing';
-  if (kind === 'bond_refund' && registrarControls == null) return false;
+  if (kind === 'bond_refund' && registrarControls == null && !assigned) return false;
   return hand === 'ok';
+}
+
+export type EscrowControl = 'registrar' | 'assigned' | 'unread' | 'unconfigured';
+
+/** 已进入接受及之后的状态，就可以确定托管账户分配过。仅过期还看不出。 */
+export function assignedByState(state: OrderView['state']): boolean {
+  return state !== 'unfunded' && state !== 'ordered' && state !== 'expired';
+}
+
+/**
+ * 登记账户未配置，和权限还没读到，是两件事。
+ * 权限已读到并且是多签，或已经归存档账户，就不是仍由登记账户控制。
+ * 未配置且 owner、active 都只是某一个未知账户时，才是 unconfigured。
+ */
+export function escrowControl(owner: AuthorityView | null | undefined, active: AuthorityView | null | undefined, registrar: string | null, archive: string | null): EscrowControl {
+  if (!owner || !active) return 'unread';
+  if (registrar && platformStillControls(owner, registrar) && platformStillControls(active, registrar)) return 'registrar';
+  if (registrar) return 'assigned';
+  if (archive && platformStillControls(owner, archive) && platformStillControls(active, archive)) return 'assigned';
+  if (!soleControl(owner) || !soleControl(active)) return 'assigned';
+  return 'unconfigured';
+}
+
+function soleControl(auth: AuthorityView): boolean {
+  if ((auth.key_auths?.length ?? 0) > 0 || (auth.address_auths?.length ?? 0) > 0) return false;
+  if (auth.weight_threshold < 1 || auth.account_auths.length !== 1) return false;
+  return (auth.account_auths[0]?.[1] ?? 0) >= auth.weight_threshold;
 }
 
 /** 转账付完之后，剩下的 BTS 要够付每笔转账费和账户更新费。不够时为 true。 */

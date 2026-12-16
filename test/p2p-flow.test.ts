@@ -8,13 +8,13 @@ import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import { analyze, type OrderView } from '../apps/p2p/src/lib/machine';
-import { archiveLedger, blockedEscrows, counterpartiesOf, escrowsOf, historyPageComplete, nodeHistoryList, ordersFromSnapshot, pickEscrow, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
+import { archiveLedger, archiveSignShort, blockedEscrows, counterpartiesOf, esReadDecision, escrowsOf, historyPageComplete, historyStartBefore, nodeHistoryList, ordersFromSnapshot, pickEscrow, readPagedHistory, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
 import { p2pConfig, resolveConfig } from '../apps/p2p/src/lib/config';
 import { globalSignerOk } from '../apps/p2p/src/lib/events';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
 import { feeFromGlobal } from '../apps/p2p/src/lib/orders';
-import { compensationFromTransfers, endingCanApprove, endingReserveShort, extraRefunds, handoffOf, orderFoundation, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf, updatesOf } from '../apps/p2p/src/lib/flow';
+import { assignedByState, compensationFromTransfers, endingCanApprove, endingReserveShort, escrowControl, extraRefunds, handoffOf, orderFoundation, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf, updatesOf } from '../apps/p2p/src/lib/flow';
 import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
 const base = {
@@ -465,6 +465,80 @@ describe('下单和放币操作', () => {
     const published = { params: [{ payer: PLATFORM, record: { p: 'cwp2p' as const, v: 1 as const, t: 'params' as const, archive: '1.2.641' } as never, at: 2 }], arbiters: [], rules: [] };
     expect(resolveConfig({ ...p2pConfig, platformAccount: PLATFORM, archiveAccount: archive }, published).archiveConflict).toBe(true);
     expect(resolveConfig({ ...p2pConfig, platformAccount: null }, { params: [{ payer: '1.2.9', record: { archive: archive } as never, at: 1 }], arbiters: [], rules: [] }).archive).toBeNull();
+  });
+
+  it('收回按实际可退余额计算，已结算保证金不混进来', () => {
+    const archive = '1.2.640';
+    const settled = { ...funded(), state: 'done' as const, terminal: true, fundsSettled: true, userBondOut: BOND, payouts: [{ to: MERCHANT, asset: '1.3.0', amount: BOND }] };
+    const prior = '1.2.777';
+    const stray = '1.2.778';
+    const listed = archiveLedger({
+      ops: [
+        { blockNum: 1, trxInBlock: 0, opInTrx: 0, blockTime: 1, op: { type: 'transfer', from: prior, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 2, trxInBlock: 0, opInTrx: 0, blockTime: 2, op: { type: 'transfer', from: USER, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 3, trxInBlock: 0, opInTrx: 0, blockTime: 3, op: { type: 'transfer', from: MERCHANT, to: ESCROW, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 4, trxInBlock: 0, opInTrx: 0, blockTime: 4, op: { type: 'transfer', from: ESCROW, to: USER, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 5, trxInBlock: 0, opInTrx: 0, blockTime: 5, op: { type: 'transfer', from: ESCROW, to: MERCHANT, amount: BOND, asset: '1.3.0' } },
+        { blockNum: 6, trxInBlock: 0, opInTrx: 0, blockTime: 6, op: { type: 'transfer', from: stray, to: ESCROW, amount: '40000', asset: '1.3.0' } },
+      ],
+      escrow: ESCROW, registrar: REGISTRAR, archive, balance: '390000', transferFee: '200', orders: [settled],
+    });
+    expect(listed.ok && listed.rows).toEqual([
+      { to: stray, amount: '40000', asset: '1.3.0', kind: 'refund' },
+      { to: archive, amount: '349800', asset: '1.3.0', kind: 'reserve' },
+    ]);
+    expect(listed.ok && listed.short).toEqual([{ to: prior, amount: BOND, asset: '1.3.0' }]);
+    expect(archiveSignShort([{ amount: '349800', asset: '1.3.0' }, { amount: '40000', asset: '1.3.0' }], [{ asset_id: '1.3.0', amount: '390000' }])).toBeNull();
+    expect(archiveSignShort([{ amount: '390001', asset: '1.3.0' }], [{ asset_id: '1.3.0', amount: '390000' }])).toBe('short');
+    expect(archiveSignShort([{ amount: '1', asset: '1.3.0' }], null)).toBe('unknown');
+  });
+
+  it('已分配的过期退回在登记账户未配置时仍按移交判断', () => {
+    const multi = { weight_threshold: 3, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1]] as [string, number][] };
+    const sole = { weight_threshold: 1, account_auths: [[REGISTRAR, 1]] as [string, number][] };
+    const archived = { weight_threshold: 1, account_auths: [['1.2.640', 1]] as [string, number][] };
+    expect(escrowControl(multi, multi, null, null)).toBe('assigned');
+    expect(escrowControl(archived, archived, null, '1.2.640')).toBe('assigned');
+    expect(escrowControl(sole, sole, null, null)).toBe('unconfigured');
+    expect(escrowControl(undefined, undefined, null, null)).toBe('unread');
+    expect(assignedByState('expired')).toBe(false);
+    expect(assignedByState('accepted')).toBe(true);
+    expect(endingCanApprove('ok', null, 'bond_refund', true)).toBe(true);
+    expect(endingCanApprove('missing', null, 'bond_refund', true)).toBe(false);
+    expect(endingCanApprove('ok', false, 'bond_refund')).toBe(true);
+    expect(endingCanApprove('missing', null, 'release', false)).toBe(false);
+  });
+
+  it('节点历史翻到读完，正好满页再确认一页，一个账户失败不影响其它订单', async () => {
+    expect(esReadDecision(4, 100)).toBe('continue');
+    expect(esReadDecision(5, 0)).toBe('done');
+    expect(esReadDecision(5, 100)).toBe('truncated');
+    expect(historyStartBefore('1.11.200')).toBe('1.11.199');
+    expect(historyStartBefore('1.11.1')).toBeNull();
+    const starts: string[] = [];
+    const page = await readPagedHistory(async (start) => {
+      starts.push(start);
+      if (start === '1.11.0') return Array.from({ length: 100 }, (_, index) => ({ id: `1.11.${200 - index}` }));
+      return [];
+    }, 5);
+    expect(starts).toEqual(['1.11.0', '1.11.100']);
+    expect(page).toHaveLength(100);
+    await expect(readPagedHistory(async () => Array.from({ length: 100 }, (_, index) => ({ id: `1.11.${1000 - index}` })), 1)).rejects.toThrow(/incomplete history/);
+    const second = '1.2.401';
+    const rows = await ordersFromSnapshot({
+      customOps: [
+        custom(1_000, USER, sampleOrder(), { trxId: TRX }),
+        custom(1_001, USER, sampleOrder(sampleAd(), { escrow: second }), { trxId: 'cd'.repeat(20) }),
+      ],
+    }, ctx(sampleAd(), 2_000), p2pConfig, async (url, init) => {
+      if (String(url).includes('_search')) return new Response('no', { status: 500 });
+      const body = JSON.parse(String(init?.body ?? '{}')) as { params?: [string, string, unknown[]] };
+      const account = body.params?.[2]?.[0];
+      const result = account === second ? null : [];
+      return new Response(JSON.stringify({ result }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    expect(rows.find((order) => order.order.escrow === ESCROW)?.transferGap).toBeUndefined();
+    expect(rows.find((order) => order.order.escrow === second)?.transferGap).toBe(true);
   });
 
   it('买家败诉后托管账户不再被挡住，登记账户的转入也不退', () => {

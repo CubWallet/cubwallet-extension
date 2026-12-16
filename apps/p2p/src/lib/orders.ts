@@ -21,7 +21,9 @@ export async function ordersFromSnapshot(snap: Pick<Snapshot, 'customOps'> & { a
   if (!snap.customOps.length) return [];
   const transfers = await loadEscrowTransfers(config, escrowsOf(snap.customOps), fetchFn, now);
   const foundationAds = snap.ads?.length ? new Map(snap.ads.map((row) => [row.ref, row.ad])) : undefined;
-  return analyze([...snap.customOps, ...transfers], { ...withoutAds(ctx), ...(foundationAds ? { foundationAds } : {}) }).orders;
+  const orders = analyze([...snap.customOps, ...transfers.ops], { ...withoutAds(ctx), ...(foundationAds ? { foundationAds } : {}) }).orders;
+  if (!transfers.gaps.size) return orders;
+  return orders.map((order) => transfers.gaps.has(order.order.escrow) ? { ...order, transferGap: true } : order);
 }
 
 export function escrowsOf(ops: readonly ChainOp[]): string[] {
@@ -38,16 +40,25 @@ export async function loadOrdersFor(accounts: readonly string[], ctx: ComputeCon
   const ids = [...new Set(accounts.filter(Boolean))];
   const custom: ChainOp[] = [];
   const seen = new Set<string>();
+  const failed = new Set<string>();
   const pull = async (account: string) => {
     if (seen.has(account)) return;
     seen.add(account);
-    custom.push(...await loadCustom(config, account, fetchFn));
+    try {
+      custom.push(...await loadCustom(config, account, fetchFn));
+    } catch {
+      failed.add(account);
+    }
   };
   for (const account of ids) await pull(account);
+  if (ids.length && ids.every((account) => failed.has(account))) throw new Error('history failed');
   for (const account of counterpartiesOf(custom)) await pull(account);
   const transfers = await loadEscrowTransfers(config, escrowsOf(custom), fetchFn, now);
   const wanted = new Set(ids);
-  return analyze([...custom, ...transfers], withoutAds(ctx)).orders.filter((order) => wanted.has(order.parties.user) || wanted.has(order.parties.merchant));
+  return analyze([...custom, ...transfers.ops], withoutAds(ctx)).orders.filter((order) => wanted.has(order.parties.user) || wanted.has(order.parties.merchant)).map((order) => {
+    const gap = transfers.gaps.has(order.order.escrow) || failed.has(order.parties.user) || failed.has(order.parties.merchant);
+    return gap ? { ...order, transferGap: true } : order;
+  });
 }
 
 /** 下单记录里的对方账户。节点历史里一方看不到另一方签的事件，所以要再读这些账户。 */
@@ -227,23 +238,107 @@ function isLiveBond(op: ChainOp, escrow: string, live: LiveBond): boolean {
 }
 
 export interface ArchiveRow { to: string; amount: string; asset: string; kind: 'refund' | 'reserve' }
+export interface ArchiveShort { to: string; amount: string; asset: string }
 
 /**
- * 第三方净额退给原转出人。剩余储备按当前 BTS 余额计算，转给存档账户。
- * 存档账户会先按笔数垫付链上转账费，所以第三方退回的费用不从余额里扣。
- * 收回这一笔的费用仍从余额里留出：余额 − 待退第三方 BTS − 一笔转账费。结果不大于 0 时不列出。
- * 余额读不到时整份不列出。
+ * 第三方净额里，还在当前余额中的才列为可退。已经不在账户里的单独标出，不拿去减剩余储备。
+ * 已结算订单双方的保证金进出不算第三方退回。
+ * 剩余储备按扣掉实际可退的 BTS 之后的余额，再留出一笔转账费。存档账户会先垫付各笔链上费用，所以退回的费用不从余额里扣。
+ * 结果不大于 0 时不列出收回。BTS 余额读不到时整份不列出。
  */
-export function archiveLedger(input: { ops: readonly ChainOp[]; escrow: string; registrar: string | null; archive: string; balance: string | null; transferFee: string | null }): { ok: true; rows: ArchiveRow[] } | { ok: false } {
+export function archiveLedger(input: {
+  ops: readonly ChainOp[];
+  escrow: string;
+  registrar: string | null;
+  archive: string;
+  balance: string | null;
+  transferFee: string | null;
+  balances?: readonly { asset: string; amount: string }[];
+  orders?: readonly OrderView[];
+}): { ok: true; rows: ArchiveRow[]; short: ArchiveShort[] } | { ok: false } {
   if (input.balance == null || !/^(0|[1-9]\d*)$/.test(input.balance)) return { ok: false };
-  const rows: ArchiveRow[] = netStranded(input.ops, input.escrow, input.registrar)
-    .filter((row) => row.from !== input.archive)
-    .map((row) => ({ to: row.from, amount: row.amount, asset: row.asset, kind: 'refund' }));
-  if (input.transferFee == null || !/^[1-9]\d*$/.test(input.transferFee)) return { ok: true, rows };
-  const thirdBts = rows.reduce((sum, row) => sum + (row.asset === BTS_ASSET ? BigInt(row.amount) : 0n), 0n);
-  const sweep = BigInt(input.balance) - thirdBts - BigInt(input.transferFee);
-  if (sweep > 0n) rows.push({ to: input.archive, amount: sweep.toString(), asset: BTS_ASSET, kind: 'reserve' });
-  return { ok: true, rows };
+  const candidates = archiveNets(input.ops, input.escrow, input.registrar, input.orders).filter((row) => row.from !== input.archive);
+  const rows: ArchiveRow[] = [];
+  const short: ArchiveShort[] = [];
+  const left = new Map<string, bigint>([[BTS_ASSET, BigInt(input.balance)]]);
+  for (const row of input.balances ?? []) {
+    if (row.asset === BTS_ASSET || !/^(0|[1-9]\d*)$/.test(row.amount)) continue;
+    left.set(row.asset, BigInt(row.amount));
+  }
+  for (const row of candidates) {
+    const amount = BigInt(row.amount);
+    const have = left.get(row.asset) ?? 0n;
+    if (amount <= have) {
+      left.set(row.asset, have - amount);
+      rows.push({ to: row.from, amount: row.amount, asset: row.asset, kind: 'refund' });
+    } else short.push({ to: row.from, amount: row.amount, asset: row.asset });
+  }
+  if (input.transferFee != null && /^[1-9]\d*$/.test(input.transferFee)) {
+    const sweep = (left.get(BTS_ASSET) ?? 0n) - BigInt(input.transferFee);
+    if (sweep > 0n) rows.push({ to: input.archive, amount: sweep.toString(), asset: BTS_ASSET, kind: 'reserve' });
+  }
+  return { ok: true, rows, short };
+}
+
+/** 签名前再对一遍：每一项资产的转出合计不超过当前余额。费用由签名账户垫付，不计入这里。 */
+export function archiveSignShort(rows: readonly { amount: string; asset: string }[], balances: readonly { asset_id: string; amount: string }[] | null): 'short' | 'unknown' | null {
+  if (!balances) return 'unknown';
+  const need = new Map<string, bigint>();
+  for (const row of rows) {
+    if (!/^(0|[1-9]\d*)$/.test(row.amount)) return 'unknown';
+    need.set(row.asset, (need.get(row.asset) ?? 0n) + BigInt(row.amount));
+  }
+  for (const [asset, amount] of need) {
+    const have = balances.find((row) => row.asset_id === asset)?.amount ?? '0';
+    if (!/^(0|[1-9]\d*)$/.test(have) || BigInt(have) < amount) return 'short';
+  }
+  return null;
+}
+
+function archiveNets(ops: readonly ChainOp[], escrow: string, registrar: string | null, orders: readonly OrderView[] | undefined): { from: string; asset: string; amount: string }[] {
+  const skipIn = new Map<string, bigint>();
+  const skipOut = new Map<string, bigint>();
+  for (const order of orders ?? []) {
+    if (order.order.escrow !== escrow || !escrowReusable(order)) continue;
+    const bond = /^(0|[1-9]\d*)$/.test(order.order.bond) ? BigInt(order.order.bond) : 0n;
+    addSkip(skipIn, order.parties.user, minBig(BigInt(order.userBond || '0'), bond));
+    addSkip(skipOut, order.parties.user, minBig(BigInt(order.userBondOut || '0'), bond));
+    const merchantOut = (order.payouts ?? []).reduce((sum, row) => sum + (row.to === order.parties.merchant && row.asset === BTS_ASSET ? BigInt(row.amount) : 0n), 0n);
+    addSkip(skipIn, order.parties.merchant, minBig(BigInt(order.merchantBond || '0'), bond));
+    addSkip(skipOut, order.parties.merchant, minBig(merchantOut, bond));
+  }
+  const net = new Map<string, bigint>();
+  for (const op of ops) {
+    if (op.op.type !== 'transfer') continue;
+    if (registrar && op.op.to === escrow && op.op.from === registrar) continue;
+    if (op.op.to === escrow) addCounted(net, op.op.from, op.op.asset, BigInt(op.op.amount), skipIn, 1n);
+    if (op.op.from === escrow) addCounted(net, op.op.to, op.op.asset, BigInt(op.op.amount), skipOut, -1n);
+  }
+  return [...net.entries()].flatMap(([key, amount]) => {
+    if (amount <= 0n) return [];
+    const [from, asset] = key.split('\n') as [string, string];
+    if (from === escrow) return [];
+    return [{ from, asset, amount: amount.toString() }];
+  });
+}
+
+function addSkip(map: Map<string, bigint>, account: string, amount: bigint) {
+  if (amount <= 0n) return;
+  const key = `${account}\n${BTS_ASSET}`;
+  map.set(key, (map.get(key) ?? 0n) + amount);
+}
+
+function addCounted(net: Map<string, bigint>, account: string, asset: string, amount: bigint, skip: Map<string, bigint>, sign: 1n | -1n) {
+  const key = `${account}\n${asset}`;
+  const budget = skip.get(key) ?? 0n;
+  const used = budget < amount ? budget : amount;
+  if (used > 0n) skip.set(key, budget - used);
+  const counted = amount - used;
+  if (counted > 0n) net.set(key, (net.get(key) ?? 0n) + sign * counted);
+}
+
+function minBig(left: bigint, right: bigint): bigint {
+  return left < right ? left : right;
 }
 
 export function netStranded(ops: readonly ChainOp[], escrow: string, registrar: string | null = null): { from: string; asset: string; amount: string }[] {
@@ -285,10 +380,17 @@ export async function loadOperationFee(apiUrl: string, opIndex: number, fetchFn:
   return feeFromGlobal(props, opIndex);
 }
 
-async function loadEscrowTransfers(config: P2pConfig, escrows: readonly string[], fetchFn: FetchLike, now: Date): Promise<ChainOp[]> {
-  const transfers: ChainOp[] = [];
-  for (const escrow of escrows) transfers.push(...await loadTransfers(config, escrow, fetchFn, now));
-  return transfers;
+async function loadEscrowTransfers(config: P2pConfig, escrows: readonly string[], fetchFn: FetchLike, now: Date): Promise<{ ops: ChainOp[]; gaps: Set<string> }> {
+  const ops: ChainOp[] = [];
+  const gaps = new Set<string>();
+  for (const escrow of escrows) {
+    try {
+      ops.push(...await loadTransfers(config, escrow, fetchFn, now));
+    } catch {
+      gaps.add(escrow);
+    }
+  }
+  return { ops, gaps };
 }
 
 async function loadCustom(config: P2pConfig, account: string, fetchFn: FetchLike): Promise<ChainOp[]> {
@@ -303,17 +405,54 @@ async function loadCustom(config: P2pConfig, account: string, fetchFn: FetchLike
     if (error instanceof Error && error.message === 'incomplete history') throw error;
     const api = config.apiUrls[0];
     if (!api) throw new Error('history failed');
-    const rows = await rpc(api, 'history', 'get_account_history_operations', [account, 35, '1.11.0', '1.11.0', 100], fetchFn);
-    return customOpsFromNodeHistory(nodeHistoryList(rows) as NodeHistoryItem[], (apiName, method, params) => rpc(api, apiName, method, params, fetchFn));
+    const rows = await readPagedHistory((start) => rpc(api, 'history', 'get_account_history_operations', [account, 35, start, '1.11.0', HISTORY_PAGE_SIZE], fetchFn), NODE_HISTORY_MAX_PAGES);
+    return customOpsFromNodeHistory(rows as NodeHistoryItem[], (apiName, method, params) => rpc(api, apiName, method, params, fetchFn));
   }
 }
 
 export const HISTORY_PAGE_SIZE = 100;
 export const HISTORY_MAX_PAGES = 5;
+/** 节点历史一直翻到不满页。超过这么多满页仍没有结束，就当作没读全。 */
+export const NODE_HISTORY_MAX_PAGES = 50;
 
 /** 最后一页不满，才说明后面没有了。满页时历史可能被截断。 */
 export function historyPageComplete(lastPageSize: number, pageSize = HISTORY_PAGE_SIZE): boolean {
   return lastPageSize >= 0 && lastPageSize < pageSize;
+}
+
+/**
+ * ES 满页就继续。第 5 页也满时再请求一页：下一页为空或不满，说明正好到头；下一页仍满，才是不完整。
+ * pageIndex 从 0 起。
+ */
+export function esReadDecision(pageIndex: number, hitCount: number, maxPages = HISTORY_MAX_PAGES): 'done' | 'continue' | 'truncated' {
+  if (historyPageComplete(hitCount)) return 'done';
+  if (pageIndex >= maxPages) return 'truncated';
+  return 'continue';
+}
+
+/** 下一页从这条历史的前一个序号开始。1.11.0 表示最新，不能当作更早的游标。 */
+export function historyStartBefore(id: string): string | null {
+  const match = /^1\.11\.(\d+)$/.exec(id);
+  if (!match) return null;
+  const n = BigInt(match[1] ?? '0');
+  if (n <= 1n) return null;
+  return `1.11.${n - 1n}`;
+}
+
+/** 节点历史按页读到不满页。满页却没有更早的序号，或超过页数上限，都是没读全。 */
+export async function readPagedHistory(readPage: (start: string) => Promise<unknown>, maxFullPages = NODE_HISTORY_MAX_PAGES): Promise<unknown[]> {
+  const out: unknown[] = [];
+  let start = '1.11.0';
+  for (let page = 0; page < maxFullPages + 1; page++) {
+    const list = nodeHistoryList(await readPage(start));
+    out.push(...list);
+    if (historyPageComplete(list.length)) return out;
+    const lastId = (list[list.length - 1] as { id?: unknown } | undefined)?.id;
+    const next = typeof lastId === 'string' ? historyStartBefore(lastId) : null;
+    if (!next || page === maxFullPages) throw new Error('incomplete history');
+    start = next;
+  }
+  throw new Error('incomplete history');
 }
 
 /** 成功的空数组是确实没有记录。null、缺 account_history 或不是数组，都是读取失败。 */
@@ -338,8 +477,8 @@ async function loadTransfers(config: P2pConfig, account: string, fetchFn: FetchL
     if (error instanceof Error && error.message === 'incomplete history') throw error;
     const api = config.apiUrls[0];
     if (!api) throw new Error('history failed');
-    const rows = await rpc(api, 'history', 'get_account_history_operations', [account, 0, '1.11.0', '1.11.0', 100], fetchFn);
-    return nodeHistoryList(rows).flatMap((item) => {
+    const rows = await readPagedHistory((start) => rpc(api, 'history', 'get_account_history_operations', [account, 0, start, '1.11.0', HISTORY_PAGE_SIZE], fetchFn), NODE_HISTORY_MAX_PAGES);
+    return rows.flatMap((item) => {
       const row = item as NodeHistoryItem;
       const body = row.op?.[1] as { from?: string; to?: string; amount?: { amount?: string | number; asset_id?: string } } | undefined;
       if (!body?.from || !body.to || !body.amount?.asset_id) return [];
@@ -352,7 +491,7 @@ async function esSearch(esUrl: string, account: string, opType: number, indexes:
   const out: Parameters<typeof parseEsHit>[0][] = [];
   let searchAfter: unknown[] | undefined;
   let complete = true;
-  for (let page = 0; page < HISTORY_MAX_PAGES; page++) {
+  for (let page = 0; page < HISTORY_MAX_PAGES + 1; page++) {
     const body: Record<string, unknown> = {
       size: HISTORY_PAGE_SIZE, track_total_hits: false, timeout: '8s', sort: [{ operation_id_num: 'desc' }],
       query: { bool: { filter: [{ term: { 'account_history.account.keyword': account } }, { term: { operation_type: opType } }] } },
@@ -364,8 +503,10 @@ async function esSearch(esUrl: string, account: string, opType: number, indexes:
     const json = await res.json() as { hits?: { hits?: { sort?: unknown[]; _source?: Parameters<typeof parseEsHit>[0] }[] } };
     const hits = json.hits?.hits ?? [];
     for (const hit of hits) if (hit._source) out.push(hit._source);
-    if (historyPageComplete(hits.length)) { complete = true; break; }
+    const decision = esReadDecision(page, hits.length);
+    if (decision === 'done') { complete = true; break; }
     complete = false;
+    if (decision === 'truncated') break;
     searchAfter = hits[hits.length - 1]?.sort;
     if (!searchAfter) break;
   }

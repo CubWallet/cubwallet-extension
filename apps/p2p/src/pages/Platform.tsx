@@ -6,7 +6,7 @@ import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
 import { arbiterListPublishOp, assignEscrowTx, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp, escrowDeskCanSign, paramsForPublish, paramsPublishOp, poolAccountIds, poolRemoveOp, poolWriteOp, PUBLISH_KEY, refundUnassignedOps, rulesPublishOp } from '../lib/later';
 import { platformStillControls, type AuthorityView } from '../lib/flow';
-import { archiveLedger, loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, ordersFromSnapshot, refundsForHeld, type ArchiveRow, type EscrowProposal } from '../lib/orders';
+import { archiveLedger, archiveSignShort, loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, loadOperationFee, lookupAccountNames, ordersFromSnapshot, refundsForHeld, type ArchiveRow, type ArchiveShort, type EscrowProposal } from '../lib/orders';
 import { useReloadClock } from '../lib/refresh';
 import { limitsFromParams, sha256Hex, type Limits } from '../lib/protocol';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
@@ -223,7 +223,7 @@ async function assignNow(me: string, escrow: string, buyer: string, seller: stri
 
 function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
-  const [rows, setRows] = useState<{ escrow: string; back: ArchiveRow[] }[]>([]);
+  const [rows, setRows] = useState<{ escrow: string; back: ArchiveRow[]; short: ArchiveShort[] }[]>([]);
   const [note, setNote] = useState<string | null>(null);
   return (
     <section data-testid="archive-desk">
@@ -235,7 +235,8 @@ function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string 
         {rows.map((row) => (
           <li key={row.escrow}>
             {row.escrow} {row.back.map((item) => `${item.kind === 'reserve' ? t('剩余储备', 'Reserve left') : t('退回', 'Return')} ${item.amount} ${item.asset} → ${item.to}`).join('，')}
-            <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back.map((item) => ({ from: item.to, amount: item.amount, asset: item.asset })), onSign, setNote, t)}>{t('签名处理', 'Sign')}</button>
+            {row.short.map((item) => <span key={`${item.to}-${item.asset}`} className="hint warn-t"> {t('余额不足，无法退回', 'Not enough balance to return')} {item.amount} {item.asset} → {item.to}</span>)}
+            {row.back.length ? <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back.map((item) => ({ from: item.to, amount: item.amount, asset: item.asset })), onSign, setNote, t)}>{t('签名处理', 'Sign')}</button> : null}
           </li>
         ))}
       </ul>
@@ -243,7 +244,7 @@ function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string 
   );
 }
 
-async function loadArchiveRefunds(me: string, registrar: string | null, setRows: (rows: { escrow: string; back: ArchiveRow[] }[]) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+async function loadArchiveRefunds(me: string, registrar: string | null, setRows: (rows: { escrow: string; back: ArchiveRow[]; short: ArchiveShort[] }[]) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
   const api = p2pConfig.apiUrls[0];
   if (!api) return;
   try {
@@ -251,21 +252,30 @@ async function loadArchiveRefunds(me: string, registrar: string | null, setRows:
     const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
     const resolved = resolveConfig(p2pConfig, snap.published);
     const orders = snap.customOps.length ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits, archive: me }) : [];
-    const escrows = [...new Set(orders.filter((order) => order.terminal).map((order) => order.order.escrow))];
-    const accounts = await loadAccounts(api, escrows);
+    const gapped = new Set(orders.filter((order) => order.transferGap).map((order) => order.order.escrow));
+    const escrows = [...new Set(orders.filter((order) => order.terminal && !order.transferGap).map((order) => order.order.escrow))];
+    const accounts = await loadAccounts(api, [...escrows, ...gapped]);
     const fee = await loadOperationFee(api, 0);
     if (!fee) throw new Error('fee');
-    const held = escrows.filter((id) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me));
+    const heldBy = (id: string) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me);
     const found = [];
-    for (const escrow of held) {
-      const ops = await loadAccountTransfers(escrow);
-      const balance = accounts.get(escrow)?.balances.find((row) => row.asset_id === '1.3.0')?.amount ?? null;
-      const back = archiveLedger({ ops, escrow, registrar, archive: me, balance, transferFee: fee });
-      if (!back.ok) throw new Error('balance');
-      if (back.rows.length) found.push({ escrow, back: back.rows });
+    let missed = [...gapped].some(heldBy);
+    for (const escrow of escrows.filter(heldBy)) {
+      let ops;
+      try { ops = await loadAccountTransfers(escrow); } catch { missed = true; continue; }
+      const account = accounts.get(escrow);
+      const balance = account?.balances.find((row) => row.asset_id === '1.3.0')?.amount ?? null;
+      const back = archiveLedger({
+        ops, escrow, registrar, archive: me, balance, transferFee: fee, orders,
+        balances: account?.balances.map((row) => ({ asset: row.asset_id, amount: row.amount })),
+      });
+      if (!back.ok) { missed = true; continue; }
+      if (back.rows.length || back.short.length) found.push({ escrow, back: back.rows, short: back.short });
     }
     setRows(found);
-    if (!found.length) setNote(t('没有待退回的转入。', 'Nothing is waiting to be returned.'));
+    if (missed) setNote(t('有的托管账户余额或转账历史没读全，这些账户没有列出。其余账户仍按读到的余额处理。', 'Balance or transfer history could not be read for some escrow accounts, so those were not listed. The others still use the balances that were read.'));
+    else if (!found.length) setNote(t('没有待退回的转入。', 'Nothing is waiting to be returned.'));
+    else setNote(null);
   } catch {
     setRows([]);
     setNote(t('订单读取失败，稍后再试。这次没有生成退回。', 'Orders could not be read. Try again. Nothing was listed for return.'));
@@ -312,10 +322,12 @@ async function loadStranded(me: string, setRows: (rows: { escrow: string; back: 
     return;
   }
   const found = [];
+  let missed = false;
   for (let index = 0; index < held.length; index += 10) {
     const chunk = held.slice(index, index + 10);
     const part = await Promise.all(chunk.map(async (escrow) => {
-      const ops = await loadAccountTransfers(escrow).catch(() => []);
+      let ops;
+      try { ops = await loadAccountTransfers(escrow); } catch { missed = true; return null; }
       const back = refundsForHeld(openOrders, ops, escrow, me);
       if (!back.ok) return null;
       return back.rows.length ? { escrow, back: back.rows } : null;
@@ -323,13 +335,18 @@ async function loadStranded(me: string, setRows: (rows: { escrow: string; back: 
     for (const row of part) if (row) found.push(row);
   }
   setRows(found);
-  if (!found.length) setNote(t('没有待退回的未分配账户。', 'No unassigned account is waiting for a return.'));
+  if (missed) setNote(t('有的托管账户转账历史没读全，这些账户没有列出。', 'Transfer history could not be read for some escrow accounts, so those were not listed.'));
+  else if (!found.length) setNote(t('没有待退回的未分配账户。', 'No unassigned account is waiting for a return.'));
 }
 
 async function refundStranded(me: string, escrow: string, back: { from: string; asset: string; amount: string }[], onSign: (ops: [string, Record<string, unknown>][]) => Promise<void>, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
   const api = p2pConfig.apiUrls[0];
   const fee = api ? await loadOperationFee(api, 0).catch(() => null) : null;
   if (!fee) { setNote(t('读不到转账的链上费用，不能退回。', 'The transfer cost could not be read, so nothing was returned.')); return; }
+  const accounts = api ? await loadAccounts(api, [escrow]).catch(() => null) : null;
+  const covered = archiveSignShort(back.map((row) => ({ amount: row.amount, asset: row.asset })), accounts?.get(escrow)?.balances ?? null);
+  if (covered === 'unknown') { setNote(t('读不到托管账户余额，没有提交。', 'The escrow balance could not be read, so nothing was submitted.')); return; }
+  if (covered === 'short') { setNote(t('余额已经变化，不够完成这些转出，没有提交。', 'The balance has changed and is no longer enough for these transfers. Nothing was submitted.')); return; }
   try { await onSign(refundUnassignedOps(me, escrow, back.map((row) => ({ to: row.from, amount: row.amount, asset: row.asset })), fee)); }
   catch (e) { setNote((e as Error).message); }
 }

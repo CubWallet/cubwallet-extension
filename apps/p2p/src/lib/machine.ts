@@ -66,6 +66,8 @@ export interface OrderView {
   foundation?: string | null;
   blockNum?: number;
   trxInBlock?: number;
+  /** 这笔订单的托管转账历史没读全。订单仍列出，保证金和放币数字可能不准。 */
+  transferGap?: boolean;
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;

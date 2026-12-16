@@ -43,6 +43,7 @@ export function OrdersPage() {
       <h1>{t('订单', 'Orders')}</h1>
       {!wallet.account ? <p className="muted">{t('连接钱包后可以看到自己参与的订单。', 'Connect the wallet to see your orders.')}</p> : null}
       {error ? <p className="hint warn-t">{error}</p> : null}
+      {orders?.some((order) => order.transferGap) ? <p className="hint warn-t" data-testid="orders-history-gap">{t('有订单的转账历史没有读全。列表仍显示这些订单，保证金和放币状态可能不准。', 'Transfer history for some orders is incomplete. Those orders stay in the list, but bond and release figures may be wrong.')}</p> : null}
       {wallet.account && orders === null ? <p className="muted">{t('正在读取订单…', 'Reading orders…')}</p> : null}
       {orders && orders.length === 0 && wallet.account ? <p className="muted" data-testid="orders-empty">{t('还没有订单。', 'No orders yet.')}</p> : null}
       {orders && orders.length > 0 ? (
