@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig } from '../lib/config';
 import {
-  approveProposal, bondRefundProposal, compensationFromTransfers, escrowAuthorityIssue, extraRefunds, proposalCheck, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
+  approveProposal, bondRefundProposal, compensationFromTransfers, endingReserveShort, escrowAuthorityIssue, extraRefunds, handoffOf, proposalAgrees, proposalCheck, proposalDeadline, proposalKind, remainSecs, settleOfferOp,
   type AuthorityView,
 } from '../lib/flow';
 import { compensatedSettle, feeSplit, settleRejectOp } from '../lib/later';
 import { formatRemain } from '../lib/labels';
 import type { OrderView } from '../lib/machine';
-import { loadEscrowProposals, type EscrowProposal } from '../lib/orders';
+import { loadEscrowProposals, loadOperationFee, type EscrowProposal } from '../lib/orders';
+import { loadAccounts } from '../lib/reader';
+import { BTS_ASSET } from '../lib/protocol';
 import { MEMO_UNAVAILABLE, chatKeyPeer, chatKeyRecords, earliestPartyKey, openText, packBody, paymentMessages, rememberChatKey, rememberedChatKey, sealText, unpackBody, type PaymentMessage } from '../lib/payinfo';
 import { encodeEventData } from '../lib/storage';
 import { CUSTOM_OP_ID } from '../lib/protocol';
@@ -58,7 +60,7 @@ export function useProposals(escrow: string | null): EscrowProposal[] {
   return rows;
 }
 
-export function ProposalButtons({ order, me, registrar = null, onSign }: { order: OrderView; me: string; registrar?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function ProposalButtons({ order, me, registrar = null, archive = null, onSign }: { order: OrderView; me: string; registrar?: string | null; archive?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const proposals = useProposals(order.order.escrow);
   const extras = extraRefunds(order, registrar);
@@ -74,15 +76,20 @@ export function ProposalButtons({ order, me, registrar = null, onSign }: { order
         const label = item.kind === 'release' ? t('放币提案', 'Release') : item.kind === 'cancel' ? t('协商取消提案', 'Cancel') : item.kind === 'ruling' ? t('裁决提案', 'Ruling') : t('退回保证金提案', 'Bond refund');
         const buyerSide = me === order.parties.user || me === order.parties.merchant;
         const can = !item.approved.includes(me) && (item.kind === 'ruling' ? buyerSide : party && (item.kind === 'release' ? me === order.parties.coinBuyer || me === order.parties.coinSeller : true));
-        const check = proposalCheck(order, item.kind, item.transfers, extras);
+        const hand = handoffOf(item.updates, order.order.escrow, archive);
+        const transfersOk = proposalAgrees(order, item.kind, item.transfers, extras);
+        const check = transfersOk ? proposalCheck(order, item.kind, item.transfers, extras) : 'mismatch' as const;
         return (
           <div key={item.id}>
             <div className="inline-form">
               <span>{label} {item.id}</span>
-              {can ? <button type="button" className="trade-btn buy" data-testid={`approve-${item.kind}`} onClick={() => void onSign([approveProposal(me, item.id)])}>{t('批准', 'Approve')}</button> : <span className="muted small">{item.approved.length ? t('已有批准', 'Approved') : t('等待批准', 'Waiting')}</span>}
+              {can && hand !== 'wrong' ? <button type="button" className="trade-btn buy" data-testid={`approve-${item.kind}`} onClick={() => void onSign([approveProposal(me, item.id)])}>{t('批准', 'Approve')}</button> : <span className="muted small">{hand === 'wrong' ? t('权限不对', 'Wrong authority') : item.approved.length ? t('已有批准', 'Approved') : t('等待批准', 'Waiting')}</span>}
             </div>
             <ul className="muted small" data-testid="proposal-lines">{item.transfers.map((line, index) => <li key={`${item.id}-${index}`}>{line.from} → {line.to} {line.amount} {line.asset}</li>)}</ul>
-            {check === 'mismatch' ? <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p> : null}
+            {hand === 'ok' ? <p className="muted small" data-testid="handoff-line">{t('权限移交存档账户', 'Hand authority to the archive account')} {archive}</p> : null}
+            {hand === 'missing' ? <p className="hint warn-t" data-testid="handoff-missing">{t('这份提案没有把权限交给存档账户。旧提案仍可批准，但账户不会回收。', 'This proposal does not hand authority to the archive account. An older proposal can still be approved, but the account will not be archived.')}</p> : null}
+            {hand === 'wrong' ? <p className="hint warn-t" data-testid="handoff-wrong">{t('权限不是交给存档账户单独控制，不能当作结算提案。', 'The authority change is not sole control by the archive account, so this is not a settlement proposal.')}</p> : null}
+            {!transfersOk ? <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p> : null}
             {check === 'pending' ? <p className="muted small" data-testid="proposal-pending">{t('胜诉方和交易币去向还没有链上记录，这两项尚未核对。基金会收款已经按已确定的账户核对。', 'The winner and coin destination are not on chain yet, so those two are not checked. The foundation receipt is checked against the known account.')}</p> : null}
             {check === 'unconfigured' ? <p className="hint warn-t" data-testid="proposal-unconfigured">{t('基金会账户尚未配置，基金会收款无法核对。胜诉方和交易币去向还没有链上记录，这两项尚未核对。', 'The foundation account is not configured, so its receipt cannot be checked. The winner and coin destination are not on chain yet, so those two are not checked.')}</p> : null}
             {check === 'no_foundation' ? <p className="muted small" data-testid="proposal-no-foundation">{t('胜诉方和交易币去向已按链上记录核对。基金会账户尚未配置，基金会收款无法核对。', 'The winner and coin destination match the on-chain record. The foundation account is not configured, so its receipt cannot be checked.')}</p> : null}
@@ -94,7 +101,36 @@ export function ProposalButtons({ order, me, registrar = null, onSign }: { order
   );
 }
 
-export function CancelControls({ order, me, now, registrar = null, onSign }: { order: OrderView; me: string; now: number; registrar?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export async function guardEnding(archive: string | null, escrow: string, op: [string, Record<string, unknown>], onSign: (ops: [string, Record<string, unknown>][]) => Promise<void>, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+  if (!archive) { setNote(t('存档账户还没配置，不能构造结束提案。不会改用登记账户或平台账户。', 'The archive account is not configured, so an ending proposal cannot be built. The registrar and platform accounts are not used instead.')); return; }
+  const block = await endingBlock(escrow, op);
+  if (block === 'unknown') { setNote(t('读不到链上费用或余额，先不要提交结束提案。', 'The chain fee or balance could not be read, so the ending proposal was not submitted.')); return; }
+  if (block === 'short') { setNote(t('托管账户留下的 BTS 不够支付转账和把权限交给存档账户，暂时不能提交。', 'The escrow does not have enough BTS left to pay the transfers and hand authority to the archive account.')); return; }
+  setNote(null);
+  await onSign([op]);
+}
+
+export async function endingBlock(escrow: string, op: [string, Record<string, unknown>]): Promise<'short' | 'unknown' | null> {
+  const api = p2pConfig.apiUrls[0];
+  if (!api) return 'unknown';
+  const [transferFee, updateFee, accounts] = await Promise.all([
+    loadOperationFee(api, 0).catch(() => null),
+    loadOperationFee(api, 6).catch(() => null),
+    loadAccounts(api, [escrow]).catch(() => null),
+  ]);
+  if (!transferFee || !updateFee || !accounts) return 'unknown';
+  const ops = (op[1] as { proposed_ops?: [string, Record<string, unknown>][] }).proposed_ops ?? [];
+  const transfers = ops.filter((item) => item[0] === 'transfer');
+  let btsOut = 0n;
+  for (const item of transfers) {
+    const amount = item[1].amount as { amount?: string; asset_id?: string } | undefined;
+    if (amount?.asset_id === BTS_ASSET && amount.amount) btsOut += BigInt(amount.amount);
+  }
+  const balance = accounts.get(escrow)?.balances.find((row) => row.asset_id === BTS_ASSET)?.amount ?? '0';
+  return endingReserveShort(balance, btsOut.toString(), transfers.length, transferFee, updateFee) ? 'short' : null;
+}
+
+export function CancelControls({ order, me, now, registrar = null, archive = null, onSign }: { order: OrderView; me: string; now: number; registrar?: string | null; archive?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const proposals = useProposals(order.order.escrow);
   const cancel = proposals.find((item) => proposalKind(item.transfers, order, registrar) === 'cancel');
@@ -107,7 +143,7 @@ export function CancelControls({ order, me, now, registrar = null, onSign }: { o
   if (!open || !mine) return null;
   const payer = feeFrom === 'none' ? null : feeFrom;
   return (
-    <form className="ad-form" data-testid="settle-form" onSubmit={(e) => { e.preventDefault(); void onSign([compensatedSettle(me, order, payer, fee, now, extraRefunds(order, registrar))]); }}>
+    <form className="ad-form" data-testid="settle-form" onSubmit={(e) => { e.preventDefault(); void guardEnding(archive, order.order.escrow, compensatedSettle(me, order, payer, fee, now, extraRefunds(order, registrar), archive), onSign, setNote, t); }}>
       <h2>{t('协商结算', 'Settlement')}</h2>
       <p className="muted small">{t('可以全额退回，也可以约定一方用保证金补偿对方。协商时限 2 小时，从协商记录上链起算。', 'You can return everything, or agree that one side compensates the other from the bond. The 2 hour window starts when the offer is recorded.')}</p>
       {order.settleStarted != null ? <p data-testid="settle-left">{t('协商剩余', 'Time left')} {formatRemain(remainSecs(order.settleStarted, order.settleSecs, now))}</p> : null}
@@ -130,14 +166,16 @@ export function CancelControls({ order, me, now, registrar = null, onSign }: { o
   );
 }
 
-export function RefundControl({ order, me, now, registrar = null, onSign }: { order: OrderView; me: string; now: number; registrar?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function RefundControl({ order, me, now, registrar = null, archive = null, onSign }: { order: OrderView; me: string; now: number; registrar?: string | null; archive?: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
+  const [note, setNote] = useState<string | null>(null);
   if (order.state !== 'expired' || me !== order.parties.user) return null;
   if (BigInt(order.userBondOut || '0') >= BigInt(order.order.bond)) return <p className="muted small">{t('用户保证金已经退回。', 'The user bond is already back.')}</p>;
   return (
     <div className="stack" data-testid="refund-box">
       <p className="muted small">{t('商家没有接受，订单已过期。退回 500 BTS 要由你发起提案，再由仲裁人、备用仲裁人或商家批准。链上不会自动退回。', 'The merchant did not accept and the order expired. You propose the refund, then an arbiter, the backup, or the merchant must approve. The chain does not refund it alone.')}</p>
-      <button type="button" className="ghost" data-testid="propose-refund" onClick={() => void onSign([bondRefundProposal(me, order.order.escrow, order.order.bond, now, extraRefunds(order, registrar))])}>{t('申请退回保证金', 'Propose bond refund')}</button>
+      <button type="button" className="ghost" data-testid="propose-refund" onClick={() => void guardEnding(archive, order.order.escrow, bondRefundProposal(me, order.order.escrow, order.order.bond, now, extraRefunds(order, registrar), archive), onSign, setNote, t)}>{t('申请退回保证金', 'Propose bond refund')}</button>
+      {note ? <p className="hint warn-t">{note}</p> : null}
     </div>
   );
 }

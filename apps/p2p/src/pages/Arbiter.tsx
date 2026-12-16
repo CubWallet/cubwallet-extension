@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
 import { escalateOp, isRulingTransfer, resolvedOp, rulingLines, rulingProposal, rulingSplit } from '../lib/later';
 import { extraRefunds, orderFoundation, remainSecs, rulingFromTransfers } from '../lib/flow';
+import { guardEnding } from './OrderTools';
 import { useReloadClock } from '../lib/refresh';
 import { useProposals } from './OrderTools';
 import type { ChainOp } from '../lib/events';
@@ -22,6 +23,7 @@ export function ArbiterPage() {
   const [foundation, setFoundation] = useState<string | null>(null);
   const [ads, setAds] = useState<ListedAd[]>([]);
   const [registrar, setRegistrar] = useState<string | null>(null);
+  const [archive, setArchive] = useState<string | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [message, setMessage] = useState<string | null>(null);
   const [tick, bump] = useReloadClock();
@@ -32,7 +34,7 @@ export function ArbiterPage() {
     loadSnapshot(p2pConfig).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-      if (alive) { setNow(clock); setFoundation(resolved.foundation); setRegistrar(resolved.registrar); setOps(snap.customOps); setAds(snap.ads); }
+      if (alive) { setNow(clock); setFoundation(resolved.foundation); setRegistrar(resolved.registrar); setArchive(resolved.archiveConflict ? null : resolved.archive); setOps(snap.customOps); setAds(snap.ads); }
       const rows = await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits });
       if (alive) setOrders(rows.filter((order) => order.order.arbiter === me || order.order.backup_arbiter === me));
     }).catch((e: Error) => { if (alive) setMessage(e.message); });
@@ -70,7 +72,7 @@ export function ArbiterPage() {
                 <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
                 <td>{formatRemain(left)}</td>
                 <td className="trade-col">
-                  {me && fund ? <RulingBox order={order} me={me} foundation={fund} registrar={registrar} now={now} onSign={send} /> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
+                  {me && fund ? <RulingBox order={order} me={me} foundation={fund} registrar={registrar} archive={archive} now={now} onSign={send} /> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
                   {order.order.backup_arbiter && late && me ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
                   <Statements order={order} ops={ops} me={me} />
                 </td>
@@ -85,12 +87,13 @@ export function ArbiterPage() {
   );
 }
 
-export function RulingBox({ order, me, foundation, registrar, now, onSign }: { order: OrderView; me: string; foundation: string; registrar: string | null; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function RulingBox({ order, me, foundation, registrar, archive, now, onSign }: { order: OrderView; me: string; foundation: string; registrar: string | null; archive: string | null; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const [winner, setWinner] = useState<'buyer' | 'seller'>('seller');
   const [usdTo, setUsdTo] = useState<'buyer' | 'seller'>('seller');
   const [fraud, setFraud] = useState(false);
   const [splitNote, setSplitNote] = useState<string | null>(null);
+  const [ruleNote, setRuleNote] = useState<string | null>(null);
   const proposals = useProposals(order.order.escrow);
   const hit = proposals.find((item) => isRulingTransfer(item.transfers, me, foundation));
   const derived = hit ? rulingFromTransfers(order, hit.transfers, registrar) : null;
@@ -103,11 +106,12 @@ export function RulingBox({ order, me, foundation, registrar, now, onSign }: { o
       <div className="inline-form">
         <button type="button" className={winner === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="rule-buyer" onClick={() => setWinner('buyer')}>{t('保证金给买币方', 'Bond to the buyer')}</button>
         <button type="button" className={winner === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="rule-seller" onClick={() => setWinner('seller')}>{t('保证金给卖币方', 'Bond to the seller')}</button>
-        <button type="button" className={usdTo === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="usd-buyer" onClick={() => setUsdTo('buyer')}>{t('交易币给买币方', 'Coins to the buyer')}</button>
-        <button type="button" className={usdTo === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="usd-seller" onClick={() => setUsdTo('seller')}>{t('交易币退卖币方', 'Coins back to the seller')}</button>
-        <button type="button" className="ghost" data-testid="rule-sign" onClick={() => void onSign([rulingProposal(me, order, winner, foundation, now, usdTo, extras), resolvedOp(me, order.id, winner, fraud ? 'fraud' : 'ruling', now)])}>{t('签名裁决', 'Sign the ruling')}</button>
+        {BigInt(order.coinIn) > 0n ? <button type="button" className={usdTo === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="usd-buyer" onClick={() => setUsdTo('buyer')}>{t('交易币给买币方', 'Coins to the buyer')}</button> : null}
+        {BigInt(order.coinIn) > 0n ? <button type="button" className={usdTo === 'seller' ? 'trade-btn sell' : 'ghost'} data-testid="usd-seller" onClick={() => setUsdTo('seller')}>{t('交易币退卖币方', 'Coins back to the seller')}</button> : null}
+        <button type="button" className="ghost" data-testid="rule-sign" onClick={() => void guardEnding(archive, order.order.escrow, rulingProposal(me, order, winner, foundation, now, usdTo, extras, archive), (ops) => onSign([...ops, resolvedOp(me, order.id, winner, fraud ? 'fraud' : 'ruling', now)]), setRuleNote, t)}>{t('签名裁决', 'Sign the ruling')}</button>
       </div>
       {hit ? <button type="button" className="ghost" data-testid="write-split" onClick={() => { if (!derived) { setSplitNote(t('从提案里读不出胜诉方或交易币去向，先不要写入分配记录。', 'The winner or coin destination could not be read from the proposal, so the split was not written.')); return; } setSplitNote(null); void onSign([rulingSplit(me, order, derived.winner, hit.id, now, derived.usdTo)]); }}>{t('写入分配记录', 'Write the split')} {hit.id}</button> : <p className="muted small">{t('提案上链后可以写入分配记录。', 'The split record can be written after the proposal is on chain.')}</p>}
+      {ruleNote ? <p className="hint warn-t" data-testid="rule-note">{ruleNote}</p> : null}
       {splitNote ? <p className="hint warn-t" data-testid="split-note">{splitNote}</p> : null}
     </div>
   );

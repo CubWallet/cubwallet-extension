@@ -5,7 +5,8 @@
 import type { P2pConfig } from './config';
 import { p2pConfig } from './config';
 import type { ChainOp } from './events';
-import { type AuthorityView, parseEscrowPool, platformStillControls, transfersOf, ESCROW_CATALOG, type ParsedTransfer } from './flow';
+import { type AuthorityView, parseEscrowPool, platformStillControls, transfersOf, updatesOf, ESCROW_CATALOG, type AuthorityUpdate, type ParsedTransfer } from './flow';
+import { BOND_SETTLED_STATES } from './events';
 import { analyze, type ComputeContext, type OrderView } from './machine';
 import { ACCOUNT_RE, BTS_ASSET } from './protocol';
 import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, monthIndexes, nodeCall, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
@@ -69,6 +70,7 @@ export interface EscrowProposal {
   id: string;
   expiration: string;
   transfers: ParsedTransfer[];
+  updates: AuthorityUpdate[];
   approved: string[];
 }
 
@@ -97,6 +99,7 @@ export async function loadEscrowProposals(apiUrl: string, escrow: string, fetchF
       id: row.id,
       expiration: row.expiration_time ?? '',
       transfers: transfersOf(row.proposed_transaction?.operations ?? []),
+      updates: updatesOf(row.proposed_transaction?.operations ?? []),
       approved: row.available_active_approvals ?? [],
     }];
   });
@@ -151,13 +154,20 @@ export async function pickEscrow(registrar: string | null, apiUrl: string, order
   return { id: ready[index]!, controlled: true };
 }
 
-/** 未结束的订单，以及保证金还没退回的账户，都不能再被选中。最近 10 分钟被引用过的也不选。 */
+/** 和状态机同一套：订单已结束且保证金已按结果处理完，就不再占用。最近 10 分钟被引用过的也不选。 */
+export function escrowReusable(order: OrderView): boolean {
+  if (!order.terminal) return false;
+  if ((BOND_SETTLED_STATES as readonly string[]).includes(order.state)) return true;
+  if (BigInt(order.userBond || '0') > BigInt(order.userBondOut || '0')) return false;
+  const merchantOut = (order.payouts ?? []).reduce((sum, row) => sum + (row.to === order.parties.merchant && row.asset === BTS_ASSET ? BigInt(row.amount) : 0n), 0n);
+  return BigInt(order.merchantBond || '0') <= merchantOut;
+}
+
 export function blockedEscrows(orders: readonly OrderView[], now: number): Set<string> {
   const blocked = new Set<string>();
   for (const order of orders) {
     const id = order.order.escrow;
-    const stuck = BigInt(order.userBond || '0') > BigInt(order.userBondOut || '0');
-    if (!order.terminal || stuck) blocked.add(id);
+    if (!escrowReusable(order)) blocked.add(id);
     if (now - order.orderTime < ESCROW_COOLDOWN_SECS) blocked.add(id);
   }
   return blocked;
@@ -179,11 +189,11 @@ export interface LiveBond {
 export function refundsForHeld(orders: readonly { order: { escrow: string; bond: string }; parties: { user: string }; id: string; terminal: boolean; blockNum?: number; trxInBlock?: number }[] | null, ops: readonly ChainOp[], escrow: string, registrar: string | null): { ok: true; rows: { from: string; asset: string; amount: string }[] } | { ok: false } {
   if (!orders) return { ok: false };
   const live = orders.find((order) => order.order.escrow === escrow && !order.terminal);
-  return { ok: true, rows: refundsForEscrow(ops, escrow, live ? { id: live.id, user: live.parties.user, bond: live.order.bond, blockNum: live.blockNum, trxInBlock: live.trxInBlock, registrar } : null) };
+  return { ok: true, rows: refundsForEscrow(ops, escrow, live ? { id: live.id, user: live.parties.user, bond: live.order.bond, blockNum: live.blockNum, trxInBlock: live.trxInBlock, registrar } : null, registrar) };
 }
 
-export function refundsForEscrow(ops: readonly ChainOp[], escrow: string, live: LiveBond | null): { from: string; asset: string; amount: string }[] {
-  if (!live) return netStranded(ops, escrow);
+export function refundsForEscrow(ops: readonly ChainOp[], escrow: string, live: LiveBond | null, registrar: string | null = null): { from: string; asset: string; amount: string }[] {
+  if (!live) return netStranded(ops, escrow, registrar);
   const net = new Map<string, bigint>();
   for (const op of ops) {
     if (op.op.type !== 'transfer') continue;
@@ -214,10 +224,11 @@ function isLiveBond(op: ChainOp, escrow: string, live: LiveBond): boolean {
   return blockNum != null && trxInBlock != null && op.blockNum === blockNum && op.trxInBlock === trxInBlock;
 }
 
-export function netStranded(ops: readonly ChainOp[], escrow: string): { from: string; asset: string; amount: string }[] {
+export function netStranded(ops: readonly ChainOp[], escrow: string, registrar: string | null = null): { from: string; asset: string; amount: string }[] {
   const net = new Map<string, bigint>();
   for (const op of ops) {
     if (op.op.type !== 'transfer') continue;
+    if (registrar && op.op.to === escrow && op.op.from === registrar) continue;
     const key = `${op.op.from}\n${op.op.asset}`;
     const back = `${op.op.to}\n${op.op.asset}`;
     if (op.op.to === escrow) net.set(key, (net.get(key) ?? 0n) + BigInt(op.op.amount));

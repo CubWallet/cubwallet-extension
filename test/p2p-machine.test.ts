@@ -299,6 +299,29 @@ describe('订单状态机', () => {
     expect(again.orders.find((order) => order.id === orderId())?.state).toBe('done');
     expect(again.orders.find((order) => order.id === second)?.state).toBe('ordered');
   });
+
+  it('结束后的迟到转入不算进下一笔订单', () => {
+    resetSeq();
+    const second = 'cd'.repeat(20);
+    const late = '1.2.777';
+    const result = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+      custom(1_300, USER, { p: 'cwp2p', v: 1, t: 'paid', o: orderId(), ref: 'REF1', ts: 1_300 }),
+      transfer(1_400, ESCROW, USER, USD_AMOUNT, USD),
+      transfer(1_400, ESCROW, USER, BOND, BTS),
+      transfer(1_400, ESCROW, MERCHANT, BOND, BTS),
+      { ...transfer(2_000, late, ESCROW, '1000', BTS), blockNum: 2_000 },
+      { ...custom(5_000, USER, { ...sampleOrder(), ts: 5_000 }, { trxId: second }), blockNum: 5_000 },
+      { ...transfer(5_000, USER, ESCROW, BOND, BTS), trxId: second, blockNum: 5_000 },
+    ], ctx(sampleAd(), 5_500));
+    const next = result.orders.find((order) => order.id === second);
+    expect(next?.credits?.some((row) => row.from === late)).toBe(false);
+    expect(next?.userBond).toBe(BOND);
+    expect(next?.stray?.find((row) => row.from === late)?.amount).toBe('1000');
+  });
 });
 
 function orderId() {

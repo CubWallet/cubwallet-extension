@@ -118,7 +118,7 @@ describe('法币 P2P 记录格式', () => {
       rules: [],
     });
     expect(withFoundation.unconfigured).toBe(true);
-    expect(withFoundation.foundation).toBe(FOUNDATION);
+    expect(withFoundation.foundation).toBeNull();
     expect(withFoundation.limits.bond).toBe('50000000');
     expect(withFoundation.arbiters).toEqual([]);
   });

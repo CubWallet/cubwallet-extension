@@ -34,6 +34,68 @@ export function parseEscrowPool(value: unknown, key?: string): string[] {
   return ids;
 }
 
+/**
+ * 结束提案最后一步：只改 owner 和 active，交给存档账户单独控制。
+ * 不写 new_options，备注公钥、投票和其它选项保持原样。费用由托管账户从储备里付。
+ */
+export function handoffUpdate(escrow: string, archive: string): FlowOp {
+  const auth = { weight_threshold: 1, account_auths: [[archive, 1]] as [string, number][], key_auths: [] as [string, number][], address_auths: [] as [string, number][] };
+  return ['account_update', { account: escrow, owner: auth, active: auth, extensions: [] }];
+}
+
+export function withHandoff(ops: FlowOp[], escrow: string, archive: string | null): FlowOp[] {
+  if (!archive || !ACCOUNT_RE.test(archive)) return ops;
+  return [...ops, handoffUpdate(escrow, archive)];
+}
+
+export interface AuthorityUpdate { account: string; owner: AuthorityView | null; active: AuthorityView | null; changesOptions: boolean }
+
+export function updatesOf(ops: readonly unknown[]): AuthorityUpdate[] {
+  const out: AuthorityUpdate[] = [];
+  for (const item of ops) {
+    const pair = Array.isArray(item) && item.length === 2 && item[1] && typeof item[1] === 'object' && !Array.isArray(item[1]) && 'op' in (item[1] as object)
+      ? (item[1] as { op?: unknown }).op
+      : item;
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    if (pair[0] !== 'account_update' && pair[0] !== 6) continue;
+    const body = pair[1] as { account?: unknown; owner?: unknown; active?: unknown; new_options?: unknown };
+    if (typeof body?.account !== 'string') continue;
+    out.push({ account: body.account, owner: asAuthority(body.owner), active: asAuthority(body.active), changesOptions: body.new_options != null });
+  }
+  return out;
+}
+
+function asAuthority(raw: unknown): AuthorityView | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const auth = raw as { weight_threshold?: unknown; account_auths?: unknown; key_auths?: unknown; address_auths?: unknown };
+  if (typeof auth.weight_threshold !== 'number' || !Array.isArray(auth.account_auths)) return null;
+  const accounts = auth.account_auths.filter((row): row is [string, number] => Array.isArray(row) && typeof row[0] === 'string' && typeof row[1] === 'number');
+  const keys = Array.isArray(auth.key_auths) ? auth.key_auths.filter((row): row is [string, number] => Array.isArray(row) && typeof row[0] === 'string' && typeof row[1] === 'number') : [];
+  const addresses = Array.isArray(auth.address_auths) ? auth.address_auths.filter((row): row is [string, number] => Array.isArray(row) && typeof row[0] === 'string' && typeof row[1] === 'number') : [];
+  return { weight_threshold: auth.weight_threshold, account_auths: accounts, key_auths: keys, address_auths: addresses };
+}
+
+export type Handoff = 'ok' | 'missing' | 'wrong';
+
+/** 新权限必须是存档账户单独控制，而且不改备注公钥等其它字段。没有这条时记为 missing，旧提案仍能认出转账。 */
+export function handoffOf(updates: readonly AuthorityUpdate[], escrow: string, archive: string | null): Handoff {
+  if (!updates.length) return 'missing';
+  if (!archive || updates.length !== 1) return 'wrong';
+  const update = updates[0]!;
+  if (update.account !== escrow || update.changesOptions) return 'wrong';
+  if (!platformStillControls(update.owner, archive) || !platformStillControls(update.active, archive)) return 'wrong';
+  return 'ok';
+}
+
+/** 转账付完之后，剩下的 BTS 要够付每笔转账费和账户更新费。不够时为 true。 */
+export function endingReserveShort(balance: string, btsTransferred: string, transferCount: number, transferFee: string, updateFee: string): boolean {
+  try {
+    const left = BigInt(balance) - BigInt(btsTransferred);
+    const need = BigInt(transferFee) * BigInt(transferCount) + BigInt(updateFee);
+    return left < need;
+  } catch { return true; }
+}
+
 /** 未分配的托管账户：登记账户自己的权重达到阈值，没有别的钥匙。 */
 export function platformStillControls(auth: AuthorityView | null | undefined, registrar: string): boolean {
   if (!auth || auth.weight_threshold < 1) return false;
@@ -172,9 +234,9 @@ export function merchantBondOp(merchant: string, escrow: string, bond: string): 
   return ['transfer', { from: merchant, to: escrow, amount: { amount: bond, asset_id: BTS_ASSET }, extensions: [] }];
 }
 
-export function releaseProposal(proposer: string, escrow: string, coinBuyer: string, user: string, merchant: string, usd: string, bond: string, expirationUnix: number, extras: readonly ExtraRefund[] = []): FlowOp {
+export function releaseProposal(proposer: string, escrow: string, coinBuyer: string, user: string, merchant: string, usd: string, bond: string, expirationUnix: number, extras: readonly ExtraRefund[] = [], archive: string | null = null): FlowOp {
   const transfer = (to: string, amount: string, asset: string): FlowOp => ['transfer', { from: escrow, to, amount: { amount, asset_id: asset }, extensions: [] }];
-  const ops = [transfer(coinBuyer, usd, USD_ASSET), transfer(user, bond, BTS_ASSET), transfer(merchant, bond, BTS_ASSET), ...extraOps(escrow, extras)];
+  const ops = [...withHandoff([transfer(coinBuyer, usd, USD_ASSET), transfer(user, bond, BTS_ASSET), transfer(merchant, bond, BTS_ASSET), ...extraOps(escrow, extras)], escrow, archive)];
   return ['proposal_create', {
     fee_paying_account: proposer,
     expiration_time: chainStamp(expirationUnix),
@@ -183,7 +245,7 @@ export function releaseProposal(proposer: string, escrow: string, coinBuyer: str
   }];
 }
 
-export function cancelProposal(proposer: string, order: OrderView, now: number, extras: readonly ExtraRefund[] = []): FlowOp {
+export function cancelProposal(proposer: string, order: OrderView, now: number, extras: readonly ExtraRefund[] = [], archive: string | null = null): FlowOp {
   const escrow = order.order.escrow;
   const bond = BigInt(order.order.bond);
   const ops: FlowOp[] = [];
@@ -196,12 +258,12 @@ export function cancelProposal(proposer: string, order: OrderView, now: number, 
   if (merchantIn > 0n) ops.push(xfer(escrow, order.parties.merchant, minAmount(merchantIn, bond), BTS_ASSET));
   if (!ops.length) ops.push(xfer(escrow, order.parties.user, order.order.bond, BTS_ASSET));
   ops.push(...extraOps(escrow, extras));
-  return proposalOf(proposer, ops, now);
+  return proposalOf(proposer, withHandoff(ops, escrow, archive), now);
 }
 
 /** 商家未接受而过期：只把用户的 500 BTS 退回用户。执行仍要第二个签名。链上费用从托管账户留下的余额出，不从这 500 里扣。 */
-export function bondRefundProposal(user: string, escrow: string, bond: string, now: number, extras: readonly ExtraRefund[] = []): FlowOp {
-  return proposalOf(user, [xfer(escrow, user, bond, BTS_ASSET), ...extraOps(escrow, extras)], now);
+export function bondRefundProposal(user: string, escrow: string, bond: string, now: number, extras: readonly ExtraRefund[] = [], archive: string | null = null): FlowOp {
+  return proposalOf(user, withHandoff([xfer(escrow, user, bond, BTS_ASSET), ...extraOps(escrow, extras)], escrow, archive), now);
 }
 
 export function settleOfferOp(proposer: string, order: OrderView, proposalId: string, now: number, feeFrom: 'buyer' | 'seller' | null = null, feeAmount = '0'): FlowOp {
@@ -282,7 +344,8 @@ function addNet(net: Map<string, bigint>, account: string, asset: string, amount
   net.set(key, (net.get(key) ?? 0n) + BigInt(amount));
 }
 
-export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView, registrar: string | null = null): 'release' | 'cancel' | 'bond_refund' | 'ruling' | null {
+export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView, registrar: string | null = null, handoff?: { updates: readonly AuthorityUpdate[]; archive: string | null }): 'release' | 'cancel' | 'bond_refund' | 'ruling' | null {
+  if (handoff && handoffOf(handoff.updates, order.order.escrow, handoff.archive) === 'wrong') return null;
   const fromEscrow = stripExtras(transfers.filter((item) => item.from === order.order.escrow), extraRefunds(order, registrar));
   if (!fromEscrow.length) return null;
   const bond = BigInt(order.order.bond);
@@ -353,13 +416,16 @@ export function proposalCheck(order: OrderView, kind: 'release' | 'cancel' | 'bo
   return proposalAgrees(order, kind, transfers, extras) ? 'ok' : 'mismatch';
 }
 
-export function proposalAgrees(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = []): boolean {
+export function proposalAgrees(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = [], handoff?: { updates: readonly AuthorityUpdate[]; archive: string | null }): boolean {
   const fromEscrow = transfers.filter((item) => item.from === order.order.escrow);
   const expected = kind === 'ruling' ? rulingExpected(order, fromEscrow, extras) : expectedTransfers(order, kind, extras);
   if (!expected.length) return false;
   const actual = fromEscrow.map(lineKey).sort();
   const want = expected.map(lineKey).sort();
-  return actual.length === want.length && actual.every((line, index) => line === want[index]);
+  const transfersOk = actual.length === want.length && actual.every((line, index) => line === want[index]);
+  if (!transfersOk) return false;
+  if (!handoff) return true;
+  return handoffOf(handoff.updates, order.order.escrow, handoff.archive) === 'ok';
 }
 
 function expectedTransfers(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund', extras: readonly ExtraRefund[]): ParsedTransfer[] {

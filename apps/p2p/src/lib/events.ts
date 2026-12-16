@@ -13,6 +13,9 @@ import {
   type AdRecord, type Limits, type OrderRecord, type Parties, type P2pRecord, type SplitLine,
 } from './protocol';
 
+/** 这些结束状态表示保证金已经按结果处理完，托管账户不再被这笔订单占用。 */
+export const BOND_SETTLED_STATES = ['done', 'settled', 'ruled', 'nopay_dispute', 'nopay_refund'] as const;
+
 export type OrderState =
   | 'unfunded' | 'ordered' | 'accepted' | 'locked' | 'paid' | 'negotiating'
   | 'done' | 'settled' | 'ruled' | 'expired' | 'nopay' | 'nopay_claim' | 'nopay_dispute' | 'nopay_refund';
@@ -309,7 +312,8 @@ export function orderMatchesAd(order: OrderRecord, ad: AdRecord, parties: Partie
 }
 
 /** 全局记录只认平台账户，评级只认评级发布账户。登记账户没有任何全局记录权限。 */
-export function globalSignerOk(record: P2pRecord, signers: string[], platform: string | null, ratingPublisher: string | null): boolean {
+export function globalSignerOk(record: P2pRecord, signers: string[], platform: string | null, ratingPublisher: string | null, archive: string | null = null): boolean {
+  if (archive && signers.length > 0 && signers.every((signer) => signer === archive)) return false;
   const only = (id: string | null) => !!id && signers.length > 0 && signers.every((s) => s === id);
   switch (record.t) {
     case 'deposit':

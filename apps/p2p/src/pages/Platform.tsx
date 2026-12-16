@@ -24,6 +24,8 @@ export function PlatformPage({ id }: { id?: string }) {
   const [accounts, setAccounts] = useState<Awaited<ReturnType<typeof loadAccounts>> | null>(null);
   const [platform, setPlatform] = useState<string | null | undefined>(undefined);
   const [registrar, setRegistrar] = useState<string | null>(null);
+  const [archive, setArchive] = useState<string | null>(null);
+  const [archiveConflict, setArchiveConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [state, setState] = useState<OrderState | ''>('');
@@ -41,6 +43,8 @@ export function PlatformPage({ id }: { id?: string }) {
       if (!alive) return;
       setPlatform(resolved.platform);
       setRegistrar(resolved.registrar);
+      setArchive(resolved.archive);
+      setArchiveConflict(resolved.archiveConflict);
       setPublished(snap.published);
       setLimits(resolved.limits);
       if (!resolved.platform || me !== resolved.platform) { setOrders([]); return; }
@@ -63,6 +67,8 @@ export function PlatformPage({ id }: { id?: string }) {
       <h1>{t('平台', 'Platform')}</h1>
       {error ? <p className="hint warn-t">{error}</p> : null}
       {platform === undefined && !error ? <p className="muted">{t('正在读取…', 'Reading…')}</p> : null}
+      {archiveConflict ? <p className="hint warn-t" data-testid="archive-conflict">{t('代码里的存档账户和已发布的不一致，结束提案先不要构造。', 'The configured archive account does not match the published one, so ending proposals stay unbuilt.')}</p> : null}
+      {me && archive && me === archive ? <ArchiveDesk me={me} registrar={registrar} onSign={async (ops) => { await wallet.sign(ops); bump(); }} /> : null}
       {platform === null ? <div className="banner warn" data-testid="platform-unset">{t('平台账户还没配置，暂时不能打开管理内容。', 'The platform account is not configured, so the admin view stays closed.')}</div> : null}
       {platform && me !== platform && me !== registrar ? <p className="muted" data-testid="platform-locked">{t('平台订单只在平台账户登录后显示。创建和分配托管账户只在登记账户登录后签名。', 'Orders are shown only while the platform account is connected. Creating and assigning escrow accounts is signed only by the registrar.')}</p> : null}
       {platform && me === platform ? (
@@ -215,6 +221,53 @@ async function assignNow(me: string, escrow: string, buyer: string, seller: stri
   } catch (e) { setNote((e as Error).message); }
 }
 
+function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string | null; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+  const t = useT();
+  const [rows, setRows] = useState<{ escrow: string; back: { from: string; asset: string; amount: string }[] }[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  return (
+    <section data-testid="archive-desk">
+      <h2>{t('待退回的转入', 'Amounts to return')}</h2>
+      <p className="muted small">{t('这里只处理已经结束、权限在存档账户上的托管账户。按净额退给原转出人。登记账户自己转入的不退。', 'This only handles finished escrow accounts now controlled by the archive account. The net amount goes back to the sender. Amounts sent by the registrar are not returned.')}</p>
+      <button type="button" className="ghost" data-testid="archive-load" onClick={() => void loadArchiveRefunds(me, registrar, setRows, setNote, t)}>{t('读取', 'Load')}</button>
+      {note ? <p className="hint">{note}</p> : null}
+      <ul>
+        {rows.map((row) => (
+          <li key={row.escrow}>
+            {row.escrow} {row.back.map((item) => `${item.amount} ${item.asset} → ${item.from}`).join('，')}
+            <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back, onSign, setNote, t)}>{t('退回', 'Return')}</button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+async function loadArchiveRefunds(me: string, registrar: string | null, setRows: (rows: { escrow: string; back: { from: string; asset: string; amount: string }[] }[]) => void, setNote: (note: string | null) => void, t: (zh: string, en: string) => string) {
+  const api = p2pConfig.apiUrls[0];
+  if (!api) return;
+  try {
+    const snap = await loadSnapshot(p2pConfig);
+    const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
+    const resolved = resolveConfig(p2pConfig, snap.published);
+    const orders = snap.customOps.length ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits, archive: me }) : [];
+    const escrows = [...new Set(orders.filter((order) => order.terminal).map((order) => order.order.escrow))];
+    const accounts = await loadAccounts(api, escrows);
+    const held = escrows.filter((id) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me));
+    const found = [];
+    for (const escrow of held) {
+      const ops = await loadAccountTransfers(escrow).catch(() => []);
+      const back = refundsForHeld(orders, ops, escrow, registrar);
+      if (back.ok && back.rows.length) found.push({ escrow, back: back.rows });
+    }
+    setRows(found);
+    if (!found.length) setNote(t('没有待退回的转入。', 'Nothing is waiting to be returned.'));
+  } catch {
+    setRows([]);
+    setNote(t('订单读取失败，稍后再试。这次没有生成退回。', 'Orders could not be read. Try again. Nothing was listed for return.'));
+  }
+}
+
 function Stranded({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const [rows, setRows] = useState<{ escrow: string; back: { from: string; asset: string; amount: string }[] }[]>([]);
@@ -289,11 +342,13 @@ function PublishDesk({ me, published, limits, onSign }: { me: string; published:
   const [platformId, setPlatformId] = useState(current?.platform ?? me);
   const [clearRegistrar, setClearRegistrar] = useState(false);
   const [clearRating, setClearRating] = useState(false);
+  const [archiveId, setArchiveId] = useState(current?.archive ?? '');
+  const [clearArchive, setClearArchive] = useState(false);
   const [arbiterText, setArbiterText] = useState(arbiters.join('\n'));
   const [ruleText, setRuleText] = useState(rules?.text ?? '');
   const [preview, setPreview] = useState('');
   const [note, setNote] = useState<string | null>(null);
-  const paramsRecord = () => paramsForPublish(current ?? null, { foundation, platform: platformId, registrar, rating, reserve, now: Math.floor(Date.now() / 1000), signer: me, clearRegistrar, clearRating });
+  const paramsRecord = () => paramsForPublish(current ?? null, { foundation, platform: platformId, registrar, rating, archive: archiveId, reserve, now: Math.floor(Date.now() / 1000), signer: me, clearRegistrar, clearRating, clearArchive });
   return (
     <section data-testid="publish-desk">
       <h2>{t('发布', 'Publish')}</h2>
@@ -305,6 +360,8 @@ function PublishDesk({ me, published, limits, onSign }: { me: string; published:
         <label><input type="checkbox" checked={clearRegistrar} onChange={(e) => setClearRegistrar(e.target.checked)} />{t('清除已发布的登记账户', 'Clear the published registrar')}</label>
         <label>{t('评级发布账户', 'Rating publisher')}<input value={rating} onChange={(e) => setRating(e.target.value)} data-testid="publish-rating" /></label>
         <label><input type="checkbox" checked={clearRating} onChange={(e) => setClearRating(e.target.checked)} />{t('清除已发布的评级发布账户', 'Clear the published rating account')}</label>
+        <label>{t('存档账户', 'Archive account')}<input value={archiveId} onChange={(e) => setArchiveId(e.target.value)} data-testid="publish-archive" /></label>
+        <label><input type="checkbox" checked={clearArchive} onChange={(e) => setClearArchive(e.target.checked)} />{t('清除已发布的存档账户', 'Clear the published archive account')}</label>
         <p className="muted small">{t('输入框留空会保留当前已发布的登记账户和评级发布账户。只有勾选清除才会删掉。', 'An empty field keeps the published registrar and rating account. They are removed only when clear is checked.')}</p>
         <label>{t('托管储备 BTS 最小单位', 'Escrow reserve in BTS units')}<input value={reserve} onChange={(e) => setReserve(e.target.value)} data-testid="publish-reserve" /></label>
         <button type="button" className="ghost" onClick={() => { const next = paramsRecord(); if (!next) { setNote(t('请先填写基金会账户。', 'Enter the foundation account before publishing.')); return; } setNote(null); setPreview(JSON.stringify(next)); }}>{t('预览参数', 'Preview params')}</button>

@@ -250,6 +250,8 @@ export interface ParamsRecord {
   registrar?: string;
   /** 评级发布账户。可选。规则与 registrar 相同。 */
   rating_publisher?: string;
+  /** 存档账户。可选。结束提案把托管权限交给它单独控制。代码配置优先。 */
+  archive?: string;
   /** 托管账户留下的 BTS 最小单位。可选，缺省 350000。 */
   escrow_reserve?: string;
 }
@@ -786,6 +788,7 @@ function build(o: Record<string, unknown>, t: string, ctx: ValidateCtx, errors: 
       if (o.platform !== undefined) rec.platform = account('platform') ?? '';
       if (o.registrar !== undefined) rec.registrar = account('registrar') ?? '';
       if (o.rating_publisher !== undefined) rec.rating_publisher = account('rating_publisher') ?? '';
+      if (o.archive !== undefined) rec.archive = account('archive') ?? '';
       if (o.escrow_reserve !== undefined) {
         const reserve = typeof o.escrow_reserve === 'string' && AMOUNT_RE.test(o.escrow_reserve) && BigInt(o.escrow_reserve) > 0n ? o.escrow_reserve : undefined;
         if (!reserve) e('escrow_reserve', '必须是 BTS 最小单位的正整数字符串');

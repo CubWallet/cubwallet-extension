@@ -7,7 +7,7 @@ import { cnyLimit, formatUsdAmount } from '../lib/listing';
 import { orderWasTaken, type OrderView } from '../lib/machine';
 import { loadHeadBlock, loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
 import { loadAccounts, loadSnapshot, type Snapshot } from '../lib/reader';
-import { CancelControls, PayInfoPanel, ProposalButtons, RefundControl } from './OrderTools';
+import { CancelControls, PayInfoPanel, ProposalButtons, RefundControl, guardEnding } from './OrderTools';
 import { disputeOp, escalateOp, nopayClaimOp, nopayRefundProposal } from '../lib/later';
 import { chatKeyPeer, chatKeyRecords, deadlineBlock, earliestPartyKey } from '../lib/payinfo';
 import { CUSTOM_OP_ID } from '../lib/protocol';
@@ -29,6 +29,7 @@ export function OrderDetail({ id }: { id: string }) {
   const [head, setHead] = useState<{ block: number; time: number } | null>(null);
   const [statement, setStatement] = useState('');
   const [registrar, setRegistrar] = useState<string | null>(null);
+  const [archive, setArchive] = useState<string | null>(null);
   const [escrowAuth, setEscrowAuth] = useState<{ owner?: AuthorityView | null; active?: AuthorityView | null } | null>(null);
   const [taken, setTaken] = useState(false);
   const [tick, bump] = useReloadClock();
@@ -46,7 +47,7 @@ export function OrderDetail({ id }: { id: string }) {
     loadSnapshot(p2pConfig).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-      if (alive) { setSnap(snap); setNow(clock); setRegistrar(resolved.registrar); }
+      if (alive) { setSnap(snap); setNow(clock); setRegistrar(resolved.registrar); setArchive(resolved.archiveConflict ? null : resolved.archive); }
       const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
       const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : await loadOrdersFor([who], ctx);
       const found = rows.find((item) => item.id === id && (item.parties.user === who || item.parties.merchant === who)) ?? null;
@@ -114,8 +115,8 @@ export function OrderDetail({ id }: { id: string }) {
           ) : null}
           {coinSeller && order.state === 'accepted' ? <button type="button" className="trade-btn sell" data-testid="escrow-in" onClick={() => void send(escrowInOps(me!, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
           {merchant && order.parties.side === 'buy' && order.state === 'accepted' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me!, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
-          {me ? <ProposalButtons order={order} me={me} registrar={registrar} onSign={send} /> : null}
-          {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void send([releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, registrar))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
+          {me ? <ProposalButtons order={order} me={me} registrar={registrar} archive={archive} onSign={send} /> : null}
+          {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void guardEnding(archive, order.order.escrow, releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, registrar), archive), send, setMessage, t)}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
           {extraRefunds(order, registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
           {me && (order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating') ? (
             <form className="inline-form" data-testid="dispute-form" onSubmit={(e) => { e.preventDefault(); void send([disputeOp(me, order.id, fraud ? 'fraud' : 'need_arbiter', now)]); }}>
@@ -136,8 +137,8 @@ export function OrderDetail({ id }: { id: string }) {
             </form>
           ) : null}
           {me && order.order.backup_arbiter && order.disputeTime != null && now > order.disputeTime + 86400 ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
-          {me ? <CancelControls order={order} me={me} now={now} registrar={registrar} onSign={send} /> : null}
-          {me ? <RefundControl order={order} me={me} now={now} registrar={registrar} onSign={send} /> : null}
+          {me ? <CancelControls order={order} me={me} now={now} registrar={registrar} archive={archive} onSign={send} /> : null}
+          {me ? <RefundControl order={order} me={me} now={now} registrar={registrar} archive={archive} onSign={send} /> : null}
           <PayInfoPanel order={order} me={me ?? null} ops={snap?.customOps ?? []} onSign={send} />
           {message ? <p className="hint">{message}</p> : null}
         </div>

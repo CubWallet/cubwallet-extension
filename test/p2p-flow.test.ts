@@ -8,12 +8,13 @@ import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import { analyze, type OrderView } from '../apps/p2p/src/lib/machine';
-import { counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
-import { p2pConfig } from '../apps/p2p/src/lib/config';
+import { blockedEscrows, counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
+import { p2pConfig, resolveConfig } from '../apps/p2p/src/lib/config';
+import { globalSignerOk } from '../apps/p2p/src/lib/events';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
-import { blockedEscrows, feeFromGlobal } from '../apps/p2p/src/lib/orders';
-import { compensationFromTransfers, extraRefunds, orderFoundation, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf } from '../apps/p2p/src/lib/flow';
+import { feeFromGlobal } from '../apps/p2p/src/lib/orders';
+import { compensationFromTransfers, endingReserveShort, extraRefunds, handoffOf, orderFoundation, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf, updatesOf } from '../apps/p2p/src/lib/flow';
 import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
 const base = {
@@ -407,6 +408,47 @@ describe('下单和放币操作', () => {
     expect(orderFoundation(null, sampleOrder(ad), [{ ref: `${MERCHANT}/a1`, ad }])).toBe(FOUNDATION);
     expect(orderFoundation(null, sampleOrder(ad), [{ ref: `${MERCHANT}/a1`, ad: sampleAd({ foundation: '1.2.777', ts: 9 }) }])).toBeNull();
     expect(orderFoundation(FOUNDATION, sampleOrder(ad), [])).toBe(FOUNDATION);
+  });
+
+  it('结束提案把权限交给存档账户，错误权限不能当成正常提案', () => {
+    const archive = '1.2.640';
+    const order = funded();
+    const built = [
+      releaseProposal(MERCHANT, ESCROW, USER, USER, MERCHANT, USD_AMOUNT, BOND, 2_000, [], archive),
+      cancelProposal(USER, order, 2_000, [], archive),
+      bondRefundProposal(USER, ESCROW, BOND, 2_000, [], archive),
+      compensatedSettle(USER, order, null, '0', 2_000, [], archive),
+      rulingProposal(ARBITER, order, 'buyer', FOUNDATION, 2_000, 'buyer', [], archive),
+    ];
+    for (const op of built) {
+      const proposed = (op[1] as { proposed_ops: unknown[] }).proposed_ops;
+      expect(handoffOf(updatesOf(proposed), ESCROW, archive)).toBe('ok');
+      expect(proposed.filter((item) => Array.isArray(item) && item[0] === 'transfer').length).toBeGreaterThan(0);
+    }
+    expect(endingReserveShort('1000', '0', 3, '200', '500')).toBe(true);
+    expect(endingReserveShort('350000', '0', 3, '200', '500')).toBe(false);
+    const release = transfersOf((built[0]![1] as { proposed_ops: unknown[] }).proposed_ops);
+    const good = updatesOf((built[0]![1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(proposalAgrees(order, 'release', release, [], { updates: good, archive })).toBe(true);
+    expect(proposalAgrees(order, 'release', release, [], { updates: [], archive })).toBe(false);
+    const wrong = updatesOf([['account_update', { account: ESCROW, owner: { weight_threshold: 1, account_auths: [['1.2.9', 1]], key_auths: [], address_auths: [] }, active: { weight_threshold: 1, account_auths: [['1.2.9', 1]], key_auths: [], address_auths: [] } }]]);
+    expect(proposalKind(release, order, null, { updates: wrong, archive })).toBeNull();
+    expect(proposalAgrees(order, 'release', release, [], { updates: wrong, archive })).toBe(false);
+    expect(globalSignerOk({ p: 'cwp2p', v: 1, t: 'params' } as never, [archive], PLATFORM, null, archive)).toBe(false);
+    const published = { params: [{ payer: PLATFORM, record: { p: 'cwp2p' as const, v: 1 as const, t: 'params' as const, archive: '1.2.641' } as never, at: 2 }], arbiters: [], rules: [] };
+    expect(resolveConfig({ ...p2pConfig, platformAccount: PLATFORM, archiveAccount: archive }, published).archiveConflict).toBe(true);
+    expect(resolveConfig({ ...p2pConfig, platformAccount: null }, { params: [{ payer: '1.2.9', record: { archive: archive } as never, at: 1 }], arbiters: [], rules: [] }).archive).toBeNull();
+  });
+
+  it('买家败诉后托管账户不再被挡住，登记账户的转入也不退', () => {
+    const ruled = { ...funded(), state: 'ruled' as const, terminal: true, userBondOut: '0', orderTime: 1_000 };
+    expect(blockedEscrows([ruled], 2_000).has(ESCROW)).toBe(false);
+    expect(userOrderStatus(ruled, USER, { owner: { weight_threshold: 1, account_auths: [[REGISTRAR, 1]], key_auths: [], address_auths: [] }, active: { weight_threshold: 1, account_auths: [[REGISTRAR, 1]], key_auths: [], address_auths: [] }, registrar: REGISTRAR })).toBeNull();
+    const rows = refundsForEscrow([
+      { blockNum: 1, trxInBlock: 0, opInTrx: 0, blockTime: 1, op: { type: 'transfer', from: USER, to: ESCROW, amount: '8', asset: '1.3.0' } },
+      { blockNum: 1, trxInBlock: 1, opInTrx: 0, blockTime: 1, op: { type: 'transfer', from: REGISTRAR, to: ESCROW, amount: '350000', asset: '1.3.0' } },
+    ], ESCROW, null, REGISTRAR);
+    expect(rows).toEqual([{ from: USER, asset: '1.3.0', amount: '8' }]);
   });
 });
 

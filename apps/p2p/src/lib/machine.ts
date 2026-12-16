@@ -9,7 +9,7 @@ import {
   type AdRecord, type Limits, type OrderRecord, type Parties, type P2pRecord,
 } from './protocol';
 import {
-  classifyOrderEvent, globalSignerOk, isLate, later, opKey, orderMatchesAd, windowsFor,
+  BOND_SETTLED_STATES, classifyOrderEvent, globalSignerOk, isLate, later, opKey, orderMatchesAd, windowsFor,
   type ChainOp, type OrderLive, type OrderState,
 } from './events';
 
@@ -20,6 +20,8 @@ export interface ComputeContext {
   /** 空数组表示名单还没公布，不因此拒绝订单。 */
   arbiters: readonly string[];
   ratingPublisher: string | null;
+  /** 存档账户。它不能发布全局记录。 */
+  archive?: string | null;
   limits: Limits;
   ads?: ReadonlyMap<string, AdRecord>;
   /** 只在参数里没有基金会、且广告哈希与订单一致时，用广告里的基金会账户核对。不拿它拒绝订单。 */
@@ -52,6 +54,8 @@ export interface OrderView {
   resolvedReason: string | null;
   /** 转入托管账户的款项，按来源和资产合计。退回看 payouts。 */
   credits: { from: string; asset: string; amount: string }[];
+  /** 上一笔结束后、这笔订单出现前的转入。不属于这笔订单，要按原路退回。 */
+  stray?: { from: string; asset: string; amount: string }[];
   /** 托管账户转出的款项，按收款账户和资产合计。 */
   payouts?: { to: string; asset: string; amount: string }[];
   settleFeeFrom?: 'buyer' | 'seller' | null;
@@ -91,6 +95,7 @@ interface Book {
   ignored: Ignored[];
   amount: bigint;
   foundation: string | null;
+  stray: { from: string; asset: string; amount: string }[];
 }
 
 export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis {
@@ -133,7 +138,7 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
     }
     if (GLOBAL.has(record.t)) {
       const signers = signersOf(op.op.payer, op.op.requiredAuths);
-      if (!globalSignerOk(record, signers, ctx.platform, ctx.ratingPublisher)) ignored.push({ key, reason: 'bad_signer', t: record.t });
+      if (!globalSignerOk(record, signers, ctx.platform, ctx.ratingPublisher, ctx.archive ?? null)) ignored.push({ key, reason: 'bad_signer', t: record.t });
       else globals.push({ key, time: op.blockTime, payer: op.op.payer, record });
       seen.add(key);
       continue;
@@ -171,7 +176,7 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
   return { orders, globals, ignored };
 }
 
-type ParkedFlow = Flow & { dir: 'inn' | 'out' };
+type ParkedFlow = Flow & { dir: 'inn' | 'out'; blockNum: number; trxInBlock: number };
 type Parked = Map<string, ParkedFlow[]>;
 
 function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>, byEscrow: Map<string, string>, ctx: ComputeContext, ignored: Ignored[], parked: Parked) {
@@ -204,12 +209,16 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
     bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, settleFeeFrom: null, settleFeeAmount: null, blockNum: op.blockNum, trxInBlock: op.trxInBlock, ...windows,
   };
-  const book: Book = { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: foundationFor(order, ctx) };
-  for (const item of parked.get(order.escrow) ?? []) {
+  const queued = parked.get(order.escrow) ?? [];
+  parked.delete(order.escrow);
+  const book: Book = { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: foundationFor(order, ctx), stray: [] };
+  for (const item of queued) {
+    const sameTx = item.blockNum === op.blockNum && item.trxInBlock === op.trxInBlock;
+    if (!sameTx) continue;
     if (item.dir === 'inn') book.inn.push(item);
     else book.out.push(item);
   }
-  parked.delete(order.escrow);
+  book.stray = strayNets(queued.filter((item) => item.blockNum !== op.blockNum || item.trxInBlock !== op.trxInBlock));
   books.set(id, book);
   byEscrow.set(order.escrow, id);
   refresh(book, op.blockTime, ctx);
@@ -227,8 +236,22 @@ function applyTransfer(op: ChainOp, byEscrow: Map<string, string>, books: Map<st
   if (op.op.type !== 'transfer') return;
   const amount = parseAmount(op.op.amount);
   if (amount == null || amount <= 0n) return;
-  noteFlow(op.op.to, op.blockTime, 'inn', { t: op.blockTime, account: op.op.from, asset: op.op.asset, amount }, byEscrow, books, parked);
-  noteFlow(op.op.from, op.blockTime, 'out', { t: op.blockTime, account: op.op.to, asset: op.op.asset, amount }, byEscrow, books, parked);
+  const loc = { blockNum: op.blockNum, trxInBlock: op.trxInBlock };
+  noteFlow(op.op.to, op.blockTime, 'inn', { t: op.blockTime, account: op.op.from, asset: op.op.asset, amount, dir: 'inn', ...loc }, byEscrow, books, parked);
+  noteFlow(op.op.from, op.blockTime, 'out', { t: op.blockTime, account: op.op.to, asset: op.op.asset, amount, dir: 'out', ...loc }, byEscrow, books, parked);
+}
+
+function strayNets(rows: readonly ParkedFlow[]): { from: string; asset: string; amount: string }[] {
+  const net = new Map<string, bigint>();
+  for (const item of rows) {
+    const key = `${item.account}\n${item.asset}`;
+    net.set(key, (net.get(key) ?? 0n) + (item.dir === 'inn' ? item.amount : -item.amount));
+  }
+  return [...net.entries()].flatMap(([key, amount]) => {
+    if (amount <= 0n) return [];
+    const [from, asset] = key.split('\n') as [string, string];
+    return [{ from, asset, amount: amount.toString() }];
+  });
 }
 
 /** 这一刻之前的订单若已结束且保证金已处理完，就不再占用托管账户。 */
@@ -245,11 +268,11 @@ function currentBook(escrow: string, time: number, books: Map<string, Book>, byE
   return book;
 }
 
-function noteFlow(escrow: string, time: number, dir: 'inn' | 'out', flow: Flow, byEscrow: Map<string, string>, books: Map<string, Book>, parked: Parked) {
+function noteFlow(escrow: string, time: number, dir: 'inn' | 'out', flow: ParkedFlow, byEscrow: Map<string, string>, books: Map<string, Book>, parked: Parked) {
   const book = currentBook(escrow, time, books, byEscrow);
   if (!book) {
     const rows = parked.get(escrow) ?? [];
-    rows.push({ ...flow, dir });
+    rows.push(flow);
     parked.set(escrow, rows);
     return;
   }
@@ -262,7 +285,7 @@ function noteFlow(escrow: string, time: number, dir: 'inn' | 'out', flow: Flow, 
 function escrowSettled(book: Book): boolean {
   const live = book.live;
   if (!live.terminal) return false;
-  if (live.state === 'done' || live.state === 'settled' || live.state === 'ruled' || live.state === 'nopay_dispute' || live.state === 'nopay_refund') return true;
+  if ((BOND_SETTLED_STATES as readonly string[]).includes(live.state)) return true;
   const userIn = inbound(book, live.parties.user, BTS_ASSET, () => true);
   if (userIn > outbound(book, live.parties.user, BTS_ASSET)) return false;
   const merchantIn = inbound(book, live.parties.merchant, BTS_ASSET, () => true);
@@ -523,6 +546,7 @@ function toView(book: Book): OrderView {
     coinIn: inbound(book, live.parties.coinSeller, USD_ASSET, () => true).toString(),
     userBondOut: outbound(book, live.parties.user, BTS_ASSET).toString(),
     credits: creditsOf(book),
+    stray: book.stray,
     payouts: payoutsOf(book),
     settleFeeFrom: live.settleFeeFrom,
     settleFeeAmount: live.settleFeeAmount,

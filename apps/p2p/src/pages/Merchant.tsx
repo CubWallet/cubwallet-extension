@@ -10,7 +10,7 @@ import { BTS_ASSET, USD_ASSET, decodeRecord, fiatCents, formatFiat, type AdRecor
 import { loadAccounts, loadSnapshot, type ListedAd, type Snapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
-import { AuthorityNote, CancelControls, ProposalButtons, RefundControl, authorityIssue } from './OrderTools';
+import { AuthorityNote, CancelControls, ProposalButtons, RefundControl, authorityIssue, guardEnding } from './OrderTools';
 import { delistAllOp, depositRefundProposal } from '../lib/later';
 
 const PAYS: PayMethod[] = ['alipay', 'wechat', 'bank'];
@@ -101,11 +101,11 @@ export function MerchantPage() {
                       ) : null}
                       {order.state === 'accepted' && order.parties.side === 'sell' ? <button type="button" className="trade-btn sell" data-testid="merchant-escrow" onClick={() => void send(escrowInOps(me, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
                       {order.state === 'accepted' && order.parties.side === 'buy' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
-                      {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void send([releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, resolved.registrar))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
+                      {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void guardEnding(resolved.archiveConflict ? null : resolved.archive, order.order.escrow, releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, resolved.registrar), resolved.archiveConflict ? null : resolved.archive), send, setMessage, t)}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
                       {extraRefunds(order, resolved.registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, resolved.registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
-                      <ProposalButtons order={order} me={me} registrar={resolved.registrar} onSign={send} />
-                      <CancelControls order={order} me={me} now={now} registrar={resolved.registrar} onSign={send} />
-                      <RefundControl order={order} me={me} now={now} registrar={resolved.registrar} onSign={send} />
+                      <ProposalButtons order={order} me={me} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} onSign={send} />
+                      <CancelControls order={order} me={me} now={now} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} onSign={send} />
+                      <RefundControl order={order} me={me} now={now} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} onSign={send} />
                     </td>
                   </tr>
                 );

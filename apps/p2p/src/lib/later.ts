@@ -5,7 +5,7 @@
 import type { OrderView } from './machine';
 import { ACCOUNT_RE, BTS_ASSET, CATALOG, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, TRX_RE, USD_ASSET, type ArbiterListRecord, type ArbRulesRecord, type ParamsRecord, type SplitLine } from './protocol';
 import { encodeEventData, encodeStorageData, encodeStorageRecord } from './storage';
-import { ESCROW_CATALOG, chainStamp, proposalDeadline, type ExtraRefund, type FlowOp } from './flow';
+import { ESCROW_CATALOG, chainStamp, handoffUpdate, proposalDeadline, type ExtraRefund, type FlowOp } from './flow';
 
 const DAY = 24 * 60 * 60;
 
@@ -84,7 +84,7 @@ export function depositRefundProposal(merchant: string, deposit: string, amount:
   }];
 }
 
-export function compensatedSettle(proposer: string, order: OrderView, feeFrom: 'buyer' | 'seller' | null, feeAmount: string, now: number, extras: readonly ExtraRefund[] = []): FlowOp {
+export function compensatedSettle(proposer: string, order: OrderView, feeFrom: 'buyer' | 'seller' | null, feeAmount: string, now: number, extras: readonly ExtraRefund[] = [], archive: string | null = null): FlowOp {
   const escrow = order.order.escrow;
   const bond = BigInt(order.order.bond);
   const fee = feeFrom && /^[1-9]\d*$/.test(feeAmount) ? BigInt(feeAmount) : 0n;
@@ -98,10 +98,12 @@ export function compensatedSettle(proposer: string, order: OrderView, feeFrom: '
   if (sellerOut > 0n) ops.push(xfer(escrow, order.parties.coinSeller, sellerOut.toString(), BTS_ASSET));
   if (fee > 0n && feeFrom) ops.push(xfer(escrow, feeFrom === 'buyer' ? order.parties.coinSeller : order.parties.coinBuyer, fee.toString(), BTS_ASSET));
   for (const extra of extras) ops.push(xfer(escrow, extra.to, extra.amount, extra.asset));
+  const body = ops.length ? ops : [xfer(escrow, order.parties.user, order.order.bond, BTS_ASSET)];
+  if (archive && ACCOUNT_RE.test(archive)) body.push(handoffUpdate(escrow, archive));
   return ['proposal_create', {
     fee_paying_account: proposer,
     expiration_time: chainStamp(proposalDeadline(now)),
-    proposed_ops: ops.length ? ops : [xfer(escrow, order.parties.user, order.order.bond, BTS_ASSET)],
+    proposed_ops: body,
     extensions: [],
   }];
 }
@@ -114,7 +116,7 @@ export function feeSplit(order: OrderView, feeFrom: 'buyer' | 'seller' | null, f
 }
 
 /** 败诉方 500：250 给胜诉方，50 给实际签名的仲裁人，200 给基金会。胜诉方拿回自己的 500。交易币按 usdTo 给买币方或卖币方。链上费用从储备出，不从这 500 里扣。 */
-export function rulingProposal(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', foundation: string, now: number, usdTo: 'buyer' | 'seller' = 'seller', extras: readonly ExtraRefund[] = []): FlowOp {
+export function rulingProposal(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', foundation: string, now: number, usdTo: 'buyer' | 'seller' = 'seller', extras: readonly ExtraRefund[] = [], archive: string | null = null): FlowOp {
   const escrow = order.order.escrow;
   const bond = BigInt(order.order.bond);
   const winnerId = winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
@@ -129,6 +131,7 @@ export function rulingProposal(arbiter: string, order: OrderView, winner: 'buyer
     ops.unshift(xfer(escrow, usdWho, order.order.amount.amount, USD_ASSET));
   }
   for (const extra of extras) ops.push(xfer(escrow, extra.to, extra.amount, extra.asset));
+  if (archive && ACCOUNT_RE.test(archive)) ops.push(handoffUpdate(escrow, archive));
   return ['proposal_create', {
     fee_paying_account: arbiter,
     expiration_time: chainStamp(proposalDeadline(now)),
@@ -210,12 +213,13 @@ export function refundUnassignedOps(registrar: string, escrow: string, rows: rea
 export const PUBLISH_KEY = 'current';
 
 /** 重新发布时保留已有的基金会和平台账户。基金会为空时不发布。 */
-export function paramsForPublish(current: ParamsRecord | null, input: { foundation: string; platform?: string; registrar?: string; rating?: string; reserve: string; now: number; signer?: string; clearRegistrar?: boolean; clearRating?: boolean }): ParamsRecord | null {
+export function paramsForPublish(current: ParamsRecord | null, input: { foundation: string; platform?: string; registrar?: string; rating?: string; archive?: string; reserve: string; now: number; signer?: string; clearRegistrar?: boolean; clearRating?: boolean; clearArchive?: boolean }): ParamsRecord | null {
   if (!ACCOUNT_RE.test(input.foundation)) return null;
   const reserve = /^[1-9]\d*$/.test(input.reserve) ? input.reserve : DEFAULT_RESERVE;
   const platform = input.platform && ACCOUNT_RE.test(input.platform) ? input.platform : current?.platform && ACCOUNT_RE.test(current.platform) ? current.platform : input.signer && ACCOUNT_RE.test(input.signer) ? input.signer : '';
   const registrar = input.clearRegistrar ? '' : input.registrar && ACCOUNT_RE.test(input.registrar) ? input.registrar : current?.registrar ?? '';
   const rating = input.clearRating ? '' : input.rating && ACCOUNT_RE.test(input.rating) ? input.rating : current?.rating_publisher ?? '';
+  const archive = input.clearArchive ? '' : input.archive && ACCOUNT_RE.test(input.archive) ? input.archive : current?.archive ?? '';
   return {
     p: 'cwp2p', v: 1, t: 'params',
     accept_secs: current?.accept_secs ?? 900,
@@ -240,6 +244,7 @@ export function paramsForPublish(current: ParamsRecord | null, input: { foundati
     ...(platform ? { platform } : {}),
     ...(registrar ? { registrar } : {}),
     ...(rating ? { rating_publisher: rating } : {}),
+    ...(archive ? { archive } : {}),
     escrow_reserve: reserve,
   };
 }

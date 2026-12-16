@@ -3,10 +3,11 @@
  * 这里留空。不要在代码里写死真实账户。委员会固定是 committee-account（1.2.0）。
  *
  * 平台账户是信任根：只有它发布的参数、仲裁人名单和仲裁规则才会被采用。
- * 平台账户为空时，不采用链上的时限、仲裁人名单和规则，时限退回已确定的暂定默认值。
- * 最新一条 params 里的基金会账户仍然读取，方便平台账户还没填入时构造裁决。
+ * 平台账户为空时，不采用链上参数。任意账户发布的 params 不能当成基金会。
+ * 这时用与订单广告哈希一致的广告里的基金会；对不上就无法核对。
  * 托管登记账户只负责创建和分配托管账户。它可以写在代码里，没写时采用平台账户最新发布的 params.registrar。
  * 评级发布账户同样可以写在代码里，没写时采用 params.rating_publisher。登记账户不能发布这些全局记录。
+ * 存档账户只在订单结束时接收托管权限。代码里的 archiveAccount 优先；和平台发布的 archive 不一致时两边都不用。
  */
 import { ACCOUNT_RE, COMMITTEE_ACCOUNT, limitsFromParams, type ArbRulesRecord, type Limits, type ParamsRecord } from './protocol';
 
@@ -15,6 +16,8 @@ export interface P2pConfig {
   foundationAccount: string | null;
   /** 托管登记账户。为空时改用平台账户最新发布的 params.registrar。不要在这里写真实账户。 */
   registrarAccount: string | null;
+  /** 存档账户。为空时改用平台账户发布的 params.archive。不要在这里写真实账户。 */
+  archiveAccount: string | null;
   arbiterIds: string[];
   ratingPublisher: string | null;
   esUrl: string;
@@ -26,6 +29,7 @@ export const p2pConfig: P2pConfig = {
   platformAccount: null,
   foundationAccount: null,
   registrarAccount: null,
+  archiveAccount: null,
   arbiterIds: [],
   ratingPublisher: null,
   esUrl: 'https://es.bitshares.dev',
@@ -48,6 +52,9 @@ export interface ResolvedConfig {
   foundation: string | null;
   /** 托管登记账户。代码优先；平台账户未配置时不采用链上 params。 */
   registrar: string | null;
+  /** 存档账户。代码和已发布的值冲突时为空，并把 archiveConflict 设为 true。 */
+  archive: string | null;
+  archiveConflict: boolean;
   arbiters: string[];
   ratingPublisher: string | null;
   limits: Limits;
@@ -60,11 +67,12 @@ export function resolveConfig(config: P2pConfig, published: PublishedConfig): Re
   const platform = accountOrNull(config.platformAccount);
   const configuredArbiters = config.arbiterIds.filter((id) => ACCOUNT_RE.test(id));
   if (!platform) {
-    const newest = [...published.params].sort((a, b) => a.at - b.at).at(-1)?.record;
     return {
       platform: null,
-      foundation: accountOrNull(config.foundationAccount) ?? accountOrNull(newest?.foundation),
+      foundation: accountOrNull(config.foundationAccount),
       registrar: accountOrNull(config.registrarAccount),
+      archive: accountOrNull(config.archiveAccount),
+      archiveConflict: false,
       arbiters: configuredArbiters,
       ratingPublisher: accountOrNull(config.ratingPublisher),
       limits: limitsFromParams(null),
@@ -76,16 +84,26 @@ export function resolveConfig(config: P2pConfig, published: PublishedConfig): Re
   const list = latest(published.arbiters, platform)?.ids ?? null;
   const rules = latest(published.rules, platform)?.record ?? null;
   const fromParams = params?.foundation && ACCOUNT_RE.test(params.foundation) ? params.foundation : null;
+  const archive = resolveArchive(config.archiveAccount, params?.archive);
   return {
     platform,
     foundation: accountOrNull(config.foundationAccount) ?? fromParams,
     registrar: accountOrNull(config.registrarAccount) ?? accountOrNull(params?.registrar),
+    archive: archive.id,
+    archiveConflict: archive.conflict,
     arbiters: list ?? configuredArbiters,
     ratingPublisher: accountOrNull(config.ratingPublisher) ?? accountOrNull(params?.rating_publisher),
     limits: limitsFromParams(params),
     rules,
     unconfigured: false,
   };
+}
+
+function resolveArchive(coded: string | null, published: string | null | undefined): { id: string | null; conflict: boolean } {
+  const fromCode = accountOrNull(coded);
+  const fromParams = accountOrNull(published);
+  if (fromCode && fromParams && fromCode !== fromParams) return { id: null, conflict: true };
+  return { id: fromCode ?? fromParams ?? null, conflict: false };
 }
 
 function latest<T extends { payer: string; at: number }>(rows: readonly T[], payer: string): T | undefined {
