@@ -8,7 +8,7 @@ import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import { analyze, type OrderView } from '../apps/p2p/src/lib/machine';
-import { archiveLedger, blockedEscrows, counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
+import { archiveLedger, blockedEscrows, counterpartiesOf, escrowsOf, historyPageComplete, nodeHistoryList, ordersFromSnapshot, pickEscrow, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
 import { p2pConfig, resolveConfig } from '../apps/p2p/src/lib/config';
 import { globalSignerOk } from '../apps/p2p/src/lib/events';
 import { parseHash } from '../apps/p2p/src/lib/router';
@@ -403,6 +403,7 @@ describe('下单和放币操作', () => {
     expect(rulingFromTransfers(empty, ruling)).toEqual({ winner: 'buyer', usdTo: null });
     const recorded = { ...empty, foundation: null, resolvedWinner: 'buyer' as const, usdTo: null, rulingArbiter: ARBITER };
     expect(proposalCheck(recorded, 'ruling', ruling, [])).toBe('no_foundation');
+    expect(proposalCheck({ ...empty, foundation: FOUNDATION }, 'ruling', ruling, [])).toBe('pending');
     expect(proposalCheck({ ...recorded, resolvedWinner: 'seller' }, 'ruling', ruling, [])).toBe('mismatch');
     const ad = sampleAd();
     expect(orderFoundation(null, sampleOrder(ad), [{ ref: `${MERCHANT}/a1`, ad }])).toBe(FOUNDATION);
@@ -431,22 +432,32 @@ describe('下单和放币操作', () => {
     const good = updatesOf((built[0]![1] as { proposed_ops: unknown[] }).proposed_ops);
     expect(proposalAgrees(order, 'release', release, [], { updates: good, archive })).toBe(true);
     expect(proposalAgrees(order, 'release', release, [], { updates: [], archive })).toBe(false);
-    expect(endingCanApprove('missing', false)).toBe(false);
-    expect(endingCanApprove('ok', false)).toBe(true);
+    expect(endingCanApprove('missing', false, 'release')).toBe(false);
+    expect(endingCanApprove('ok', false, 'ruling')).toBe(true);
+    expect(endingCanApprove('ok', null, 'ruling')).toBe(true);
+    expect(endingCanApprove('missing', null, 'bond_refund')).toBe(false);
     const notLast = [...(built[0]![1] as { proposed_ops: unknown[] }).proposed_ops];
     notLast.unshift(notLast.pop());
     expect(handoffOf(updatesOf(notLast), ESCROW, archive, notLast)).toBe('wrong');
     expect(handoffOf(updatesOf((bondRefundProposal(USER, ESCROW, BOND, 2_000)[1] as { proposed_ops: unknown[] }).proposed_ops), ESCROW, archive)).toBe('missing');
-    expect(endingCanApprove('ok', true)).toBe(false);
-    expect(endingCanApprove('missing', true)).toBe(true);
-    const reserveLeft = archiveLedger([
-      { blockNum: 1, trxInBlock: 0, opInTrx: 0, blockTime: 1, op: { type: 'transfer', from: REGISTRAR, to: ESCROW, amount: '350000', asset: '1.3.0' } },
-      { blockNum: 2, trxInBlock: 0, opInTrx: 0, blockTime: 2, op: { type: 'transfer', from: '1.2.777', to: ESCROW, amount: '9', asset: '1.3.0' } },
-    ], ESCROW, REGISTRAR, archive);
-    expect(reserveLeft).toEqual([
-      { to: '1.2.777', amount: '9', asset: '1.3.0', kind: 'refund' },
-      { to: archive, amount: '350000', asset: '1.3.0', kind: 'reserve' },
+    expect(endingCanApprove('ok', true, 'release')).toBe(false);
+    expect(endingCanApprove('missing', true, 'bond_refund')).toBe(true);
+    const open = archiveLedger({
+      ops: [{ blockNum: 2, trxInBlock: 0, opInTrx: 0, blockTime: 2, op: { type: 'transfer', from: '1.2.777', to: ESCROW, amount: '40000', asset: '1.3.0' } }],
+      escrow: ESCROW, registrar: REGISTRAR, archive, balance: '100000', transferFee: '200',
+    });
+    expect(open.ok && open.rows).toEqual([
+      { to: '1.2.777', amount: '40000', asset: '1.3.0', kind: 'refund' },
+      { to: archive, amount: '59800', asset: '1.3.0', kind: 'reserve' },
     ]);
+    const after = archiveLedger({ ops: [], escrow: ESCROW, registrar: REGISTRAR, archive, balance: '200', transferFee: '200' });
+    expect(after.ok && after.rows).toEqual([]);
+    expect(archiveLedger({ ops: [], escrow: ESCROW, registrar: REGISTRAR, archive, balance: null, transferFee: '200' }).ok).toBe(false);
+    expect(historyPageComplete(3)).toBe(true);
+    expect(historyPageComplete(100)).toBe(false);
+    expect(nodeHistoryList([])).toEqual([]);
+    expect(() => nodeHistoryList(null)).toThrow(/history failed/);
+    expect(() => nodeHistoryList({})).toThrow(/history failed/);
     const wrong = updatesOf([['account_update', { account: ESCROW, owner: { weight_threshold: 1, account_auths: [['1.2.9', 1]], key_auths: [], address_auths: [] }, active: { weight_threshold: 1, account_auths: [['1.2.9', 1]], key_auths: [], address_auths: [] } }]]);
     expect(proposalKind(release, order, null, { updates: wrong, archive })).toBeNull();
     expect(proposalAgrees(order, 'release', release, [], { updates: wrong, archive })).toBe(false);

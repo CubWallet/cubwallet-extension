@@ -228,21 +228,22 @@ function isLiveBond(op: ChainOp, escrow: string, live: LiveBond): boolean {
 
 export interface ArchiveRow { to: string; amount: string; asset: string; kind: 'refund' | 'reserve' }
 
-/** 第三方净额退给原转出人。登记账户留下的 BTS 储备转给存档账户，不退给登记账户。 */
-export function archiveLedger(ops: readonly ChainOp[], escrow: string, registrar: string | null, archive: string): ArchiveRow[] {
-  const rows: ArchiveRow[] = netStranded(ops, escrow, registrar)
-    .filter((row) => row.from !== archive)
+/**
+ * 第三方净额退给原转出人。剩余储备按当前 BTS 余额计算，转给存档账户。
+ * 存档账户会先按笔数垫付链上转账费，所以第三方退回的费用不从余额里扣。
+ * 收回这一笔的费用仍从余额里留出：余额 − 待退第三方 BTS − 一笔转账费。结果不大于 0 时不列出。
+ * 余额读不到时整份不列出。
+ */
+export function archiveLedger(input: { ops: readonly ChainOp[]; escrow: string; registrar: string | null; archive: string; balance: string | null; transferFee: string | null }): { ok: true; rows: ArchiveRow[] } | { ok: false } {
+  if (input.balance == null || !/^(0|[1-9]\d*)$/.test(input.balance)) return { ok: false };
+  const rows: ArchiveRow[] = netStranded(input.ops, input.escrow, input.registrar)
+    .filter((row) => row.from !== input.archive)
     .map((row) => ({ to: row.from, amount: row.amount, asset: row.asset, kind: 'refund' }));
-  let reserve = 0n;
-  if (registrar) {
-    for (const op of ops) {
-      if (op.op.type !== 'transfer' || op.op.asset !== BTS_ASSET) continue;
-      if (op.op.to === escrow && op.op.from === registrar) reserve += BigInt(op.op.amount);
-      if (op.op.from === escrow && op.op.to === registrar) reserve -= BigInt(op.op.amount);
-    }
-  }
-  if (reserve > 0n) rows.push({ to: archive, amount: reserve.toString(), asset: BTS_ASSET, kind: 'reserve' });
-  return rows;
+  if (input.transferFee == null || !/^[1-9]\d*$/.test(input.transferFee)) return { ok: true, rows };
+  const thirdBts = rows.reduce((sum, row) => sum + (row.asset === BTS_ASSET ? BigInt(row.amount) : 0n), 0n);
+  const sweep = BigInt(input.balance) - thirdBts - BigInt(input.transferFee);
+  if (sweep > 0n) rows.push({ to: input.archive, amount: sweep.toString(), asset: BTS_ASSET, kind: 'reserve' });
+  return { ok: true, rows };
 }
 
 export function netStranded(ops: readonly ChainOp[], escrow: string, registrar: string | null = null): { from: string; asset: string; amount: string }[] {
@@ -292,42 +293,68 @@ async function loadEscrowTransfers(config: P2pConfig, escrows: readonly string[]
 
 async function loadCustom(config: P2pConfig, account: string, fetchFn: FetchLike): Promise<ChainOp[]> {
   try {
-    return (await esSearch(config.esUrl, account, 35, monthIndexes(new Date(), config.esLookbackMonths), fetchFn)).flatMap((hit) => {
+    const found = await esSearch(config.esUrl, account, 35, monthIndexes(new Date(), config.esLookbackMonths), fetchFn);
+    if (!found.complete) throw new Error('incomplete history');
+    return found.hits.flatMap((hit) => {
       const raw = parseEsHit(hit);
       return raw ? [chainOpFromRaw(raw)] : [];
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === 'incomplete history') throw error;
     const api = config.apiUrls[0];
-    if (!api) return [];
+    if (!api) throw new Error('history failed');
     const rows = await rpc(api, 'history', 'get_account_history_operations', [account, 35, '1.11.0', '1.11.0', 100], fetchFn);
-    return customOpsFromNodeHistory((rows ?? []) as NodeHistoryItem[], (apiName, method, params) => rpc(api, apiName, method, params, fetchFn));
+    return customOpsFromNodeHistory(nodeHistoryList(rows) as NodeHistoryItem[], (apiName, method, params) => rpc(api, apiName, method, params, fetchFn));
   }
+}
+
+export const HISTORY_PAGE_SIZE = 100;
+export const HISTORY_MAX_PAGES = 5;
+
+/** 最后一页不满，才说明后面没有了。满页时历史可能被截断。 */
+export function historyPageComplete(lastPageSize: number, pageSize = HISTORY_PAGE_SIZE): boolean {
+  return lastPageSize >= 0 && lastPageSize < pageSize;
+}
+
+/** 成功的空数组是确实没有记录。null、缺 account_history 或不是数组，都是读取失败。 */
+export function nodeHistoryList(rows: unknown): unknown[] {
+  if (Array.isArray(rows)) return rows;
+  if (rows && typeof rows === 'object' && 'account_history' in rows) {
+    const history = (rows as { account_history?: unknown }).account_history;
+    if (Array.isArray(history)) return history;
+  }
+  throw new Error('history failed');
 }
 
 async function loadTransfers(config: P2pConfig, account: string, fetchFn: FetchLike, now: Date): Promise<ChainOp[]> {
   try {
-    return (await esSearch(config.esUrl, account, 0, monthIndexes(now, config.esLookbackMonths), fetchFn)).flatMap((hit) => {
+    const found = await esSearch(config.esUrl, account, 0, monthIndexes(now, config.esLookbackMonths), fetchFn);
+    if (!found.complete) throw new Error('incomplete history');
+    return found.hits.flatMap((hit) => {
       const op = transferOp(hit);
       return op ? [op] : [];
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === 'incomplete history') throw error;
     const api = config.apiUrls[0];
-    if (!api) return [];
-    const rows = await rpc(api, 'history', 'get_account_history_operations', [account, 0, '1.11.0', '1.11.0', 100], fetchFn) as NodeHistoryItem[];
-    return (rows ?? []).flatMap((item) => {
-      const body = item.op?.[1] as { from?: string; to?: string; amount?: { amount?: string | number; asset_id?: string } } | undefined;
+    if (!api) throw new Error('history failed');
+    const rows = await rpc(api, 'history', 'get_account_history_operations', [account, 0, '1.11.0', '1.11.0', 100], fetchFn);
+    return nodeHistoryList(rows).flatMap((item) => {
+      const row = item as NodeHistoryItem;
+      const body = row.op?.[1] as { from?: string; to?: string; amount?: { amount?: string | number; asset_id?: string } } | undefined;
       if (!body?.from || !body.to || !body.amount?.asset_id) return [];
-      return [{ blockNum: item.block_num, trxInBlock: item.trx_in_block, opInTrx: item.op_in_trx, blockTime: chainTime(item.block_time) ?? 0, op: { type: 'transfer' as const, from: body.from, to: body.to, amount: String(body.amount.amount ?? '0'), asset: body.amount.asset_id } }];
+      return [{ blockNum: row.block_num, trxInBlock: row.trx_in_block, opInTrx: row.op_in_trx, blockTime: chainTime(row.block_time) ?? 0, op: { type: 'transfer' as const, from: body.from, to: body.to, amount: String(body.amount.amount ?? '0'), asset: body.amount.asset_id } }];
     });
   }
 }
 
-async function esSearch(esUrl: string, account: string, opType: number, indexes: readonly string[], fetchFn: FetchLike): Promise<Parameters<typeof parseEsHit>[0][]> {
+async function esSearch(esUrl: string, account: string, opType: number, indexes: readonly string[], fetchFn: FetchLike): Promise<{ hits: Parameters<typeof parseEsHit>[0][]; complete: boolean }> {
   const out: Parameters<typeof parseEsHit>[0][] = [];
   let searchAfter: unknown[] | undefined;
-  for (let page = 0; page < 5; page++) {
+  let complete = true;
+  for (let page = 0; page < HISTORY_MAX_PAGES; page++) {
     const body: Record<string, unknown> = {
-      size: 100, track_total_hits: false, timeout: '8s', sort: [{ operation_id_num: 'desc' }],
+      size: HISTORY_PAGE_SIZE, track_total_hits: false, timeout: '8s', sort: [{ operation_id_num: 'desc' }],
       query: { bool: { filter: [{ term: { 'account_history.account.keyword': account } }, { term: { operation_type: opType } }] } },
       _source: ['operation_history.op', 'operation_history.trx_in_block', 'operation_history.op_in_trx', 'operation_history.is_virtual', 'operation_history.virtual_op', 'block_data'],
     };
@@ -337,11 +364,12 @@ async function esSearch(esUrl: string, account: string, opType: number, indexes:
     const json = await res.json() as { hits?: { hits?: { sort?: unknown[]; _source?: Parameters<typeof parseEsHit>[0] }[] } };
     const hits = json.hits?.hits ?? [];
     for (const hit of hits) if (hit._source) out.push(hit._source);
-    if (hits.length < 100) break;
+    if (historyPageComplete(hits.length)) { complete = true; break; }
+    complete = false;
     searchAfter = hits[hits.length - 1]?.sort;
     if (!searchAfter) break;
   }
-  return out;
+  return { hits: out, complete };
 }
 
 function withoutAds(ctx: ComputeContext): ComputeContext {

@@ -253,12 +253,16 @@ async function loadArchiveRefunds(me: string, registrar: string | null, setRows:
     const orders = snap.customOps.length ? await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits, archive: me }) : [];
     const escrows = [...new Set(orders.filter((order) => order.terminal).map((order) => order.order.escrow))];
     const accounts = await loadAccounts(api, escrows);
+    const fee = await loadOperationFee(api, 0);
+    if (!fee) throw new Error('fee');
     const held = escrows.filter((id) => platformStillControls(accounts.get(id)?.owner as AuthorityView | undefined, me) && platformStillControls(accounts.get(id)?.active as AuthorityView | undefined, me));
     const found = [];
     for (const escrow of held) {
       const ops = await loadAccountTransfers(escrow);
-      const back = archiveLedger(ops, escrow, registrar, me);
-      if (back.length) found.push({ escrow, back });
+      const balance = accounts.get(escrow)?.balances.find((row) => row.asset_id === '1.3.0')?.amount ?? null;
+      const back = archiveLedger({ ops, escrow, registrar, archive: me, balance, transferFee: fee });
+      if (!back.ok) throw new Error('balance');
+      if (back.rows.length) found.push({ escrow, back: back.rows });
     }
     setRows(found);
     if (!found.length) setNote(t('没有待退回的转入。', 'Nothing is waiting to be returned.'));

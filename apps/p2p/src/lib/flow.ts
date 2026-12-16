@@ -98,10 +98,14 @@ function lastIsAccountUpdate(ops: readonly unknown[]): boolean {
   return Array.isArray(pair) && (pair[0] === 'account_update' || pair[0] === 6);
 }
 
-/** 已分配的结束提案必须移交。仍由登记账户控制时，提案不能带移交。权限还没读到时不能批准。 */
-export function endingCanApprove(hand: Handoff, registrarControls: boolean | null): boolean {
-  if (registrarControls == null) return false;
-  if (registrarControls) return hand === 'missing';
+/**
+ * 已分配的结束提案必须移交存档账户。
+ * 仍由登记账户控制时，只有不带移交的退保证金可以批准。
+ * 登记账户没配置、或还分不清是否仍由它控制时，退保证金先不批准；其它结束提案仍按移交规则判断。
+ */
+export function endingCanApprove(hand: Handoff, registrarControls: boolean | null, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling' = 'release'): boolean {
+  if (registrarControls === true) return kind === 'bond_refund' && hand === 'missing';
+  if (kind === 'bond_refund' && registrarControls == null) return false;
   return hand === 'ok';
 }
 

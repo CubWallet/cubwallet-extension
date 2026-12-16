@@ -77,9 +77,9 @@ export function ProposalButtons({ order, me, registrar = null, archive = null, r
         const buyerSide = me === order.parties.user || me === order.parties.merchant;
         const can = !item.approved.includes(me) && (item.kind === 'ruling' ? buyerSide : party && (item.kind === 'release' ? me === order.parties.coinBuyer || me === order.parties.coinSeller : true));
         const hand = handoffOf(item.updates, order.order.escrow, archive, item.operations);
-        const transfersOk = proposalAgrees(order, item.kind, item.transfers, extras);
-        const check = transfersOk ? proposalCheck(order, item.kind, item.transfers, extras) : 'mismatch' as const;
-        const allow = can && transfersOk && endingCanApprove(hand, registrarControls);
+        const check = proposalCheck(order, item.kind, item.transfers, extras);
+        const blocked = item.kind === 'ruling' ? check === 'mismatch' : !proposalAgrees(order, item.kind, item.transfers, extras);
+        const allow = can && !blocked && endingCanApprove(hand, registrarControls, item.kind);
         return (
           <div key={item.id}>
             <div className="inline-form">
@@ -91,7 +91,7 @@ export function ProposalButtons({ order, me, registrar = null, archive = null, r
             {hand === 'missing' && !registrarControls ? <p className="hint warn-t" data-testid="handoff-missing">{t('这份提案没有回收托管账户，请对方重新发起。', 'This proposal does not reclaim the escrow account. Ask the other side to propose it again.')}</p> : null}
             {registrarControls && hand !== 'missing' ? <p className="hint warn-t" data-testid="handoff-unassigned">{t('托管账户仍由登记账户控制，退回提案不能移交权限。', 'The escrow is still controlled by the registrar, so a refund proposal cannot hand the authority away.')}</p> : null}
             {hand === 'wrong' && !registrarControls ? <p className="hint warn-t" data-testid="handoff-wrong">{t('权限不是交给存档账户单独控制，不能当作结算提案。', 'The authority change is not sole control by the archive account, so this is not a settlement proposal.')}</p> : null}
-            {!transfersOk ? <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p> : null}
+            {blocked ? <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p> : null}
             {check === 'pending' ? <p className="muted small" data-testid="proposal-pending">{t('胜诉方和交易币去向还没有链上记录，这两项尚未核对。基金会收款已经按已确定的账户核对。', 'The winner and coin destination are not on chain yet, so those two are not checked. The foundation receipt is checked against the known account.')}</p> : null}
             {check === 'unconfigured' ? <p className="hint warn-t" data-testid="proposal-unconfigured">{t('基金会账户尚未配置，基金会收款无法核对。胜诉方和交易币去向还没有链上记录，这两项尚未核对。', 'The foundation account is not configured, so its receipt cannot be checked. The winner and coin destination are not on chain yet, so those two are not checked.')}</p> : null}
             {check === 'no_foundation' ? <p className="muted small" data-testid="proposal-no-foundation">{t('胜诉方和交易币去向已按链上记录核对。基金会账户尚未配置，基金会收款无法核对。', 'The winner and coin destination match the on-chain record. The foundation account is not configured, so its receipt cannot be checked.')}</p> : null}
@@ -177,7 +177,7 @@ export function RefundControl({ order, me, now, registrar = null, archive = null
   return (
     <div className="stack" data-testid="refund-box">
       <p className="muted small">{t('商家没有接受，订单已过期。退回 500 BTS 要由你发起提案，再由仲裁人、备用仲裁人或商家批准。链上不会自动退回。', 'The merchant did not accept and the order expired. You propose the refund, then an arbiter, the backup, or the merchant must approve. The chain does not refund it alone.')}</p>
-      <button type="button" className="ghost" data-testid="propose-refund" disabled={registrarControls == null} onClick={() => { if (registrarControls == null) { setNote(t('还没读到托管账户权限，先不要提交退回提案。', 'Escrow authority is not loaded yet, so the refund was not submitted.')); return; } void guardEnding(registrarControls ? null : archive, order.order.escrow, bondRefundProposal(me, order.order.escrow, order.order.bond, now, extraRefunds(order, registrar), registrarControls ? null : archive), onSign, setNote, t, !registrarControls); }}>{t('申请退回保证金', 'Propose bond refund')}</button>
+      <button type="button" className="ghost" data-testid="propose-refund" disabled={registrarControls == null} onClick={() => { if (registrarControls == null) { setNote(t('登记账户未配置或还没读到权限，无法判断托管账户是否仍由登记账户控制，先不要提交退回。', 'The registrar is not configured, or its authority is not loaded, so it is not clear whether the escrow is still registrar-controlled. The refund was not submitted.')); return; } void guardEnding(registrarControls ? null : archive, order.order.escrow, bondRefundProposal(me, order.order.escrow, order.order.bond, now, extraRefunds(order, registrar), registrarControls ? null : archive), onSign, setNote, t, !registrarControls); }}>{t('申请退回保证金', 'Propose bond refund')}</button>
       {note ? <p className="hint warn-t">{note}</p> : null}
     </div>
   );
