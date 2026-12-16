@@ -1,19 +1,22 @@
 import React from 'react';
 
 export type PageId = 'ads' | 'orders' | 'merchant' | 'arbiter' | 'platform';
+export type Route = { page: PageId } | { page: 'order'; id: string };
 
-export function parseHash(hash = ''): PageId {
+export function parseHash(hash = ''): Route {
   const name = hash.replace(/^#\/?/, '').split('?')[0] ?? '';
-  if (name === 'orders' || name === 'merchant' || name === 'arbiter' || name === 'platform') return name;
-  return 'ads';
+  const [head, id] = name.split('/');
+  if (head === 'order' && id) return { page: 'order', id: decodeURIComponent(id) };
+  if (head === 'orders' || head === 'merchant' || head === 'arbiter' || head === 'platform') return { page: head };
+  return { page: 'ads' };
 }
 
-export function useHashPage(): PageId {
-  const [page, setPage] = React.useState<PageId>(() => parseHash(location.hash));
+export function useHashPage(): Route {
+  const [route, setRoute] = React.useState<Route>(() => parseHash(location.hash));
   React.useEffect(() => {
-    const onHash = () => setPage(parseHash(location.hash));
+    const onHash = () => setRoute(parseHash(location.hash));
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  return page;
+  return route;
 }

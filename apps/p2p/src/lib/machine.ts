@@ -40,6 +40,10 @@ export interface OrderView {
   userBond: string;
   merchantBond: string;
   coinIn: string;
+  acceptSecs: number;
+  transferSecs: number;
+  paySecs: number;
+  releaseSecs: number;
   ignored: Ignored[];
 }
 
@@ -380,6 +384,10 @@ function toView(book: Book): OrderView {
     userBond: inbound(book, live.parties.user, BTS_ASSET, () => true).toString(),
     merchantBond: inbound(book, live.parties.merchant, BTS_ASSET, () => true).toString(),
     coinIn: inbound(book, live.parties.coinSeller, USD_ASSET, () => true).toString(),
+    acceptSecs: live.acceptSecs,
+    transferSecs: live.transferSecs,
+    paySecs: live.paySecs,
+    releaseSecs: live.releaseSecs,
     ignored: book.ignored,
   };
 }

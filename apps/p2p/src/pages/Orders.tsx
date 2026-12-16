@@ -1,0 +1,64 @@
+import React, { useEffect, useState } from 'react';
+import { p2pConfig, resolveConfig } from '../lib/config';
+import { formatRemain, STATUS_LABEL } from '../lib/labels';
+import { cnyLimit } from '../lib/listing';
+import { remainSecs } from '../lib/flow';
+import type { OrderView } from '../lib/machine';
+import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
+import { loadSnapshot } from '../lib/reader';
+import { useT } from '../lib/i18n';
+import { useWallet } from '../lib/wallet-ctx';
+
+export function OrdersPage() {
+  const t = useT();
+  const wallet = useWallet();
+  const [orders, setOrders] = useState<OrderView[] | null>(null);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    if (!wallet.account) { setOrders([]); return; }
+    setOrders(null);
+    loadSnapshot(p2pConfig).then(async (snap) => {
+      const resolved = resolveConfig(p2pConfig, snap.published);
+      const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
+      if (alive) setNow(clock);
+      const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
+      const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : await loadOrdersFor([wallet.account!.id], ctx);
+      const mine = wallet.account!.id;
+      if (alive) setOrders(rows.filter((order) => order.parties.user === mine || order.parties.merchant === mine));
+    }).catch((e: Error) => { if (alive) setError(e.message); });
+    return () => { alive = false; };
+  }, [wallet.account]);
+
+  return (
+    <section className="page" data-testid="orders-page">
+      <h1>{t('订单', 'Orders')}</h1>
+      {!wallet.account ? <p className="muted">{t('连接钱包后可以看到自己参与的订单。', 'Connect the wallet to see your orders.')}</p> : null}
+      {error ? <p className="hint warn-t">{error}</p> : null}
+      {wallet.account && orders === null ? <p className="muted">{t('正在读取订单…', 'Reading orders…')}</p> : null}
+      {orders && orders.length === 0 && wallet.account ? <p className="muted" data-testid="orders-empty">{t('还没有订单。', 'No orders yet.')}</p> : null}
+      {orders && orders.length > 0 ? (
+        <table className="ads" data-testid="orders-table">
+          <thead><tr><th>{t('订单', 'Order')}</th><th>{t('角色', 'Role')}</th><th>{t('金额', 'Amount')}</th><th>{t('状态', 'Status')}</th><th>{t('剩余', 'Left')}</th></tr></thead>
+          <tbody>
+            {orders.map((order) => {
+              const mine = wallet.account?.id === order.parties.user ? t('下单用户', 'Taker') : t('商家', 'Merchant');
+              const left = order.state === 'ordered' ? remainSecs(order.orderTime, order.acceptSecs, now) : order.state === 'locked' ? remainSecs(order.lockTime, order.paySecs, now) : order.state === 'paid' ? remainSecs(order.paidTime, order.releaseSecs, now) : null;
+              return (
+                <tr key={order.id}>
+                  <td><a href={`#/order/${order.id}`} data-testid="order-link">{order.id.slice(0, 10)}…</a></td>
+                  <td>{mine}</td>
+                  <td>{cnyLimit(order.order.amount.amount, order.order.price) ?? '—'} CNY</td>
+                  <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
+                  <td>{formatRemain(left)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : null}
+    </section>
+  );
+}

@@ -63,6 +63,19 @@ button.lang, button.acct { color: var(--fg); background: transparent; border: 1p
 .trade-btn.buy { background: var(--up); color: #042117; }
 .trade-btn.sell { background: var(--down); color: #fff; }
 .trade-btn:disabled { opacity: 1; cursor: not-allowed; }
+.sheet-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: flex-start; justify-content: center; padding: 48px 16px; z-index: 30; }
+.sheet, .ad-form { width: min(460px, 100%); background: var(--bg1); border: 1px solid var(--line2); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+.sheet h2, .page h1, .page h2 { margin: 0 0 8px; }
+.sheet label, .ad-form label { display: flex; flex-direction: column; gap: 4px; color: var(--fg2); font-size: 12px; }
+.sheet input, .sheet select, .ad-form input, .ad-form select { color: var(--fg); background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; }
+.confirm-grid { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; }
+.sheet-actions, .inline-form, .ad-mine { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ad-mine { list-style: none; padding: 0; }
+.ghost { background: transparent; color: var(--fg); border: 1px solid var(--line2); }
+.issues { margin: 0; padding-left: 18px; color: var(--warn); }
+.timers { padding-left: 18px; color: var(--fg2); }
+.detail { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+fieldset { border: 1px solid var(--line); border-radius: 10px; display: flex; gap: 12px; }
 .r { text-align: right; }
 .muted { color: var(--fg2); }
 .small { font-size: 12px; }

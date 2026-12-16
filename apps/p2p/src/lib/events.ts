@@ -63,6 +63,7 @@ export interface OrderLive {
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
+  releaseSecs: number;
   settleSecs: number;
   statementSecs: number;
   arbSecs: number;
@@ -271,6 +272,7 @@ export function windowsFor(ad: AdRecord | undefined, limits: Limits) {
     acceptSecs: ad?.accept_secs ?? limits.acceptSecs,
     transferSecs: ad?.transfer_secs ?? limits.transferSecs,
     paySecs: ad?.pay_secs ?? limits.paySecs,
+    releaseSecs: limits.releaseSecs,
     settleSecs: limits.settleSecs,
     statementSecs: limits.statementSecs,
     arbSecs: ad?.arb_secs ?? limits.arbSecs,

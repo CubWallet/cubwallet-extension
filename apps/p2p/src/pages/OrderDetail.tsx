@@ -1,0 +1,102 @@
+import React, { useEffect, useState } from 'react';
+import { p2pConfig, resolveConfig } from '../lib/config';
+import { approveProposal, escrowInOps, merchantBondOp, paidOp, releaseProposal, remainSecs } from '../lib/flow';
+import { formatRemain, STATUS_LABEL } from '../lib/labels';
+import { cnyLimit, formatUsdAmount } from '../lib/listing';
+import type { OrderView } from '../lib/machine';
+import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
+import { loadSnapshot } from '../lib/reader';
+import { useT } from '../lib/i18n';
+import { useWallet } from '../lib/wallet-ctx';
+
+export function OrderDetail({ id }: { id: string }) {
+  const t = useT();
+  const wallet = useWallet();
+  const [order, setOrder] = useState<OrderView | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [error, setError] = useState<string | null>(null);
+  const [refNo, setRefNo] = useState('');
+  const [proposal, setProposal] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const who = wallet.account?.id;
+    if (!who) { setOrder(null); setLoaded(true); return; }
+    setLoaded(false);
+    loadSnapshot(p2pConfig).then(async (snap) => {
+      const resolved = resolveConfig(p2pConfig, snap.published);
+      const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
+      if (alive) setNow(clock);
+      const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
+      const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : await loadOrdersFor([who], ctx);
+      if (alive) setOrder(rows.find((item) => item.id === id && (item.parties.user === who || item.parties.merchant === who)) ?? null);
+    }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoaded(true); });
+    return () => { alive = false; };
+  }, [id, wallet.account]);
+
+  const me = wallet.account?.id;
+  const buyer = order?.parties.fiatPayer === me;
+  const coinSeller = order?.parties.coinSeller === me;
+  const merchant = order?.parties.merchant === me;
+
+  async function send(ops: [string, Record<string, unknown>][]) {
+    setMessage(null);
+    try { await wallet.sign(ops); setMessage(t('已提交给钱包。', 'Sent to the wallet.')); }
+    catch (e) { setMessage((e as Error).message); }
+  }
+
+  return (
+    <section className="page" data-testid="order-detail">
+      <p><a href="#/orders">{t('订单', 'Orders')}</a></p>
+      <h1>{t('订单详情', 'Order')}</h1>
+      {!me ? <p className="muted">{t('请先连接钱包。', 'Connect the wallet first.')}</p> : null}
+      {error ? <p className="hint warn-t">{error}</p> : null}
+      {me && !loaded && !error ? <p className="muted">{t('正在读取订单…', 'Reading the order…')}</p> : null}
+      {order ? (
+        <div className="detail" data-testid="order-detail-body">
+          <p className="muted">{order.id}</p>
+          <div className="confirm-grid">
+            <span>{t('状态', 'Status')}</span><b>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</b>
+            <span>{t('价格', 'Price')}</span><b>￥ {order.order.price}</b>
+            <span>{t('数量', 'Amount')}</span><b>{formatUsdAmount(order.order.amount.amount)} USD</b>
+            <span>{t('金额', 'Fiat')}</span><b>{cnyLimit(order.order.amount.amount, order.order.price) ?? order.order.fiat_amount} CNY</b>
+            <span>{t('买家', 'Buyer')}</span><b>{order.parties.fiatPayer}</b>
+            <span>{t('卖币方', 'Coin seller')}</span><b>{order.parties.coinSeller}</b>
+            <span>{t('商家', 'Merchant')}</span><b>{order.parties.merchant}</b>
+            <span>{t('仲裁人', 'Arbiter')}</span><b>{order.order.arbiter}{order.order.backup_arbiter ? ` / ${order.order.backup_arbiter}` : ''}</b>
+            <span>{t('托管账户', 'Escrow')}</span><b>{order.order.escrow}</b>
+          </div>
+          <ul className="timers">
+            <li>{t('接受', 'Accept')} {formatRemain(order.state === 'ordered' ? remainSecs(order.orderTime, order.acceptSecs, now) : null)}</li>
+            <li>{t('转入', 'Transfer')} {formatRemain(order.state === 'accepted' ? remainSecs(order.acceptTime, order.transferSecs, now) : null)}</li>
+            <li>{t('付款', 'Pay')} {formatRemain(order.state === 'locked' ? remainSecs(order.lockTime, order.paySecs, now) : null)}</li>
+            <li>{t('放币', 'Release')} {formatRemain(order.state === 'paid' ? remainSecs(order.paidTime, order.releaseSecs, now) : null)}</li>
+          </ul>
+          {buyer && order.state === 'locked' ? (
+            <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (/^[A-Za-z0-9_-]{1,64}$/.test(refNo)) void send([paidOp(me!, order.id, refNo, now)]); }}>
+              <input value={refNo} placeholder={t('流水号', 'Payment reference')} onChange={(e) => setRefNo(e.target.value)} data-testid="paid-ref" />
+              <button type="submit" className="trade-btn buy" data-testid="mark-paid">{t('我已付款', 'I have paid')}</button>
+            </form>
+          ) : null}
+          {coinSeller && order.state === 'accepted' ? <button type="button" className="trade-btn sell" data-testid="escrow-in" onClick={() => void send(escrowInOps(me!, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
+          {merchant && order.parties.side === 'buy' && order.state === 'accepted' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me!, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
+          {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void send([releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, now + order.releaseSecs)])}>{t('创建放币提案', 'Create release proposal')}</button> : null}
+          {(buyer || coinSeller) && order.state === 'paid' ? (
+            <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (/^1\.10\.\d+$/.test(proposal)) void send([approveProposal(me!, proposal)]); }}>
+              <input value={proposal} placeholder="1.10.x" onChange={(e) => setProposal(e.target.value)} data-testid="proposal-id" />
+              <button type="submit" className="ghost" data-testid="approve-release">{buyer && !coinSeller ? t('确认放币提案', 'Confirm release') : t('批准放币提案', 'Approve release')}</button>
+            </form>
+          ) : null}
+          {message ? <p className="hint">{message}</p> : null}
+        </div>
+      ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{t('没有找到这个订单。', 'This order was not found.')}</p> : null}
+    </section>
+  );
+}

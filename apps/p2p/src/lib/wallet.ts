@@ -1,6 +1,6 @@
 /**
  * CubWallet 扩展（window.bitshares）。页面只请求连接和签名，不接触私钥。
- * 这一步的界面不发起交易。
+ * 用户确认后，页面把构造好的操作交给钱包签名。页面不保存私钥。
  */
 export const MAINNET_CHAIN_ID = '4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8';
 

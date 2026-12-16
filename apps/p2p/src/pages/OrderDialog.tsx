@@ -1,0 +1,119 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { p2pConfig, type ResolvedConfig } from '../lib/config';
+import { cnyLimit, formatUsdAmount } from '../lib/listing';
+import { pickEscrow } from '../lib/orders';
+import { prepareOrder, usdToUnits, type OrderPreview } from '../lib/flow';
+import type { Limits, PayMethod } from '../lib/protocol';
+import type { ListedAd } from '../lib/reader';
+import type { OrderView } from '../lib/machine';
+import { useT } from '../lib/i18n';
+import type { Operation } from '../lib/wallet';
+
+const ISSUE: Record<string, [string, string]> = {
+  self: ['不能给自己的广告下单', 'You cannot take your own ad'],
+  whitelist: ['展示保证金或白名单未通过', 'Display deposit is not verified'],
+  arbiter: ['请从广告接受的仲裁人里选择', 'Choose an arbiter the ad accepts'],
+  rules: ['仲裁规则版本和广告不一致', 'Arbitration rules do not match the ad'],
+  amount: ['数量格式不正确', 'Invalid amount'],
+  limit: ['超出单笔限额', 'Outside the order limits'],
+  balance: ['商家可用余额不足', 'Merchant available balance is too low'],
+  escrow: ['没有可用的托管账户', 'No escrow account is available'],
+  escrow_control: ['托管账户已经不由平台单独控制', 'Escrow is no longer controlled by the platform alone'],
+  pay: ['广告不支持这个付款方式', 'This payment method is not on the ad'],
+  record: ['下单记录没有通过校验', 'The order record failed validation'],
+};
+
+export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvailable, whitelistOk, onClose, sign }: {
+  ad: ListedAd;
+  user: string | null;
+  orders: readonly OrderView[];
+  resolved: ResolvedConfig;
+  headTime: number | null;
+  merchantAvailable: bigint;
+  whitelistOk: boolean;
+  onClose: () => void;
+  sign: (ops: Operation[]) => Promise<{ txid: string }>;
+}) {
+  const t = useT();
+  const [usd, setUsd] = useState(formatUsdAmount(ad.ad.min));
+  const [arbiter, setArbiter] = useState(ad.ad.arbiters[0]?.arbiter ?? '');
+  const [pay, setPay] = useState<PayMethod>(ad.ad.pay[0] ?? 'alipay');
+  const [escrow, setEscrow] = useState<{ id: string; controlled: boolean } | null>(null);
+  const [escrowReady, setEscrowReady] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const units = usdToUnits(usd.replace(/,/g, ''));
+  const now = headTime ?? Math.floor(Date.now() / 1000);
+
+  useEffect(() => {
+    let alive = true;
+    const api = resolved.platform ? p2pConfig.apiUrls[0] : '';
+    if (!api) { setEscrowReady(true); return; }
+    pickEscrow(resolved.platform, api, orders).then((found) => { if (alive) setEscrow(found); }).catch(() => { if (alive) setEscrow(null); }).finally(() => { if (alive) setEscrowReady(true); });
+    return () => { alive = false; };
+  }, [resolved.platform, orders]);
+
+  const prepared = useMemo(() => prepareOrder({
+    ad: ad.ad, adRef: ad.ref, user: user ?? '', escrow: escrow?.id ?? null, escrowControlled: escrow?.controlled ?? false,
+    arbiter, usdAmount: units ?? '0', payMethod: pay, whitelistOk, merchantAvailable, now,
+    limits: resolved.limits, arbiterList: resolved.arbiters, rulesHash: resolved.rules ? `sha256:${resolved.rules.sha256}` : null,
+  }), [ad, user, escrow, arbiter, units, pay, whitelistOk, merchantAvailable, now, resolved]);
+
+  const preview = prepared.ok ? prepared.preview : null;
+  const fiat = units ? cnyLimit(units, ad.ad.price) : null;
+
+  return (
+    <div className="sheet-back" role="presentation" onMouseDown={onClose}>
+      <form className="sheet" data-testid="order-dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void submit(preview, user, sign, setBusy, setMessage); }}>
+        <h2>{t('下单确认', 'Confirm order')}</h2>
+        <p className="muted">{ad.account}</p>
+        <label>{t('数量 USD', 'Amount USD')}<input value={usd} onChange={(e) => setUsd(e.target.value)} data-testid="order-usd" /></label>
+        <div className="confirm-grid">
+          <span>{t('价格', 'Price')}</span><b>￥ {ad.ad.price}</b>
+          <span>{t('应付 CNY', 'You pay CNY')}</span><b data-testid="order-cny">{fiat ?? '—'} CNY</b>
+          <span>{t('用户保证金', 'Your bond')}</span><b>{btsLabel(resolved.limits)} BTS</b>
+          <span>{t('仲裁规则', 'Rules')}</span><b>v{ad.ad.arb_rules_ver}</b>
+        </div>
+        <label>{t('仲裁人', 'Arbiter')}
+          <select value={arbiter} onChange={(e) => setArbiter(e.target.value)} data-testid="order-arbiter">
+            {ad.ad.arbiters.map((item) => <option key={item.arbiter} value={item.arbiter}>{item.arbiter}{item.backup_arbiter ? ` / ${item.backup_arbiter}` : ''}</option>)}
+          </select>
+        </label>
+        <label>{t('付款方式', 'Payment')}
+          <select value={pay} onChange={(e) => setPay(e.target.value as PayMethod)}>
+            {ad.ad.pay.map((id) => <option key={id} value={id}>{id === 'alipay' ? t('支付宝', 'Alipay') : id === 'wechat' ? t('微信', 'WeChat') : t('银行卡', 'Bank card')}</option>)}
+          </select>
+        </label>
+        <p className="muted small" data-testid="escrow-note">
+          {!escrowReady ? t('正在查找平台托管账户…', 'Looking for a platform escrow…') : escrow?.controlled ? `${t('托管账户', 'Escrow')} ${escrow.id}` : t('没有仍由平台单独控制的托管账户。账户要由平台预先创建并公布，这一页不能创建或分配。', 'No escrow is still controlled by the platform alone. The platform must create and publish one. This page cannot create or assign it.')}
+        </p>
+        {!user ? <p className="hint warn-t">{t('请先连接钱包。', 'Connect the wallet first.')}</p> : null}
+        {!prepared.ok ? <ul className="issues" data-testid="order-issues">{prepared.issues.map((id) => <li key={id}>{t(ISSUE[id]?.[0] ?? id, ISSUE[id]?.[1] ?? id)}</li>)}</ul> : null}
+        {message ? <p className="hint warn-t">{message}</p> : null}
+        <div className="sheet-actions">
+          <button type="button" className="ghost" onClick={onClose}>{t('取消', 'Cancel')}</button>
+          <button type="submit" className="trade-btn buy" disabled={!prepared.ok || !user || busy} data-testid="order-sign">{busy ? t('等待钱包…', 'Waiting for wallet…') : t('请钱包签名', 'Sign in wallet')}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function btsLabel(limits: Limits): string {
+  const whole = BigInt(limits.bond) / 100000n;
+  return whole.toString();
+}
+
+async function submit(preview: OrderPreview | null, user: string | null, sign: (ops: Operation[]) => Promise<{ txid: string }>, setBusy: (v: boolean) => void, setMessage: (v: string | null) => void) {
+  if (!preview || !user) return;
+  setBusy(true);
+  setMessage(null);
+  try {
+    const result = await sign(preview.operations);
+    if (result.txid) location.hash = `#/order/${result.txid}`;
+  } catch (e) {
+    setMessage((e as Error).message);
+  } finally {
+    setBusy(false);
+  }
+}
