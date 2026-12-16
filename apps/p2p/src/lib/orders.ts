@@ -5,9 +5,9 @@
 import type { P2pConfig } from './config';
 import { p2pConfig } from './config';
 import type { ChainOp } from './events';
-import { type AuthorityView, parseEscrowPool, platformStillControls, ESCROW_CATALOG } from './flow';
+import { type AuthorityView, parseEscrowPool, platformStillControls, transfersOf, ESCROW_CATALOG, type ParsedTransfer } from './flow';
 import { analyze, type ComputeContext, type OrderView } from './machine';
-import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, monthIndexes, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
+import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, monthIndexes, nodeCall, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
 
 /**
  * 用快照里的全部 custom 事件还原订单，再补上托管账户的转账。
@@ -63,9 +63,35 @@ export function counterpartiesOf(ops: readonly ChainOp[]): string[] {
   return [...ids];
 }
 
+export interface EscrowProposal {
+  id: string;
+  expiration: string;
+  transfers: ParsedTransfer[];
+  approved: string[];
+}
+
+export async function loadEscrowProposals(apiUrl: string, escrow: string, fetchFn: FetchLike = fetch): Promise<EscrowProposal[]> {
+  const rows = await nodeCall(apiUrl, 'database', 'get_proposed_transactions', [escrow], fetchFn) as {
+    id?: string;
+    expiration_time?: string;
+    proposed_transaction?: { operations?: unknown[] };
+    available_active_approvals?: string[];
+  }[];
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((row) => {
+    if (!row?.id || !/^1\.10\.\d+$/.test(row.id)) return [];
+    return [{
+      id: row.id,
+      expiration: row.expiration_time ?? '',
+      transfers: transfersOf(row.proposed_transaction?.operations ?? []),
+      approved: row.available_active_approvals ?? [],
+    }];
+  });
+}
+
 export async function pickEscrow(platform: string | null, apiUrl: string, orders: readonly OrderView[], fetchFn: FetchLike = fetch): Promise<{ id: string; controlled: boolean } | null> {
   if (!platform) return null;
-  const rows = await rpc(apiUrl, 'custom_operations', 'get_storage_info', [platform, ESCROW_CATALOG, null, 100, null], fetchFn) as { key?: string; value?: unknown }[];
+  const rows = await nodeCall(apiUrl, 'custom_operations', 'get_storage_info', [platform, ESCROW_CATALOG, null, 100, null], fetchFn) as { key?: string; value?: unknown }[];
   const used = new Set(orders.filter((order) => !['done', 'expired', 'settled', 'nopay_dispute', 'nopay_refund'].includes(order.state)).map((order) => order.order.escrow));
   const free = rows.flatMap((row) => parseEscrowPool(row.value, row.key)).filter((id) => !used.has(id));
   if (!free.length) return null;

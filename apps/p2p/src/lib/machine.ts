@@ -35,11 +35,14 @@ export interface OrderView {
   acceptTime: number | null;
   lockTime: number | null;
   paidTime: number | null;
+  settleStarted: number | null;
+  settleSecs: number;
   fundsSettled: boolean;
   terminal: boolean;
   userBond: string;
   merchantBond: string;
   coinIn: string;
+  userBondOut: string;
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
@@ -277,6 +280,10 @@ function refresh(book: Book, time: number, _ctx: ComputeContext | null) {
     finish(live, 'done');
     return;
   }
+  if (['accepted', 'locked', 'paid', 'negotiating', 'nopay'].includes(live.state) && returned(book) && !released) {
+    finish(live, 'settled');
+    return;
+  }
   if (live.state === 'nopay_claim' && penaltyPaid(book, book.foundation)) {
     finish(live, 'nopay_dispute');
     return;
@@ -379,11 +386,14 @@ function toView(book: Book): OrderView {
     acceptTime: live.acceptTime,
     lockTime: live.lockTime,
     paidTime: live.paidTime,
+    settleStarted: live.settleStarted,
+    settleSecs: live.settleSecs,
     fundsSettled: live.terminal && (live.state === 'done' || live.state === 'settled' || live.state === 'nopay_dispute' || live.state === 'nopay_refund'),
     terminal: live.terminal,
     userBond: inbound(book, live.parties.user, BTS_ASSET, () => true).toString(),
     merchantBond: inbound(book, live.parties.merchant, BTS_ASSET, () => true).toString(),
     coinIn: inbound(book, live.parties.coinSeller, USD_ASSET, () => true).toString(),
+    userBondOut: outbound(book, live.parties.user, BTS_ASSET).toString(),
     acceptSecs: live.acceptSecs,
     transferSecs: live.transferSecs,
     paySecs: live.paySecs,

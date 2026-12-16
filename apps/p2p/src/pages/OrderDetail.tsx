@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
-import { approveProposal, escrowInOps, merchantBondOp, paidOp, releaseProposal, remainSecs } from '../lib/flow';
-import { formatRemain, STATUS_LABEL } from '../lib/labels';
+import { escrowInOps, merchantBondOp, paidOp, proposalDeadline, releaseProposal, remainSecs } from '../lib/flow';
+import { fiatWords, formatRemain, STATUS_LABEL } from '../lib/labels';
 import { cnyLimit, formatUsdAmount } from '../lib/listing';
 import type { OrderView } from '../lib/machine';
 import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
-import { loadSnapshot } from '../lib/reader';
+import { loadSnapshot, type Snapshot } from '../lib/reader';
+import { CancelControls, PayInfoPanel, ProposalButtons, RefundControl } from './OrderTools';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 
@@ -13,11 +14,11 @@ export function OrderDetail({ id }: { id: string }) {
   const t = useT();
   const wallet = useWallet();
   const [order, setOrder] = useState<OrderView | null>(null);
+  const [snap, setSnap] = useState<Snapshot | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [error, setError] = useState<string | null>(null);
   const [refNo, setRefNo] = useState('');
-  const [proposal, setProposal] = useState('');
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -33,7 +34,7 @@ export function OrderDetail({ id }: { id: string }) {
     loadSnapshot(p2pConfig).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-      if (alive) setNow(clock);
+      if (alive) { setSnap(snap); setNow(clock); }
       const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
       const rows = snap.customOps.length ? await ordersFromSnapshot(snap, ctx) : await loadOrdersFor([who], ctx);
       if (alive) setOrder(rows.find((item) => item.id === id && (item.parties.user === who || item.parties.merchant === who)) ?? null);
@@ -66,7 +67,7 @@ export function OrderDetail({ id }: { id: string }) {
             <span>{t('状态', 'Status')}</span><b>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</b>
             <span>{t('价格', 'Price')}</span><b>￥ {order.order.price}</b>
             <span>{t('数量', 'Amount')}</span><b>{formatUsdAmount(order.order.amount.amount)} USD</b>
-            <span>{t('金额', 'Fiat')}</span><b>{cnyLimit(order.order.amount.amount, order.order.price) ?? order.order.fiat_amount} CNY</b>
+            <span>{t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])}</span><b>{cnyLimit(order.order.amount.amount, order.order.price) ?? order.order.fiat_amount} CNY</b>
             <span>{t('买家', 'Buyer')}</span><b>{order.parties.fiatPayer}</b>
             <span>{t('卖币方', 'Coin seller')}</span><b>{order.parties.coinSeller}</b>
             <span>{t('商家', 'Merchant')}</span><b>{order.parties.merchant}</b>
@@ -87,13 +88,11 @@ export function OrderDetail({ id }: { id: string }) {
           ) : null}
           {coinSeller && order.state === 'accepted' ? <button type="button" className="trade-btn sell" data-testid="escrow-in" onClick={() => void send(escrowInOps(me!, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
           {merchant && order.parties.side === 'buy' && order.state === 'accepted' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me!, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
-          {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void send([releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, now + order.releaseSecs)])}>{t('创建放币提案', 'Create release proposal')}</button> : null}
-          {(buyer || coinSeller) && order.state === 'paid' ? (
-            <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (/^1\.10\.\d+$/.test(proposal)) void send([approveProposal(me!, proposal)]); }}>
-              <input value={proposal} placeholder="1.10.x" onChange={(e) => setProposal(e.target.value)} data-testid="proposal-id" />
-              <button type="submit" className="ghost" data-testid="approve-release">{buyer && !coinSeller ? t('确认放币提案', 'Confirm release') : t('批准放币提案', 'Approve release')}</button>
-            </form>
-          ) : null}
+          {me ? <ProposalButtons order={order} me={me} onSign={send} /> : null}
+          {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void send([releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
+          {me ? <CancelControls order={order} me={me} now={now} onSign={send} /> : null}
+          {me ? <RefundControl order={order} me={me} now={now} onSign={send} /> : null}
+          <PayInfoPanel order={order} me={me ?? null} ops={snap?.customOps ?? []} />
           {message ? <p className="hint">{message}</p> : null}
         </div>
       ) : me && loaded && !error ? <p className="muted" data-testid="order-missing">{t('没有找到这个订单。', 'This order was not found.')}</p> : null}

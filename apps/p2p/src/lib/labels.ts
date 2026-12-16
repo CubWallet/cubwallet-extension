@@ -1,5 +1,12 @@
 import type { OrderState } from './machine';
 
+/** 看法币的人如果是付款方，写应付；如果是收法币的卖币方，写应收。 */
+export function fiatWords(viewer: string | null | undefined, fiatPayer: string, coinSeller: string): [string, string] {
+  if (viewer && viewer === fiatPayer) return ['应付 CNY', 'You pay CNY'];
+  if (viewer && viewer === coinSeller) return ['应收 CNY', 'You receive CNY'];
+  return ['金额', 'Fiat'];
+}
+
 export const STATUS_LABEL: Record<OrderState, [string, string]> = {
   unfunded: ['保证金未到账', 'Bond not received'],
   ordered: ['等待接受', 'Waiting for acceptance'],

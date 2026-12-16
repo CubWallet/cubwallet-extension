@@ -5,6 +5,7 @@ import { useHashPage } from './lib/router';
 import { useWallet } from './lib/wallet-ctx';
 import { AdsPage, SoonPage } from './pages/Ads';
 import { MerchantPage } from './pages/Merchant';
+import { PlatformPage } from './pages/Platform';
 import { OrderDetail } from './pages/OrderDetail';
 import { OrdersPage } from './pages/Orders';
 
@@ -18,7 +19,7 @@ export function App() {
       <Header page={nav} />
       {wallet.wrongNetwork ? <div className="banner warn" data-testid="wrong-network">{t(`小熊钱包当前是 ${wallet.wrongNetwork}。本站只读 BitShares 主网。`, `CubWallet is on ${wallet.wrongNetwork}. This site reads BitShares mainnet only.`)}</div> : null}
       <main>
-        {route.page === 'ads' ? <AdsPage /> : route.page === 'orders' ? <OrdersPage /> : route.page === 'order' ? <OrderDetail id={route.id} /> : route.page === 'merchant' ? <MerchantPage /> : <SoonPage page={route.page} />}
+        {route.page === 'ads' ? <AdsPage /> : route.page === 'orders' ? <OrdersPage /> : route.page === 'order' ? <OrderDetail id={route.id} /> : route.page === 'merchant' ? <MerchantPage /> : route.page === 'platform' ? <PlatformPage id={route.id} /> : <SoonPage page={route.page} />}
       </main>
       <footer className="foot">
         <span className="muted small">BitShares {t('主网', 'mainnet')} · es.bitshares.dev</span>

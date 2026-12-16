@@ -70,7 +70,7 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
         <label>{t('数量 USD', 'Amount USD')}<input value={usd} onChange={(e) => setUsd(e.target.value)} data-testid="order-usd" /></label>
         <div className="confirm-grid">
           <span>{t('价格', 'Price')}</span><b>￥ {ad.ad.price}</b>
-          <span>{t('应付 CNY', 'You pay CNY')}</span><b data-testid="order-cny">{fiat ?? '—'} CNY</b>
+          <span data-testid="order-fiat-label">{ad.ad.side === 'sell' ? t('应付 CNY', 'You pay CNY') : t('应收 CNY', 'You receive CNY')}</span><b data-testid="order-cny">{fiat ?? '—'} CNY</b>
           <span>{t('用户保证金', 'Your bond')}</span><b>{btsLabel(resolved.limits)} BTS</b>
           <span>{t('仲裁规则', 'Rules')}</span><b>v{ad.ad.arb_rules_ver}</b>
         </div>

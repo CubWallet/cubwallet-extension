@@ -67,7 +67,9 @@ button.lang, button.acct { color: var(--fg); background: transparent; border: 1p
 .sheet, .ad-form { width: min(460px, 100%); background: var(--bg1); border: 1px solid var(--line2); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
 .sheet h2, .page h1, .page h2 { margin: 0 0 8px; }
 .sheet label, .ad-form label { display: flex; flex-direction: column; gap: 4px; color: var(--fg2); font-size: 12px; }
-.sheet input, .sheet select, .ad-form input, .ad-form select { color: var(--fg); background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; }
+.sheet input, .sheet select, .ad-form input, .ad-form select, .ad-form textarea { color: var(--fg); background: var(--bg2); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; }
+.ad-form textarea { min-height: 72px; resize: vertical; }
+.stack { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .confirm-grid { display: grid; grid-template-columns: 120px 1fr; gap: 6px 10px; }
 .sheet-actions, .inline-form, .ad-mine { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ad-mine { list-style: none; padding: 0; }

@@ -392,7 +392,7 @@ export function apiWebSocketUrl(httpUrl: string): string {
 }
 
 /** 浏览器里走 WebSocket。公共节点的 HTTP 接口不返回跨域头，页面直接 fetch 会被拦住。测试注入的 fetch 仍走 HTTP。 */
-async function nodeCall(url: string, api: string, method: string, params: unknown[], fetchFn: FetchLike): Promise<unknown> {
+export async function nodeCall(url: string, api: string, method: string, params: unknown[], fetchFn: FetchLike): Promise<unknown> {
   if (fetchFn === fetch && typeof WebSocket === 'function') {
     try { return await wsCall(url, api, method, params); } catch { /* 再试 HTTP */ }
   }

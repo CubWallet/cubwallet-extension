@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { p2pConfig, resolveConfig, type ResolvedConfig } from '../lib/config';
-import { acceptOp, adStorageOp, declineOp, escrowInOps, merchantBondOp, releaseProposal, remainSecs, unescrowedSellUsd, usdToUnits } from '../lib/flow';
-import { formatRemain, STATUS_LABEL } from '../lib/labels';
+import { acceptOp, adDraft, adStorageOp, declineOp, escrowInOps, merchantBondOp, proposalDeadline, releaseProposal, remainSecs, unescrowedSellUsd, usdToUnits } from '../lib/flow';
+import { fiatWords, formatRemain, STATUS_LABEL } from '../lib/labels';
 import { cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, remainingAmount, type ChainAuthority } from '../lib/listing';
 import type { OrderView } from '../lib/machine';
 import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
@@ -9,6 +9,7 @@ import { BTS_ASSET, USD_ASSET, decodeRecord, fiatCents, formatFiat, type AdRecor
 import { loadAccounts, loadSnapshot, type ListedAd, type Snapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
+import { AuthorityNote, CancelControls, ProposalButtons, RefundControl, authorityIssue } from './OrderTools';
 
 const PAYS: PayMethod[] = ['alipay', 'wechat', 'bank'];
 
@@ -38,9 +39,11 @@ export function MerchantPage() {
       setNow(clock);
       const ctx = { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits };
       const rows = next.customOps.length ? await ordersFromSnapshot(next, ctx) : await loadOrdersFor([me], ctx);
-      if (alive) setOrders(rows.filter((order) => order.parties.merchant === me));
+      const mineOrders = rows.filter((order) => order.parties.merchant === me);
+      if (alive) setOrders(mineOrders);
       const depositIds = next.ads.filter((ad) => ad.account === me).map((ad) => ad.ad.deposit_account);
-      if (next.node) loadAccounts(next.node, [...new Set([me, ...depositIds])]).then((found) => { if (alive) setAccounts(found); }).catch(() => {});
+      const escrowIds = mineOrders.map((order) => order.order.escrow);
+      if (next.node) loadAccounts(next.node, [...new Set([me, ...depositIds, ...escrowIds])]).then((found) => { if (alive) setAccounts(found); }).catch(() => {});
     }).catch((e: Error) => { if (alive) setMessage(e.message); });
     return () => { alive = false; };
   }, [me]);
@@ -77,21 +80,27 @@ export function MerchantPage() {
               {orders.map((order) => {
                 const left = order.state === 'ordered' ? remainSecs(order.orderTime, order.acceptSecs, now) : order.state === 'accepted' ? remainSecs(order.acceptTime, order.transferSecs, now) : null;
                 const room = usd - reserved;
+                const escrow = accounts?.get(order.order.escrow);
+                const auth = order.state === 'ordered' ? authorityIssue(order, escrow?.owner, escrow?.active, resolved.platform) : null;
                 return (
                   <tr key={order.id}>
-                    <td><a href={`#/order/${order.id}`}>{formatUsdAmount(order.order.amount.amount)} USD</a><div className="muted small">{cnyLimit(order.order.amount.amount, order.order.price)} CNY</div></td>
+                    <td><a href={`#/order/${order.id}`}>{formatUsdAmount(order.order.amount.amount)} USD</a><div className="muted small">{t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price)}</div></td>
                     <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
                     <td>{formatRemain(left)}</td>
                     <td className="trade-col">
                       {order.state === 'ordered' && (left ?? 0) > 0 ? (
                         <>
-                          <button type="button" className="trade-btn buy" disabled={order.parties.side === 'sell' && room < BigInt(order.order.amount.amount)} data-testid="accept-order" onClick={() => void send([acceptOp(me, order.id, order.order.escrow, now)])}>{t('接受', 'Accept')}</button>
+                          <AuthorityNote code={auth} />
+                          <button type="button" className="trade-btn buy" disabled={Boolean(auth) || (order.parties.side === 'sell' && room < BigInt(order.order.amount.amount))} data-testid="accept-order" onClick={() => { if (!auth) void send([acceptOp(me, order.id, order.order.escrow, now)]); }}>{t('接受', 'Accept')}</button>
                           <button type="button" className="ghost" data-testid="decline-order" onClick={() => void send([declineOp(me, order.id, now)])}>{t('拒绝', 'Decline')}</button>
                         </>
                       ) : null}
                       {order.state === 'accepted' && order.parties.side === 'sell' ? <button type="button" className="trade-btn sell" data-testid="merchant-escrow" onClick={() => void send(escrowInOps(me, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
                       {order.state === 'accepted' && order.parties.side === 'buy' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
-                      {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void send([releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, now + order.releaseSecs)])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
+                      {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void send([releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now))])}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
+                      <ProposalButtons order={order} me={me} onSign={send} />
+                      <CancelControls order={order} me={me} now={now} onSign={send} />
+                      <RefundControl order={order} me={me} now={now} onSign={send} />
                     </td>
                   </tr>
                 );
@@ -128,7 +137,7 @@ function scaleBts(amount: string): string {
   return frac ? `${whole}.${frac}` : whole.toString();
 }
 
-function AdDesk({ me, ads, resolved, now, onSign }: { me: string; ads: ListedAd[]; resolved: ResolvedConfig; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+export function AdDesk({ me, ads, resolved, now, onSign }: { me: string; ads: ListedAd[]; resolved: ResolvedConfig; now: number; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
   const t = useT();
   const [keyName, setKey] = useState('a1');
   const [side, setSide] = useState<'sell' | 'buy'>('sell');
@@ -151,7 +160,7 @@ function AdDesk({ me, ads, resolved, now, onSign }: { me: string; ads: ListedAd[
       <ul className="ad-mine">
         {ads.map((ad) => (
           <li key={ad.ref}>
-            <button type="button" className="ghost" onClick={() => { setKey(ad.key); setSide(ad.ad.side); setPrice(ad.ad.price); setArbiter(ad.ad.arbiters[0]?.arbiter ?? ''); setBackup(ad.ad.arbiters[0]?.backup_arbiter ?? ''); setDeposit(ad.ad.deposit_account); setDepositRef(ad.ad.deposit_ref); }}>{ad.ad.side === 'sell' ? t('出售', 'Sell') : t('收购', 'Buy')} ￥ {ad.ad.price}</button>
+            <button type="button" className="ghost" data-testid="edit-ad" onClick={() => { const draft = adDraft(ad.ad); setKey(ad.key); setSide(draft.side); setPrice(draft.price); setMin(draft.min); setMax(draft.max); setTotal(draft.total); setPays(draft.pays); setArbiter(draft.arbiter); setBackup(draft.backup); setDeposit(draft.deposit); setDepositRef(draft.depositRef); }}>{ad.ad.side === 'sell' ? t('出售', 'Sell') : t('收购', 'Buy')} ￥ {ad.ad.price}</button>
             <button type="button" className="ghost" data-testid="delist-ad" onClick={() => { const closed = { ...ad.ad, status: 'closed' as const, ad_ver: ad.ad.ad_ver + 1, ts: now }; const decoded = decodeRecord(closed, { limits: resolved.limits, foundation: resolved.foundation, arbiters: resolved.arbiters }); if (!decoded.ok || decoded.record.t !== 'ad') { setIssue(t('下架记录没有通过校验', 'Delist record failed validation')); return; } void onSign([adStorageOp(me, ad.key, decoded.record)]); }}>{t('下架', 'Delist')}</button>
           </li>
         ))}
@@ -160,9 +169,9 @@ function AdDesk({ me, ads, resolved, now, onSign }: { me: string; ads: ListedAd[
         <label>{t('编号', 'Key')}<input value={keyName} onChange={(e) => setKey(e.target.value)} data-testid="ad-key" /></label>
         <label>{t('方向', 'Side')}<select value={side} onChange={(e) => setSide(e.target.value as 'sell' | 'buy')}><option value="sell">{t('出售 USD', 'Sell USD')}</option><option value="buy">{t('收购 USD', 'Buy USD')}</option></select></label>
         <label>{t('价格 CNY/USD', 'Price CNY per USD')}<input value={price} onChange={(e) => setPrice(e.target.value)} data-testid="ad-price" /></label>
-        <label>{t('最小', 'Min')}<input value={min} onChange={(e) => setMin(e.target.value)} /></label>
-        <label>{t('最大', 'Max')}<input value={max} onChange={(e) => setMax(e.target.value)} /></label>
-        <label>{t('数量', 'Total')}<input value={total} onChange={(e) => setTotal(e.target.value)} /></label>
+        <label>{t('最小', 'Min')}<input value={min} onChange={(e) => setMin(e.target.value)} data-testid="ad-min" /></label>
+        <label>{t('最大', 'Max')}<input value={max} onChange={(e) => setMax(e.target.value)} data-testid="ad-max" /></label>
+        <label>{t('数量', 'Total')}<input value={total} onChange={(e) => setTotal(e.target.value)} data-testid="ad-total" /></label>
         <fieldset>
           <legend>{t('付款方式', 'Payment')}</legend>
           {PAYS.map((id) => (

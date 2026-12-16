@@ -74,6 +74,20 @@ describe('订单状态机', () => {
     expect(result.orders[0]?.fundsSettled).toBe(true);
   });
 
+  it('双方都退回后即使还没有协商事件也算协商取消', () => {
+    resetSeq();
+    const result = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+      transfer(1_300, ESCROW, MERCHANT, USD_AMOUNT, USD),
+      transfer(1_300, ESCROW, USER, BOND, BTS),
+      transfer(1_300, ESCROW, MERCHANT, BOND, BTS),
+    ], ctx());
+    expect(result.orders[0]?.state).toBe('settled');
+  });
+
   it('买家不付款时，卖币方可以争议或全额退回', () => {
     resetSeq();
     const locked = [
@@ -167,7 +181,7 @@ function view(state: 'done' | 'expired' | 'settled' | 'ordered', orderTime: numb
   const order = sampleOrder();
   return {
     id: state + String(orderTime), state, parties: { side: 'sell' as const, merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
-    order, orderTime, acceptTime: null, lockTime: null, paidTime: null, fundsSettled: state === 'done' || state === 'settled', terminal: state !== 'ordered',
-    userBond: BOND, merchantBond: '0', coinIn: '0', acceptSecs: 900, transferSecs: 900, paySecs: 1800, releaseSecs: 1800, ignored: [],
+    order, orderTime, acceptTime: null, lockTime: null, paidTime: null, settleStarted: null, settleSecs: 7200, fundsSettled: state === 'done' || state === 'settled', terminal: state !== 'ordered',
+    userBond: BOND, merchantBond: '0', coinIn: '0', userBondOut: '0', acceptSecs: 900, transferSecs: 900, paySecs: 1800, releaseSecs: 1800, ignored: [],
   };
 }

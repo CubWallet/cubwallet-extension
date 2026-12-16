@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
-import { formatRemain, STATUS_LABEL } from '../lib/labels';
+import { fiatWords, formatRemain, STATUS_LABEL } from '../lib/labels';
 import { cnyLimit } from '../lib/listing';
 import { remainSecs } from '../lib/flow';
 import type { OrderView } from '../lib/machine';
@@ -50,7 +50,7 @@ export function OrdersPage() {
                 <tr key={order.id}>
                   <td><a href={`#/order/${order.id}`} data-testid="order-link">{order.id.slice(0, 10)}…</a></td>
                   <td>{mine}</td>
-                  <td>{cnyLimit(order.order.amount.amount, order.order.price) ?? '—'} CNY</td>
+                  <td>{t(fiatWords(wallet.account?.id, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(wallet.account?.id, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price) ?? '—'}</td>
                   <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
                   <td>{formatRemain(left)}</td>
                 </tr>

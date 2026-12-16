@@ -7,7 +7,7 @@
 import type { OrderView } from './machine';
 import {
   ACCOUNT_RE, BTS_ASSET, CATALOG, CUSTOM_OP_ID, USD_ASSET, adHash, decodeRecord, fiatCents, formatFiat,
-  type AdRecord, type Limits, type OrderRecord, type PayMethod,
+  type AdRecord, type Limits, type OrderRecord, type PayMethod, type SplitLine,
 } from './protocol';
 import { encodeEventData, encodeStorageData, encodeStorageRecord } from './storage';
 
@@ -50,6 +50,14 @@ export function unescrowedSellUsd(orders: readonly OrderView[], merchant: string
 
 export function chainStamp(unix: number): string {
   return new Date(unix * 1000).toISOString().slice(0, 19);
+}
+
+/** 链上提案最长 28 天。放币、协商取消和过期退回都用 7 天，短于这个上限。 */
+export const PROPOSAL_MAX_SECS = 28 * 24 * 60 * 60;
+export const PROPOSAL_LIFE_SECS = 7 * 24 * 60 * 60;
+
+export function proposalDeadline(now: number): number {
+  return now + Math.min(PROPOSAL_LIFE_SECS, PROPOSAL_MAX_SECS);
 }
 
 export function remainSecs(start: number | null, secs: number, now: number): number | null {
@@ -173,6 +181,75 @@ export function releaseProposal(proposer: string, escrow: string, coinBuyer: str
   }];
 }
 
+export function cancelProposal(proposer: string, order: OrderView, now: number): FlowOp {
+  const escrow = order.order.escrow;
+  const bond = BigInt(order.order.bond);
+  const ops: FlowOp[] = [];
+  const coin = BigInt(order.coinIn);
+  const qty = BigInt(order.order.amount.amount);
+  if (coin > 0n) ops.push(xfer(escrow, order.parties.coinSeller, minAmount(coin, qty), USD_ASSET));
+  const userIn = BigInt(order.userBond);
+  if (userIn > 0n) ops.push(xfer(escrow, order.parties.user, minAmount(userIn, bond), BTS_ASSET));
+  const merchantIn = BigInt(order.merchantBond);
+  if (merchantIn > 0n) ops.push(xfer(escrow, order.parties.merchant, minAmount(merchantIn, bond), BTS_ASSET));
+  if (!ops.length) ops.push(xfer(escrow, order.parties.user, order.order.bond, BTS_ASSET));
+  return proposalOf(proposer, ops, now);
+}
+
+/** 商家未接受而过期：只把用户的 500 BTS 退回用户。执行仍要第二个签名。 */
+export function bondRefundProposal(user: string, escrow: string, bond: string, now: number): FlowOp {
+  return proposalOf(user, [xfer(escrow, user, bond, BTS_ASSET)], now);
+}
+
+export function settleOfferOp(proposer: string, order: OrderView, proposalId: string, now: number): FlowOp {
+  const bond = order.order.bond;
+  const split: SplitLine[] = [];
+  if (BigInt(order.coinIn) > 0n) split.push({ to: 'seller', amount: order.order.amount.amount, asset: USD_ASSET, kind: 'coin_return' });
+  if (BigInt(order.userBond) > 0n) split.push({ to: order.parties.user === order.parties.coinBuyer ? 'buyer' : 'seller', amount: minAmount(BigInt(order.userBond), BigInt(bond)), asset: BTS_ASSET, kind: 'bond_return' });
+  if (BigInt(order.merchantBond) > 0n) split.push({ to: order.parties.merchant === order.parties.coinBuyer ? 'buyer' : 'seller', amount: minAmount(BigInt(order.merchantBond), BigInt(bond)), asset: BTS_ASSET, kind: 'bond_return' });
+  if (!split.length) split.push({ to: 'buyer', amount: bond, asset: BTS_ASSET, kind: 'bond_return' });
+  const fee = proposer === order.parties.coinBuyer ? 'buyer' : 'seller';
+  return customEvent(proposer, {
+    p: 'cwp2p', v: 1, t: 'settle_offer', o: order.id, proposal: proposalId, split, fee_payer: fee, reason: 'mutual_cancel', ts: now,
+  });
+}
+
+export interface ParsedTransfer { from: string; to: string; amount: string; asset: string }
+
+export function transfersOf(ops: readonly unknown[]): ParsedTransfer[] {
+  const out: ParsedTransfer[] = [];
+  for (const item of ops) {
+    const pair = Array.isArray(item) && item.length === 2 && item[1] && typeof item[1] === 'object' && !Array.isArray(item[1]) && 'op' in (item[1] as object)
+      ? (item[1] as { op?: unknown }).op
+      : item;
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const name = pair[0];
+    if (name !== 'transfer' && name !== 0) continue;
+    const body = pair[1] as { from?: unknown; to?: unknown; amount?: { amount?: unknown; asset_id?: unknown } };
+    if (typeof body?.from !== 'string' || typeof body.to !== 'string') continue;
+    const amount = body.amount?.amount;
+    const asset = body.amount?.asset_id;
+    if ((typeof amount !== 'string' && typeof amount !== 'number') || typeof asset !== 'string') continue;
+    out.push({ from: body.from, to: body.to, amount: String(amount), asset });
+  }
+  return out;
+}
+
+export function proposalKind(transfers: readonly ParsedTransfer[], order: OrderView): 'release' | 'cancel' | 'bond_refund' | null {
+  const fromEscrow = transfers.filter((item) => item.from === order.order.escrow);
+  if (!fromEscrow.length) return null;
+  const usdToBuyer = fromEscrow.some((item) => item.asset === USD_ASSET && item.to === order.parties.coinBuyer && BigInt(item.amount) >= BigInt(order.order.amount.amount));
+  const bondToUser = fromEscrow.some((item) => item.asset === BTS_ASSET && item.to === order.parties.user);
+  const bondToMerchant = fromEscrow.some((item) => item.asset === BTS_ASSET && item.to === order.parties.merchant);
+  if (usdToBuyer && bondToUser && bondToMerchant) return 'release';
+  const onlyUserBond = fromEscrow.every((item) => item.asset === BTS_ASSET && item.to === order.parties.user);
+  if (onlyUserBond && bondToUser) return 'bond_refund';
+  const usdToSeller = fromEscrow.some((item) => item.asset === USD_ASSET && item.to === order.parties.coinSeller);
+  const usdElsewhere = fromEscrow.some((item) => item.asset === USD_ASSET && item.to !== order.parties.coinSeller);
+  if (!usdElsewhere && (usdToSeller || bondToUser || bondToMerchant)) return 'cancel';
+  return null;
+}
+
 export function approveProposal(account: string, proposalId: string): FlowOp {
   return ['proposal_update', {
     fee_paying_account: account,
@@ -192,12 +269,75 @@ export function adStorageOp(merchant: string, key: string, ad: AdRecord | null):
   return ['custom', { payer: merchant, required_auths: [merchant], id: CUSTOM_OP_ID, data }];
 }
 
+export function adDraft(ad: AdRecord) {
+  return {
+    side: ad.side,
+    price: ad.price,
+    min: usdFromUnits(ad.min),
+    max: usdFromUnits(ad.max),
+    total: usdFromUnits(ad.total),
+    pays: [...ad.pay],
+    arbiter: ad.arbiters[0]?.arbiter ?? '',
+    backup: ad.arbiters[0]?.backup_arbiter ?? '',
+    deposit: ad.deposit_account,
+    depositRef: ad.deposit_ref,
+  };
+}
+
+export function usdFromUnits(amount: string): string {
+  let value: bigint;
+  try { value = BigInt(amount); } catch { return ''; }
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
+  const whole = abs / 10000n;
+  const frac = (abs % 10000n).toString().padStart(4, '0').replace(/0+$/, '');
+  return `${neg ? '-' : ''}${frac ? `${whole}.${frac}` : whole.toString()}`;
+}
+
+/** 托管账户的最终权限：买家 2、卖家 2、仲裁人 1、有备用时再加备用仲裁人 1，阈值 3，平台已不在里面。 */
+export function escrowAuthorityIssue(
+  auth: AuthorityView | null | undefined,
+  expect: { buyer: string; seller: string; arbiter: string; backup?: string; platform: string | null },
+): string | null {
+  if (!auth) return 'missing';
+  if ((auth.key_auths?.length ?? 0) > 0 || (auth.address_auths?.length ?? 0) > 0) return 'keys';
+  if (auth.weight_threshold !== 3) return 'threshold';
+  const got = new Map(auth.account_auths);
+  if (expect.platform && got.has(expect.platform)) return 'platform';
+  const want = new Map<string, number>([[expect.buyer, 2], [expect.seller, 2], [expect.arbiter, 1]]);
+  if (expect.backup) want.set(expect.backup, 1);
+  if (got.size !== want.size) return 'extra';
+  if (got.get(expect.buyer) !== 2) return 'buyer';
+  if (got.get(expect.seller) !== 2) return 'seller';
+  if (got.get(expect.arbiter) !== 1) return 'arbiter';
+  if (expect.backup && got.get(expect.backup) !== 1) return 'backup';
+  return null;
+}
+
 export function usdToUnits(human: string): string | null {
-  if (!/^(0|[1-9]\d*)(\.\d{1,4})?$/.test(human) || human.endsWith('.')) return null;
-  const [whole, frac = ''] = human.split('.');
+  const text = human.replace(/,/g, '');
+  if (!/^(0|[1-9]\d*)(\.\d{1,4})?$/.test(text) || text.endsWith('.')) return null;
+  const [whole, frac = ''] = text.split('.');
   if (whole!.length > 1 && whole!.startsWith('0')) return null;
   const units = BigInt(whole + frac.padEnd(4, '0'));
   return units > 0n ? units.toString() : null;
+}
+
+function minAmount(have: bigint, cap: bigint): string {
+  return (have < cap ? have : cap).toString();
+}
+
+function xfer(from: string, to: string, amount: string, asset: string): FlowOp {
+  return ['transfer', { from, to, amount: { amount, asset_id: asset }, extensions: [] }];
+}
+
+function proposalOf(proposer: string, ops: FlowOp[], now: number): FlowOp {
+  return ['proposal_create', {
+    fee_paying_account: proposer,
+    expiration_time: chainStamp(proposalDeadline(now)),
+    proposed_ops: ops,
+    extensions: [],
+  }];
 }
 
 function customEvent(payer: string, record: Parameters<typeof encodeEventData>[0]): FlowOp {

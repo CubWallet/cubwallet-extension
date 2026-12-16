@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { adStorageOp, approveProposal, escrowInOps, parseEscrowPool, platformStillControls, prepareOrder, releaseProposal } from '../apps/p2p/src/lib/flow';
+import { adDraft, adStorageOp, approveProposal, bondRefundProposal, cancelProposal, escrowAuthorityIssue, escrowInOps, parseEscrowPool, platformStillControls, prepareOrder, proposalDeadline, proposalKind, releaseProposal, settleOfferOp, PROPOSAL_LIFE_SECS, PROPOSAL_MAX_SECS } from '../apps/p2p/src/lib/flow';
+import { fiatWords } from '../apps/p2p/src/lib/labels';
+import { openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
+import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
+import type { OrderView } from '../apps/p2p/src/lib/machine';
 import { counterpartiesOf, escrowsOf, ordersFromSnapshot } from '../apps/p2p/src/lib/orders';
 import { p2pConfig } from '../apps/p2p/src/lib/config';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { limitsFromParams } from '../apps/p2p/src/lib/protocol';
-import { ARBITER, ESCROW, MERCHANT, TRX, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
+import { ARBITER, BACKUP, BOND, ESCROW, MERCHANT, PLATFORM, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
 
 const base = {
   ad: sampleAd(),
@@ -78,4 +82,67 @@ describe('下单和放币操作', () => {
     expect(rows.map((item) => item.id)).toContain(TRX);
     expect(rows[0]?.parties.merchant).toBe(MERCHANT);
   });
+
+  it('修改广告时按链上数量填回，卖币方看到应收', () => {
+    const draft = adDraft(sampleAd());
+    expect(draft.min).toBe('10');
+    expect(draft.max).toBe('5000');
+    expect(draft.total).toBe('50000');
+    expect(draft.pays).toEqual(['alipay', 'bank']);
+    expect(fiatWords(USER, USER, MERCHANT)[0]).toBe('应付 CNY');
+    expect(fiatWords(MERCHANT, USER, MERCHANT)[0]).toBe('应收 CNY');
+  });
+
+  it('提案 7 天到期，能认出放币、取消和退回保证金', () => {
+    const order = funded();
+    const now = 1_700_000_000;
+    const cancel = cancelProposal(USER, order, now);
+    const exp = (cancel[1] as { expiration_time: string }).expiration_time;
+    expect(proposalDeadline(now) - now).toBe(PROPOSAL_LIFE_SECS);
+    expect(PROPOSAL_LIFE_SECS).toBeLessThanOrEqual(PROPOSAL_MAX_SECS);
+    expect(exp.endsWith('Z')).toBe(false);
+    expect(bondRefundProposal(USER, ESCROW, BOND, now)[0]).toBe('proposal_create');
+    expect(proposalKind([
+      { from: ESCROW, to: USER, amount: USD_AMOUNT, asset: '1.3.121' },
+      { from: ESCROW, to: USER, amount: BOND, asset: '1.3.0' },
+      { from: ESCROW, to: MERCHANT, amount: BOND, asset: '1.3.0' },
+    ], order)).toBe('release');
+    expect(proposalKind([{ from: ESCROW, to: USER, amount: BOND, asset: '1.3.0' }], order)).toBe('bond_refund');
+    expect(proposalKind([
+      { from: ESCROW, to: MERCHANT, amount: USD_AMOUNT, asset: '1.3.121' },
+      { from: ESCROW, to: USER, amount: BOND, asset: '1.3.0' },
+      { from: ESCROW, to: MERCHANT, amount: BOND, asset: '1.3.0' },
+    ], order)).toBe('cancel');
+    const offer = settleOfferOp(USER, order, '1.10.9', now);
+    expect(offer[0]).toBe('custom');
+  });
+
+  it('接受前要求托管账户已是最终权限', () => {
+    const expectAuth = { buyer: USER, seller: MERCHANT, arbiter: ARBITER, backup: BACKUP, platform: PLATFORM };
+    const ready = { weight_threshold: 3, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1], [BACKUP, 1]] as [string, number][], key_auths: [] };
+    expect(escrowAuthorityIssue(ready, expectAuth)).toBeNull();
+    expect(escrowAuthorityIssue(ready, expectAuth)).toBeNull();
+    expect(escrowAuthorityIssue({ ...ready, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1], [PLATFORM, 1]] }, expectAuth)).toBe('platform');
+    expect(escrowAuthorityIssue({ ...ready, weight_threshold: 1 }, expectAuth)).toBe('threshold');
+  });
+
+  it('收款信息用备注公钥封聊天密钥，再封正文', async () => {
+    const seller = randomPrivateKey();
+    const buyer = randomPrivateKey();
+    const sealed = await sealChatKey(seller, publicKeyToString(publicKeyFromPrivate(buyer)));
+    const key = await openChatKey(buyer, sealed.from_key, sealed.nonce, sealed.cipher);
+    const msg = await sealText(key, 'alipay-13800001111');
+    expect(await openText(key, msg.nonce, msg.cipher)).toBe('alipay-13800001111');
+    await expect(openText(key, msg.nonce, msg.cipher.slice(0, -2) + (msg.cipher.endsWith('A') ? 'B=' : 'A='))).rejects.toThrow();
+  });
 });
+
+function funded(): OrderView {
+  const order = sampleOrder();
+  return {
+    id: TRX, state: 'locked', parties: { side: 'sell', merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
+    order, orderTime: 1_000, acceptTime: 1_100, lockTime: 1_200, paidTime: null, settleStarted: null, settleSecs: 7_200,
+    fundsSettled: false, terminal: false, userBond: BOND, merchantBond: BOND, coinIn: USD_AMOUNT, userBondOut: '0',
+    acceptSecs: 900, transferSecs: 900, paySecs: 1_800, releaseSecs: 1_800, ignored: [],
+  };
+}
