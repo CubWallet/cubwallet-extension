@@ -84,7 +84,8 @@ export function ProposalButtons({ order, me, registrar = null, onSign }: { order
             <ul className="muted small" data-testid="proposal-lines">{item.transfers.map((line, index) => <li key={`${item.id}-${index}`}>{line.from} → {line.to} {line.amount} {line.asset}</li>)}</ul>
             {check === 'mismatch' ? <p className="hint warn-t" data-testid="proposal-mismatch">{t('和这笔订单预期的分配不一致。', 'This does not match the expected split for this order.')}</p> : null}
             {check === 'pending' ? <p className="muted small" data-testid="proposal-pending">{t('胜诉方和交易币去向还没有链上记录，这两项尚未核对。基金会收款已经按已确定的账户核对。', 'The winner and coin destination are not on chain yet, so those two are not checked. The foundation receipt is checked against the known account.')}</p> : null}
-            {check === 'unconfigured' ? <p className="hint warn-t" data-testid="proposal-unconfigured">{t('基金会账户尚未配置，基金会收款无法核对。胜诉方和交易币去向在记录写入前也不能当成已核对。', 'The foundation account is not configured, so its receipt cannot be checked. The winner and coin destination are not checked until the record is written.')}</p> : null}
+            {check === 'unconfigured' ? <p className="hint warn-t" data-testid="proposal-unconfigured">{t('基金会账户尚未配置，基金会收款无法核对。胜诉方和交易币去向还没有链上记录，这两项尚未核对。', 'The foundation account is not configured, so its receipt cannot be checked. The winner and coin destination are not on chain yet, so those two are not checked.')}</p> : null}
+            {check === 'no_foundation' ? <p className="muted small" data-testid="proposal-no-foundation">{t('胜诉方和交易币去向已按链上记录核对。基金会账户尚未配置，基金会收款无法核对。', 'The winner and coin destination match the on-chain record. The foundation account is not configured, so its receipt cannot be checked.')}</p> : null}
           </div>
         );
       })}

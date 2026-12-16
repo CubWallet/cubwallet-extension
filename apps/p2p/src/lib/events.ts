@@ -75,6 +75,8 @@ export interface OrderLive {
   statementSecs: number;
   arbSecs: number;
   offerProposal: string | null;
+  blockNum: number;
+  trxInBlock: number;
 }
 
 export type ClassifyResult = { ok: true; record: P2pRecord } | { ok: false; reason: string };

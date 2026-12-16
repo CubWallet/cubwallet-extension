@@ -326,12 +326,13 @@ export function compensationFromTransfers(order: OrderView, transfers: readonly 
   return null;
 }
 
-export type ProposalCheck = 'ok' | 'mismatch' | 'pending' | 'unconfigured';
+export type ProposalCheck = 'ok' | 'mismatch' | 'pending' | 'unconfigured' | 'no_foundation';
 
-export function rulingFromTransfers(order: OrderView, transfers: readonly ParsedTransfer[], registrar: string | null = null): { winner: 'buyer' | 'seller'; usdTo: 'buyer' | 'seller' } | null {
+export function rulingFromTransfers(order: OrderView, transfers: readonly ParsedTransfer[], registrar: string | null = null): { winner: 'buyer' | 'seller'; usdTo: 'buyer' | 'seller' | null } | null {
   const inferred = inferRuling(stripExtras(transfers.filter((item) => item.from === order.order.escrow), extraRefunds(order, registrar)), order);
-  if (!inferred?.usdTo) return null;
-  return { winner: inferred.winner, usdTo: inferred.usdTo };
+  if (!inferred) return null;
+  if (BigInt(order.coinIn) > 0n && !inferred.usdTo) return null;
+  return { winner: inferred.winner, usdTo: BigInt(order.coinIn) > 0n ? inferred.usdTo : null };
 }
 
 export function proposalCheck(order: OrderView, kind: 'release' | 'cancel' | 'bond_refund' | 'ruling', transfers: readonly ParsedTransfer[], extras: readonly ExtraRefund[] = []): ProposalCheck {
@@ -340,9 +341,15 @@ export function proposalCheck(order: OrderView, kind: 'release' | 'cancel' | 'bo
   const inferred = inferRuling(core, order);
   if (!inferred) return 'mismatch';
   const foundation = order.foundation && ACCOUNT_RE.test(order.foundation) ? order.foundation : null;
-  if (!foundation) return 'unconfigured';
+  const coins = BigInt(order.coinIn) > 0n;
+  const recorded = !!order.resolvedWinner && !!order.rulingArbiter && (!coins || !!order.usdTo);
+  const partiesOk = order.resolvedWinner === inferred.winner && order.rulingArbiter === inferred.arbiter && (inferred.usdTo ?? null) === (order.usdTo ?? null);
+  if (!foundation) {
+    if (!recorded) return 'unconfigured';
+    return partiesOk ? 'no_foundation' : 'mismatch';
+  }
   if (inferred.foundation !== foundation) return 'mismatch';
-  if (!order.resolvedWinner || !order.usdTo || !order.rulingArbiter) return 'pending';
+  if (!recorded) return 'pending';
   return proposalAgrees(order, kind, transfers, extras) ? 'ok' : 'mismatch';
 }
 
@@ -398,9 +405,10 @@ function rulingExpected(order: OrderView, rows: readonly ParsedTransfer[], extra
   const inferred = inferRuling(stripExtras(rows, extras), order);
   if (!inferred) return [];
   if (!order.foundation || !ACCOUNT_RE.test(order.foundation) || inferred.foundation !== order.foundation) return [];
-  if (!order.resolvedWinner || !order.usdTo || !order.rulingArbiter) return [];
+  const coins = BigInt(order.coinIn) > 0n;
+  if (!order.resolvedWinner || !order.rulingArbiter || (coins && !order.usdTo)) return [];
   if (order.resolvedWinner !== inferred.winner || order.rulingArbiter !== inferred.arbiter) return [];
-  if (BigInt(order.coinIn) > 0n && inferred.usdTo !== order.usdTo) return [];
+  if ((inferred.usdTo ?? null) !== (order.usdTo ?? null) && (coins || order.usdTo != null)) return [];
   const bond = BigInt(order.order.bond);
   const winnerId = inferred.winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
   const lines: ParsedTransfer[] = [];
@@ -452,6 +460,14 @@ function extraOps(escrow: string, extras: readonly ExtraRefund[]): FlowOp[] {
     if (!ACCOUNT_RE.test(row.to) || !/^(0|[1-9]\d*)$/.test(row.amount) || BigInt(row.amount) <= 0n) return [];
     return [xfer(escrow, row.to, row.amount, row.asset)];
   });
+}
+
+/** 已解析的基金会优先。没有时，用与订单广告哈希一致的广告里的基金会。 */
+export function orderFoundation(resolved: string | null, order: { ad: string; ad_hash: string }, ads: readonly { ref: string; ad: AdRecord }[]): string | null {
+  if (resolved && ACCOUNT_RE.test(resolved)) return resolved;
+  const ad = ads.find((item) => item.ref === order.ad)?.ad;
+  if (!ad || !ACCOUNT_RE.test(ad.foundation) || adHash(ad) !== order.ad_hash) return null;
+  return ad.foundation;
 }
 
 export function reserveShort(balance: string | null | undefined, reserve: string): boolean {

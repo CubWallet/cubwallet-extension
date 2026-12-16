@@ -219,8 +219,8 @@ export interface EscalateRecord {
 export interface RulingSplitRecord {
   p: typeof PROTOCOL; v: 1; t: 'ruling_split';
   o: string; proposal: string; winner: 'buyer' | 'seller'; loser: 'buyer' | 'seller';
-  /** 交易币给谁。旧记录没有这个字段时按 seller。 */
-  usd_to: 'buyer' | 'seller';
+  /** 交易币给谁。旧记录没有这个字段时按 seller。托管里没有交易币时写成 null，表示无需去向。 */
+  usd_to: 'buyer' | 'seller' | null;
   split: SplitLine[]; ts: number;
 }
 export interface ChatKeyRecord {
@@ -734,8 +734,9 @@ function build(o: Record<string, unknown>, t: string, ctx: ValidateCtx, errors: 
       if (!winner) e('winner', '必须是 buyer 或 seller');
       if (!loser) e('loser', '必须是 buyer 或 seller');
       if (winner && loser && winner === loser) e('loser', '不能与胜诉方相同');
-      let usdTo: 'buyer' | 'seller' = 'seller';
-      if (o.usd_to !== undefined) {
+      let usdTo: 'buyer' | 'seller' | null = 'seller';
+      if (o.usd_to === null) usdTo = null;
+      else if (o.usd_to !== undefined) {
         if (o.usd_to !== 'buyer' && o.usd_to !== 'seller') e('usd_to', '必须是 buyer 或 seller');
         else usdTo = o.usd_to;
       }

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
 import { escalateOp, isRulingTransfer, resolvedOp, rulingLines, rulingProposal, rulingSplit } from '../lib/later';
-import { extraRefunds, remainSecs, rulingFromTransfers } from '../lib/flow';
+import { extraRefunds, orderFoundation, remainSecs, rulingFromTransfers } from '../lib/flow';
 import { useReloadClock } from '../lib/refresh';
 import { useProposals } from './OrderTools';
 import type { ChainOp } from '../lib/events';
@@ -9,7 +9,7 @@ import { openText, unpackBody } from '../lib/payinfo';
 import { formatRemain, STATUS_LABEL } from '../lib/labels';
 import type { OrderView } from '../lib/machine';
 import { ordersFromSnapshot } from '../lib/orders';
-import { loadSnapshot } from '../lib/reader';
+import { loadSnapshot, type ListedAd } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 
@@ -20,6 +20,7 @@ export function ArbiterPage() {
   const [orders, setOrders] = useState<OrderView[]>([]);
   const [ops, setOps] = useState<ChainOp[]>([]);
   const [foundation, setFoundation] = useState<string | null>(null);
+  const [ads, setAds] = useState<ListedAd[]>([]);
   const [registrar, setRegistrar] = useState<string | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [message, setMessage] = useState<string | null>(null);
@@ -31,14 +32,14 @@ export function ArbiterPage() {
     loadSnapshot(p2pConfig).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-      if (alive) { setNow(clock); setFoundation(resolved.foundation); setRegistrar(resolved.registrar); setOps(snap.customOps); }
+      if (alive) { setNow(clock); setFoundation(resolved.foundation); setRegistrar(resolved.registrar); setOps(snap.customOps); setAds(snap.ads); }
       const rows = await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits });
       if (alive) setOrders(rows.filter((order) => order.order.arbiter === me || order.order.backup_arbiter === me));
     }).catch((e: Error) => { if (alive) setMessage(e.message); });
     return () => { alive = false; };
   }, [me, tick]);
 
-  const open = orders.filter((order) => !order.terminal && (order.state === 'negotiating' || order.state === 'paid' || order.state === 'locked' || order.state === 'nopay' || order.state === 'nopay_claim'));
+  const open = orders.filter((order) => !order.terminal && (order.disputeTime != null || order.state === 'negotiating' || order.state === 'paid' || order.state === 'locked' || order.state === 'nopay' || order.state === 'nopay_claim'));
   const closed = orders.filter((order) => order.resolvedTime && order.disputeTime);
   const onTime = closed.filter((order) => (order.resolvedTime ?? 0) - (order.disputeTime ?? 0) <= 86400);
   const avg = closed.length ? Math.round(closed.reduce((sum, order) => sum + ((order.resolvedTime ?? 0) - (order.disputeTime ?? 0)), 0) / closed.length / 60) : null;
@@ -62,13 +63,14 @@ export function ArbiterPage() {
           {open.map((order) => {
             const late = order.disputeTime != null && now > order.disputeTime + 86400;
             const left = order.disputeTime != null ? remainSecs(order.disputeTime, 86400, now) : null;
+            const fund = orderFoundation(foundation, order.order, ads);
             return (
               <tr key={order.id}>
                 <td><a href={`#/order/${order.id}`}>{order.id.slice(0, 10)}…</a>{late ? <div className="hint warn-t">{t('已超过 24 小时', 'Past 24 hours')}</div> : null}</td>
                 <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
                 <td>{formatRemain(left)}</td>
                 <td className="trade-col">
-                  {foundation && me ? <RulingBox order={order} me={me} foundation={foundation} registrar={registrar} now={now} onSign={send} /> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
+                  {me && fund ? <RulingBox order={order} me={me} foundation={fund} registrar={registrar} now={now} onSign={send} /> : <span className="muted small">{t('基金会账户还没配置，不能构造保证金分配。', 'The foundation account is not configured, so the bond split cannot be built.')}</span>}
                   {order.order.backup_arbiter && late && me ? <button type="button" className="ghost" onClick={() => void send([escalateOp(me, order.id, order.order.arbiter, order.order.backup_arbiter!, now)])}>{t('转备用仲裁人', 'Escalate')}</button> : null}
                   <Statements order={order} ops={ops} me={me} />
                 </td>

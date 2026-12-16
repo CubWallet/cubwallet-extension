@@ -3,7 +3,8 @@
  * 这里留空。不要在代码里写死真实账户。委员会固定是 committee-account（1.2.0）。
  *
  * 平台账户是信任根：只有它发布的参数、仲裁人名单和仲裁规则才会被采用。
- * 平台账户为空时，这些链上记录一律不采用，时限退回已确定的暂定默认值。
+ * 平台账户为空时，不采用链上的时限、仲裁人名单和规则，时限退回已确定的暂定默认值。
+ * 最新一条 params 里的基金会账户仍然读取，方便平台账户还没填入时构造裁决。
  * 托管登记账户只负责创建和分配托管账户。它可以写在代码里，没写时采用平台账户最新发布的 params.registrar。
  * 评级发布账户同样可以写在代码里，没写时采用 params.rating_publisher。登记账户不能发布这些全局记录。
  */
@@ -59,9 +60,10 @@ export function resolveConfig(config: P2pConfig, published: PublishedConfig): Re
   const platform = accountOrNull(config.platformAccount);
   const configuredArbiters = config.arbiterIds.filter((id) => ACCOUNT_RE.test(id));
   if (!platform) {
+    const newest = [...published.params].sort((a, b) => a.at - b.at).at(-1)?.record;
     return {
       platform: null,
-      foundation: accountOrNull(config.foundationAccount),
+      foundation: accountOrNull(config.foundationAccount) ?? accountOrNull(newest?.foundation),
       registrar: accountOrNull(config.registrarAccount),
       arbiters: configuredArbiters,
       ratingPublisher: accountOrNull(config.ratingPublisher),

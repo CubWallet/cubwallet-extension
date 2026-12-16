@@ -8,12 +8,12 @@ import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import { analyze, type OrderView } from '../apps/p2p/src/lib/machine';
-import { counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow, refundsForEscrow } from '../apps/p2p/src/lib/orders';
+import { counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow, refundsForEscrow, refundsForHeld } from '../apps/p2p/src/lib/orders';
 import { p2pConfig } from '../apps/p2p/src/lib/config';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { decodeRecord, encodeRecord, limitsFromParams } from '../apps/p2p/src/lib/protocol';
 import { blockedEscrows, feeFromGlobal } from '../apps/p2p/src/lib/orders';
-import { compensationFromTransfers, extraRefunds, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf } from '../apps/p2p/src/lib/flow';
+import { compensationFromTransfers, extraRefunds, orderFoundation, proposalAgrees, proposalCheck, reserveShort, rulingFromTransfers, transfersOf } from '../apps/p2p/src/lib/flow';
 import { ARBITER, BACKUP, BOND, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
 const base = {
@@ -382,6 +382,31 @@ describe('下单和放币操作', () => {
     const back = refundsForEscrow(ops, ESCROW, { id: TRX, user: USER, bond: BOND });
     expect(back).toEqual([{ from: other, asset: '1.3.0', amount: BOND }]);
     expect(refundsForEscrow(ops, ESCROW, null).map((row) => row.from).sort()).toEqual([USER, other].sort());
+    const bond = (block: number, index: number, trx?: string) => ({ blockNum: block, trxInBlock: index, opInTrx: 0, blockTime: block, ...(trx ? { trxId: trx } : {}), op: { type: 'transfer' as const, from: USER, to: ESCROW, amount: BOND, asset: '1.3.0' } });
+    const located = refundsForEscrow([bond(10, 1, 'ab'.repeat(20)), bond(11, 0, 'cd'.repeat(20))], ESCROW, { id: 'b10.1', user: USER, bond: BOND });
+    expect(located).toEqual([{ from: USER, asset: '1.3.0', amount: BOND }]);
+    const sameUser = refundsForEscrow([bond(10, 1), bond(12, 2)], ESCROW, { id: 'ab'.repeat(20), user: USER, bond: BOND, blockNum: 10, trxInBlock: 1 });
+    expect(sameUser).toEqual([{ from: USER, asset: '1.3.0', amount: BOND }]);
+    const reserve = refundsForEscrow([
+      bond(10, 1),
+      { blockNum: 10, trxInBlock: 4, opInTrx: 0, blockTime: 10, op: { type: 'transfer' as const, from: REGISTRAR, to: ESCROW, amount: '350000', asset: '1.3.0' } },
+    ], ESCROW, { id: 'ab'.repeat(20), user: USER, bond: BOND, blockNum: 10, trxInBlock: 1, registrar: REGISTRAR });
+    expect(reserve).toEqual([]);
+    expect(refundsForHeld(null, [bond(10, 1)], ESCROW, REGISTRAR).ok).toBe(false);
+  });
+
+  it('没有交易币时仍能写出裁决，记录写入后没有基金会也核对胜诉方', () => {
+    const empty = { ...funded(), coinIn: '0' };
+    const ruling = transfersOf((rulingProposal(ARBITER, empty, 'buyer', FOUNDATION, 2_000, 'seller')[1] as { proposed_ops: unknown[] }).proposed_ops);
+    expect(ruling.some((item) => item.asset === '1.3.121')).toBe(false);
+    expect(rulingFromTransfers(empty, ruling)).toEqual({ winner: 'buyer', usdTo: null });
+    const recorded = { ...empty, foundation: null, resolvedWinner: 'buyer' as const, usdTo: null, rulingArbiter: ARBITER };
+    expect(proposalCheck(recorded, 'ruling', ruling, [])).toBe('no_foundation');
+    expect(proposalCheck({ ...recorded, resolvedWinner: 'seller' }, 'ruling', ruling, [])).toBe('mismatch');
+    const ad = sampleAd();
+    expect(orderFoundation(null, sampleOrder(ad), [{ ref: `${MERCHANT}/a1`, ad }])).toBe(FOUNDATION);
+    expect(orderFoundation(null, sampleOrder(ad), [{ ref: `${MERCHANT}/a1`, ad: sampleAd({ foundation: '1.2.777', ts: 9 }) }])).toBeNull();
+    expect(orderFoundation(FOUNDATION, sampleOrder(ad), [])).toBe(FOUNDATION);
   });
 });
 

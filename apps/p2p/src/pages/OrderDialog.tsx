@@ -94,7 +94,8 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
           ok = await escrowStillFree(api, latest.registrar ?? resolved.registrar, chosen, rows, usedClock);
         }
         if (chosen !== preview.escrow) {
-          const freshAd = latestSnap.ads.find((item) => item.ref === ad.ref)?.ad ?? ad.ad;
+          const freshAd = latestSnap.ads.find((item) => item.ref === ad.ref)?.ad;
+          if (!freshAd) { setMessage(t('这张广告已经变化或下架，请重新打开。', 'This ad changed or was delisted. Open it again.')); return; }
           const rebuilt = prepareOrder({
             ad: freshAd, adRef: ad.ref, user, escrow: chosen, escrowControlled: true, arbiter, usdAmount: units ?? '0', payMethod: pay, whitelistOk, merchantAvailable, now: usedClock,
             limits: latest.limits, arbiterList: latest.arbiters, rulesHash: latest.rules ? `sha256:${latest.rules.sha256}` : null,

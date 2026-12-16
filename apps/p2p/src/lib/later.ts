@@ -137,7 +137,7 @@ export function rulingProposal(arbiter: string, order: OrderView, winner: 'buyer
   }];
 }
 
-export function rulingSplit(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', proposal: string, now: number, usdTo: 'buyer' | 'seller' = 'seller'): FlowOp {
+export function rulingSplit(arbiter: string, order: OrderView, winner: 'buyer' | 'seller', proposal: string, now: number, usdTo: 'buyer' | 'seller' | null = 'seller'): FlowOp {
   const bond = order.order.bond;
   const half = (BigInt(bond) / 2n).toString();
   const tenth = (BigInt(bond) / 10n).toString();
@@ -168,12 +168,13 @@ export function isRulingTransfer(transfers: readonly { to: string; asset: string
   return transfers.some((item) => item.to === foundation && item.asset === BTS_ASSET) && transfers.some((item) => item.to === arbiter && item.asset === BTS_ASSET);
 }
 
-export function rulingLines(order: OrderView, winner: 'buyer' | 'seller', foundation: string, arbiter: string, usdTo: 'buyer' | 'seller' = 'seller'): string[] {
+export function rulingLines(order: OrderView, winner: 'buyer' | 'seller', foundation: string, arbiter: string, usdTo: 'buyer' | 'seller' | null = 'seller'): string[] {
   const bond = BigInt(order.order.bond);
   const winnerId = winner === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
   const usdWho = usdTo === 'buyer' ? order.parties.coinBuyer : order.parties.coinSeller;
+  const lines = BigInt(order.coinIn) > 0n ? [`${order.order.amount.amount} USD → ${usdWho}`] : [];
   return [
-    `${order.order.amount.amount} USD → ${usdWho}`,
+    ...lines,
     `${bond.toString()} BTS → ${winnerId}`,
     `${(bond / 2n).toString()} BTS → ${winnerId}`,
     `${(bond / 10n).toString()} BTS → ${arbiter}`,

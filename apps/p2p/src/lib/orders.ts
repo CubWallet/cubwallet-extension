@@ -163,11 +163,26 @@ export function blockedEscrows(orders: readonly OrderView[], now: number): Set<s
   return blocked;
 }
 
+export interface LiveBond {
+  id: string;
+  user: string;
+  bond: string;
+  blockNum?: number;
+  trxInBlock?: number;
+  registrar?: string | null;
+}
+
 /**
  * 还有未结束订单时，不退这笔订单自己的保证金，只退其他人转入的净额。
- * 没有未结束订单时，退全部净额。被后到订单占用的保证金因此能由登记账户退回，进行中的订单不受影响。
+ * 没有未结束订单时，退全部净额。订单读取失败时不要退，避免把进行中的保证金退掉。
  */
-export function refundsForEscrow(ops: readonly ChainOp[], escrow: string, live: { id: string; user: string; bond: string } | null): { from: string; asset: string; amount: string }[] {
+export function refundsForHeld(orders: readonly { order: { escrow: string; bond: string }; parties: { user: string }; id: string; terminal: boolean; blockNum?: number; trxInBlock?: number }[] | null, ops: readonly ChainOp[], escrow: string, registrar: string | null): { ok: true; rows: { from: string; asset: string; amount: string }[] } | { ok: false } {
+  if (!orders) return { ok: false };
+  const live = orders.find((order) => order.order.escrow === escrow && !order.terminal);
+  return { ok: true, rows: refundsForEscrow(ops, escrow, live ? { id: live.id, user: live.parties.user, bond: live.order.bond, blockNum: live.blockNum, trxInBlock: live.trxInBlock, registrar } : null) };
+}
+
+export function refundsForEscrow(ops: readonly ChainOp[], escrow: string, live: LiveBond | null): { from: string; asset: string; amount: string }[] {
   if (!live) return netStranded(ops, escrow);
   const net = new Map<string, bigint>();
   for (const op of ops) {
@@ -175,8 +190,8 @@ export function refundsForEscrow(ops: readonly ChainOp[], escrow: string, live: 
     const inbound = op.op.to === escrow;
     const outbound = op.op.from === escrow;
     if (!inbound && !outbound) continue;
-    const liveBond = inbound && (op.trxId === live.id || (!op.trxId && op.op.from === live.user && op.op.asset === BTS_ASSET && op.op.amount === live.bond));
-    if (liveBond) continue;
+    if (inbound && live.registrar && op.op.from === live.registrar) continue;
+    if (isLiveBond(op, escrow, live)) continue;
     const account = inbound ? op.op.from : op.op.to;
     const key = `${account}\n${op.op.asset}`;
     net.set(key, (net.get(key) ?? 0n) + (inbound ? BigInt(op.op.amount) : -BigInt(op.op.amount)));
@@ -187,6 +202,16 @@ export function refundsForEscrow(ops: readonly ChainOp[], escrow: string, live: 
     if (from === escrow) return [];
     return [{ from, asset, amount: amount.toString() }];
   });
+}
+
+function isLiveBond(op: ChainOp, escrow: string, live: LiveBond): boolean {
+  if (op.op.type !== 'transfer' || op.op.to !== escrow) return false;
+  if (op.op.from !== live.user || op.op.asset !== BTS_ASSET || op.op.amount !== live.bond) return false;
+  if (op.trxId && op.trxId === live.id) return true;
+  const fromId = /^b(\d+)\.(\d+)$/.exec(live.id);
+  const blockNum = live.blockNum ?? (fromId ? Number(fromId[1]) : undefined);
+  const trxInBlock = live.trxInBlock ?? (fromId ? Number(fromId[2]) : undefined);
+  return blockNum != null && trxInBlock != null && op.blockNum === blockNum && op.trxInBlock === trxInBlock;
 }
 
 export function netStranded(ops: readonly ChainOp[], escrow: string): { from: string; asset: string; amount: string }[] {

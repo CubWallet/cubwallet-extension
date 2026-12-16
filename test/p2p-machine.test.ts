@@ -248,6 +248,57 @@ describe('订单状态机', () => {
     const full = transfersOf((compensatedSettle(USER, order!, null, '0', 1_500)[1] as { proposed_ops: unknown[] }).proposed_ops);
     expect(proposalAgrees(order!, 'cancel', full)).toBe(true);
   });
+
+  it('接受后还没有交易币，裁决仍能结束', () => {
+    resetSeq();
+    const split = [
+      { to: 'buyer', amount: BOND, asset: BTS, kind: 'bond_return' },
+      { to: 'buyer', amount: '25000000', asset: BTS, kind: 'loser_to_winner' },
+      { to: 'arbiter', amount: '5000000', asset: BTS, kind: 'loser_to_arbiter' },
+      { to: 'foundation', amount: '20000000', asset: BTS, kind: 'loser_to_foundation' },
+    ];
+    const result = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      custom(1_200, USER, { p: 'cwp2p', v: 1, t: 'dispute', o: orderId(), reason: 'need_arbiter', ts: 1_200 }),
+      custom(1_300, ARBITER, { p: 'cwp2p', v: 1, t: 'ruling_split', o: orderId(), proposal: '1.10.9', winner: 'buyer', loser: 'seller', usd_to: null, split, ts: 1_300 }),
+      transfer(1_500, ESCROW, USER, BOND, BTS),
+      transfer(1_500, ESCROW, USER, '25000000', BTS),
+      transfer(1_500, ESCROW, ARBITER, '5000000', BTS),
+      transfer(1_500, ESCROW, FOUNDATION, '20000000', BTS),
+    ], ctx(sampleAd(), 2_000));
+    expect(result.orders[0]?.coinIn).toBe('0');
+    expect(result.orders[0]?.usdTo ?? null).toBeNull();
+    expect(result.orders[0]?.state).toBe('ruled');
+    expect(result.orders[0]?.terminal).toBe(true);
+  });
+
+  it('保证金处理完后，同一托管账户的新订单有效', () => {
+    resetSeq();
+    const second = 'cd'.repeat(20);
+    const early = analyze([
+      ...place(),
+      custom(1_500, USER, { ...sampleOrder(), ts: 1_500 }, { trxId: second }),
+    ], ctx(sampleAd(), 2_000));
+    expect(early.orders).toHaveLength(1);
+    expect(early.ignored.some((item) => item.reason === 'escrow_taken')).toBe(true);
+    resetSeq();
+    const again = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+      custom(1_300, USER, { p: 'cwp2p', v: 1, t: 'paid', o: orderId(), ref: 'REF1', ts: 1_300 }),
+      transfer(1_400, ESCROW, USER, USD_AMOUNT, USD),
+      transfer(1_400, ESCROW, USER, BOND, BTS),
+      transfer(1_400, ESCROW, MERCHANT, BOND, BTS),
+      custom(5_000, USER, { ...sampleOrder(), ts: 5_000 }, { trxId: second }),
+      { ...transfer(5_000, USER, ESCROW, BOND, BTS), trxId: second },
+    ], ctx(sampleAd(), 5_500));
+    expect(again.ignored.filter((item) => item.reason === 'escrow_taken')).toEqual([]);
+    expect(again.orders.find((order) => order.id === orderId())?.state).toBe('done');
+    expect(again.orders.find((order) => order.id === second)?.state).toBe('ordered');
+  });
 });
 
 function orderId() {

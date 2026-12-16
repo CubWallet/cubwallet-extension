@@ -13,7 +13,7 @@ function live(over: Partial<OrderLive> = {}): OrderLive {
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
     bond: 50_000_000n, paid: false, disputeOpen: false,
     acceptSecs: 900, transferSecs: 900, paySecs: 1800, settleSecs: 7200, statementSecs: 43_200, arbSecs: 86_400,
-    offerProposal: null, ...over,
+    offerProposal: null, blockNum: 1000, trxInBlock: 0, ...over,
   };
 }
 

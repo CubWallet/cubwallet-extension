@@ -112,6 +112,15 @@ describe('法币 P2P 记录格式', () => {
     expect(resolved.limits.paySecs).toBe(1800);
     expect(resolved.registrar).toBeNull();
     expect(resolved.ratingPublisher).toBeNull();
+    const withFoundation = resolveConfig(p2pConfig, {
+      params: [{ payer: '1.2.9', record: paramsRecord({ foundation: FOUNDATION }), at: 4 }],
+      arbiters: [],
+      rules: [],
+    });
+    expect(withFoundation.unconfigured).toBe(true);
+    expect(withFoundation.foundation).toBe(FOUNDATION);
+    expect(withFoundation.limits.bond).toBe('50000000');
+    expect(withFoundation.arbiters).toEqual([]);
   });
 
   it('登记账户和评级发布账户优先用代码，否则用平台账户最新的 params', () => {

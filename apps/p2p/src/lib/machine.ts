@@ -60,6 +60,8 @@ export interface OrderView {
   rulingArbiter?: string | null;
   /** 已解析的基金会账户。用来核对裁决提案，不从提案本身猜测。 */
   foundation?: string | null;
+  blockNum?: number;
+  trxInBlock?: number;
   acceptSecs: number;
   transferSecs: number;
   paySecs: number;
@@ -99,10 +101,7 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
   const byEscrow = new Map<string, string>();
   const seen = new Set<string>();
 
-  for (const op of ordered) {
-    const created = op.op.type === 'custom' ? asRecord(op, ctx) : null;
-    if (created && 'record' in created && created.record.t === 'order') registerOrder(op, created.record, books, byEscrow, ctx, ignored);
-  }
+  const parked: Parked = new Map();
 
   for (const op of ordered) {
     const key = opKey(op);
@@ -111,7 +110,7 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
       continue;
     }
     if (op.op.type === 'transfer') {
-      applyTransfer(op, byEscrow, books);
+      applyTransfer(op, byEscrow, books, parked);
       seen.add(key);
       continue;
     }
@@ -122,7 +121,11 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
       continue;
     }
     const { record } = parsed;
-    if (record.t === 'order') { seen.add(key); continue; }
+    if (record.t === 'order') {
+      registerOrder(op, record, books, byEscrow, ctx, ignored, parked);
+      seen.add(key);
+      continue;
+    }
     if (record.t === 'ad') {
       ignored.push({ key, reason: 'use_storage', t: 'ad' });
       seen.add(key);
@@ -168,7 +171,10 @@ export function analyze(ops: readonly ChainOp[], ctx: ComputeContext): Analysis 
   return { orders, globals, ignored };
 }
 
-function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>, byEscrow: Map<string, string>, ctx: ComputeContext, ignored: Ignored[]) {
+type ParkedFlow = Flow & { dir: 'inn' | 'out' };
+type Parked = Map<string, ParkedFlow[]>;
+
+function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>, byEscrow: Map<string, string>, ctx: ComputeContext, ignored: Ignored[], parked: Parked) {
   if (op.op.type !== 'custom') return;
   const key = opKey(op);
   const signers = signersOf(op.op.payer, op.op.requiredAuths);
@@ -186,7 +192,7 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
   let id: string;
   try { id = orderIdFromLoc(op); } catch { ignored.push({ key, reason: 'bad_record', t: 'order' }); return; }
   if (books.has(id)) { ignored.push({ key, reason: 'duplicate', t: 'order' }); return; }
-  if (byEscrow.has(order.escrow)) { ignored.push({ key, reason: 'escrow_taken', t: 'order' }); return; }
+  if (currentBook(order.escrow, op.blockTime, books, byEscrow)) { ignored.push({ key, reason: 'escrow_taken', t: 'order' }); return; }
   if (order.escrow === parties.user || order.escrow === parties.merchant) {
     ignored.push({ key, reason: 'bad_record', t: 'order' });
     return;
@@ -196,10 +202,18 @@ function registerOrder(op: ChainOp, order: OrderRecord, books: Map<string, Book>
     id, parties, order, state: 'unfunded', terminal: false, orderTime: op.blockTime,
     acceptTime: null, lockTime: null, paidTime: null, disputeTime: null, escalated: false,
     offerOpen: false, offerBy: null, settleStarted: null, statements: { buyer: false, seller: false },
-    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, settleFeeFrom: null, settleFeeAmount: null, ...windows,
+    bond: BigInt(order.bond), paid: false, disputeOpen: false, offerProposal: null, resolvedTime: null, resolvedWinner: null, resolvedReason: null, usdTo: null, rulingArbiter: null, settleFeeFrom: null, settleFeeAmount: null, blockNum: op.blockNum, trxInBlock: op.trxInBlock, ...windows,
   };
-  books.set(id, { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: foundationFor(order, ctx) });
+  const book: Book = { live, base: 'unfunded', inn: [], out: [], ignored: [], amount: BigInt(order.amount.amount), foundation: foundationFor(order, ctx) };
+  for (const item of parked.get(order.escrow) ?? []) {
+    if (item.dir === 'inn') book.inn.push(item);
+    else book.out.push(item);
+  }
+  parked.delete(order.escrow);
+  books.set(id, book);
   byEscrow.set(order.escrow, id);
+  refresh(book, op.blockTime, ctx);
+  if (escrowSettled(book)) byEscrow.delete(order.escrow);
 }
 
 function foundationFor(order: OrderRecord, ctx: ComputeContext): string | null {
@@ -209,22 +223,51 @@ function foundationFor(order: OrderRecord, ctx: ComputeContext): string | null {
   return null;
 }
 
-function applyTransfer(op: ChainOp, byEscrow: Map<string, string>, books: Map<string, Book>) {
+function applyTransfer(op: ChainOp, byEscrow: Map<string, string>, books: Map<string, Book>, parked: Parked) {
   if (op.op.type !== 'transfer') return;
   const amount = parseAmount(op.op.amount);
   if (amount == null || amount <= 0n) return;
-  const inbound = byEscrow.get(op.op.to);
-  const outbound = byEscrow.get(op.op.from);
-  if (inbound) {
-    const book = books.get(inbound);
-    if (book) book.inn.push({ t: op.blockTime, account: op.op.from, asset: op.op.asset, amount });
-    if (book) refresh(book, op.blockTime, null);
+  noteFlow(op.op.to, op.blockTime, 'inn', { t: op.blockTime, account: op.op.from, asset: op.op.asset, amount }, byEscrow, books, parked);
+  noteFlow(op.op.from, op.blockTime, 'out', { t: op.blockTime, account: op.op.to, asset: op.op.asset, amount }, byEscrow, books, parked);
+}
+
+/** 这一刻之前的订单若已结束且保证金已处理完，就不再占用托管账户。 */
+function currentBook(escrow: string, time: number, books: Map<string, Book>, byEscrow: Map<string, string>): Book | null {
+  const id = byEscrow.get(escrow);
+  if (!id) return null;
+  const book = books.get(id);
+  if (!book) { byEscrow.delete(escrow); return null; }
+  if (!book.live.terminal) {
+    closeByTime(book, time);
+    refresh(book, time, null);
   }
-  if (outbound) {
-    const book = books.get(outbound);
-    if (book) book.out.push({ t: op.blockTime, account: op.op.to, asset: op.op.asset, amount });
-    if (book) refresh(book, op.blockTime, null);
+  if (escrowSettled(book)) { byEscrow.delete(escrow); return null; }
+  return book;
+}
+
+function noteFlow(escrow: string, time: number, dir: 'inn' | 'out', flow: Flow, byEscrow: Map<string, string>, books: Map<string, Book>, parked: Parked) {
+  const book = currentBook(escrow, time, books, byEscrow);
+  if (!book) {
+    const rows = parked.get(escrow) ?? [];
+    rows.push({ ...flow, dir });
+    parked.set(escrow, rows);
+    return;
   }
+  if (dir === 'inn') book.inn.push(flow);
+  else book.out.push(flow);
+  if (!book.live.terminal) refresh(book, time, null);
+  if (escrowSettled(book)) byEscrow.delete(escrow);
+}
+
+function escrowSettled(book: Book): boolean {
+  const live = book.live;
+  if (!live.terminal) return false;
+  if (live.state === 'done' || live.state === 'settled' || live.state === 'ruled' || live.state === 'nopay_dispute' || live.state === 'nopay_refund') return true;
+  const userIn = inbound(book, live.parties.user, BTS_ASSET, () => true);
+  if (userIn > outbound(book, live.parties.user, BTS_ASSET)) return false;
+  const merchantIn = inbound(book, live.parties.merchant, BTS_ASSET, () => true);
+  if (merchantIn > outbound(book, live.parties.merchant, BTS_ASSET)) return false;
+  return true;
 }
 
 function applyEvent(book: Book, record: P2pRecord, op: ChainOp) {
@@ -320,7 +363,12 @@ function refresh(book: Book, time: number, _ctx: ComputeContext | null) {
     finish(live, 'done');
     return;
   }
-  if (['accepted', 'locked', 'paid', 'negotiating', 'nopay'].includes(live.state) && returned(book) && !released) {
+  const rulingOpen = !!live.resolvedWinner && !!live.rulingArbiter;
+  if (!live.terminal && rulingPaid(book)) {
+    finish(live, 'ruled');
+    return;
+  }
+  if (!rulingOpen && ['accepted', 'locked', 'paid', 'negotiating', 'nopay'].includes(live.state) && returned(book) && !released) {
     finish(live, 'settled');
     return;
   }
@@ -333,7 +381,6 @@ function refresh(book: Book, time: number, _ctx: ComputeContext | null) {
     return;
   }
   if (live.state === 'negotiating' && live.offerOpen && returned(book) && !released) finish(live, 'settled');
-  if (!live.terminal && rulingPaid(book)) finish(live, 'ruled');
 }
 
 function closeByTime(book: Book, now: number) {
@@ -433,7 +480,8 @@ function rulingPaid(book: Book): boolean {
   } else if (!foundationReceived(book, need, live.rulingArbiter)) return false;
   const coin = inbound(book, live.parties.coinSeller, USD_ASSET, () => true);
   if (coin >= book.amount) {
-    const dest = (live.usdTo ?? 'seller') === 'buyer' ? live.parties.coinBuyer : live.parties.coinSeller;
+    if (live.usdTo !== 'buyer' && live.usdTo !== 'seller') return false;
+    const dest = live.usdTo === 'buyer' ? live.parties.coinBuyer : live.parties.coinSeller;
     if (outbound(book, dest, USD_ASSET) < book.amount) return false;
   }
   return true;
@@ -481,6 +529,8 @@ function toView(book: Book): OrderView {
     usdTo: live.usdTo,
     rulingArbiter: live.rulingArbiter,
     foundation: book.foundation,
+    blockNum: live.blockNum,
+    trxInBlock: live.trxInBlock,
     disputeTime: live.disputeTime,
     resolvedTime: live.resolvedTime,
     resolvedWinner: live.resolvedWinner,
