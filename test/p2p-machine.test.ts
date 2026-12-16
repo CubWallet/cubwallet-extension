@@ -327,8 +327,25 @@ describe('订单状态机', () => {
     resetSeq();
     const result = analyze(place(), ctx(sampleAd(), 10_000));
     expect(result.orders[0]?.state).toBe('expired');
-    expect(result.orders[0]?.endedTime).toBe(1_900);
+    expect(result.orders[0]?.endedTime).toBe(1_000 + 900);
     expect(result.orders[0]?.ended).toBeUndefined();
+  });
+
+  it('接单时限为 1 小时时，15 分钟后尚未过期', () => {
+    resetSeq();
+    const ad = sampleAd({ accept_secs: 3600 });
+    const order = sampleOrder(ad);
+    const early = analyze([
+      custom(1_000, USER, order),
+      transfer(1_000, USER, ESCROW, BOND, BTS),
+    ], ctx(ad, 1_000 + 900 + 1));
+    expect(early.orders[0]?.state).not.toBe('expired');
+    const late = analyze([
+      custom(1_000, USER, order),
+      transfer(1_000, USER, ESCROW, BOND, BTS),
+    ], ctx(ad, 1_000 + 3600 + 1));
+    expect(late.orders[0]?.state).toBe('expired');
+    expect(late.orders[0]?.endedTime).toBe(4_600);
   });
 });
 

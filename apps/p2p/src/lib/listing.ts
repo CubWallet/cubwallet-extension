@@ -103,9 +103,21 @@ export function formatUsdAmount(amount: string): string {
   return groupDecimal(formatUnits(amount, 4, 2));
 }
 
+/** 按时长显示。整小时写小时，否则写分钟或秒。 */
+export function windowWords(secs: number): [string, string] {
+  if (secs > 0 && secs % 3600 === 0) {
+    const hours = secs / 3600;
+    return [`${hours} 小时`, hours === 1 ? '1 hour' : `${hours} hours`];
+  }
+  if (secs > 0 && secs % 60 === 0) {
+    const minutes = secs / 60;
+    return [`${minutes} 分钟`, minutes === 1 ? '1 minute' : `${minutes} minutes`];
+  }
+  return [`${secs} 秒`, secs === 1 ? '1 second' : `${secs} seconds`];
+}
+
 export function payWindowLabel(secs: number): string {
-  if (secs > 0 && secs % 60 === 0) return `${secs / 60} 分钟`;
-  return `${secs} 秒`;
+  return windowWords(secs)[0];
 }
 
 export function groupDecimal(value: string): string {

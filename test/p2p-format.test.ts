@@ -87,6 +87,7 @@ describe('法币 P2P 记录格式', () => {
       foundation: FOUNDATION,
     };
     expect(decodeRecord(encodeRecord(decodeRecord(params).ok ? (decodeRecord(params) as { ok: true; record: never }).record : params as never)).ok).toBe(true);
+    expect(decodeRecord({ ...params, accept_secs: 3600, transfer_secs: 3600, pay_secs: 3600, release_secs: 3600 }).ok).toBe(true);
     const offer = {
       p: 'cwp2p', v: 1, t: 'settle_offer', o: 'ab'.repeat(20), proposal: '1.10.12',
       split: [{ to: 'buyer', amount: '50000000', asset: '1.3.0', kind: 'bond_return' }],
@@ -108,8 +109,11 @@ describe('法币 P2P 记录格式', () => {
     expect(resolved.platform).toBeNull();
     expect(resolved.arbiters).toEqual([]);
     expect(resolved.limits.bond).toBe('50000000');
-    expect(resolved.limits.acceptSecs).toBe(900);
-    expect(resolved.limits.paySecs).toBe(1800);
+    expect(resolved.limits.acceptSecs).toBe(3600);
+    expect(resolved.limits.transferSecs).toBe(3600);
+    expect(resolved.limits.paySecs).toBe(3600);
+    expect(resolved.limits.releaseSecs).toBe(3600);
+    expect(resolved.limits.settleSecs).toBe(7200);
     expect(resolved.registrar).toBeNull();
     expect(resolved.ratingPublisher).toBeNull();
     const withFoundation = resolveConfig(p2pConfig, {

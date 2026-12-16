@@ -30,12 +30,12 @@ export const CATALOG = {
 export const PAY_METHODS = ['alipay', 'wechat', 'bank'] as const;
 export type PayMethod = (typeof PAY_METHODS)[number];
 
-/** 已确定的暂定默认值。链上参数记录可以覆盖。 */
+/** 已确定的暂定默认值。链上参数记录可以覆盖。交易进行的四项默认 1 小时。 */
 export const DEFAULT_LIMITS = {
-  acceptSecs: 15 * 60,
-  transferSecs: 15 * 60,
-  paySecs: 30 * 60,
-  releaseSecs: 30 * 60,
+  acceptSecs: 60 * 60,
+  transferSecs: 60 * 60,
+  paySecs: 60 * 60,
+  releaseSecs: 60 * 60,
   settleSecs: 2 * 60 * 60,
   statementSecs: 12 * 60 * 60,
   arbSecs: 24 * 60 * 60,

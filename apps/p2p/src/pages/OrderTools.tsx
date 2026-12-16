@@ -7,6 +7,7 @@ import {
 } from '../lib/flow';
 import { compensatedSettle, feeSplit, settleRejectOp } from '../lib/later';
 import { formatRemain } from '../lib/labels';
+import { windowWords } from '../lib/listing';
 import type { OrderView } from '../lib/machine';
 import { loadEscrowProposals, loadOperationFee, type EscrowProposal } from '../lib/orders';
 import { loadAccounts } from '../lib/reader';
@@ -156,7 +157,7 @@ export function CancelControls({ order, me, now, registrar = null, archive = nul
   return (
     <form className="ad-form" data-testid="settle-form" onSubmit={(e) => { e.preventDefault(); void guardEnding(archive, order.order.escrow, compensatedSettle(me, order, payer, fee, now, extraRefunds(order, registrar), archive), onSign, setNote, t); }}>
       <h2>{t('协商结算', 'Settlement')}</h2>
-      <p className="muted small">{t('可以全额退回，也可以约定一方用保证金补偿对方。协商时限 2 小时，从协商记录上链起算。', 'You can return everything, or agree that one side compensates the other from the bond. The 2 hour window starts when the offer is recorded.')}</p>
+      <p className="muted small">{t(`可以全额退回，也可以约定一方用保证金补偿对方。协商时限 ${windowWords(order.settleSecs)[0]}，从协商记录上链起算。`, `You can return everything, or agree that one side compensates the other from the bond. The negotiation window is ${windowWords(order.settleSecs)[1]}, starting when the offer is recorded.`)}</p>
       {order.settleStarted != null ? <p data-testid="settle-left">{t('协商剩余', 'Time left')} {formatRemain(remainSecs(order.settleStarted, order.settleSecs, now))}</p> : null}
       <label>{t('补偿', 'Compensation')}
         <select value={feeFrom} onChange={(e) => setFeeFrom(e.target.value as 'none' | 'buyer' | 'seller')} data-testid="settle-fee-from">

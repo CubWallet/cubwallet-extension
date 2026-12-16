@@ -3,7 +3,7 @@
  * 只构造操作，不签名。不包含自动签名程序。
  */
 import type { OrderView } from './machine';
-import { ACCOUNT_RE, BTS_ASSET, CATALOG, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, TRX_RE, USD_ASSET, type ArbiterListRecord, type ArbRulesRecord, type ParamsRecord, type SplitLine } from './protocol';
+import { ACCOUNT_RE, BTS_ASSET, CATALOG, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, DEFAULT_LIMITS, TRX_RE, USD_ASSET, type ArbiterListRecord, type ArbRulesRecord, type ParamsRecord, type SplitLine } from './protocol';
 import { encodeEventData, encodeStorageData, encodeStorageRecord } from './storage';
 import { ESCROW_CATALOG, chainStamp, handoffUpdate, proposalDeadline, type ExtraRefund, type FlowOp } from './flow';
 
@@ -222,13 +222,13 @@ export function paramsForPublish(current: ParamsRecord | null, input: { foundati
   const archive = input.clearArchive ? '' : input.archive && ACCOUNT_RE.test(input.archive) ? input.archive : current?.archive ?? '';
   return {
     p: 'cwp2p', v: 1, t: 'params',
-    accept_secs: current?.accept_secs ?? 900,
-    transfer_secs: current?.transfer_secs ?? 900,
-    pay_secs: current?.pay_secs ?? 1800,
-    release_secs: current?.release_secs ?? 1800,
-    settle_secs: current?.settle_secs ?? 7200,
-    statement_secs: current?.statement_secs ?? 43200,
-    arb_secs: current?.arb_secs ?? 86400,
+    accept_secs: current?.accept_secs ?? DEFAULT_LIMITS.acceptSecs,
+    transfer_secs: current?.transfer_secs ?? DEFAULT_LIMITS.transferSecs,
+    pay_secs: current?.pay_secs ?? DEFAULT_LIMITS.paySecs,
+    release_secs: current?.release_secs ?? DEFAULT_LIMITS.releaseSecs,
+    settle_secs: current?.settle_secs ?? DEFAULT_LIMITS.settleSecs,
+    statement_secs: current?.statement_secs ?? DEFAULT_LIMITS.statementSecs,
+    arb_secs: current?.arb_secs ?? DEFAULT_LIMITS.arbSecs,
     bond: current?.bond ?? '50000000',
     bond_asset: current?.bond_asset ?? BTS_ASSET,
     display_deposit: current?.display_deposit ?? '1000000000',
