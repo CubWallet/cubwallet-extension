@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import { analyze } from '../apps/p2p/src/lib/machine';
+import { merchantCredit, sortAds } from '../apps/p2p/src/lib/listing';
+import { ARBITER, BOND, ESCROW, FOUNDATION, MERCHANT, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
+
+const BTS = '1.3.0';
+const USD = '1.3.121';
+
+function place(order = sampleOrder()) {
+  return [
+    custom(1_000, USER, order),
+    transfer(1_000, USER, ESCROW, BOND, BTS),
+  ];
+}
+
+describe('订单状态机', () => {
+  it('出售广告：下单、接单、锁币、付款、放币', () => {
+    resetSeq();
+    const order = sampleOrder();
+    const result = analyze([
+      ...place(order),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+      custom(1_300, USER, { p: 'cwp2p', v: 1, t: 'paid', o: orderId(), ref: 'REF1', ts: 1_300 }),
+      transfer(1_400, ESCROW, USER, USD_AMOUNT, USD),
+      transfer(1_400, ESCROW, USER, BOND, BTS),
+      transfer(1_400, ESCROW, MERCHANT, BOND, BTS),
+    ], ctx());
+    expect(result.orders[0]?.state).toBe('done');
+    expect(result.orders[0]?.fundsSettled).toBe(true);
+    expect(result.orders[0]?.parties.side).toBe('sell');
+  });
+
+  it('少付不算锁币，买家冒充接单会被忽略', () => {
+    resetSeq();
+    const result = analyze([
+      ...place(),
+      custom(1_100, USER, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      custom(1_150, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_150 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, '999999', USD),
+    ], ctx(sampleAd(), 1_500));
+    expect(result.orders[0]?.state).toBe('accepted');
+    expect(result.orders[0]?.ignored.some((item) => item.reason === 'bad_signer')).toBe(true);
+  });
+
+  it('商家拒绝或超时未接受则过期', () => {
+    resetSeq();
+    const declined = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'decline', o: orderId(), reason: 'merchant_declined', ts: 1_100 }),
+    ], ctx(sampleAd(), 1_200));
+    expect(declined.orders[0]?.state).toBe('expired');
+
+    resetSeq();
+    const quiet = analyze(place(), ctx(sampleAd(), 1_000 + 901));
+    expect(quiet.orders[0]?.state).toBe('expired');
+  });
+
+  it('协商取消退回保证金，不把币放给买家', () => {
+    resetSeq();
+    const result = analyze([
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      custom(1_200, USER, {
+        p: 'cwp2p', v: 1, t: 'settle_offer', o: orderId(), proposal: '1.10.12',
+        split: [{ to: 'buyer', amount: BOND, asset: BTS, kind: 'bond_return' }],
+        fee_payer: 'buyer', reason: 'mutual_cancel', ts: 1_200,
+      }),
+      transfer(1_300, ESCROW, USER, BOND, BTS),
+    ], ctx());
+    expect(result.orders[0]?.state).toBe('settled');
+    expect(result.orders[0]?.fundsSettled).toBe(true);
+  });
+
+  it('买家不付款时，卖币方可以争议或全额退回', () => {
+    resetSeq();
+    const locked = [
+      ...place(),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_200, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, MERCHANT, ESCROW, USD_AMOUNT, USD),
+    ];
+    const waiting = analyze(locked, ctx(sampleAd(), 1_200 + 1_801));
+    expect(waiting.orders[0]?.state).toBe('nopay');
+
+    resetSeq();
+    const claimed = analyze([
+      ...locked,
+      custom(3_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'nopay_claim', o: orderId(), payer: USER, deadline_block: 3_100, ts: 3_100 }),
+      transfer(3_200, ESCROW, MERCHANT, USD_AMOUNT, USD),
+      transfer(3_200, ESCROW, MERCHANT, '75000000', BTS),
+      transfer(3_200, ESCROW, ARBITER, '5000000', BTS),
+      transfer(3_200, ESCROW, FOUNDATION, '20000000', BTS),
+    ], ctx(sampleAd(), 4_000));
+    expect(claimed.orders[0]?.state).toBe('nopay_dispute');
+    expect(claimed.orders[0]?.fundsSettled).toBe(true);
+
+    resetSeq();
+    const refunded = analyze([
+      ...locked,
+      custom(3_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'nopay_refund', o: orderId(), proposal: '1.10.70', payer: USER, reason: 'nopay', ts: 3_100 }),
+      transfer(3_200, ESCROW, MERCHANT, USD_AMOUNT, USD),
+      transfer(3_200, ESCROW, MERCHANT, BOND, BTS),
+      transfer(3_200, ESCROW, USER, BOND, BTS),
+    ], ctx(sampleAd(), 4_000));
+    expect(refunded.orders[0]?.state).toBe('nopay_refund');
+    expect(refunded.orders[0]?.fundsSettled).toBe(true);
+  });
+
+  it('收购广告由接单用户锁币，由商家标记付款', () => {
+    resetSeq();
+    const ad = sampleAd({ side: 'buy' });
+    const order = sampleOrder(ad, { seller: USER });
+    const result = analyze([
+      custom(1_000, USER, order),
+      transfer(1_000, USER, ESCROW, BOND, BTS),
+      custom(1_100, MERCHANT, { p: 'cwp2p', v: 1, t: 'accept', o: orderId(), escrow: ESCROW, ts: 1_100 }),
+      transfer(1_150, MERCHANT, ESCROW, BOND, BTS),
+      transfer(1_200, USER, ESCROW, USD_AMOUNT, USD),
+      custom(1_300, MERCHANT, { p: 'cwp2p', v: 1, t: 'paid', o: orderId(), ref: 'BANK1', ts: 1_300 }),
+      transfer(1_400, ESCROW, MERCHANT, USD_AMOUNT, USD),
+      transfer(1_400, ESCROW, USER, BOND, BTS),
+      transfer(1_400, ESCROW, MERCHANT, BOND, BTS),
+    ], ctx(ad));
+    expect(result.orders[0]?.state).toBe('done');
+    expect(result.orders[0]?.parties.fiatPayer).toBe(MERCHANT);
+    expect(result.orders[0]?.parties.coinSeller).toBe(USER);
+  });
+
+  it('没有用户保证金的下单不生效；同价广告按更新时间排序', () => {
+    resetSeq();
+    const bare = analyze([custom(1_000, USER, sampleOrder())], ctx(sampleAd(), 1_200));
+    expect(bare.orders[0]?.state).toBe('unfunded');
+    const rows = [
+      { ad: sampleAd({ price: '7.20' }), updated: 20 },
+      { ad: sampleAd({ price: '7.10' }), updated: 50 },
+      { ad: sampleAd({ price: '7.20' }), updated: 10 },
+    ];
+    expect(sortAds(rows, 'sell').map((row) => row.updated)).toEqual([50, 10, 20]);
+    expect(sortAds(rows, 'buy').map((row) => row.updated)).toEqual([10, 20, 50]);
+    const credit = merchantCredit([
+      view('done', 1_000),
+      view('expired', 1_000),
+      view('settled', 1_000),
+      view('ordered', 1_000),
+    ], MERCHANT, 2_000);
+    expect(credit.trades).toBe(1);
+    expect(credit.rate).toBe(0.5);
+  });
+});
+
+function orderId() {
+  return 'ab'.repeat(20);
+}
+
+function view(state: 'done' | 'expired' | 'settled' | 'ordered', orderTime: number) {
+  const order = sampleOrder();
+  return {
+    id: state + String(orderTime), state, parties: { side: 'sell' as const, merchant: MERCHANT, user: USER, coinSeller: MERCHANT, coinBuyer: USER, fiatPayer: USER },
+    order, orderTime, acceptTime: null, lockTime: null, paidTime: null, fundsSettled: state === 'done' || state === 'settled', terminal: state !== 'ordered',
+    userBond: BOND, merchantBond: '0', coinIn: '0', ignored: [],
+  };
+}
