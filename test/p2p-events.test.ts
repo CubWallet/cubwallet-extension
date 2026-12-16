@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { classifyOrderEvent, globalSignerOk, type OrderLive } from '../apps/p2p/src/lib/events';
-import { decodeRecord } from '../apps/p2p/src/lib/protocol';
+import { decodeRecord, sha256Hex } from '../apps/p2p/src/lib/protocol';
 import { analyze } from '../apps/p2p/src/lib/machine';
-import { BACKUP, ESCROW, FOUNDATION, MERCHANT, PLATFORM, TRX, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
+import { ARBITER, BACKUP, ESCROW, FOUNDATION, MERCHANT, PLATFORM, REGISTRAR, TRX, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
 function live(over: Partial<OrderLive> = {}): OrderLive {
   const ad = sampleAd();
@@ -102,6 +102,23 @@ describe('链上事件校验', () => {
     expect(globalSignerOk(slash.record, [MERCHANT], PLATFORM, null)).toBe(false);
     expect(globalSignerOk(slash.record, [PLATFORM], PLATFORM, null)).toBe(true);
     expect(globalSignerOk(slash.record, [PLATFORM], null, null)).toBe(false);
+    expect(globalSignerOk(slash.record, [REGISTRAR], PLATFORM, null)).toBe(false);
+    const text = '规则正文';
+    const rules = decodeRecord({ p: 'cwp2p', v: 1, t: 'arb_rules', ver: 1, sha256: sha256Hex(text), text, ts: 1 });
+    const list = decodeRecord({ p: 'cwp2p', v: 1, t: 'arbiter_list', arbiters: [ARBITER], updated: 1 });
+    const params = decodeRecord({
+      p: 'cwp2p', v: 1, t: 'params', accept_secs: 900, transfer_secs: 900, pay_secs: 1800, release_secs: 1800,
+      settle_secs: 7200, statement_secs: 43200, arb_secs: 86400, bond: '50000000', bond_asset: '1.3.0',
+      display_deposit: '1000000000', display_deposit_asset: '1.3.0', display_refund_secs: 2419200,
+      max_order: '50000000', max_order_asset: '1.3.121', fiat: 'CNY', asset: '1.3.121', pay: ['alipay'], ts: 1,
+      registrar: REGISTRAR,
+    });
+    expect(rules.ok && list.ok && params.ok).toBe(true);
+    if (!rules.ok || !list.ok || !params.ok) return;
+    expect(globalSignerOk(rules.record, [REGISTRAR], PLATFORM, null)).toBe(false);
+    expect(globalSignerOk(list.record, [REGISTRAR], PLATFORM, null)).toBe(false);
+    expect(globalSignerOk(params.record, [REGISTRAR], PLATFORM, null)).toBe(false);
+    expect(globalSignerOk(params.record, [PLATFORM], PLATFORM, null)).toBe(true);
     expect(FOUNDATION).toBe('1.2.500');
   });
 });

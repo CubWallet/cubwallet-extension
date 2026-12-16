@@ -240,6 +240,10 @@ export interface ParamsRecord {
   fiat: 'CNY'; asset: string; pay: PayMethod[];
   ts: number;
   foundation?: string; platform?: string;
+  /** 托管登记账户。可选。代码配置优先，没有时采用平台账户最新发布的值。 */
+  registrar?: string;
+  /** 评级发布账户。可选。规则与 registrar 相同。 */
+  rating_publisher?: string;
 }
 
 export type P2pRecord =
@@ -765,6 +769,8 @@ function build(o: Record<string, unknown>, t: string, ctx: ValidateCtx, errors: 
       };
       if (o.foundation !== undefined) rec.foundation = account('foundation') ?? '';
       if (o.platform !== undefined) rec.platform = account('platform') ?? '';
+      if (o.registrar !== undefined) rec.registrar = account('registrar') ?? '';
+      if (o.rating_publisher !== undefined) rec.rating_publisher = account('rating_publisher') ?? '';
       return errors.length ? null : rec;
     }
     default:

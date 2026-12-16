@@ -2,15 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { adDraft, adStorageOp, approveProposal, bondRefundProposal, cancelProposal, escrowAuthorityIssue, escrowInOps, parseEscrowPool, platformStillControls, prepareOrder, proposalDeadline, proposalKind, releaseProposal, settleOfferOp, PROPOSAL_LIFE_SECS, PROPOSAL_MAX_SECS } from '../apps/p2p/src/lib/flow';
 import { fiatWords } from '../apps/p2p/src/lib/labels';
 import { deadlineBlock, earliestPartyKey, openChatKey, openText, sealChatKey, sealText } from '../apps/p2p/src/lib/payinfo';
-import { depositSlashOp } from '../apps/p2p/src/lib/later';
+import { depositSlashOp, escrowCreateOp } from '../apps/p2p/src/lib/later';
+import { authorityIssue } from '../apps/p2p/src/pages/OrderTools';
 import { encodeEventData } from '../apps/p2p/src/lib/storage';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import type { OrderView } from '../apps/p2p/src/lib/machine';
-import { counterpartiesOf, escrowsOf, ordersFromSnapshot } from '../apps/p2p/src/lib/orders';
+import { counterpartiesOf, escrowsOf, ordersFromSnapshot, pickEscrow } from '../apps/p2p/src/lib/orders';
 import { p2pConfig } from '../apps/p2p/src/lib/config';
 import { parseHash } from '../apps/p2p/src/lib/router';
 import { limitsFromParams } from '../apps/p2p/src/lib/protocol';
-import { ARBITER, BACKUP, BOND, ESCROW, MERCHANT, PLATFORM, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
+import { ARBITER, BACKUP, BOND, ESCROW, MERCHANT, PLATFORM, REGISTRAR, TRX, USD_AMOUNT, USER, ctx, custom, sampleAd, sampleOrder } from './p2p-fixture';
 
 const base = {
   ad: sampleAd(),
@@ -41,7 +42,7 @@ describe('下单和放币操作', () => {
     expect(String((prepared.preview.operations[1]?.[1] as { data: string }).data)).toMatch(/^[0-9a-f]+$/);
   });
 
-  it('余额不足、托管账户不由平台控制、超额时拒绝构造', () => {
+  it('余额不足、托管账户不由登记账户控制、超额时拒绝构造', () => {
     expect(prepareOrder({ ...base, merchantAvailable: 0n }).ok).toBe(false);
     const uncontrolled = prepareOrder({ ...base, escrowControlled: false });
     expect(uncontrolled.ok).toBe(false);
@@ -57,7 +58,7 @@ describe('下单和放币操作', () => {
     expect(escrowInOps(MERCHANT, ESCROW, '1000000', '50000000').map((op) => op[0])).toEqual(['transfer', 'transfer']);
   });
 
-  it('托管目录和仍由平台控制的权限', () => {
+  it('托管目录和仍由登记账户控制的权限', () => {
     expect(parseEscrowPool({ accounts: [ESCROW, 'nope'] })).toEqual([ESCROW]);
     expect(parseEscrowPool(JSON.stringify([ESCROW]))).toEqual([ESCROW]);
     expect(parseEscrowPool(null, ESCROW)).toEqual([ESCROW]);
@@ -120,12 +121,14 @@ describe('下单和放币操作', () => {
   });
 
   it('接受前要求托管账户已是最终权限', () => {
-    const expectAuth = { buyer: USER, seller: MERCHANT, arbiter: ARBITER, backup: BACKUP, platform: PLATFORM };
+    const expectAuth = { buyer: USER, seller: MERCHANT, arbiter: ARBITER, backup: BACKUP, registrar: REGISTRAR };
     const ready = { weight_threshold: 3, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1], [BACKUP, 1]] as [string, number][], key_auths: [] };
     expect(escrowAuthorityIssue(ready, expectAuth)).toBeNull();
-    expect(escrowAuthorityIssue(ready, expectAuth)).toBeNull();
-    expect(escrowAuthorityIssue({ ...ready, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1], [PLATFORM, 1]] }, expectAuth)).toBe('platform');
+    expect(escrowAuthorityIssue({ ...ready, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1], [REGISTRAR, 1]] }, expectAuth)).toBe('registrar');
     expect(escrowAuthorityIssue({ ...ready, weight_threshold: 1 }, expectAuth)).toBe('threshold');
+    const order = { parties: { coinBuyer: USER, coinSeller: MERCHANT }, order: sampleOrder() } as OrderView;
+    expect(authorityIssue(order, ready, ready, REGISTRAR)).toBeNull();
+    expect(authorityIssue(order, { ...ready, account_auths: [[USER, 2], [MERCHANT, 2], [ARBITER, 1], [REGISTRAR, 1]] }, ready, REGISTRAR)).toBe('registrar');
   });
 
   it('收款信息用备注公钥封聊天密钥，再封正文', async () => {
@@ -157,6 +160,41 @@ describe('下单和放币操作', () => {
     const text = new TextDecoder().decode(Uint8Array.from(encoded.match(/../g) ?? [], (hex) => Number.parseInt(hex, 16)));
     expect(text).toContain('"proof":""');
     expect(text.includes(secret)).toBe(false);
+  });
+
+  it('创建托管账户后只由登记账户持有', () => {
+    const op = escrowCreateOp(REGISTRAR, 'cwp2p-esc-0001', `BTS${'A'.repeat(50)}`);
+    const body = op[1] as { registrar: string; referrer: string; referrer_percent: number; name: string; owner: { account_auths: [string, number][] }; active: { account_auths: [string, number][] } };
+    expect(op[0]).toBe('account_create');
+    expect(body.registrar).toBe(REGISTRAR);
+    expect(body.referrer).toBe(REGISTRAR);
+    expect(body.referrer_percent).toBe(0);
+    expect(body.name).toBe('cwp2p-esc-0001');
+    expect(body.owner.account_auths).toEqual([[REGISTRAR, 1]]);
+    expect(body.active.account_auths).toEqual([[REGISTRAR, 1]]);
+    expect(body.owner.account_auths.flat()).not.toContain(PLATFORM);
+  });
+
+  it('挑选托管账户只看登记账户名下的目录', async () => {
+    const controlled = { weight_threshold: 1, account_auths: [[REGISTRAR, 1]], key_auths: [], address_auths: [] };
+    const other = { weight_threshold: 1, account_auths: [[PLATFORM, 1]], key_auths: [], address_auths: [] };
+    const fetchFn = async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { params?: [string, string, unknown[]] };
+      const method = body.params?.[1];
+      const params = body.params?.[2] ?? [];
+      if (method === 'get_storage_info') {
+        expect(params[0]).toBe(REGISTRAR);
+        expect(params[1]).toBe('cwp2p.pool.v1');
+        return Response.json({ result: [{ key: 'pool', value: { accounts: ['1.2.401', ESCROW] } }] });
+      }
+      if (method === 'get_full_accounts') {
+        const ids = params[0] as string[];
+        return Response.json({ result: ids.map((id) => [id, { account: { name: id, owner: id === ESCROW ? controlled : other, active: id === ESCROW ? controlled : other }, balances: [] }]) });
+      }
+      return Response.json({ result: null });
+    };
+    expect(await pickEscrow(null, 'https://node.example', [], fetchFn)).toBeNull();
+    expect(await pickEscrow(REGISTRAR, 'https://node.example', [], fetchFn)).toEqual({ id: ESCROW, controlled: true });
   });
 });
 

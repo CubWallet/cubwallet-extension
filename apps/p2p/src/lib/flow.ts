@@ -1,8 +1,8 @@
 /**
  * 用户下单和商家处理订单要交给 CubWallet 签名的操作。
  * 这里只构造操作，不签名、不广播。
- * 托管账户必须已经由平台创建并写在目录 cwp2p.pool.v1 里，而且仍由平台单独控制。
- * 网页不创建账户，也不修改托管账户权限。
+ * 托管账户必须已经由登记账户创建并写在它名下的目录 cwp2p.pool.v1 里，而且仍由登记账户单独控制。
+ * 网页不创建账户，也不修改托管账户权限。登记账户没配置时不改用平台账户。
  */
 import type { OrderView } from './machine';
 import {
@@ -33,11 +33,11 @@ export function parseEscrowPool(value: unknown, key?: string): string[] {
   return ids;
 }
 
-/** 未分配的托管账户：平台自己的权重达到阈值，没有别的钥匙。 */
-export function platformStillControls(auth: AuthorityView | null | undefined, platform: string): boolean {
+/** 未分配的托管账户：登记账户自己的权重达到阈值，没有别的钥匙。 */
+export function platformStillControls(auth: AuthorityView | null | undefined, registrar: string): boolean {
   if (!auth || auth.weight_threshold < 1) return false;
   if ((auth.key_auths?.length ?? 0) > 0 || (auth.address_auths?.length ?? 0) > 0) return false;
-  const weight = auth.account_auths.find(([id]) => id === platform)?.[1] ?? 0;
+  const weight = auth.account_auths.find(([id]) => id === registrar)?.[1] ?? 0;
   return weight >= auth.weight_threshold;
 }
 
@@ -294,16 +294,16 @@ export function usdFromUnits(amount: string): string {
   return `${neg ? '-' : ''}${frac ? `${whole}.${frac}` : whole.toString()}`;
 }
 
-/** 托管账户的最终权限：买家 2、卖家 2、仲裁人 1、有备用时再加备用仲裁人 1，阈值 3，平台已不在里面。 */
+/** 托管账户的最终权限：买家 2、卖家 2、仲裁人 1、有备用时再加备用仲裁人 1，阈值 3，登记账户已不在里面。 */
 export function escrowAuthorityIssue(
   auth: AuthorityView | null | undefined,
-  expect: { buyer: string; seller: string; arbiter: string; backup?: string; platform: string | null },
+  expect: { buyer: string; seller: string; arbiter: string; backup?: string; registrar: string | null },
 ): string | null {
   if (!auth) return 'missing';
   if ((auth.key_auths?.length ?? 0) > 0 || (auth.address_auths?.length ?? 0) > 0) return 'keys';
   if (auth.weight_threshold !== 3) return 'threshold';
   const got = new Map(auth.account_auths);
-  if (expect.platform && got.has(expect.platform)) return 'platform';
+  if (expect.registrar && got.has(expect.registrar)) return 'registrar';
   const want = new Map<string, number>([[expect.buyer, 2], [expect.seller, 2], [expect.arbiter, 1]]);
   if (expect.backup) want.set(expect.backup, 1);
   if (got.size !== want.size) return 'extra';

@@ -18,7 +18,7 @@ const ISSUE: Record<string, [string, string]> = {
   limit: ['超出单笔限额', 'Outside the order limits'],
   balance: ['商家可用余额不足', 'Merchant available balance is too low'],
   escrow: ['没有可用的托管账户', 'No escrow account is available'],
-  escrow_control: ['托管账户已经不由平台单独控制', 'Escrow is no longer controlled by the platform alone'],
+  escrow_control: ['托管账户已经不由登记账户单独控制', 'Escrow is no longer controlled by the registrar alone'],
   pay: ['广告不支持这个付款方式', 'This payment method is not on the ad'],
   record: ['下单记录没有通过校验', 'The order record failed validation'],
 };
@@ -47,11 +47,11 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
 
   useEffect(() => {
     let alive = true;
-    const api = resolved.platform ? p2pConfig.apiUrls[0] : '';
-    if (!api) { setEscrowReady(true); return; }
-    pickEscrow(resolved.platform, api, orders).then((found) => { if (alive) setEscrow(found); }).catch(() => { if (alive) setEscrow(null); }).finally(() => { if (alive) setEscrowReady(true); });
+    const api = p2pConfig.apiUrls[0];
+    if (!resolved.registrar || !api) { setEscrow(null); setEscrowReady(true); return; }
+    pickEscrow(resolved.registrar, api, orders).then((found) => { if (alive) setEscrow(found); }).catch(() => { if (alive) setEscrow(null); }).finally(() => { if (alive) setEscrowReady(true); });
     return () => { alive = false; };
-  }, [resolved.platform, orders]);
+  }, [resolved.registrar, orders]);
 
   const prepared = useMemo(() => prepareOrder({
     ad: ad.ad, adRef: ad.ref, user: user ?? '', escrow: escrow?.id ?? null, escrowControlled: escrow?.controlled ?? false,
@@ -85,7 +85,7 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
           </select>
         </label>
         <p className="muted small" data-testid="escrow-note">
-          {!escrowReady ? t('正在查找平台托管账户…', 'Looking for a platform escrow…') : escrow?.controlled ? `${t('托管账户', 'Escrow')} ${escrow.id}` : t('没有仍由平台单独控制的托管账户。账户要由平台预先创建并公布，这一页不能创建或分配。', 'No escrow is still controlled by the platform alone. The platform must create and publish one. This page cannot create or assign it.')}
+          {!resolved.registrar ? t('托管账户暂不可用。', 'Escrow is unavailable.') : !escrowReady ? t('正在查找登记账户的托管账户…', 'Looking for a registrar escrow…') : escrow?.controlled ? `${t('托管账户', 'Escrow')} ${escrow.id}` : t('没有仍由登记账户单独控制的托管账户。账户要由登记账户预先创建并公布，这一页不能创建或分配。', 'No escrow is still controlled by the registrar alone. The registrar must create and publish one. This page cannot create or assign it.')}
         </p>
         {!user ? <p className="hint warn-t">{t('请先连接钱包。', 'Connect the wallet first.')}</p> : null}
         {!prepared.ok ? <ul className="issues" data-testid="order-issues">{prepared.issues.map((id) => <li key={id}>{t(ISSUE[id]?.[0] ?? id, ISSUE[id]?.[1] ?? id)}</li>)}</ul> : null}

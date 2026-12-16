@@ -177,12 +177,12 @@ export function rulingLines(order: OrderView, winner: 'buyer' | 'seller', founda
   return lines;
 }
 
-/** 平台账户本人签名创建托管账户。名字带数字。权限先只交给平台，分配时再改成最终多签。 */
-export function escrowCreateOp(platform: string, name: string, memoKey: string): FlowOp {
-  const auth = { weight_threshold: 1, account_auths: [[platform, 1]] as [string, number][], key_auths: [] as [string, number][], address_auths: [] as [string, number][] };
+/** 登记账户签名创建托管账户。名字带数字。创建后 owner 和 active 只由登记账户持有，分配时再改成最终多签。 */
+export function escrowCreateOp(registrar: string, name: string, memoKey: string): FlowOp {
+  const auth = { weight_threshold: 1, account_auths: [[registrar, 1]] as [string, number][], key_auths: [] as [string, number][], address_auths: [] as [string, number][] };
   return ['account_create', {
-    registrar: platform,
-    referrer: platform,
+    registrar,
+    referrer: registrar,
     referrer_percent: 0,
     name,
     owner: auth,

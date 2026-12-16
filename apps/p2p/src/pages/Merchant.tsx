@@ -82,7 +82,7 @@ export function MerchantPage() {
                 const left = order.state === 'ordered' ? remainSecs(order.orderTime, order.acceptSecs, now) : order.state === 'accepted' ? remainSecs(order.acceptTime, order.transferSecs, now) : null;
                 const room = usd - reserved;
                 const escrow = accounts?.get(order.order.escrow);
-                const auth = order.state === 'ordered' ? authorityIssue(order, escrow?.owner, escrow?.active, resolved.platform) : null;
+                const auth = order.state === 'ordered' ? authorityIssue(order, escrow?.owner, escrow?.active, resolved.registrar) : null;
                 return (
                   <tr key={order.id}>
                     <td><a href={`#/order/${order.id}`}>{formatUsdAmount(order.order.amount.amount)} USD</a><div className="muted small">{t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price)}</div></td>

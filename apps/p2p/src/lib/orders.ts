@@ -100,20 +100,28 @@ export async function loadEscrowProposals(apiUrl: string, escrow: string, fetchF
   });
 }
 
-export async function pickEscrow(platform: string | null, apiUrl: string, orders: readonly OrderView[], fetchFn: FetchLike = fetch): Promise<{ id: string; controlled: boolean } | null> {
-  if (!platform) return null;
-  const rows = await nodeCall(apiUrl, 'custom_operations', 'get_storage_info', [platform, ESCROW_CATALOG, null, 100, null], fetchFn) as { key?: string; value?: unknown }[];
-  const used = new Set(orders.filter((order) => !['done', 'expired', 'settled', 'nopay_dispute', 'nopay_refund'].includes(order.state)).map((order) => order.order.escrow));
-  const free = rows.flatMap((row) => parseEscrowPool(row.value, row.key)).filter((id) => !used.has(id));
+export async function loadEscrowCatalog(registrar: string, apiUrl: string, fetchFn: FetchLike = fetch): Promise<string[]> {
+  const rows = await nodeCall(apiUrl, 'custom_operations', 'get_storage_info', [registrar, ESCROW_CATALOG, null, 100, null], fetchFn) as { key?: string; value?: unknown }[];
+  if (!Array.isArray(rows)) return [];
+  return [...new Set(rows.flatMap((row) => parseEscrowPool(row?.value, row?.key)))];
+}
+
+export async function pickEscrow(registrar: string | null, apiUrl: string, orders: readonly OrderView[], fetchFn: FetchLike = fetch): Promise<{ id: string; controlled: boolean } | null> {
+  if (!registrar) return null;
+  const free = (await loadEscrowCatalog(registrar, apiUrl, fetchFn)).filter((id) => !usedEscrow(orders).has(id));
   if (!free.length) return null;
   const accounts = await loadAccounts(apiUrl, free.slice(0, 8), fetchFn);
   for (const id of free) {
     const account = accounts.get(id);
     const owner = account?.owner as AuthorityView | undefined;
     const active = account?.active as AuthorityView | undefined;
-    if (platformStillControls(owner, platform) && platformStillControls(active, platform)) return { id, controlled: true };
+    if (platformStillControls(owner, registrar) && platformStillControls(active, registrar)) return { id, controlled: true };
   }
   return { id: free[0]!, controlled: false };
+}
+
+function usedEscrow(orders: readonly OrderView[]): Set<string> {
+  return new Set(orders.filter((order) => !['done', 'expired', 'settled', 'nopay_dispute', 'nopay_refund'].includes(order.state)).map((order) => order.order.escrow));
 }
 
 async function loadEscrowTransfers(config: P2pConfig, escrows: readonly string[], fetchFn: FetchLike, now: Date): Promise<ChainOp[]> {

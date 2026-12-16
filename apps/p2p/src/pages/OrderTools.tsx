@@ -19,7 +19,7 @@ const AUTH: Record<string, [string, string]> = {
   missing: ['还没有读到托管账户权限，暂时不能接受。', 'Escrow authority is not loaded yet, so this order cannot be accepted.'],
   keys: ['托管账户权限里还有钥匙，还不是最终的账户多签，暂时不能接受。', 'Escrow still has key authorities, so it cannot be accepted.'],
   threshold: ['托管账户阈值不是 3，暂时不能接受。', 'Escrow threshold is not 3, so it cannot be accepted.'],
-  platform: ['平台账户还在托管权限里，暂时不能接受。', 'The platform is still on the escrow authority, so it cannot be accepted.'],
+  registrar: ['登记账户还在托管权限里，暂时不能接受。', 'The registrar is still on the escrow authority, so it cannot be accepted.'],
   buyer: ['买家权重不是 2，暂时不能接受。', 'The buyer weight is not 2, so it cannot be accepted.'],
   seller: ['卖家权重不是 2，暂时不能接受。', 'The seller weight is not 2, so it cannot be accepted.'],
   arbiter: ['所选仲裁人权重不是 1，暂时不能接受。', 'The chosen arbiter weight is not 1, so it cannot be accepted.'],
@@ -27,13 +27,13 @@ const AUTH: Record<string, [string, string]> = {
   extra: ['托管账户成员和订单不一致，暂时不能接受。', 'Escrow members do not match the order, so it cannot be accepted.'],
 };
 
-export function authorityIssue(order: OrderView, owner: unknown, active: unknown, platform: string | null): string | null {
+export function authorityIssue(order: OrderView, owner: unknown, active: unknown, registrar: string | null): string | null {
   const expect = {
     buyer: order.parties.coinBuyer,
     seller: order.parties.coinSeller,
     arbiter: order.order.arbiter,
     ...(order.order.backup_arbiter ? { backup: order.order.backup_arbiter } : {}),
-    platform,
+    registrar,
   };
   return escrowAuthorityIssue(owner as AuthorityView | undefined, expect) ?? escrowAuthorityIssue(active as AuthorityView | undefined, expect);
 }

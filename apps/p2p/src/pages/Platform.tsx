@@ -5,7 +5,8 @@ import { STATUS_LABEL } from '../lib/labels';
 import type { OrderState, OrderView } from '../lib/machine';
 import { approveProposal } from '../lib/flow';
 import { assignEscrowOp, committeeWrap, depositSlashOp, depositSlashProposal, escrowCreateOp } from '../lib/later';
-import { loadAccountTransfers, loadEscrowProposals, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
+import { platformStillControls, type AuthorityView } from '../lib/flow';
+import { loadAccountTransfers, loadEscrowCatalog, loadEscrowProposals, ordersFromSnapshot, type EscrowProposal } from '../lib/orders';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
 import { TRX_RE } from '../lib/protocol';
 import { useWallet } from '../lib/wallet-ctx';
@@ -20,6 +21,7 @@ export function PlatformPage({ id }: { id?: string }) {
   const [ads, setAds] = useState<ListedAd[]>([]);
   const [accounts, setAccounts] = useState<Awaited<ReturnType<typeof loadAccounts>> | null>(null);
   const [platform, setPlatform] = useState<string | null | undefined>(undefined);
+  const [registrar, setRegistrar] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [state, setState] = useState<OrderState | ''>('');
@@ -33,6 +35,7 @@ export function PlatformPage({ id }: { id?: string }) {
       const resolved = resolveConfig(p2pConfig, snap.published);
       if (!alive) return;
       setPlatform(resolved.platform);
+      setRegistrar(resolved.registrar);
       if (!resolved.platform || me !== resolved.platform) { setOrders([]); return; }
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
       const rows = await ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits });
@@ -54,7 +57,7 @@ export function PlatformPage({ id }: { id?: string }) {
       {error ? <p className="hint warn-t">{error}</p> : null}
       {platform === undefined && !error ? <p className="muted">{t('正在读取…', 'Reading…')}</p> : null}
       {platform === null ? <div className="banner warn" data-testid="platform-unset">{t('平台账户还没配置，暂时不能打开管理内容。', 'The platform account is not configured, so the admin view stays closed.')}</div> : null}
-      {platform && me !== platform ? <p className="muted" data-testid="platform-locked">{t('只有平台账户登录后才显示订单。当前页面只读，不签名。', 'Orders are shown only while the platform account is connected. This page is read-only.')}</p> : null}
+      {platform && me !== platform && me !== registrar ? <p className="muted" data-testid="platform-locked">{t('平台订单只在平台账户登录后显示。创建和分配托管账户只在登记账户登录后签名。', 'Orders are shown only while the platform account is connected. Creating and assigning escrow accounts is signed only by the registrar.')}</p> : null}
       {platform && me === platform ? (
         <>
           <div className="filter-row">
@@ -102,9 +105,43 @@ export function PlatformPage({ id }: { id?: string }) {
             </tbody>
           </table>
           <MerchantDesk ads={ads} orders={orders ?? []} accounts={accounts} now={Math.floor(Date.now() / 1000)} platform={platform} />
-          <EscrowDesk me={me} onSign={async (ops) => { await wallet.sign(ops); }} />
+          <ComplaintDesk me={me} onSign={async (ops) => { await wallet.sign(ops); }} />
+          {registrar ? <PoolStatus registrar={registrar} /> : <p className="muted" data-testid="registrar-missing">{t('登记账户还没配置，托管账户暂不可用。', 'The registrar is not configured, so escrow is unavailable.')}</p>}
         </>
       ) : null}
+      {registrar && me === registrar ? <EscrowDesk me={me} onSign={async (ops) => { await wallet.sign(ops); }} /> : null}
+    </section>
+  );
+}
+
+function PoolStatus({ registrar }: { registrar: string }) {
+  const t = useT();
+  const [rows, setRows] = useState<{ id: string; controlled: boolean }[] | null>(null);
+  useEffect(() => {
+    const api = p2pConfig.apiUrls[0];
+    if (!api) return;
+    let alive = true;
+    loadEscrowCatalog(registrar, api).then(async (ids) => {
+      const accounts = await loadAccounts(api, ids.slice(0, 100)).catch(() => new Map());
+      if (!alive) return;
+      setRows(ids.map((id) => {
+        const account = accounts.get(id);
+        const owner = account?.owner as AuthorityView | undefined;
+        const active = account?.active as AuthorityView | undefined;
+        return { id, controlled: platformStillControls(owner, registrar) && platformStillControls(active, registrar) };
+      }));
+    }).catch(() => { if (alive) setRows([]); });
+    return () => { alive = false; };
+  }, [registrar]);
+  return (
+    <section data-testid="escrow-pool">
+      <h2>{t('托管池', 'Escrow pool')}</h2>
+      <p className="muted small">{t('只读。池子记在登记账户名下，平台账户不能在这里签名。', 'Read only. The pool is stored on the registrar. The platform account cannot sign it here.')}</p>
+      <ul>
+        {rows === null ? <li className="muted">{t('正在读取…', 'Reading…')}</li> : null}
+        {rows && rows.length === 0 ? <li className="muted">{t('登记账户还没有公布托管账户。', 'The registrar has not published an escrow account.')}</li> : null}
+        {rows?.map((row) => <li key={row.id}>{row.id} · {row.controlled ? t('仍由登记账户单独控制', 'Still controlled by the registrar') : t('已分配', 'Assigned')}</li>)}
+      </ul>
     </section>
   );
 }
@@ -116,10 +153,6 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
   const [seller, setSeller] = useState('1.2.');
   const [arbiter, setArbiter] = useState('1.2.');
   const [backup, setBackup] = useState('');
-  const [deposit, setDeposit] = useState('1.2.');
-  const [merchant, setMerchant] = useState('1.2.');
-  const [slashTx, setSlashTx] = useState('');
-  const [proposal, setProposal] = useState('');
   const [memoKey, setMemoKey] = useState('BTS');
   const [count, setCount] = useState('2');
   const [spare, setSpare] = useState('1');
@@ -127,14 +160,14 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
   return (
     <section data-testid="escrow-desk">
       <h2>{t('托管账户', 'Escrow accounts')}</h2>
-      <p className="muted small">{t('由平台账户在钱包里签名。这里不自动签名，也不创建持有密钥的程序。批量读取账户时按 100 个一组。', 'The platform account signs in the wallet. This page does not sign by itself. Account reads are batched in groups of 100.')}</p>
+      <p className="muted small">{t('登记账户只负责托管账户。自动签名程序上线前，可以由登记账户在钱包里手动签名。页面不保存私钥，也不创建持有密钥的程序。', 'The registrar only handles escrow accounts. Until an automatic signer is available, the registrar can sign in the wallet. This page does not keep keys or create a program that holds keys.')}</p>
       <form className="ad-form" onSubmit={(e) => e.preventDefault()}>
         <label>{t('托管账户', 'Escrow')}<input value={escrow} onChange={(e) => setEscrow(e.target.value)} /></label>
         <label>{t('买家', 'Buyer')}<input value={buyer} onChange={(e) => setBuyer(e.target.value)} /></label>
         <label>{t('卖家', 'Seller')}<input value={seller} onChange={(e) => setSeller(e.target.value)} /></label>
         <label>{t('仲裁人', 'Arbiter')}<input value={arbiter} onChange={(e) => setArbiter(e.target.value)} /></label>
         <label>{t('备用仲裁人', 'Backup')}<input value={backup} onChange={(e) => setBackup(e.target.value)} /></label>
-        <button type="submit" className="trade-btn buy" onClick={(e) => { e.preventDefault(); void onSign([assignEscrowOp(escrow, buyer, seller, arbiter, backup || undefined)]); }}>{t('设置最终权限并移除平台', 'Set the final authority')}</button>
+        <button type="submit" className="trade-btn buy" onClick={(e) => { e.preventDefault(); void onSign([assignEscrowOp(escrow, buyer, seller, arbiter, backup || undefined)]); }}>{t('设置最终权限并移除登记账户', 'Set the final authority')}</button>
       </form>
       <form className="ad-form" data-testid="escrow-create" onSubmit={(e) => {
         e.preventDefault();
@@ -145,14 +178,25 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
         void onSign(all.map((name) => escrowCreateOp(me, name, memoKey)));
       }}>
         <h2>{t('批量创建', 'Batch create')}</h2>
-        <p className="muted small">{t('由平台账户签名。登记人是平台自己。协议要求的关联账户和百分比都设成平台自己和 0。名字带数字。创建后权限仍由平台持有，分配时再改成最终多签。', 'The platform account signs. The registrar is the platform account. The protocol account and percent fields are the platform itself and 0. Names contain digits. The platform keeps control until assignment.')}</p>
+        <p className="muted small">{t('由登记账户在钱包里签名。名字带数字。创建后权限只由登记账户持有，分配给订单时再改成最终多签。', 'The registrar signs in the wallet. Names contain digits. The registrar keeps sole control until an account is assigned to an order.')}</p>
         <label>{t('托管数量', 'Escrow count')}<input value={count} onChange={(e) => setCount(e.target.value)} data-testid="escrow-count" /></label>
         <label>{t('备用数量', 'Spare count')}<input value={spare} onChange={(e) => setSpare(e.target.value)} data-testid="spare-count" /></label>
         <label>{t('备注公钥', 'Memo public key')}<input value={memoKey} onChange={(e) => setMemoKey(e.target.value)} data-testid="escrow-memo" /></label>
         <button type="submit" className="trade-btn buy" data-testid="create-escrow">{t('签名创建', 'Sign and create')}</button>
         <ul>{names.map((name) => <li key={name}>{name}</li>)}</ul>
       </form>
-      <form className="ad-form" data-testid="slash-form" onSubmit={(e) => { e.preventDefault(); void onSign([depositSlashProposal(me, deposit, me, '50000000', Math.floor(Date.now() / 1000))]); }}>
+    </section>
+  );
+}
+
+function ComplaintDesk({ me, onSign }: { me: string; onSign: (ops: [string, Record<string, unknown>][]) => Promise<void> }) {
+  const t = useT();
+  const [deposit, setDeposit] = useState('1.2.');
+  const [merchant, setMerchant] = useState('1.2.');
+  const [slashTx, setSlashTx] = useState('');
+  const [proposal, setProposal] = useState('');
+  return (
+    <form className="ad-form" data-testid="slash-form" onSubmit={(e) => { e.preventDefault(); void onSign([depositSlashProposal(me, deposit, me, '50000000', Math.floor(Date.now() / 1000))]); }}>
         <h2>{t('投诉与扣除', 'Complaints')}</h2>
         <p className="muted small">{t('先由平台创建扣除提案。平台和委员会都批准后提案才执行。扣除记录要等转账上链，填那笔交易的 40 位 ID，不能先写空交易号。', 'The platform creates the deduction proposal first. Both the platform and the committee must approve it. The slash record waits for the transfer and uses that 40-character transaction id.')}</p>
         <label>{t('商家', 'Merchant')}<input value={merchant} onChange={(e) => setMerchant(e.target.value)} /></label>
@@ -167,8 +211,7 @@ export function EscrowDesk({ me, onSign }: { me: string; onSign: (ops: [string, 
         <p className="muted small">{t('委员会账户不能直接发交易。当前账户再套一层提案，里面替委员会账户批准上面的扣除提案，审核期 3600 秒。其他在任委员用自己的账户批准这层提案，到期后才会执行。这会多一笔提案费用。', 'The committee account cannot send a normal transaction. This account opens another proposal that approves the deduction for the committee, with a 3600 second review. Other sitting members approve that proposal with their own accounts. It costs an extra proposal fee.')}</p>
         <label>{t('转账交易', 'Transfer id')}<input value={slashTx} onChange={(e) => setSlashTx(e.target.value)} data-testid="slash-tx" /></label>
         <button type="button" className="ghost" disabled={!TRX_RE.test(slashTx) || /^0+$/.test(slashTx)} onClick={() => void onSign([depositSlashOp(me, merchant, deposit, '50000000', me, 'complaint', slashTx, Math.floor(Date.now() / 1000))])}>{t('写入扣除记录', 'Write the slash record')}</button>
-      </form>
-    </section>
+    </form>
   );
 }
 

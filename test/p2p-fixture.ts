@@ -9,6 +9,7 @@ export const BACKUP = '1.2.301';
 export const ESCROW = '1.2.400';
 export const FOUNDATION = '1.2.500';
 export const PLATFORM = '1.2.600';
+export const REGISTRAR = '1.2.610';
 export const DEPOSIT = '1.2.700';
 export const TRX = 'ab'.repeat(20);
 export const RULES = '双方同意按当时公布的规则处理争议。';

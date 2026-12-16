@@ -4,12 +4,16 @@
  *
  * 平台账户是信任根：只有它发布的参数、仲裁人名单和仲裁规则才会被采用。
  * 平台账户为空时，这些链上记录一律不采用，时限退回已确定的暂定默认值。
+ * 托管登记账户只负责创建和分配托管账户。它可以写在代码里，没写时采用平台账户最新发布的 params.registrar。
+ * 评级发布账户同样可以写在代码里，没写时采用 params.rating_publisher。登记账户不能发布这些全局记录。
  */
 import { ACCOUNT_RE, COMMITTEE_ACCOUNT, limitsFromParams, type ArbRulesRecord, type Limits, type ParamsRecord } from './protocol';
 
 export interface P2pConfig {
   platformAccount: string | null;
   foundationAccount: string | null;
+  /** 托管登记账户。为空时改用平台账户最新发布的 params.registrar。不要在这里写真实账户。 */
+  registrarAccount: string | null;
   arbiterIds: string[];
   ratingPublisher: string | null;
   esUrl: string;
@@ -20,6 +24,7 @@ export interface P2pConfig {
 export const p2pConfig: P2pConfig = {
   platformAccount: null,
   foundationAccount: null,
+  registrarAccount: null,
   arbiterIds: [],
   ratingPublisher: null,
   esUrl: 'https://es.bitshares.dev',
@@ -40,6 +45,8 @@ export interface PublishedConfig {
 export interface ResolvedConfig {
   platform: string | null;
   foundation: string | null;
+  /** 托管登记账户。代码优先；平台账户未配置时不采用链上 params。 */
+  registrar: string | null;
   arbiters: string[];
   ratingPublisher: string | null;
   limits: Limits;
@@ -50,14 +57,14 @@ export interface ResolvedConfig {
 
 export function resolveConfig(config: P2pConfig, published: PublishedConfig): ResolvedConfig {
   const platform = accountOrNull(config.platformAccount);
-  const ratingPublisher = accountOrNull(config.ratingPublisher);
   const configuredArbiters = config.arbiterIds.filter((id) => ACCOUNT_RE.test(id));
   if (!platform) {
     return {
       platform: null,
       foundation: accountOrNull(config.foundationAccount),
+      registrar: accountOrNull(config.registrarAccount),
       arbiters: configuredArbiters,
-      ratingPublisher,
+      ratingPublisher: accountOrNull(config.ratingPublisher),
       limits: limitsFromParams(null),
       rules: null,
       unconfigured: true,
@@ -70,8 +77,9 @@ export function resolveConfig(config: P2pConfig, published: PublishedConfig): Re
   return {
     platform,
     foundation: accountOrNull(config.foundationAccount) ?? fromParams,
+    registrar: accountOrNull(config.registrarAccount) ?? accountOrNull(params?.registrar),
     arbiters: list ?? configuredArbiters,
-    ratingPublisher,
+    ratingPublisher: accountOrNull(config.ratingPublisher) ?? accountOrNull(params?.rating_publisher),
     limits: limitsFromParams(params),
     rules,
     unconfigured: false,

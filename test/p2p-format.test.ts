@@ -3,7 +3,7 @@ import { decodeRecord, encodeRecord, fiatCents, formatFiat, orderIdFromLoc, pref
 import { decodeCustomData, encodeEventData, encodeStorageData, encodeStorageRecord } from '../apps/p2p/src/lib/storage';
 import { CATALOG } from '../apps/p2p/src/lib/protocol';
 import { resolveConfig, p2pConfig } from '../apps/p2p/src/lib/config';
-import { FOUNDATION, PLATFORM, RULES, RULES_SHA, sampleAd, sampleOrder } from './p2p-fixture';
+import { FOUNDATION, PLATFORM, REGISTRAR, RULES, RULES_SHA, sampleAd, sampleOrder } from './p2p-fixture';
 
 describe('法币 P2P 记录格式', () => {
   it('规范 JSON 往返，键序不影响哈希', () => {
@@ -110,5 +110,65 @@ describe('法币 P2P 记录格式', () => {
     expect(resolved.limits.bond).toBe('50000000');
     expect(resolved.limits.acceptSecs).toBe(900);
     expect(resolved.limits.paySecs).toBe(1800);
+    expect(resolved.registrar).toBeNull();
+    expect(resolved.ratingPublisher).toBeNull();
+  });
+
+  it('登记账户和评级发布账户优先用代码，否则用平台账户最新的 params', () => {
+    const chain = paramsRecord({ registrar: REGISTRAR, rating_publisher: '1.2.611', foundation: FOUNDATION });
+    const older = paramsRecord({ registrar: '1.2.612', rating_publisher: '1.2.613', accept_secs: 1 });
+    const stranger = paramsRecord({ registrar: '1.2.614', rating_publisher: '1.2.615' });
+    const published = {
+      params: [
+        { payer: PLATFORM, record: older, at: 1 },
+        { payer: '1.2.9', record: stranger, at: 9 },
+        { payer: PLATFORM, record: chain, at: 2 },
+      ],
+      arbiters: [],
+      rules: [],
+    };
+    const fromChain = resolveConfig({ ...p2pConfig, platformAccount: PLATFORM }, published);
+    expect(fromChain.registrar).toBe(REGISTRAR);
+    expect(fromChain.ratingPublisher).toBe('1.2.611');
+    expect(fromChain.foundation).toBe(FOUNDATION);
+    expect(fromChain.limits.acceptSecs).toBe(900);
+    const coded = resolveConfig({ ...p2pConfig, platformAccount: PLATFORM, registrarAccount: '1.2.620', ratingPublisher: '1.2.621', foundationAccount: '1.2.622' }, published);
+    expect(coded.registrar).toBe('1.2.620');
+    expect(coded.ratingPublisher).toBe('1.2.621');
+    expect(coded.foundation).toBe('1.2.622');
+    const closed = resolveConfig(p2pConfig, published);
+    expect(closed.unconfigured).toBe(true);
+    expect(closed.registrar).toBeNull();
+    expect(closed.ratingPublisher).toBeNull();
+    const codedWithoutPlatform = resolveConfig({ ...p2pConfig, registrarAccount: REGISTRAR, ratingPublisher: '1.2.621' }, published);
+    expect(codedWithoutPlatform.unconfigured).toBe(true);
+    expect(codedWithoutPlatform.registrar).toBe(REGISTRAR);
+    expect(codedWithoutPlatform.ratingPublisher).toBe('1.2.621');
+  });
+
+  it('params 的 registrar 和 rating_publisher 能往返', () => {
+    const record = paramsRecord({ registrar: REGISTRAR, rating_publisher: '1.2.611' });
+    const decoded = decodeRecord(record);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok || decoded.record.t !== 'params') return;
+    expect(decoded.record.registrar).toBe(REGISTRAR);
+    expect(decoded.record.rating_publisher).toBe('1.2.611');
+    const again = decodeRecord(encodeRecord(decoded.record));
+    expect(again.ok).toBe(true);
+    if (!again.ok || again.record.t !== 'params') return;
+    expect(again.record.registrar).toBe(REGISTRAR);
+    expect(again.record.rating_publisher).toBe('1.2.611');
+    expect(decodeRecord({ ...record, registrar: 'not-an-account' }).ok).toBe(false);
+    expect(decodeRecord({ ...record, rating_publisher: '1.2.no' }).ok).toBe(false);
   });
 });
+
+function paramsRecord(over: Record<string, unknown> = {}) {
+  return {
+    p: 'cwp2p' as const, v: 1 as const, t: 'params' as const, accept_secs: 900, transfer_secs: 900, pay_secs: 1800, release_secs: 1800,
+    settle_secs: 7200, statement_secs: 43200, arb_secs: 86400, bond: '50000000', bond_asset: '1.3.0',
+    display_deposit: '1000000000', display_deposit_asset: '1.3.0', display_refund_secs: 2419200,
+    max_order: '50000000', max_order_asset: '1.3.121', fiat: 'CNY' as const, asset: '1.3.121', pay: ['alipay', 'wechat', 'bank'] as const, ts: 10,
+    ...over,
+  };
+}

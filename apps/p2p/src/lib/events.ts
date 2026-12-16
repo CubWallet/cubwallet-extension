@@ -302,6 +302,7 @@ export function orderMatchesAd(order: OrderRecord, ad: AdRecord, parties: Partie
   return null;
 }
 
+/** 全局记录只认平台账户，评级只认评级发布账户。登记账户没有任何全局记录权限。 */
 export function globalSignerOk(record: P2pRecord, signers: string[], platform: string | null, ratingPublisher: string | null): boolean {
   const only = (id: string | null) => !!id && signers.length > 0 && signers.every((s) => s === id);
   switch (record.t) {
