@@ -16,6 +16,7 @@ import { phrasePublicKeys } from '../lib/backup';
 import { popupBounds } from '../lib/popup-position';
 import { faucetRequestBody, faucetRegisterUrl } from '../lib/faucet';
 import { encryptMemo, decryptMemo, randomNonce } from '../lib/memo';
+import { parseMemoRequest } from '../lib/memo-request';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import {
   deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation, requiredAuthorities,
@@ -1005,6 +1006,8 @@ interface Pending {
   bytes?: Uint8Array;
   /** Exact bytes for a message signature. Not a transaction. */
   messageBytes?: Uint8Array;
+  /** bts_memoCrypt 的明文或密文。只留在后台，确认页看不到私钥。 */
+  memoJob?: import('../lib/memo-request').MemoRequest;
   windowId?: number;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
@@ -1728,6 +1731,11 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
   }
   if (p.view.kind === 'message') {
     const result = await signStoredMessage(p);
+    finish(id, { value: result });
+    return result;
+  }
+  if (p.view.kind === 'memo') {
+    const result = await runMemoJob(p);
     finish(id, { value: result });
     return result;
   }
@@ -3553,6 +3561,87 @@ async function openMessageApproval(origin: string, n: NetworkId, meta: Awaited<R
   return pr;
 }
 
+async function openMemoApproval(origin: string, n: NetworkId, params: unknown): Promise<unknown> {
+  const prepared = parseMemoRequest(params, await permittedAccounts(origin, n));
+  const net = NETWORKS[n];
+  const view: ApprovalView = {
+    id: crypto.randomUUID(),
+    kind: 'memo',
+    origin,
+    network: n,
+    chainId: net.chainId,
+    prefix: net.prefix,
+    createdAt: Date.now(),
+    memo: {
+      action: prepared.action,
+      accountId: prepared.accountId,
+      accountName: prepared.accountName,
+      peer: prepared.peer,
+      purpose: prepared.purpose,
+      preview: prepared.text ? prepared.text.slice(0, 180) : undefined,
+    },
+  };
+  const pr = openApproval(view);
+  const row = pending.get(view.id);
+  if (row) row.memoJob = prepared;
+  return pr;
+}
+
+async function runMemoJob(p: Pending): Promise<unknown> {
+  const job = p.memoJob;
+  const view = p.view;
+  if (view.kind !== 'memo' || !job || !view.memo) throw new Error('internal: memo missing');
+  const mine = await readChainMemo(view.network, job.accountId);
+  const otherPub = job.action === 'encrypt' || job.action === 'sealChatKey' ? (await readChainMemo(view.network, job.peer)).memoPub : job.peer;
+  return withVault(async (data) => {
+    const acc = data.accounts.find((a) => a.id === job.accountId && a.chainId === NETWORKS[view.network].chainId);
+    const priv = findMemoPrivateKey((acc?.keys ?? []).map((k) => ({ role: k.role, privHex: k.priv })), mine.memoPub, view.prefix);
+    if (!priv) throw new Error(`本钱包没有账户 ${view.memo!.accountName} 当前的备注私钥`);
+    try {
+      if (job.action === 'encrypt' && job.text) {
+        const nonce = randomNonce();
+        const ct = await encryptMemo(priv, parsePublicKey(otherPub).bytes, nonce, job.text);
+        return { from: mine.memoPub, to: otherPub, nonce, cipher: bytesToB64(ct) };
+      }
+      if (job.action === 'decrypt' && job.nonce && job.cipher) {
+        const text = await decryptMemo(priv, parsePublicKey(otherPub).bytes, job.nonce, b64ToBytes(job.cipher));
+        return { text };
+      }
+      if (job.action === 'sealChatKey') {
+        const chatKey = crypto.getRandomValues(new Uint8Array(32));
+        try {
+          const nonce = randomNonce();
+          const ct = await encryptMemo(priv, parsePublicKey(otherPub).bytes, nonce, bytesToHex(chatKey));
+          return { from_key: mine.memoPub, to_key: otherPub, nonce, cipher: bytesToB64(ct), chatKey: bytesToHex(chatKey) };
+        } finally {
+          wipe(chatKey);
+        }
+      }
+      if (job.action === 'openChatKey' && job.nonce && job.cipher) {
+        const text = await decryptMemo(priv, parsePublicKey(otherPub).bytes, job.nonce, b64ToBytes(job.cipher));
+        if (!/^[0-9a-f]{64}$/i.test(text)) throw new Error('解开的不是订单聊天密钥');
+        return { chatKey: text.toLowerCase() };
+      }
+      throw new Error('备注请求不完整');
+    } finally {
+      wipe(priv);
+    }
+  });
+}
+
+function bytesToB64(bytes: Uint8Array): string {
+  let text = '';
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text);
+}
+
+function b64ToBytes(text: string): Uint8Array {
+  const raw = atob(text);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
 async function handleDapp(origin: string, method: string, params: any): Promise<unknown> {
   const meta = await store.getMeta();
   const n = meta.network;
@@ -3596,6 +3685,8 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
     }
     case 'bts_signMessage':
       return openMessageApproval(origin, n, meta, params);
+    case 'bts_memoCrypt':
+      return openMemoApproval(origin, n, params);
     default:
       throw new Error(`不支持的方法: ${method}`);
   }

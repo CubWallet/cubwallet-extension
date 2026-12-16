@@ -59,6 +59,11 @@ function App() {
           setDone(t('已授权连接', 'Connected'));
           setTimeout(() => window.close(), 1200);
         })} onReject={reject} />
+      ) : view.kind === 'memo' ? (
+        <MemoCrypt view={view} busy={busy} onApprove={() => run(async () => {
+          await send({ type: 'resolveApproval', id, approved: true });
+          setDone(t('已完成备注加解密', 'Memo cryptography finished'));
+        })} onReject={reject} />
       ) : view.kind === 'message' ? (
         <SignMessage view={view} busy={busy} onApprove={() => run(async () => {
           await send({ type: 'resolveApproval', id, approved: true });
@@ -123,6 +128,37 @@ function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy
         disabled={busy || sel.length === 0}
         busy={busy}
       />
+    </>
+  );
+}
+
+function MemoCrypt({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: boolean; onApprove: () => void; onReject: () => void }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const memo = view.memo;
+  if (!memo) return <div className="page"><button type="button" onClick={onReject}>{t('拒绝', 'Reject')}</button></div>;
+  const action = memo.action === 'encrypt' ? t('加密一段文字给对方', 'Encrypt text for the other account')
+    : memo.action === 'decrypt' ? t('解密对方发来的内容', 'Decrypt a message from the other account')
+    : memo.action === 'sealChatKey' ? t('生成订单聊天密钥并加密给对方。密钥会交给这个网站，用于之后的订单消息。备注私钥不会离开钱包。', 'Create an order chat key and encrypt it for the other account. The site receives the chat key for later messages. The memo private key stays in the wallet.')
+    : t('解开订单聊天密钥。解开后的密钥会交给这个网站。备注私钥不会离开钱包。', 'Open an order chat key. The site receives that key. The memo private key stays in the wallet.');
+  return (
+    <>
+      <header className="approval-head">
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
+        <h1>{t('备注加密', 'Memo cryptography')}</h1>
+      </header>
+      <div className="approval-body" data-testid="memo-approval">
+        <p>{action}</p>
+        <table>
+          <tbody>
+            <tr><td>{t('账户', 'Account')}</td><td>{memo.accountName} <span className="muted small">{memo.accountId}</span></td></tr>
+            <tr><td>{t('对方', 'Peer')}</td><td>{memo.peer}</td></tr>
+            <tr><td>{t('用途', 'Purpose')}</td><td data-testid="memo-purpose">{memo.purpose}</td></tr>
+            {memo.preview ? <tr><td>{t('内容', 'Text')}</td><td>{memo.preview}</td></tr> : null}
+          </tbody>
+        </table>
+      </div>
+      <ConfirmFooter onReject={onReject} onApprove={onApprove} rejectLabel={t('拒绝', 'Reject')} approveLabel={t('确认', 'Approve')} disabled={busy} busy={busy} />
     </>
   );
 }

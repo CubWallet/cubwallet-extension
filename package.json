@@ -33,6 +33,9 @@
     "trade:dev": "vite --config apps/trade/vite.config.ts",
     "trade:build": "tsc --noEmit -p apps/trade/tsconfig.json && vite build --config apps/trade/vite.config.ts",
     "trade:preview": "vite preview --config apps/trade/vite.config.ts",
+    "p2p:dev": "vite --config apps/p2p/vite.config.ts",
+    "p2p:build": "tsc --noEmit -p apps/p2p/tsconfig.json && vite build --config apps/p2p/vite.config.ts",
+    "p2p:preview": "vite preview --config apps/p2p/vite.config.ts",
     "docs:build": "node scripts/build-docs.mjs"
   },
   "dependencies": {
