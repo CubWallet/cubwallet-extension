@@ -6,8 +6,8 @@ import { useWallet } from '../lib/wallet-ctx';
 const WALLET_URL = 'https://github.com/CubWallet/cubwallet-extension/releases';
 
 const NAV: { id: PageId; zh: string; en: string }[] = [
-  { id: 'ads', zh: '广告', en: 'Ads' },
-  { id: 'orders', zh: '我的订单', en: 'Orders' },
+  { id: 'ads', zh: '交易', en: 'Trade' },
+  { id: 'orders', zh: '订单', en: 'Orders' },
   { id: 'merchant', zh: '商家', en: 'Merchant' },
   { id: 'arbiter', zh: '仲裁', en: 'Arbiter' },
   { id: 'platform', zh: '平台', en: 'Platform' },

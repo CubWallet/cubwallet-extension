@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyze } from '../apps/p2p/src/lib/machine';
-import { merchantCredit, sortAds } from '../apps/p2p/src/lib/listing';
+import { adMatchesFilters, cnyLimit, formatUsdAmount, merchantCredit, sortAds } from '../apps/p2p/src/lib/listing';
 import { ARBITER, BOND, ESCROW, FOUNDATION, MERCHANT, USD_AMOUNT, USER, ctx, custom, resetSeq, sampleAd, sampleOrder, transfer } from './p2p-fixture';
 
 const BTS = '1.3.0';
@@ -148,6 +148,14 @@ describe('订单状态机', () => {
     ], MERCHANT, 2_000);
     expect(credit.trades).toBe(1);
     expect(credit.rate).toBe(0.5);
+    const ad = sampleAd();
+    expect(cnyLimit('1000000', '7.20')).toBe('720.00');
+    expect(cnyLimit('1', '7.20')).toBe('0.01');
+    expect(formatUsdAmount('70615200')).toBe('7,061.52');
+    expect(adMatchesFilters(ad, { amountCents: 72000n })).toBe(true);
+    expect(adMatchesFilters(ad, { amountCents: 1n })).toBe(false);
+    expect(adMatchesFilters(ad, { pay: 'wechat' })).toBe(false);
+    expect(adMatchesFilters(ad, { pay: 'alipay' })).toBe(true);
   });
 });
 

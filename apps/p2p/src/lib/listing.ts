@@ -2,7 +2,7 @@
  * 广告列表：价格最优，同价按更新时间早的在前。
  * 成交数和成交率只根据已算出的订单，不在这里读链。
  */
-import { COMMITTEE_ACCOUNT, parseDecimal, type AdRecord, type Limits } from './protocol';
+import { COMMITTEE_ACCOUNT, fiatCents, formatFiat, parseDecimal, type AdRecord, type Limits, type PayMethod } from './protocol';
 import type { OrderState, OrderView } from './machine';
 
 export interface ChainAuthority {
@@ -71,6 +71,56 @@ export function isDisplayAuthority(auth: ChainAuthority | null | undefined, merc
     if (got.get(id) !== 1) return false;
   }
   return true;
+}
+
+/** 单笔限额的法币金额：USD 最小单位 × 价格，向上取整到分，与下单 fiat_amount 同一规则。 */
+export function cnyLimit(usdAmount: string, price: string): string | null {
+  let units: bigint;
+  try { units = BigInt(usdAmount); } catch { return null; }
+  const cents = fiatCents(units, price);
+  return cents == null ? null : groupDecimal(formatFiat(cents));
+}
+
+/** 交易金额筛选。空字符串表示不筛选；非法输入返回 null。单位是分。 */
+export function parseAmountFilter(input: string): bigint | null | undefined {
+  const text = input.trim().replace(/,/g, '');
+  if (!text) return undefined;
+  if (!/^(0|[1-9]\d*)(\.\d{0,2})?$/.test(text) || text.endsWith('.')) return null;
+  const [whole, frac = ''] = text.split('.');
+  return BigInt(whole ?? '0') * 100n + BigInt(frac.padEnd(2, '0'));
+}
+
+export function adMatchesFilters(ad: AdRecord, filters: { amountCents?: bigint | null; pay?: PayMethod | '' }): boolean {
+  if (filters.pay && !ad.pay.includes(filters.pay)) return false;
+  if (filters.amountCents == null) return true;
+  const min = fiatCents(BigInt(ad.min), ad.price);
+  const max = fiatCents(BigInt(ad.max), ad.price);
+  if (min == null || max == null) return false;
+  return filters.amountCents >= min && filters.amountCents <= max;
+}
+
+export function formatUsdAmount(amount: string): string {
+  return groupDecimal(formatUnits(amount, 4, 2));
+}
+
+export function payWindowLabel(secs: number): string {
+  if (secs > 0 && secs % 60 === 0) return `${secs / 60} 分钟`;
+  return `${secs} 秒`;
+}
+
+export function groupDecimal(value: string): string {
+  const [whole, frac] = value.split('.');
+  const grouped = (whole ?? '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return frac != null && frac !== '' ? `${grouped}.${frac}` : grouped;
+}
+
+function formatUnits(amount: string, precision: number, minFrac: number): string {
+  const value = BigInt(amount);
+  const scale = 10n ** BigInt(precision);
+  const whole = value / scale;
+  let frac = (value % scale).toString().padStart(precision, '0');
+  while (frac.length > minFrac && frac.endsWith('0')) frac = frac.slice(0, -1);
+  return frac ? `${whole}.${frac}` : whole.toString();
 }
 
 export function requiredDeposit(ad: AdRecord, limits: Limits): bigint {
