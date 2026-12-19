@@ -18,7 +18,7 @@ const result = await window.bitshares.request({ method, params });
 - 成功时 resolve 为该方法的返回值；失败时 reject 一个 `Error`，**只有 `message` 字符串，没有数字错误码**。完整错误列表见 [错误](errors.html)。
 - 未知方法会返回：`不支持的方法: <method>`。
 
-当前实现的方法只有下面这些。
+当前实现的方法见下面各节。
 
 ## `bts_chainId` {#bts_chainId}
 
@@ -225,3 +225,18 @@ Beet 自己的 `signMessage` 会先把文字包进一个 JSON 数组（`from`、
 - 如果这条备注公钥同时也出现在 active 或 owner 权限里，确认窗口会额外提示。签名覆盖的仍然只是这条消息。
 
 这个方法不会解密 owner 私钥。
+
+## `bts_memoCrypt` {#bts_memoCrypt}
+
+用已授权账户的备注私钥做 ECDH，加密或解密一段内容。私钥和种子不会返回给网页。每次调用都会弹出确认窗口，上面有网站、账户、对方和用途。拒绝则不做。
+
+`action`：
+
+| 值 | 作用 | `peer` | 返回 |
+| --- | --- | --- | --- |
+| `encrypt` | 把 `text` 加密给对方 | 对方账户 `1.2.x` | `{ from, to, nonce, cipher }`，`cipher` 为 base64 |
+| `decrypt` | 解开对方发来的密文 | 对方备注公钥 | `{ text }` |
+| `sealChatKey` | 生成订单聊天密钥并加密给对方 | 对方账户 `1.2.x` | `{ from_key, to_key, nonce, cipher, chatKey }`。`chatKey` 是 64 位十六进制的对称密钥，不是备注私钥 |
+| `openChatKey` | 解开订单聊天密钥 | 对方备注公钥 | `{ chatKey }` |
+
+未连接本站时返回 `未授权:请先调用 bts_requestAccounts`。旧钱包没有这个方法时返回 `不支持的方法: bts_memoCrypt`。

@@ -90,6 +90,21 @@ export interface CubChainChangedData {
   network: CubNetworkId;
 }
 
+export interface CubMemoCryptParams {
+  action: 'encrypt' | 'decrypt' | 'sealChatKey' | 'openChatKey';
+  /** Authorized account. Defaults to the first connected account. */
+  account?: string;
+  /** Account id when encrypting or sealing. Memo public key when decrypting or opening. */
+  peer: string;
+  /** Shown on the confirmation window. At most 120 characters. */
+  purpose: string;
+  /** Plaintext for `encrypt`. */
+  text?: string;
+  nonce?: string;
+  /** Base64 ciphertext for `decrypt` and `openChatKey`. */
+  cipher?: string;
+}
+
 export interface CubWalletProvider {
   readonly isCubWallet: true;
   /** Compatibility flag for dApps written against BTS Wallet ≤ 0.16 */
@@ -101,6 +116,14 @@ export interface CubWalletProvider {
   request(args: { method: 'bts_signTransaction'; params: CubSignParams }): Promise<CubSignResult>;
   request(args: { method: 'bts_signAndBroadcast'; params: CubSignParams }): Promise<CubSignResult>;
   request(args: { method: 'bts_signMessage'; params: CubSignMessageParams }): Promise<CubSignMessageResult>;
+  /**
+   * ECDH with the account's memo private key. The key never leaves the wallet.
+   * Every call opens a confirmation window. `sealChatKey` also returns the new
+   * symmetric chat key to the site after approval; that is not the memo key.
+   */
+  request(args: { method: 'bts_memoCrypt'; params: CubMemoCryptParams }): Promise<{
+    from?: string; to?: string; from_key?: string; to_key?: string; nonce?: string; cipher?: string; text?: string; chatKey?: string;
+  }>;
   request(args: { method: string; params?: unknown }): Promise<unknown>;
 
   /** `lock` and `unlock` are fired with no payload. */

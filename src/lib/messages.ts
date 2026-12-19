@@ -91,7 +91,7 @@ export interface ApprovalMessage {
 
 export interface ApprovalView {
   id: string;
-  kind: 'connect' | 'sign' | 'message';
+  kind: 'connect' | 'sign' | 'message' | 'memo';
   origin: string;
   network: NetworkId;
   chainId: string;
@@ -122,6 +122,15 @@ export interface ApprovalView {
   candidates?: { id: string; name: string; watchOnly: boolean }[];
   // message (bts_signMessage) — not a transaction
   message?: ApprovalMessage;
+  /** bts_memoCrypt。确认页只放用途和摘要，不放备注私钥。 */
+  memo?: {
+    action: 'encrypt' | 'decrypt' | 'sealChatKey' | 'openChatKey';
+    accountId: string;
+    accountName: string;
+    peer: string;
+    purpose: string;
+    preview?: string;
+  };
 }
 
 /** UI -> background request (extension pages only). */

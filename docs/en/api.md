@@ -18,7 +18,7 @@ const result = await window.bitshares.request({ method, params });
 - On success the promise resolves to that method's return value. On failure it rejects an `Error` that has **only a `message` string, and no numeric error code**. See [Errors](errors.html) for the full list.
 - An unknown method returns `不支持的方法: <method>`.
 
-Only the methods below are implemented.
+The methods below are implemented.
 
 ## `bts_chainId` {#bts_chainId}
 
@@ -225,3 +225,16 @@ Beet's own `signMessage` wraps the text in a JSON list (`from`, account name, `k
 - If that memo public key is also listed in the active or owner authority, the window says so. The signature is still over the message only.
 
 The owner key is never decrypted for this method.
+
+## `bts_memoCrypt` {#bts_memoCrypt}
+
+ECDH with an authorized account's memo private key. The private key and seed are never returned to the page. Every call opens a confirmation window showing the site, account, peer and purpose. Rejecting does nothing.
+
+| `action` | Meaning | `peer` | Result |
+| --- | --- | --- | --- |
+| `encrypt` | Encrypt `text` for the peer | account id `1.2.x` | `{ from, to, nonce, cipher }` with base64 `cipher` |
+| `decrypt` | Open a ciphertext | the peer's memo public key | `{ text }` |
+| `sealChatKey` | Create an order chat key and encrypt it | account id `1.2.x` | `{ from_key, to_key, nonce, cipher, chatKey }`. `chatKey` is a 64-hex symmetric key, not the memo key |
+| `openChatKey` | Open an order chat key | the peer's memo public key | `{ chatKey }` |
+
+If the site is not connected, the error is `未授权:请先调用 bts_requestAccounts`. An older wallet returns `不支持的方法: bts_memoCrypt`.
