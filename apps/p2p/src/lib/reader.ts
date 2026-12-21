@@ -9,9 +9,13 @@
  * trx_id，读取订单事件时用 get_transaction 算出同一个 ID。
  */
 import { p2pConfig, type P2pConfig, type PublishedConfig } from './config';
+import {
+  browserCacheStore, incrementalMinId, maxOperationId, mergeCachedOps, pruneOpsBefore, readEsCache, writeEsCache,
+  type EsCacheStore,
+} from './escache';
 import type { ChainOp } from './events';
 import {
-  CATALOG, TRX_RE, decodeRecord, orderIdFromLoc, type AdRecord, type ArbiterListRecord, type ArbRulesRecord, type P2pRecord,
+  CATALOG, PROTOCOL, TRX_RE, decodeRecord, orderIdFromLoc, type AdRecord, type ArbiterListRecord, type ArbRulesRecord, type P2pRecord,
 } from './protocol';
 import { decodeCustomData } from './storage';
 import { transactionIdOfNodeTransaction } from './trx';
@@ -34,30 +38,44 @@ export interface Snapshot {
   customOps: ChainOp[];
   headTime: number | null;
   node: string | null;
+  /** 节点广告已经返回，ES 还在补更新时间和订单事件。 */
+  esPending?: boolean;
+}
+
+export interface LoadSnapshotOptions {
+  onPartial?: (snap: Snapshot) => void;
+  /** 传入则使用这份缓存；`null` 表示禁用。省略时仅在浏览器默认 fetch 下启用 localStorage。 */
+  cache?: EsCacheStore | null;
 }
 
 export interface FetchLike {
   (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> }>;
 }
 
-export const PROTOCOL_HEX = [...new TextEncoder().encode('cwp2p')].map((b) => b.toString(16).padStart(2, '0')).join('');
-
 /**
- * 全局扫描 custom_operation。
- * `operation_history.op.keyword` 带 ignore_above: 256，超过 256 字符的 op 会被标成 _ignored，wildcard 永远 0 命中。
- * 主网 cwp2p 广告和订单的 op JSON 都超过这个长度，所以查 text 字段 `operation_history.op`。
+ * 全局扫描 custom_operation。只按 operation_type: 35 过滤。
+ * 主网近几个月这类操作只有几十条，ES 内部耗时很短。cwp2p 协议头在前端解码后过滤，
+ * 不再用前导通配符扫 operation_history.op。增量刷新时再加上 operation_id_num 下限。
  */
-export function esCustomOpQuery(searchAfter?: unknown[]): Record<string, unknown> {
+export function esCustomOpQuery(searchAfter?: unknown[], minOperationId?: number): Record<string, unknown> {
+  const filter: Record<string, unknown>[] = [{ term: { operation_type: 35 } }];
+  if (minOperationId != null && minOperationId > 0) filter.push({ range: { operation_id_num: { gte: minOperationId } } });
   const body: Record<string, unknown> = {
     size: 100,
     track_total_hits: false,
     timeout: '8s',
     sort: [{ operation_id_num: 'asc' }],
-    query: { bool: { filter: [{ term: { operation_type: 35 } }, { wildcard: { 'operation_history.op': `*${PROTOCOL_HEX}*` } }] } },
-    _source: ['operation_history.op', 'operation_history.trx_in_block', 'operation_history.op_in_trx', 'block_data'],
+    query: { bool: { filter } },
+    _source: ['operation_id_num', 'operation_history.op', 'operation_history.trx_in_block', 'operation_history.op_in_trx', 'operation_history.is_virtual', 'operation_history.virtual_op', 'block_data'],
   };
   if (searchAfter) body.search_after = searchAfter;
   return body;
+}
+
+/** 多月索引一次查完。ignore_unavailable 让尚未建好的月份索引直接跳过，而不是整次 404。 */
+export function esSearchUrl(esUrl: string, indexes: readonly string[], ignoreUnavailable = true): string {
+  const path = `${esUrl.replace(/\/+$/, '')}/${indexes.join(',')}/_search`;
+  return ignoreUnavailable ? `${path}?ignore_unavailable=true` : path;
 }
 
 export function monthIndexes(now: Date, count: number): string[] {
@@ -77,20 +95,54 @@ export function chainTime(value: unknown): number | null {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
-export async function loadSnapshot(config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date()): Promise<Snapshot> {
-  const head = await readHead(config.apiUrls, fetchFn).catch(() => ({ headTime: null, node: null }));
+export function lookbackStart(indexes: readonly string[]): number | null {
+  const oldest = indexes[indexes.length - 1];
+  const match = /^bitshares-(\d{4})-(\d{2})$/.exec(oldest ?? '');
+  if (!match) return null;
+  return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1) / 1000);
+}
+
+/** JSON 事件看 p=cwp2p；存储记录看 catalog 是否属于 cwp2p。其它 custom_operation 丢掉。 */
+export function isCwp2pRaw(op: Pick<RawOp, 'dataHex'>): boolean {
+  const decoded = decodeCustomData(op.dataHex);
+  if (decoded.kind === 'json') {
+    return !!decoded.value && typeof decoded.value === 'object' && (decoded.value as { p?: unknown }).p === PROTOCOL;
+  }
+  if (decoded.kind === 'storage') return decoded.map.catalog === PROTOCOL || decoded.map.catalog.startsWith(`${PROTOCOL}.`);
+  return false;
+}
+
+export async function loadSnapshot(config: P2pConfig = p2pConfig, fetchFn: FetchLike = fetch, now = new Date(), options: LoadSnapshotOptions = {}): Promise<Snapshot> {
+  const indexes = monthIndexes(now, config.esLookbackMonths);
+  const cache = options.cache === undefined ? (fetchFn === fetch ? browserCacheStore() : null) : options.cache;
+  const esTask = readEsCached(config, indexes, fetchFn, cache).then(
+    (ops) => ({ ok: true as const, ops }),
+    (error: unknown) => ({ ok: false as const, error: (error as Error).message || String(error) }),
+  );
+  const nodeTask = readNode(config.apiUrls, fetchFn).then(
+    (node) => ({ ok: true as const, node }),
+    (error: unknown) => ({ ok: false as const, error: (error as Error).message || String(error) }),
+  );
+  const headTask = readHead(config.apiUrls, fetchFn).catch(() => ({ headTime: null, node: null }));
+
+  const nodeResult = await nodeTask;
+  if (nodeResult.ok) {
+    options.onPartial?.(nodeSnapshot(nodeResult.node, null));
+  }
+
+  const [esResult, head] = await Promise.all([esTask, headTask]);
   let esError: string | undefined;
   let replay: ReturnType<typeof applyOps> | null = null;
   let customOps: ChainOp[] = [];
-  try {
-    const ops = await readEs(config.esUrl, monthIndexes(now, config.esLookbackMonths), fetchFn);
-    replay = applyOps(ops);
-    customOps = chainOpsFromRaw(ops);
-  } catch (e) {
-    esError = (e as Error).message || String(e);
+  if (esResult.ok) {
+    replay = applyOps(esResult.ops);
+    customOps = chainOpsFromRaw(esResult.ops);
+  } else {
+    esError = esResult.error;
   }
-  try {
-    const node = await readNode(config.apiUrls, fetchFn);
+
+  if (nodeResult.ok) {
+    const node = nodeResult.node;
     const base = {
       ads: replay ? overlayUpdated(node.ads, replay.ads) : node.ads,
       published: node.published,
@@ -101,11 +153,24 @@ export async function loadSnapshot(config: P2pConfig = p2pConfig, fetchFn: Fetch
     };
     // 当前目录来自 account_storage。ES 失败时来源记为节点；ES 成功时仍用存储里的当前记录，避免只扫最近几个月把旧广告丢掉。
     return esError && !replay ? { source: 'node', esError, ...base } : { source: 'es', esError, ...base };
-  } catch (nodeError) {
-    const storageError = (nodeError as Error).message;
-    if (replay) throw new Error(`当前广告存储读取失败：${storageError}`);
-    throw new Error(`${esError}；${storageError}`);
   }
+  const storageError = nodeResult.error;
+  if (replay) throw new Error(`当前广告存储读取失败：${storageError}`);
+  throw new Error(`${esError}；${storageError}`);
+}
+
+function nodeSnapshot(node: Pick<Snapshot, 'ads' | 'published' | 'delistAt' | 'headTime' | 'node'>, esError: string | null): Snapshot {
+  return {
+    source: 'node',
+    ...(esError ? { esError } : {}),
+    ads: node.ads,
+    published: node.published,
+    delistAt: {},
+    customOps: [],
+    headTime: node.headTime,
+    node: node.node,
+    esPending: true,
+  };
 }
 
 export interface RawOp {
@@ -116,6 +181,8 @@ export interface RawOp {
   blockNum: number;
   trxInBlock: number;
   opInTrx: number;
+  /** ES 的 operation_id_num。增量缓存用它判断已经扫到哪里。 */
+  operationId?: number;
   /** 下单事件所在交易的 ID。没有时订单号退回 b区块.序号。 */
   trxId?: string;
   /**
@@ -145,7 +212,7 @@ export function chainOpFromRaw(raw: RawOp): ChainOp {
 }
 
 export function chainOpsFromRaw(ops: readonly RawOp[]): ChainOp[] {
-  return ops.filter((op) => decodeCustomData(op.dataHex).kind === 'json').map(chainOpFromRaw);
+  return ops.filter((op) => isCwp2pRaw(op) && decodeCustomData(op.dataHex).kind === 'json').map(chainOpFromRaw);
 }
 
 /** 订单号。有交易 ID 时用交易 ID。 */
@@ -205,33 +272,86 @@ function noteSlot(published: PublishedConfig, payer: string, catalog: string, va
   if (catalog === CATALOG.rules && decoded.record.t === 'arb_rules') published.rules.push({ payer, record: decoded.record as ArbRulesRecord, at: _updated });
 }
 
-async function readEs(esUrl: string, indexes: string[], fetchFn: FetchLike): Promise<RawOp[]> {
-  const ops: RawOp[] = [];
-  for (const index of indexes) {
-    let searchAfter: unknown[] | undefined;
-    for (let page = 0; page < 10; page++) {
-      const body = esCustomOpQuery(searchAfter);
-      const res = await fetchFn(`${esUrl.replace(/\/+$/, '')}/${index}/_search`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      });
-      if (res.status === 404) break;
-      if (!res.ok) throw new Error(`ES HTTP ${res.status}`);
-      const json = await res.json() as { timed_out?: boolean; hits?: { hits?: { sort?: unknown[]; _source?: EsSource }[] } };
-      if (json.timed_out) throw new Error('ES 查询超时');
-      const hits = json.hits?.hits ?? [];
-      for (const hit of hits) {
-        const parsed = parseEsHit(hit._source);
-        if (parsed) ops.push(parsed);
-      }
-      if (hits.length < 100) break;
-      searchAfter = hits[hits.length - 1]?.sort;
-      if (!searchAfter) break;
+async function readEsCached(config: P2pConfig, indexes: string[], fetchFn: FetchLike, cache: EsCacheStore | null): Promise<RawOp[]> {
+  const cached = readEsCache(cache, config.esUrl, config.esLookbackMonths, indexes);
+  const minId = cached && cached.lastId > 0 ? incrementalMinId(cached.lastId) : 0;
+  let scanned: RawOp[];
+  try {
+    scanned = await readEs(config.esUrl, indexes, fetchFn, minId > 0 ? minId : undefined);
+  } catch (error) {
+    if (minId > 0) scanned = await readEs(config.esUrl, indexes, fetchFn);
+    else throw error;
+  }
+  const start = lookbackStart(indexes);
+  const merged = pruneOpsBefore(
+    minId > 0 && cached ? mergeCachedOps(cached.ops, scanned, minId) : scanned,
+    start,
+  ) as RawOp[];
+  const lastId = maxOperationId(scanned, cached?.lastId ?? 0);
+  const kept = merged.filter(isCwp2pRaw);
+  writeEsCache(cache, {
+    v: 1,
+    esUrl: config.esUrl,
+    lookbackMonths: config.esLookbackMonths,
+    indexes,
+    lastId: lastId || maxOperationId(kept),
+    ops: kept,
+  });
+  return kept;
+}
+
+export async function readEs(esUrl: string, indexes: string[], fetchFn: FetchLike, minOperationId?: number): Promise<RawOp[]> {
+  try {
+    return await readEsFromUrl(esSearchUrl(esUrl, indexes, true), fetchFn, minOperationId, indexes.length === 1);
+  } catch (error) {
+    if (indexes.length <= 1) {
+      if (isMissingIndex(error)) return [];
+      throw error;
     }
+    const parts = await Promise.all(indexes.map(async (index) => {
+      try {
+        return await readEsFromUrl(esSearchUrl(esUrl, [index], true), fetchFn, minOperationId, true);
+      } catch (inner) {
+        if (isMissingIndex(inner)) return [] as RawOp[];
+        return readEsFromUrl(esSearchUrl(esUrl, [index], false), fetchFn, minOperationId, true);
+      }
+    }));
+    return parts.flat();
+  }
+}
+
+async function readEsFromUrl(url: string, fetchFn: FetchLike, minOperationId: number | undefined, missingOk: boolean): Promise<RawOp[]> {
+  const ops: RawOp[] = [];
+  let searchAfter: unknown[] | undefined;
+  for (let page = 0; page < 10; page++) {
+    const body = esCustomOpQuery(searchAfter, minOperationId);
+    const res = await fetchFn(url, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (res.status === 404 && missingOk) return ops;
+    if (!res.ok) throw new Error(`ES HTTP ${res.status}`);
+    const json = await res.json() as { timed_out?: boolean; hits?: { hits?: { sort?: unknown[]; _source?: EsSource }[] } };
+    if (json.timed_out) throw new Error('ES 查询超时');
+    const hits = json.hits?.hits ?? [];
+    for (const hit of hits) {
+      const parsed = parseEsHit(hit._source);
+      if (!parsed) continue;
+      if (!parsed.operationId && Array.isArray(hit.sort) && typeof hit.sort[0] === 'number') parsed.operationId = hit.sort[0];
+      ops.push(parsed);
+    }
+    if (hits.length < 100) break;
+    searchAfter = hits[hits.length - 1]?.sort;
+    if (!searchAfter) break;
   }
   return ops;
 }
 
+function isMissingIndex(error: unknown): boolean {
+  return error instanceof Error && /ES HTTP 404/.test(error.message);
+}
+
 interface EsSource {
+  operation_id_num?: number;
   operation_history?: { op?: unknown; trx_in_block?: number; op_in_trx?: number; is_virtual?: boolean; virtual_op?: number };
   block_data?: { block_num?: number; block_time?: string; trx_id?: string };
 }
@@ -246,6 +366,7 @@ export function parseEsHit(source: EsSource | undefined): RawOp | null {
   const blockTime = chainTime(source.block_data?.block_time) ?? 0;
   const trxId = normalizeTrxId(source.block_data?.trx_id);
   const virtual = source.operation_history?.is_virtual === true || (source.operation_history?.virtual_op ?? 0) !== 0;
+  const operationId = Number(source.operation_id_num);
   return {
     payer: data.payer,
     requiredAuths: Array.isArray(data.required_auths) ? data.required_auths.filter((id) => typeof id === 'string') : [],
@@ -254,6 +375,7 @@ export function parseEsHit(source: EsSource | undefined): RawOp | null {
     blockNum: Number(source.block_data?.block_num ?? 0),
     trxInBlock: Number(source.operation_history?.trx_in_block ?? 0),
     opInTrx: Number(source.operation_history?.op_in_trx ?? 0),
+    ...(Number.isSafeInteger(operationId) && operationId > 0 ? { operationId } : {}),
     ...(trxId ? { trxId } : { trxMissing: virtual ? 'virtual' as const : 'absent' as const }),
   };
 }
@@ -351,6 +473,7 @@ export async function customOpsFromNodeHistory(items: readonly NodeHistoryItem[]
   const out: ChainOp[] = [];
   for (const item of items) {
     if (item.op?.[0] !== 35 || typeof item.op[1]?.data !== 'string' || typeof item.op[1]?.payer !== 'string') continue;
+    if (!isCwp2pRaw({ dataHex: item.op[1].data })) continue;
     const resolved = await trxIdForHistoryItem(item, call);
     const raw: RawOp = {
       payer: item.op[1].payer,
