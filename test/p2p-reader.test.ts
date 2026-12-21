@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOG, orderIdFromLoc } from '../apps/p2p/src/lib/protocol';
 import { analyze } from '../apps/p2p/src/lib/machine';
-import { apiWebSocketUrl, applyOps, chainOpFromRaw, customOpsFromNodeHistory, loadSnapshot, monthIndexes, parseEsHit, type FetchLike } from '../apps/p2p/src/lib/reader';
+import { PROTOCOL_HEX, apiWebSocketUrl, applyOps, chainOpFromRaw, customOpsFromNodeHistory, esCustomOpQuery, loadSnapshot, monthIndexes, parseEsHit, type FetchLike } from '../apps/p2p/src/lib/reader';
 import { encodeEventData, encodeStorageRecord } from '../apps/p2p/src/lib/storage';
 import { p2pConfig, type P2pConfig } from '../apps/p2p/src/lib/config';
 import { MERCHANT, USER, ctx, sampleAd, sampleOrder } from './p2p-fixture';
@@ -45,6 +45,64 @@ describe('数据读取', () => {
     expect(snap.esError).toContain('ES');
     expect(snap.ads.map((row) => row.ref)).toEqual([`${MERCHANT}/a1`]);
     expect(snap.headTime).toBe(Date.parse('2026-12-16T00:00:00Z') / 1000);
+  });
+
+  it('ES 全局扫描查 text 字段 operation_history.op，避开 keyword 的 256 字符上限', () => {
+    const query = esCustomOpQuery();
+    const encoded = JSON.stringify(query);
+    expect(encoded).toContain('"operation_history.op"');
+    expect(encoded).not.toContain('operation_history.op.keyword');
+    expect(encoded).toContain(`*${PROTOCOL_HEX}*`);
+    expect(query.search_after).toBeUndefined();
+    expect(esCustomOpQuery([42]).search_after).toEqual([42]);
+  });
+
+  it('超过 256 字符的 ES op 仍能解析成长记录', () => {
+    const order = sampleOrder();
+    const hit = esHit(encodeEventData(order), { payer: USER, blockNum: 116971501, trxInBlock: 4, trxId: '2ca3dcdf1948897dd4bbff9715b14e1af4ab4a4b' });
+    expect(hit.operation_history.op.length).toBeGreaterThan(256);
+    const raw = parseEsHit(hit);
+    expect(raw?.dataHex).toBe(encodeEventData(order));
+    expect(raw?.payer).toBe(USER);
+  });
+
+  it('loadSnapshot 发出的 ES 查询使用 operation_history.op', async () => {
+    const bodies: string[] = [];
+    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 1, apiUrls: ['https://api.bts.mobi'] };
+    const fetchFn: FetchLike = async (url, init) => {
+      if (String(url).includes('es.bitshares.dev')) {
+        bodies.push(init?.body ?? '');
+        return { ok: true, status: 200, json: async () => ({ hits: { hits: [] } }), text: async () => '' };
+      }
+      return nodeResponse(init?.body, { ads: [], params: [] });
+    };
+    const snap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'));
+    expect(bodies.length).toBeGreaterThan(0);
+    for (const body of bodies) {
+      expect(body).toContain('"operation_history.op"');
+      expect(body).not.toContain('operation_history.op.keyword');
+      expect(body).toContain(`*${PROTOCOL_HEX}*`);
+    }
+    expect(snap.customOps).toEqual([]);
+  });
+
+  it('ES 返回超过 256 字符的订单记录时写入 customOps', async () => {
+    const order = sampleOrder();
+    const dataHex = encodeEventData(order);
+    const hit = esHit(dataHex, { payer: USER, blockNum: 116971501, trxInBlock: 4, trxId: '2ca3dcdf1948897dd4bbff9715b14e1af4ab4a4b' });
+    expect(hit.operation_history.op.length).toBeGreaterThan(256);
+    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 1, apiUrls: ['https://api.bts.mobi'] };
+    const fetchFn: FetchLike = async (url, init) => {
+      if (String(url).includes('es.bitshares.dev')) {
+        return { ok: true, status: 200, json: async () => ({ hits: { hits: [{ _source: hit }] } }), text: async () => '' };
+      }
+      return nodeResponse(init?.body, { ads: [], params: [] });
+    };
+    const snap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'));
+    expect(snap.source).toBe('es');
+    expect(snap.customOps).toHaveLength(1);
+    expect(snap.customOps[0]?.trxId).toBe('2ca3dcdf1948897dd4bbff9715b14e1af4ab4a4b');
+    expect(snap.customOps[0]?.op).toMatchObject({ type: 'custom', payer: USER, data: order });
   });
 
   it('ES 命中的交易 ID 成为订单号', () => {

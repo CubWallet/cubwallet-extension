@@ -40,7 +40,25 @@ export interface FetchLike {
   (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> }>;
 }
 
-const PROTOCOL_HEX = [...new TextEncoder().encode('cwp2p')].map((b) => b.toString(16).padStart(2, '0')).join('');
+export const PROTOCOL_HEX = [...new TextEncoder().encode('cwp2p')].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * 全局扫描 custom_operation。
+ * `operation_history.op.keyword` 带 ignore_above: 256，超过 256 字符的 op 会被标成 _ignored，wildcard 永远 0 命中。
+ * 主网 cwp2p 广告和订单的 op JSON 都超过这个长度，所以查 text 字段 `operation_history.op`。
+ */
+export function esCustomOpQuery(searchAfter?: unknown[]): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    size: 100,
+    track_total_hits: false,
+    timeout: '8s',
+    sort: [{ operation_id_num: 'asc' }],
+    query: { bool: { filter: [{ term: { operation_type: 35 } }, { wildcard: { 'operation_history.op': `*${PROTOCOL_HEX}*` } }] } },
+    _source: ['operation_history.op', 'operation_history.trx_in_block', 'operation_history.op_in_trx', 'block_data'],
+  };
+  if (searchAfter) body.search_after = searchAfter;
+  return body;
+}
 
 export function monthIndexes(now: Date, count: number): string[] {
   const out: string[] = [];
@@ -192,15 +210,7 @@ async function readEs(esUrl: string, indexes: string[], fetchFn: FetchLike): Pro
   for (const index of indexes) {
     let searchAfter: unknown[] | undefined;
     for (let page = 0; page < 10; page++) {
-      const body: Record<string, unknown> = {
-        size: 100,
-        track_total_hits: false,
-        timeout: '8s',
-        sort: [{ operation_id_num: 'asc' }],
-        query: { bool: { filter: [{ term: { operation_type: 35 } }, { wildcard: { 'operation_history.op.keyword': `*${PROTOCOL_HEX}*` } }] } },
-        _source: ['operation_history.op', 'operation_history.trx_in_block', 'operation_history.op_in_trx', 'block_data'],
-      };
-      if (searchAfter) body.search_after = searchAfter;
+      const body = esCustomOpQuery(searchAfter);
       const res = await fetchFn(`${esUrl.replace(/\/+$/, '')}/${index}/_search`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
