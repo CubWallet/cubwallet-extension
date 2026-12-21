@@ -1,0 +1,9 @@
+name = "cubwallet-safe-queue"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# 部署前先创建 KV，再把下面的 id 换成真实值。
+#   npx wrangler kv namespace create SAFE_QUEUE
+[[kv_namespaces]]
+binding = "SAFE_QUEUE"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
