@@ -18,6 +18,9 @@ import { CUSTOM_OP_ID } from '../lib/protocol';
 import { useWallet } from '../lib/wallet-ctx';
 import type { ChainOp } from '../lib/events';
 import { useT } from '../lib/i18n';
+import { displayAccountName, replaceAccountIds } from '../lib/account-names';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel } from '../components/AccountLabel';
 
 const AUTH: Record<string, [string, string]> = {
   missing: ['还没有读到托管账户权限，暂时不能接受。', 'Escrow authority is not loaded yet, so this order cannot be accepted.'],
@@ -66,6 +69,7 @@ export function ProposalButtons({ order, me, registrar = null, archive = null, c
   const t = useT();
   const proposals = useProposals(order.order.escrow);
   const extras = extraRefunds(order, registrar);
+  useResolveAccountNames([order.order.escrow, archive, ...extras.map((row) => row.to), ...proposals.flatMap((item) => item.transfers.flatMap((line) => [line.from, line.to]))]);
   const matched = proposals.flatMap((item) => {
     const kind = proposalKind(item.transfers, order, registrar);
     return kind ? [{ ...item, kind }] : [];
@@ -94,9 +98,9 @@ export function ProposalButtons({ order, me, registrar = null, archive = null, c
               <span>{label} {item.id}</span>
               {allow ? <button type="button" className="trade-btn buy" data-testid={`approve-${item.kind}`} onClick={() => void onSign([approveProposal(me, item.id)])}>{t('批准', 'Approve')}</button> : <span className="muted small">{item.approved.length && hand === 'ok' ? t('已有批准', 'Approved') : t('等待批准', 'Waiting')}</span>}
             </div>
-            <ul className="muted small" data-testid="proposal-lines">{item.transfers.map((line, index) => <li key={`${item.id}-${index}`}>{line.from} → {line.to} {line.amount} {line.asset}</li>)}</ul>
+            <ul className="muted small" data-testid="proposal-lines">{item.transfers.map((line, index) => <li key={`${item.id}-${index}`}><AccountLabel id={line.from} /> → <AccountLabel id={line.to} /> {line.amount} {line.asset}</li>)}</ul>
             {uncertain ? <p className="hint warn-t" data-testid="refund-approve-block">{uncertainText}</p> : null}
-            {hand === 'ok' && !registrarHolds && !uncertain ? <p className="muted small" data-testid="handoff-line">{t('权限移交存档账户', 'Hand authority to the archive account')} {archive}</p> : null}
+            {hand === 'ok' && !registrarHolds && !uncertain ? <p className="muted small" data-testid="handoff-line">{t('权限移交存档账户', 'Hand authority to the archive account')} <AccountLabel id={archive} /></p> : null}
             {hand === 'missing' && !registrarHolds && !uncertain ? <p className="hint warn-t" data-testid="handoff-missing">{t('这份提案没有回收托管账户，请对方重新发起。', 'This proposal does not reclaim the escrow account. Ask the other side to propose it again.')}</p> : null}
             {registrarHolds && hand !== 'missing' ? <p className="hint warn-t" data-testid="handoff-unassigned">{t('托管账户仍由登记账户控制，退回提案不能移交权限。', 'The escrow is still controlled by the registrar, so a refund proposal cannot hand the authority away.')}</p> : null}
             {hand === 'wrong' && !registrarHolds && !uncertain ? <p className="hint warn-t" data-testid="handoff-wrong">{t('权限不是交给存档账户单独控制，不能当作结算提案。', 'The authority change is not sole control by the archive account, so this is not a settlement proposal.')}</p> : null}
@@ -150,6 +154,7 @@ export function CancelControls({ order, me, now, registrar = null, archive = nul
   const [feeFrom, setFeeFrom] = useState<'none' | 'buyer' | 'seller'>('none');
   const [fee, setFee] = useState('0');
   const [note, setNote] = useState<string | null>(null);
+  useResolveAccountNames([order.parties.coinBuyer, order.parties.coinSeller, order.order.escrow]);
   const open = order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating';
   const mine = me === order.parties.user || me === order.parties.merchant;
   if (!open || !mine) return null;
@@ -167,7 +172,7 @@ export function CancelControls({ order, me, now, registrar = null, archive = nul
         </select>
       </label>
       {feeFrom !== 'none' ? <label>{t('补偿 BTS 最小单位', 'Compensation in BTS units')}<input value={fee} onChange={(e) => setFee(e.target.value)} data-testid="settle-fee" /></label> : null}
-      <ul className="muted small">{feeSplit(order, payer, fee).map((line, i) => <li key={i}>{line.kind} {line.amount} → {line.to}</li>)}</ul>
+      <ul className="muted small">{feeSplit(order, payer, fee).map((line, i) => <li key={i}>{line.kind} {line.amount} → {line.to === 'buyer' || line.to === 'seller' ? line.to : displayAccountName(line.to)}</li>)}</ul>
       <div className="inline-form">
         <button type="submit" className="ghost" data-testid="propose-cancel">{t('提出结算', 'Propose settlement')}</button>
         {cancel ? <button type="button" className="ghost" data-testid="record-cancel" onClick={() => { if (!derived) { setNote(t('从提案里读不出补偿金额，先不要写入协商记录。', 'The compensation could not be read from the proposal, so the record was not written.')); return; } setNote(null); void onSign([settleOfferOp(me, order, cancel.id, now, derived.feeFrom, derived.feeAmount)]); }}>{t('写入协商记录', 'Record the offer')}</button> : null}
@@ -205,6 +210,7 @@ export function PayInfoPanel({ order, me, ops, onSign, seed }: { order: OrderVie
   const keys = chatKeyRecords(ops, order.id);
   const counterparty = me === order.parties.user ? order.parties.merchant : order.parties.user;
   const payee = me != null && me === order.parties.coinSeller;
+  useResolveAccountNames([me, counterparty, order.parties.fiatPayer, ...messages.map((item) => item.payer)]);
   const established = order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating';
   const [text, setText] = useState('');
   const [opened, setOpened] = useState<Record<string, { kind: 'pay' | 'chat'; text: string }>>(seed ?? {});
@@ -292,7 +298,7 @@ function ChatBox({ order, me, ops, onSign, opened, ensureKey }: { order: OrderVi
   return (
     <div data-testid="order-chat">
       <h2>{t('订单消息', 'Order messages')}</h2>
-      {chat.map((item) => <p key={item.nonce} className="muted small" data-testid="chat-line">{item.payer}: {opened[item.nonce]?.kind === 'chat' ? opened[item.nonce]?.text : t('加密消息', 'Encrypted')}</p>)}
+      {chat.map((item) => <p key={item.nonce} className="muted small" data-testid="chat-line"><AccountLabel id={item.payer} />: {opened[item.nonce]?.kind === 'chat' ? opened[item.nonce]?.text : t('加密消息', 'Encrypted')}</p>)}
       {open ? <form className="inline-form" onSubmit={(e) => { e.preventDefault(); void (async () => {
         if (!text.trim() || !me) return;
         try {
@@ -317,7 +323,7 @@ function ChatBox({ order, me, ops, onSign, opened, ensureKey }: { order: OrderVi
 
 function MessageLine({ item, text }: { item: PaymentMessage; text?: string | null }) {
   const t = useT();
-  return <p className="muted small" data-testid="pay-info-cipher">{item.payer}: {text || `${t('加密收款信息', 'Encrypted payment details')} ${item.cipher.slice(0, 8)}…`}</p>;
+  return <p className="muted small" data-testid="pay-info-cipher"><AccountLabel id={item.payer} />: {text || `${t('加密收款信息', 'Encrypted payment details')} ${item.cipher.slice(0, 8)}…`}</p>;
 }
 
 export { proposalDeadline };

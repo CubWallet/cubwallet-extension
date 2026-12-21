@@ -13,6 +13,9 @@ import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
 import { TRX_RE } from '../lib/protocol';
 import { useWallet } from '../lib/wallet-ctx';
 import { useT } from '../lib/i18n';
+import { displayAccountName } from '../lib/account-names';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel } from '../components/AccountLabel';
 
 const STATES: OrderState[] = ['ordered', 'accepted', 'locked', 'paid', 'negotiating', 'done', 'settled', 'ruled', 'expired', 'nopay', 'nopay_claim', 'nopay_dispute', 'nopay_refund', 'unfunded'];
 
@@ -59,7 +62,12 @@ export function PlatformPage({ id }: { id?: string }) {
     return () => { alive = false; }
   }, [me, tick]);
 
-  const rows = useMemo(() => filterOrders(orders ?? [], { query, state, fiatMin, fiatMax }), [orders, query, state, fiatMin, fiatMax]);
+  const nameTick = useResolveAccountNames([
+    ...(orders ?? []).flatMap((order) => [order.parties.user, order.parties.merchant, order.parties.fiatPayer, order.parties.coinSeller, order.order.arbiter, order.order.backup_arbiter, order.order.escrow]),
+    ...ads.flatMap((ad) => [ad.account, ad.ad.deposit_account]),
+    platform, registrar, archive, me,
+  ]);
+  const rows = useMemo(() => filterOrders(orders ?? [], { query, state, fiatMin, fiatMax }), [orders, query, state, fiatMin, fiatMax, nameTick]);
   const selected = id ? (orders ?? []).find((order) => order.id === id) : undefined;
 
   return (
@@ -106,9 +114,9 @@ export function PlatformPage({ id }: { id?: string }) {
                 <tr key={order.id}>
                   <td><a href={`#/platform/${order.id}`}>{order.id.slice(0, 10)}…</a></td>
                   <td>{order.parties.side === 'sell' ? t('出售', 'Sell') : t('收购', 'Buy')}</td>
-                  <td>{order.parties.fiatPayer}</td>
-                  <td>{order.parties.merchant}</td>
-                  <td>{order.order.arbiter}</td>
+                  <td><AccountLabel id={order.parties.fiatPayer} /></td>
+                  <td><AccountLabel id={order.parties.merchant} href={`#/m/${order.parties.merchant}`} /></td>
+                  <td><AccountLabel id={order.order.arbiter} /></td>
                   <td>{formatUsdAmount(order.order.amount.amount)} USD</td>
                   <td>￥ {order.order.price}</td>
                   <td>{cnyLimit(order.order.amount.amount, order.order.price) ?? order.order.fiat_amount} CNY</td>
@@ -147,6 +155,7 @@ function PoolStatus({ registrar }: { registrar: string }) {
     }).catch(() => { if (alive) setRows([]); });
     return () => { alive = false; };
   }, [registrar]);
+  useResolveAccountNames((rows ?? []).map((row) => row.id));
   return (
     <section data-testid="escrow-pool">
       <h2>{t('托管池', 'Escrow pool')}</h2>
@@ -154,7 +163,7 @@ function PoolStatus({ registrar }: { registrar: string }) {
       <ul>
         {rows === null ? <li className="muted">{t('正在读取…', 'Reading…')}</li> : null}
         {rows && rows.length === 0 ? <li className="muted">{t('登记账户还没有公布托管账户。', 'The registrar has not published an escrow account.')}</li> : null}
-        {rows?.map((row) => <li key={row.id}>{row.id} · {row.controlled ? t('仍由登记账户单独控制', 'Still controlled by the registrar') : t('已分配', 'Assigned')}</li>)}
+        {rows?.map((row) => <li key={row.id}><AccountLabel id={row.id} /> · {row.controlled ? t('仍由登记账户单独控制', 'Still controlled by the registrar') : t('已分配', 'Assigned')}</li>)}
       </ul>
     </section>
   );
@@ -174,6 +183,7 @@ export function EscrowDesk({ me, reserve, onSign }: { me: string; reserve: strin
   const [poolText, setPoolText] = useState('');
   const [blocked, setBlocked] = useState<string[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  useResolveAccountNames(blocked);
   return (
     <section data-testid="escrow-desk">
       <h2>{t('托管账户', 'Escrow accounts')}</h2>
@@ -199,7 +209,7 @@ export function EscrowDesk({ me, reserve, onSign }: { me: string; reserve: strin
         <h2>{t('托管池', 'Escrow pool')}</h2>
         <p className="muted small">{t('每行一个账户号。写入前会核对 owner 和 active 都只由登记账户单独控制。不满足的不会写入。', 'One account id per line. Before writing, owner and active must both be controlled by the registrar alone. Accounts that fail are not written.')}</p>
         <label>{t('账户号', 'Account ids')}<textarea value={poolText} onChange={(e) => setPoolText(e.target.value)} data-testid="pool-ids" /></label>
-        {blocked.length ? <p className="hint warn-t" data-testid="pool-blocked">{t('这些账户不是由登记账户单独控制，没有写入：', 'These accounts are not controlled by the registrar alone, so nothing was written:')} {blocked.join(' ')}</p> : null}
+        {blocked.length ? <p className="hint warn-t" data-testid="pool-blocked">{t('这些账户不是由登记账户单独控制，没有写入：', 'These accounts are not controlled by the registrar alone, so nothing was written:')} {blocked.map((id) => displayAccountName(id)).join(' ')}</p> : null}
         {note ? <p className="hint" data-testid="pool-note">{note}</p> : null}
         <div className="inline-form">
           <button type="button" className="trade-btn buy" data-testid="pool-write" onClick={() => void writePool(me, poolText, false, onSign, setBlocked, setNote, t)}>{t('写入托管池', 'Write to the pool')}</button>
@@ -225,6 +235,7 @@ function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string 
   const t = useT();
   const [rows, setRows] = useState<{ escrow: string; back: ArchiveRow[]; short: ArchiveShort[] }[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  useResolveAccountNames(rows.flatMap((row) => [row.escrow, ...row.back.map((item) => item.to), ...row.short.map((item) => item.to)]));
   return (
     <section data-testid="archive-desk">
       <h2>{t('待处理的余额', 'Balances to clear')}</h2>
@@ -234,8 +245,8 @@ function ArchiveDesk({ me, registrar, onSign }: { me: string; registrar: string 
       <ul>
         {rows.map((row) => (
           <li key={row.escrow}>
-            {row.escrow} {row.back.map((item) => `${item.kind === 'reserve' ? t('剩余储备', 'Reserve left') : t('退回', 'Return')} ${item.amount} ${item.asset} → ${item.to}`).join('，')}
-            {row.short.map((item) => <span key={`${item.to}-${item.asset}`} className="hint warn-t"> {t('余额不足，无法退回', 'Not enough balance to return')} {item.amount} {item.asset} → {item.to}</span>)}
+            <AccountLabel id={row.escrow} /> {row.back.map((item) => `${item.kind === 'reserve' ? t('剩余储备', 'Reserve left') : t('退回', 'Return')} ${item.amount} ${item.asset} → ${displayAccountName(item.to)}`).join('，')}
+            {row.short.map((item) => <span key={`${item.to}-${item.asset}`} className="hint warn-t"> {t('余额不足，无法退回', 'Not enough balance to return')} {item.amount} {item.asset} → {displayAccountName(item.to)}</span>)}
             {row.back.length ? <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back.map((item) => ({ from: item.to, amount: item.amount, asset: item.asset })), onSign, setNote, t)}>{t('签名处理', 'Sign')}</button> : null}
           </li>
         ))}
@@ -292,6 +303,7 @@ function Stranded({ me, onSign }: { me: string; onSign: (ops: [string, Record<st
   const t = useT();
   const [rows, setRows] = useState<{ escrow: string; back: { from: string; asset: string; amount: string }[] }[]>([]);
   const [note, setNote] = useState<string | null>(null);
+  useResolveAccountNames(rows.flatMap((row) => [row.escrow, ...row.back.map((item) => item.from)]));
   return (
     <section data-testid="stranded-refund">
       <h2>{t('退回未分配的保证金', 'Return unassigned bonds')}</h2>
@@ -301,7 +313,7 @@ function Stranded({ me, onSign }: { me: string; onSign: (ops: [string, Record<st
       <ul>
         {rows.map((row) => (
           <li key={row.escrow}>
-            {row.escrow} {row.back.map((item) => `${item.amount} ${item.asset} → ${item.from}`).join('，')}
+            <AccountLabel id={row.escrow} /> {row.back.map((item) => `${item.amount} ${item.asset} → ${displayAccountName(item.from)}`).join('，')}
             <button type="button" className="ghost" onClick={() => void refundStranded(me, row.escrow, row.back, onSign, setNote, t)}>{t('退回', 'Return')}</button>
           </li>
         ))}
@@ -505,8 +517,8 @@ function MerchantDesk({ ads, orders, accounts, now, platform }: { ads: ListedAd[
             const bad = orders.filter((order) => order.parties.merchant === id && (order.state === 'nopay_dispute' || order.resolvedReason === 'fraud')).length;
             return (
               <tr key={id}>
-                <td><a href={`#/m/${id}`}>{accounts?.get(id)?.name || id}</a></td>
-                <td>{deposit ?? '—'} · {ok ? t('通过', 'Ok') : t('未通过', 'Not verified')}</td>
+                <td><AccountLabel id={id} href={`#/m/${id}`} /></td>
+                <td>{deposit ? <AccountLabel id={deposit} /> : '—'} · {ok ? t('通过', 'Ok') : t('未通过', 'Not verified')}</td>
                 <td>{credit.trades} · {credit.rate == null ? '—' : `${(credit.rate * 100).toFixed(0)}%`}</td>
                 <td>{bad}</td>
               </tr>
@@ -535,11 +547,12 @@ function SlashFinder({ deposit, onPick }: { deposit: string; onPick: (proposal: 
     }).catch(() => { if (alive) setRows([]); });
     return () => { alive = false; };
   }, [deposit]);
+  useResolveAccountNames(rows.flatMap((row) => row.transfers.map((item) => item.to)));
   if (!rows.length) return <p className="muted small">{t('这个保证金账户上还没有待处理提案。', 'This deposit account has no open proposal.')}</p>;
   return (
     <ul data-testid="slash-found">
       {rows.map((row) => (
-        <li key={row.id}><button type="button" className="ghost" onClick={() => onPick(row.id, null)}>{row.id}</button> {row.transfers.map((item) => `${item.amount} ${item.asset} → ${item.to}`).join('，')}</li>
+        <li key={row.id}><button type="button" className="ghost" onClick={() => onPick(row.id, null)}>{row.id}</button> {row.transfers.map((item) => `${item.amount} ${item.asset} → ${displayAccountName(item.to)}`).join('，')}</li>
       ))}
     </ul>
   );
@@ -547,17 +560,18 @@ function SlashFinder({ deposit, onPick }: { deposit: string; onPick: (proposal: 
 
 function PlatformDetail({ order }: { order: OrderView }) {
   const t = useT();
+  useResolveAccountNames([order.order.escrow, order.parties.fiatPayer, order.parties.coinSeller, order.parties.merchant, order.order.backup_arbiter, order.order.arbiter]);
   return (
     <div className="detail" data-testid="platform-detail">
       <h2>{t('订单详情', 'Order')}</h2>
       <p className="muted">{order.id}</p>
       <div className="confirm-grid">
         <span>{t('状态', 'Status')}</span><b>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</b>
-        <span>{t('托管账户', 'Escrow')}</span><b>{order.order.escrow}</b>
-        <span>{t('买家', 'Buyer')}</span><b>{order.parties.fiatPayer}</b>
-        <span>{t('卖币方', 'Coin seller')}</span><b>{order.parties.coinSeller}</b>
-        <span>{t('商家', 'Merchant')}</span><b>{order.parties.merchant}</b>
-        <span>{t('备用仲裁人', 'Backup')}</span><b>{order.order.backup_arbiter ?? '—'}</b>
+        <span>{t('托管账户', 'Escrow')}</span><b><AccountLabel id={order.order.escrow} /></b>
+        <span>{t('买家', 'Buyer')}</span><b><AccountLabel id={order.parties.fiatPayer} /></b>
+        <span>{t('卖币方', 'Coin seller')}</span><b><AccountLabel id={order.parties.coinSeller} /></b>
+        <span>{t('商家', 'Merchant')}</span><b><AccountLabel id={order.parties.merchant} href={`#/m/${order.parties.merchant}`} /></b>
+        <span>{t('备用仲裁人', 'Backup')}</span><b><AccountLabel id={order.order.backup_arbiter} /></b>
         <span>{t('付款方式', 'Payment')}</span><b>{order.order.pay_method}</b>
         <span>{t('保证金', 'Bond')}</span><b>{order.order.bond}</b>
       </div>
@@ -573,7 +587,7 @@ function filterOrders(orders: readonly OrderView[], filter: { query: string; sta
   return orders.filter((order) => {
     if (filter.state && order.state !== filter.state) return false;
     if (q) {
-      const hay = [order.id, order.parties.user, order.parties.merchant, order.parties.fiatPayer, order.order.arbiter, order.order.backup_arbiter ?? ''].join(' ').toLowerCase();
+      const hay = [order.id, order.parties.user, order.parties.merchant, order.parties.fiatPayer, order.order.arbiter, order.order.backup_arbiter ?? '', displayAccountName(order.parties.user), displayAccountName(order.parties.merchant), displayAccountName(order.parties.fiatPayer), displayAccountName(order.order.arbiter), displayAccountName(order.order.backup_arbiter)].join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
     const cents = Number(order.order.fiat_amount);

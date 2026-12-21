@@ -13,6 +13,9 @@ import { ordersFromSnapshot } from '../lib/orders';
 import { loadSnapshot, type ListedAd } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
+import { displayAccountName, replaceAccountIds } from '../lib/account-names';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel } from '../components/AccountLabel';
 
 export function ArbiterPage() {
   const t = useT();
@@ -45,6 +48,7 @@ export function ArbiterPage() {
   const closed = orders.filter((order) => order.resolvedTime && order.disputeTime);
   const onTime = closed.filter((order) => (order.resolvedTime ?? 0) - (order.disputeTime ?? 0) <= 86400);
   const avg = closed.length ? Math.round(closed.reduce((sum, order) => sum + ((order.resolvedTime ?? 0) - (order.disputeTime ?? 0)), 0) / closed.length / 60) : null;
+  useResolveAccountNames(orders.flatMap((order) => [order.parties.user, order.parties.merchant, order.parties.coinBuyer, order.parties.coinSeller, order.order.escrow, order.order.arbiter, order.order.backup_arbiter, foundation]));
 
   async function send(ops: [string, Record<string, unknown>][]) {
     setMessage(null);
@@ -98,10 +102,11 @@ export function RulingBox({ order, me, foundation, registrar, archive, now, onSi
   const hit = proposals.find((item) => isRulingTransfer(item.transfers, me, foundation));
   const derived = hit ? rulingFromTransfers(order, hit.transfers, registrar) : null;
   const extras = extraRefunds(order, registrar);
+  useResolveAccountNames([order.parties.coinBuyer, order.parties.coinSeller, order.order.arbiter, foundation, me, ...extras.map((row) => row.to)]);
   return (
     <div data-testid="ruling-box">
-      <ul className="muted small" data-testid="ruling-lines">{rulingLines(order, winner, foundation, me, usdTo).map((line) => <li key={line}>{line}</li>)}</ul>
-      {extras.length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extras.map((row) => `${row.amount} → ${row.to}`).join('，')}</p> : null}
+      <ul className="muted small" data-testid="ruling-lines">{rulingLines(order, winner, foundation, me, usdTo).map((line) => <li key={line}>{replaceAccountIds(line)}</li>)}</ul>
+      {extras.length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extras.map((row) => `${row.amount} → ${displayAccountName(row.to)}`).join('，')}</p> : null}
       <label><input type="checkbox" checked={fraud} onChange={(e) => setFraud(e.target.checked)} />{t('理由记为欺诈', 'Record the reason as fraud')}</label>
       <div className="inline-form">
         <button type="button" className={winner === 'buyer' ? 'trade-btn buy' : 'ghost'} data-testid="rule-buyer" onClick={() => setWinner('buyer')}>{t('保证金给买币方', 'Bond to the buyer')}</button>
@@ -143,6 +148,7 @@ function Statements({ order, ops, me }: { order: OrderView; ops: readonly ChainO
     else if (data.t === 'msg') rows.push({ kind: 'msg', role: '', from: '', nonce: data.nonce, cipher: data.cipher, payer: op.op.payer });
   }
   const statements = rows.filter((row) => row.kind === 'statement');
+  useResolveAccountNames(rows.map((row) => row.payer));
   if (!statements.length && !rows.some((row) => row.kind === 'msg')) return null;
   return (
     <div data-testid="arbiter-statements">
@@ -164,7 +170,7 @@ function Statements({ order, ops, me }: { order: OrderView; ops: readonly ChainO
         const lines: string[] = [];
         for (const row of rows.filter((item) => item.kind === 'msg')) {
           const body = await openText(bytes, row.nonce, row.cipher).catch(() => null);
-          if (body) lines.push(`${row.payer}: ${unpackBody(body).text}`);
+          if (body) lines.push(`${displayAccountName(row.payer)}: ${unpackBody(body).text}`);
         }
         setChat(lines);
       })()}>{t('查看各方陈述和聊天', 'Read each statement and the chat')}</button> : null}

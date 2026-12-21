@@ -6,10 +6,14 @@ import type { OrderView } from '../lib/machine';
 import { ordersFromSnapshot } from '../lib/orders';
 import { loadAccounts, loadSnapshot, type ListedAd } from '../lib/reader';
 import { useT } from '../lib/i18n';
+import { displayAccountName } from '../lib/account-names';
+import { useAccountName, useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel } from '../components/AccountLabel';
 
 /** 只展示链上能核对的公开信息。 */
 export function MerchantPublic({ id }: { id: string }) {
   const t = useT();
+  const resolvedName = useAccountName(id);
   const [name, setName] = useState(id);
   const [ads, setAds] = useState<ListedAd[]>([]);
   const [orders, setOrders] = useState<OrderView[]>([]);
@@ -44,17 +48,19 @@ export function MerchantPublic({ id }: { id: string }) {
     return () => { alive = false; };
   }, [id]);
 
+  useResolveAccountNames([id, deposit?.split(' · ')[0]]);
+  const shown = name !== id ? name : resolvedName;
   const now = Math.floor(Date.now() / 1000);
   const credit = merchantCredit(orders, id, now);
   const losses = orders.filter((order) => order.state === 'nopay_dispute').length;
   return (
     <section className="page" data-testid="merchant-public">
       <p><a href="#/">{t('交易', 'Trade')}</a></p>
-      <h1>{name}</h1>
+      <h1 title={id}>{shown || displayAccountName(id)}</h1>
       <p className="muted">{id}</p>
       {error ? <p className="hint warn-t">{error}</p> : null}
       <p>{credit.trades} {t('成交量', 'trades')} | {credit.rate == null ? '—' : `${(credit.rate * 100).toFixed(2)}%`} {t('成交率', 'completion')}</p>
-      <p>{t('展示保证金', 'Display deposit')} {deposit ?? t('还没有', 'None')}</p>
+      <p>{t('展示保证金', 'Display deposit')} {deposit ? <DepositLine text={deposit} /> : t('还没有', 'None')}</p>
       <p>{t('未付款争议结束', 'Unpaid disputes')} {losses}</p>
       <h2>{t('公开纠纷', 'Public disputes')}</h2>
       <ul data-testid="public-disputes">
@@ -74,4 +80,9 @@ export function MerchantPublic({ id }: { id: string }) {
       </ul>
     </section>
   );
+}
+
+function DepositLine({ text }: { text: string }) {
+  const [account, ...rest] = text.split(' · ');
+  return <>{account ? <AccountLabel id={account} /> : text}{rest.length ? ` · ${rest.join(' · ')}` : ''}</>;
 }

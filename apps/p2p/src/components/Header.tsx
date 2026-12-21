@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import type { PageId } from '../lib/router';
+import { displayAccountName } from '../lib/account-names';
+import { useAccountName } from '../lib/account-names-ctx';
 import { useWallet } from '../lib/wallet-ctx';
 
 const WALLET_URL = 'https://github.com/CubWallet/cubwallet-extension/releases';
@@ -41,6 +43,8 @@ function ConnectButton() {
   const t = useT();
   const w = useWallet();
   const [menu, setMenu] = useState(false);
+  const resolved = useAccountName(w.account?.id);
+  const shown = w.account?.name?.trim() || resolved;
   if (w.status === 'detecting') return <button className="connect" disabled>{t('检测钱包…', 'Detecting…')}</button>;
   if (w.status === 'none') return <a className="connect" href={WALLET_URL} target="_blank" rel="noreferrer" data-testid="install-wallet">{t('安装小熊钱包', 'Install CubWallet')}</a>;
   if (!w.account) {
@@ -49,7 +53,8 @@ function ConnectButton() {
   return (
     <div className="acct-wrap">
       <button type="button" className={`acct ${w.wrongNetwork ? 'warn' : ''}`} onClick={() => setMenu((open) => !open)} data-testid="account-chip">
-        <span className="dot" />{w.account.name}
+        <span className="dot" />
+        <span title={w.account.id}>{shown || displayAccountName(w.account.id)}</span>
       </button>
       {menu ? (
         <div className="acct-menu" data-testid="account-menu">
