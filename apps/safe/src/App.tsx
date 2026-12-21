@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DEFAULT_EXPIRATION_SEC, WALLET_MAX_EXPIRATION_SEC, signedJson, txidOf } from './lib/safe-tx';
+import { DEFAULT_EXPIRATION_SEC, LONG_EXPIRATION_SEC, WALLET_MAX_EXPIRATION_SEC, exceedsWalletExpiration, signedJson, txidOf } from './lib/safe-tx';
 import { QUEUE_URL } from './lib/config';
 import { countdown, inspectTransaction, type InspectedTx } from './lib/inspect';
 import { resolveAccount, broadcastTransaction } from './lib/node';
@@ -13,10 +13,10 @@ import {
 } from './lib/wallet';
 
 const EXPIRY_CHOICES = [
-  { sec: 3000, label: '50 分钟（当前小熊钱包可签）' },
+  { sec: DEFAULT_EXPIRATION_SEC, label: '50 分钟（默认，当前小熊钱包可签）' },
   { sec: 3600, label: '1 小时' },
   { sec: 43200, label: '12 小时' },
-  { sec: DEFAULT_EXPIRATION_SEC, label: '23 小时 50 分钟（默认）' },
+  { sec: LONG_EXPIRATION_SEC, label: '23 小时 50 分钟' },
 ];
 
 export function App() {
@@ -277,6 +277,7 @@ export function App() {
           {rows.map((row) => {
             const view = inspected[row.id];
             const expired = Date.parse(`${row.transaction.expiration}Z`) <= now && row.status !== 'broadcasted';
+            const walletTooLong = !expired && row.status !== 'broadcasted' && exceedsWalletExpiration(row.transaction.expiration, now);
             return (
               <article key={row.id} className="card" data-testid={`tx-${row.id}`}>
                 <div className="row">
@@ -284,6 +285,7 @@ export function App() {
                   {row.status === 'broadcasted' ? <span className="tag ok">已上链 {row.txid}</span> : expired ? <span className="tag bad">已过期</span> : <span className="tag warn">待签</span>}
                   <span className="muted small">过期 {row.transaction.expiration} UTC · {expired ? '已过期' : countdown(row.transaction.expiration, now)}</span>
                 </div>
+                {walletTooLong ? <p className="muted small">当前小熊钱包不能签署距链头超过 1 小时的交易。这笔交易的过期时间超过 1 小时，钱包补签会被拒绝。</p> : null}
                 {(view?.operations ?? []).map((op, i) => (
                   <div key={i}>
                     <b>{op.label}</b>

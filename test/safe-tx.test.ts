@@ -4,7 +4,8 @@ import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../sr
 import { serializeTransaction, signedTransactionT, type Transaction } from '../src/lib/ops';
 import { Writer } from '../src/lib/serializer';
 import {
-  MAINNET_CHAIN_ID, assertSignaturesRecoverable, digestIncludingSignatureArray, mergeQueueSignatures,
+  DEFAULT_EXPIRATION_SEC, MAINNET_CHAIN_ID, WALLET_MAX_EXPIRATION_SEC, assertSignaturesRecoverable,
+  digestIncludingSignatureArray, exceedsWalletExpiration, mergeQueueSignatures,
   parseQueueTransaction, recoverPubs, signingDigestForTx, txidOf, unsignedBytesFromNodeHex, unsignedTxBytes,
 } from '../apps/safe/src/lib/safe-tx';
 import { recoverPublicKey, signTransactionBytes, signingDigest, transactionId } from '../src/lib/tx';
@@ -30,6 +31,16 @@ function nodeHexOf(tx: Transaction, signatures: string[] = []): string {
   signedTransactionT.write(w, { ...tx, signatures } as never);
   return bytesToHex(w.finish());
 }
+
+describe('默认过期时间', () => {
+  it('默认 50 分钟，不超过钱包 1 小时上限', () => {
+    expect(DEFAULT_EXPIRATION_SEC).toBe(3000);
+    expect(DEFAULT_EXPIRATION_SEC).toBeLessThan(WALLET_MAX_EXPIRATION_SEC);
+    const now = Date.parse('2026-12-21T18:00:00Z');
+    expect(exceedsWalletExpiration('2026-12-21T18:50:00', now)).toBe(false);
+    expect(exceedsWalletExpiration('2026-12-21T20:00:00', now)).toBe(true);
+  });
+});
 
 describe('签名摘要去掉签名数组', () => {
   it('serializeTransaction 不含空签名数组的 00，节点十六进制末尾才有', () => {

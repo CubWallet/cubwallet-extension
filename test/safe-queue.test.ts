@@ -129,4 +129,31 @@ describe('队列后端', () => {
     }
     expect(last).toBe(429);
   });
+
+  it('列出账户队列时会继续读取 KV 的后续分页', async () => {
+    const kv = new MemoryKv(1);
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const tx = sampleTx();
+      tx.ref_block_num = 100 + i;
+      tx.operations = [[0, {
+        fee: { amount: '2715', asset_id: '1.3.0' },
+        from: '1.2.50',
+        to: '1.2.17',
+        amount: { amount: String(100000 + i), asset_id: '1.3.0' },
+        extensions: [],
+      }]];
+      const created = await call(kv, '/v1/transactions', {
+        method: 'POST',
+        body: JSON.stringify({ account: '1.2.50', transaction: tx }),
+        ip: `2.2.2.${i}`,
+      });
+      expect(created.status).toBe(201);
+      ids.push(txidOf(tx));
+    }
+    const listed = await call(kv, '/v1/accounts/1.2.50/transactions', { ip: '3.3.3.3' });
+    expect(listed.status).toBe(200);
+    const body = await listed.json() as { transactions: { id: string }[] };
+    expect(body.transactions.map((row) => row.id).sort()).toEqual([...ids].sort());
+  });
 });

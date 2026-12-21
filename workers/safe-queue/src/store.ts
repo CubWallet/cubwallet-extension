@@ -29,6 +29,8 @@ export function accountIndexKey(account: string, id: string): string {
 export class MemoryKv implements KvLike {
   private readonly data = new Map<string, { value: string; expiresAt?: number }>();
 
+  constructor(private readonly pageSize = Number.POSITIVE_INFINITY) {}
+
   async get(key: string): Promise<string | null> {
     const row = this.data.get(key);
     if (!row) return null;
@@ -48,9 +50,18 @@ export class MemoryKv implements KvLike {
     this.data.delete(key);
   }
 
-  async list(options?: { prefix?: string }): Promise<{ keys: { name: string }[]; list_complete: boolean }> {
+  async list(options?: { prefix?: string; cursor?: string }): Promise<{ keys: { name: string }[]; list_complete: boolean; cursor?: string }> {
     const prefix = options?.prefix ?? '';
-    const keys = [...this.data.keys()].filter((name) => name.startsWith(prefix)).sort().map((name) => ({ name }));
-    return { keys, list_complete: true };
+    const all = [...this.data.keys()].filter((name) => name.startsWith(prefix)).sort();
+    const start = options?.cursor ? Number(options.cursor) : 0;
+    const size = Number.isFinite(this.pageSize) ? this.pageSize : all.length;
+    const slice = all.slice(start, start + size);
+    const next = start + slice.length;
+    const list_complete = next >= all.length;
+    return {
+      keys: slice.map((name) => ({ name })),
+      list_complete,
+      cursor: list_complete ? undefined : String(next),
+    };
   }
 }

@@ -95,14 +95,28 @@ async function dropRecord(kv: KvLike, record: QueueRecord): Promise<void> {
   await kv.delete(accountIndexKey(record.account, record.id));
 }
 
+async function listPrefix(kv: KvLike, prefix: string): Promise<string[]> {
+  const names: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 1000; page++) {
+    const listed = await kv.list({ prefix, cursor });
+    for (const key of listed.keys) names.push(key.name);
+    if (listed.list_complete) return names;
+    if (!listed.cursor || listed.cursor === cursor) return names;
+    cursor = listed.cursor;
+  }
+  return names;
+}
+
 async function listAccount(kv: KvLike, account: string, nowMs: number): Promise<QueueRecord[]> {
-  const listed = await kv.list({ prefix: `acct:${account}:` });
+  const prefix = `acct:${account}:`;
+  const names = await listPrefix(kv, prefix);
   const out: QueueRecord[] = [];
-  for (const key of listed.keys) {
-    const id = key.name.slice(`acct:${account}:`.length);
+  for (const name of names) {
+    const id = name.slice(prefix.length);
     const record = await loadRecord(kv, id);
     if (!record) {
-      await kv.delete(key.name);
+      await kv.delete(name);
       continue;
     }
     if (isExpired(record.transaction.expiration, nowMs) && record.status !== 'broadcasted') {

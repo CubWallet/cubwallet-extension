@@ -20,8 +20,10 @@ export const SIG_HEX = /^[0-9a-f]{130}$/i;
 export const ACCOUNT_ID = /^1\.2\.\d+$/;
 /** 链上 maximum_time_until_expiration 常见为 1 天。 */
 export const CHAIN_MAX_EXPIRATION_SEC = 86400;
-/** 默认接近 24 小时，并留出构造和传播的余量。 */
-export const DEFAULT_EXPIRATION_SEC = 85800;
+/** 默认 50 分钟，给构造和传播留出余量，避免超过钱包 1 小时上限。 */
+export const DEFAULT_EXPIRATION_SEC = 3000;
+/** 链上允许的较长过期时间，仅作为可选项。 */
+export const LONG_EXPIRATION_SEC = 85800;
 /** 小熊钱包当前拒绝签署距链头超过 1 小时的交易。 */
 export const WALLET_MAX_EXPIRATION_SEC = 3600;
 
@@ -124,6 +126,11 @@ export function parseChainTimeMs(value: string): number {
 
 export function isExpired(expiration: string, nowMs = Date.now()): boolean {
   return parseChainTimeMs(expiration) <= nowMs;
+}
+
+/** 剩余有效期超过钱包当前允许的 1 小时。 */
+export function exceedsWalletExpiration(expiration: string, nowMs = Date.now()): boolean {
+  return parseChainTimeMs(expiration) - nowMs > WALLET_MAX_EXPIRATION_SEC * 1000;
 }
 
 /** 过期时间必须在未来，且不超过链上常见的 1 天上限（另留 5 分钟时钟偏差）。 */
