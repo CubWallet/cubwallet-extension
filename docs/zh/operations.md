@@ -7,7 +7,7 @@ description: 传给 bts_signAndBroadcast / bts_signTransaction 的 operations �
 
 # 操作类型
 
-`bts_signTransaction` 和 `bts_signAndBroadcast` 只接收 `params.operations`。钱包在本地把操作序列化成交易字节，向节点补全手续费和引用区块，然后弹出确认窗口。
+`bts_signTransaction` 和 `bts_signAndBroadcast` 接收 `params.operations`，或接收已经构造好的 `params.transaction`。只传操作时，钱包在本地把操作序列化成交易字节，向节点补全手续费和引用区块，然后弹出确认窗口。传入完整交易时，引用区块、过期时间和手续费保持原样。
 
 ## 格式与限制
 

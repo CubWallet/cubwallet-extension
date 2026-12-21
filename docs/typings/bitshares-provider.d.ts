@@ -27,14 +27,37 @@ export interface CubAccount {
 /** A BitShares operation: [typeName or typeId, payload]. */
 export type CubOperation = [string | number, Record<string, unknown>];
 
+export interface CubUnsignedTransaction {
+  ref_block_num: number;
+  ref_block_prefix: number;
+  /** UTC timestamp without a zone suffix, `YYYY-MM-DDTHH:MM:SS` */
+  expiration: string;
+  operations: CubOperation[] | unknown[];
+  extensions?: unknown[];
+  signatures?: string[];
+}
+
 export interface CubSignParams {
   /**
    * 1–2100 operations. The wallet fills missing/zero fees, the reference block
    * and the transaction expiration (about 10 minutes after the current head).
    * Nested `proposal_create.proposed_ops` counts toward the same limits
    * (max 2100 ops per level, max 3 levels of nesting).
+   * Omit this when `transaction` is set.
    */
-  operations: CubOperation[];
+  operations?: CubOperation[];
+  /**
+   * Complete transaction to sign as-is. Reference block, expiration, fees and
+   * extensions are not rewritten. Existing `signatures` are kept and merged
+   * with the signatures this wallet adds.
+   */
+  transaction?: CubUnsignedTransaction;
+  /**
+   * Optional authorized non-watch accounts to sign with. When omitted, the
+   * wallet matches every authorized non-watch account that can add weight,
+   * including members of a multisig authority.
+   */
+  signers?: string[];
 }
 
 export interface CubSignedTransaction {
@@ -52,6 +75,12 @@ export interface CubSignResult {
   /** true only after `bts_signAndBroadcast` is approved and the node accepted the tx */
   broadcasted: boolean;
   signed_transaction: CubSignedTransaction;
+  /** Present when the request included `transaction`. Same object as `signed_transaction`. */
+  signed?: CubSignedTransaction;
+  /** Signatures this wallet added. Present when the request included `transaction`. */
+  addedSignatures?: string[];
+  /** Whether recovered signatures meet the on-chain weight threshold. Present when the request included `transaction`. */
+  weightSatisfied?: boolean;
 }
 
 export interface CubSignMessageParams {

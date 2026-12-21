@@ -14,7 +14,7 @@ const result = await window.bitshares.request({ method, params });
 ```
 
 - `method` must be a string, otherwise the promise rejects with `method required`.
-- `params` is optional. `bts_signTransaction` and `bts_signAndBroadcast` read `params.operations`. `bts_signMessage` reads `params.message`, and optionally `encoding` and `account`.
+- `params` is optional. `bts_signTransaction` and `bts_signAndBroadcast` read `params.operations`, or a complete `params.transaction` (optionally with `params.signers`). `bts_signMessage` reads `params.message`, and optionally `encoding` and `account`.
 - On success the promise resolves to that method's return value. On failure it rejects an `Error` that has **only a `message` string, and no numeric error code**. See [Errors](errors.html) for the full list.
 - An unknown method returns `不支持的方法: <method>`.
 
@@ -105,9 +105,29 @@ Builds and signs a transaction **without broadcasting it**. The approval window 
 | --- | --- | --- |
 | `operations` | array of length 1–2100 | Each item is `[type, data]`. The type may be an operation name string (preferred, e.g. `"transfer"`) or a numeric id (e.g. `0`) |
 
-Do not send `ref_block_num`, `ref_block_prefix`, a transaction-level `expiration` or `signatures`: the wallet uses only `operations`. It fills in the fee, the reference block and the transaction expiration. See [Operation types](operations.html) for field layouts.
+When only `operations` is sent, do not send `ref_block_num`, `ref_block_prefix`, a transaction-level `expiration` or `signatures`: the wallet uses only `operations`. It fills in the fee, the reference block and the transaction expiration. See [Operation types](operations.html) for field layouts.
+
+A complete transaction can be sent instead. The wallet then signs those bytes as-is and does not rewrite the reference block, expiration, fees or `extensions`:
+
+```json
+{
+  "transaction": {
+    "ref_block_num": 12345,
+    "ref_block_prefix": 67890,
+    "expiration": "2026-12-01T03:00:00",
+    "operations": [],
+    "extensions": [],
+    "signatures": ["…existing signatures…"]
+  },
+  "signers": ["1.2.17"]
+}
+```
+
+`signers` is optional. When present, only those authorized non-watch accounts may sign. When omitted, the wallet matches every authorized non-watch account that can add weight, including members listed in a multisig `account_auths`.
 
 **Return value:**
+
+A request that only sends `operations` keeps the original shape:
 
 ```json
 {
@@ -124,12 +144,25 @@ Do not send `ref_block_num`, `ref_block_prefix`, a transaction-level `expiration
 }
 ```
 
+A request that sends `transaction` returns both `signed` and `signed_transaction`. They are the same merged transaction, with original signatures kept in order:
+
+```json
+{
+  "signed": { "ref_block_num": 12345, "ref_block_prefix": 67890, "expiration": "2026-12-01T03:00:00", "operations": [], "extensions": [], "signatures": ["…"] },
+  "signed_transaction": { "ref_block_num": 12345, "ref_block_prefix": 67890, "expiration": "2026-12-01T03:00:00", "operations": [], "extensions": [], "signatures": ["…"] },
+  "txid": "…64 hex characters…",
+  "addedSignatures": ["…signatures added this time…"],
+  "weightSatisfied": false,
+  "broadcasted": false
+}
+```
+
 `expiration` is a chain UTC timestamp with no zone suffix (`YYYY-MM-DDTHH:MM:SS`).
 
 **Preconditions:**
 
 - This origin must already be authorized with `bts_requestAccounts`, otherwise: `未授权:请先调用 bts_requestAccounts`.
-- Every account that must sign or encrypt a memo has to be authorized for this origin and must have a private key in the wallet (not watch-only).
+- Every account that must sign or encrypt a memo has to be authorized for this origin and must have a private key in the wallet (not watch-only). If that account is a multisig, signing is also allowed when an authorized non-watch member can add weight through the on-chain `active` / `owner` authority.
 
 The call opens an approval window. The window is filled from a decode of the transaction bytes plus chain lookups (account names, asset symbols, decrypted memos, pool quotes, risk flags), not by echoing your JSON.
 

@@ -7,7 +7,7 @@ description: Format and limits for operations passed to bts_signAndBroadcast / b
 
 # Operation types
 
-`bts_signTransaction` and `bts_signAndBroadcast` accept only `params.operations`. The wallet serializes the operations, asks the node for fees and a reference block, then opens the approval window.
+`bts_signTransaction` and `bts_signAndBroadcast` accept `params.operations`, or a complete `params.transaction`. With operations only, the wallet serializes them, asks the node for fees and a reference block, then opens the approval window. With a complete transaction, the reference block, expiration and fees stay unchanged.
 
 ## Format and limits
 

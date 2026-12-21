@@ -14,7 +14,7 @@ const result = await window.bitshares.request({ method, params });
 ```
 
 - `method` 必须是字符串，否则 Promise 会以错误 `method required` 拒绝。
-- `params` 可选。`bts_signTransaction` 和 `bts_signAndBroadcast` 读取 `params.operations`。`bts_signMessage` 读取 `params.message`，以及可选的 `encoding` 和 `account`。
+- `params` 可选。`bts_signTransaction` 和 `bts_signAndBroadcast` 读取 `params.operations`，或读取完整的 `params.transaction`（可附带 `params.signers`）。`bts_signMessage` 读取 `params.message`，以及可选的 `encoding` 和 `account`。
 - 成功时 resolve 为该方法的返回值；失败时 reject 一个 `Error`，**只有 `message` 字符串，没有数字错误码**。完整错误列表见 [错误](errors.html)。
 - 未知方法会返回：`不支持的方法: <method>`。
 
@@ -105,9 +105,29 @@ const result = await window.bitshares.request({ method, params });
 | --- | --- | --- |
 | `operations` | 数组，长度 1–2100 | 每个元素是 `[类型, 数据]`。类型可以是操作名字符串（推荐，例如 `"transfer"`）或数字 id（例如 `0`） |
 
-不要传 `ref_block_num`、`ref_block_prefix`、交易级 `expiration` 或 `signatures`：钱包会忽略交易外壳，只使用 `operations`。手续费、引用区块和交易过期时间由钱包补全。操作字段的格式见 [操作类型](operations.html)。
+只传 `operations` 时，不要传 `ref_block_num`、`ref_block_prefix`、交易级 `expiration` 或 `signatures`：钱包会忽略交易外壳，只使用 `operations`。手续费、引用区块和交易过期时间由钱包补全。操作字段的格式见 [操作类型](operations.html)。
+
+也可以传入已经构造好的完整交易。此时钱包按原字节签名，不改引用区块、过期时间、操作里的手续费或 `extensions`：
+
+```json
+{
+  "transaction": {
+    "ref_block_num": 12345,
+    "ref_block_prefix": 67890,
+    "expiration": "2026-12-01T03:00:00",
+    "operations": [],
+    "extensions": [],
+    "signatures": ["…已有签名…"]
+  },
+  "signers": ["1.2.17"]
+}
+```
+
+`signers` 可选。传入时只能使用这些已授权、非观察账户；省略时，钱包从本站已授权的非观察账户里匹配能提供权重的成员，包括多签账户 `account_auths` 中的成员。
 
 **返回值：**
+
+只传 `operations` 时，返回格式保持不变：
 
 ```json
 {
@@ -124,12 +144,25 @@ const result = await window.bitshares.request({ method, params });
 }
 ```
 
+传入 `transaction` 时，返回值同时包含 `signed` 与 `signed_transaction`，二者是同一份合并去重后的已签名交易（保留原有签名顺序）：
+
+```json
+{
+  "signed": { "ref_block_num": 12345, "ref_block_prefix": 67890, "expiration": "2026-12-01T03:00:00", "operations": [], "extensions": [], "signatures": ["…"] },
+  "signed_transaction": { "ref_block_num": 12345, "ref_block_prefix": 67890, "expiration": "2026-12-01T03:00:00", "operations": [], "extensions": [], "signatures": ["…"] },
+  "txid": "…64 位十六进制…",
+  "addedSignatures": ["…本次新签名…"],
+  "weightSatisfied": false,
+  "broadcasted": false
+}
+```
+
 `expiration` 是链上使用的 UTC 时间，没有时区后缀（`YYYY-MM-DDTHH:MM:SS`）。
 
 **前置条件：**
 
 - 必须先通过 `bts_requestAccounts` 完成本站授权，否则：`未授权:请先调用 bts_requestAccounts`。
-- 操作中需要签名或加密备注的账户，必须已授权给本站，且在钱包里有对应私钥（不能是观察账户）。
+- 操作中需要签名或加密备注的账户，必须已授权给本站，且在钱包里有对应私钥（不能是观察账户）。若该账户是多签账户，只要本站已授权的非观察成员能按链上 `active` / `owner` 权限提供权重，也可以签名。
 
 调用后会打开确认窗口。窗口展示的内容来自对交易字节的解码和链上查询（账户名、资产符号、备注明文、流动池报价、风险提示等），不是把你传入的 JSON 直接显示出来。
 
