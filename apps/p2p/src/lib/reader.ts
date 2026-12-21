@@ -17,6 +17,7 @@ import type { ChainOp } from './events';
 import {
   CATALOG, PROTOCOL, TRX_RE, decodeRecord, orderIdFromLoc, type AdRecord, type ArbiterListRecord, type ArbRulesRecord, type P2pRecord,
 } from './protocol';
+import { rememberAccountNames } from './account-names';
 import { decodeCustomData } from './storage';
 import { transactionIdOfNodeTransaction } from './trx';
 
@@ -604,5 +605,6 @@ export async function loadAccounts(url: string, ids: string[], fetchFn: FetchLik
       balances: (full.balances ?? []).map((b) => ({ asset_id: String(b.asset_type), amount: String(b.balance ?? '0') })),
     });
   }
+  if (out.size) rememberAccountNames([...out.entries()].map(([id, row]) => ({ id, name: row.name })));
   return out;
 }

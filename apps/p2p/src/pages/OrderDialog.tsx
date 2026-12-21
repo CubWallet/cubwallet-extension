@@ -9,6 +9,9 @@ import type { ListedAd } from '../lib/reader';
 import type { OrderView } from '../lib/machine';
 import { useT } from '../lib/i18n';
 import type { Operation } from '../lib/wallet';
+import { displayAccountName } from '../lib/account-names';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel } from '../components/AccountLabel';
 
 const ISSUE: Record<string, [string, string]> = {
   self: ['不能给自己的广告下单', 'You cannot take your own ad'],
@@ -62,6 +65,7 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
 
   const preview = prepared.ok ? prepared.preview : null;
   const fiat = units ? cnyLimit(units, ad.ad.price) : null;
+  useResolveAccountNames([ad.account, user, escrow?.id, ...ad.ad.arbiters.flatMap((item) => item.backup_arbiter ? [item.arbiter, item.backup_arbiter] : [item.arbiter])]);
 
   async function placeOrder() {
     if (!preview || !user) return;
@@ -117,7 +121,7 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
     <div className="sheet-back" role="presentation" onMouseDown={onClose}>
       <form className="sheet" data-testid="order-dialog" onMouseDown={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); void placeOrder(); }}>
         <h2>{t('下单确认', 'Confirm order')}</h2>
-        <p className="muted">{ad.account}</p>
+        <p className="muted"><AccountLabel id={ad.account} href={`#/m/${ad.account}`} /></p>
         <label>{t('数量 USD', 'Amount USD')}<input value={usd} onChange={(e) => setUsd(e.target.value)} data-testid="order-usd" /></label>
         <div className="confirm-grid">
           <span>{t('价格', 'Price')}</span><b>￥ {ad.ad.price}</b>
@@ -127,7 +131,7 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
         </div>
         <label>{t('仲裁人', 'Arbiter')}
           <select value={arbiter} onChange={(e) => setArbiter(e.target.value)} data-testid="order-arbiter">
-            {ad.ad.arbiters.map((item) => <option key={item.arbiter} value={item.arbiter}>{item.arbiter}{item.backup_arbiter ? ` / ${item.backup_arbiter}` : ''}</option>)}
+            {ad.ad.arbiters.map((item) => <option key={item.arbiter} value={item.arbiter}>{displayAccountName(item.arbiter)}{item.backup_arbiter ? ` / ${displayAccountName(item.backup_arbiter)}` : ''}</option>)}
           </select>
         </label>
         <label>{t('付款方式', 'Payment')}
@@ -136,7 +140,7 @@ export function OrderDialog({ ad, user, orders, resolved, headTime, merchantAvai
           </select>
         </label>
         <p className="muted small" data-testid="escrow-note">
-          {!resolved.registrar ? t('托管账户暂不可用。', 'Escrow is unavailable.') : !escrowReady ? t('正在查找登记账户的托管账户…', 'Looking for a registrar escrow…') : escrow?.controlled ? `${t('托管账户', 'Escrow')} ${escrow.id}` : t('没有仍由登记账户单独控制的托管账户。账户要由登记账户预先创建并公布，这一页不能创建或分配。', 'No escrow is still controlled by the registrar alone. The registrar must create and publish one. This page cannot create or assign it.')}
+          {!resolved.registrar ? t('托管账户暂不可用。', 'Escrow is unavailable.') : !escrowReady ? t('正在查找登记账户的托管账户…', 'Looking for a registrar escrow…') : escrow?.controlled ? <>{t('托管账户', 'Escrow')} <AccountLabel id={escrow.id} /></> : t('没有仍由登记账户单独控制的托管账户。账户要由登记账户预先创建并公布，这一页不能创建或分配。', 'No escrow is still controlled by the registrar alone. The registrar must create and publish one. This page cannot create or assign it.')}
         </p>
         {!user ? <p className="hint warn-t">{t('请先连接钱包。', 'Connect the wallet first.')}</p> : null}
         {!prepared.ok ? <ul className="issues" data-testid="order-issues">{prepared.issues.map((id) => <li key={id}>{t(ISSUE[id]?.[0] ?? id, ISSUE[id]?.[1] ?? id)}</li>)}</ul> : null}

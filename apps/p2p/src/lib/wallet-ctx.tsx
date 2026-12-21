@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { rememberAccountName } from './account-names';
 import { chainInfo, connectedAccounts, memoCrypt, requestAccounts, signAndBroadcast, waitForProvider, type Account, type MemoCryptResult, type Operation, type Provider } from './wallet';
 
 interface WalletState {
@@ -47,13 +48,19 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       const accounts = await connectedAccounts(next).catch(() => [] as Account[]);
       const saved = localStorage.getItem(LS);
       const pick = accounts.find((item) => item.id === saved) ?? (saved ? accounts[0] : undefined);
-      if (pick && alive) setAccount(pick);
+      if (pick && alive) {
+        rememberAccountName(pick.id, pick.name);
+        setAccount(pick);
+      }
       next.on('chainChanged', () => void checkNetwork(next));
       next.on('accountsChanged', (data) => {
         const list = Array.isArray(data) ? data as Account[] : [];
         const id = localStorage.getItem(LS);
         const found = list.find((item) => item.id === id) ?? list[0];
-        if (found) setAccount(found);
+        if (found) {
+          rememberAccountName(found.id, found.name);
+          setAccount(found);
+        }
       });
     })();
     return () => { alive = false; };
@@ -67,6 +74,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       await checkNetwork(provider);
       const accounts = await requestAccounts(provider);
       if (!accounts?.length) throw new Error('没有账户');
+      rememberAccountName(accounts[0]!.id, accounts[0]!.name);
       setAccount(accounts[0]!);
       localStorage.setItem(LS, accounts[0]!.id);
     } catch (e) {

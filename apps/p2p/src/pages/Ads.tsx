@@ -8,6 +8,9 @@ import { BTS_ASSET, USD_ASSET, type PayMethod } from '../lib/protocol';
 import { loadAccounts, loadSnapshot, type ListedAd, type Snapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
+import { displayAccountName } from '../lib/account-names';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel, AccountNameList } from '../components/AccountLabel';
 import { OrderDialog } from './OrderDialog';
 import { useReloadClock } from '../lib/refresh';
 
@@ -64,6 +67,7 @@ export function AdsPage() {
     return () => { alive = false; };
   }, [snap, resolved]);
   const openCount = snap?.ads.filter((ad) => ad.ad.side === adSide && ad.ad.status === 'open').length ?? 0;
+  useResolveAccountNames(snap?.ads.flatMap((ad) => [ad.account, ...ad.ad.arbiters.flatMap((item) => item.backup_arbiter ? [item.arbiter, item.backup_arbiter] : [item.arbiter])]) ?? []);
   const rows = useMemo(() => {
     if (!snap || !resolved?.platform || !accounts) return [];
     const visible = snap.ads.filter((ad) => ad.ad.side === adSide && passes(ad, resolved.platform!, resolved.arbiters, resolved.limits, accounts) && adMatchesFilters(ad.ad, { pay }));
@@ -129,7 +133,8 @@ export function AdsPage() {
           {loading ? <tr><td colSpan={5} className="muted" data-testid="ads-loading">{t('正在从链上读取…', 'Reading chain data…')}</td></tr> : null}
           {!loading && rows.length === 0 ? <tr><td colSpan={5} className="muted" data-testid="ads-empty">{t('暂无广告', 'No ads')}</td></tr> : null}
           {rows.map((ad) => {
-            const name = accounts?.get(ad.account)?.name || ad.account;
+            const resolved = displayAccountName(ad.account);
+            const name = resolved !== ad.account ? resolved : (accounts?.get(ad.account)?.name || ad.account);
             const credit = orders ? merchantCredit(orders, ad.account, snap?.headTime ?? 0) : null;
             const minCny = cnyLimit(ad.ad.min, ad.ad.price);
             const maxCny = cnyLimit(ad.ad.max, ad.ad.price);
@@ -140,9 +145,11 @@ export function AdsPage() {
                   <div className="who">
                     <span className="avatar" aria-hidden="true">{avatarChar(name)}</span>
                     <div>
-                      <div className="who-name"><a href={`#/m/${ad.account}`}>{name}</a></div>
+                      <div className="who-name"><AccountLabel id={ad.account} href={`#/m/${ad.account}`} /></div>
                       <div className="muted small">{credit ? credit.trades : '—'} {t('成交量', 'trades')} | {credit?.rate == null ? '—' : `${(credit.rate * 100).toFixed(2)}%`} {t('成交率', 'completion')}</div>
-                      <div className="muted small">{t('仲裁人', 'Arbiters')} {arbiterLine(ad, accounts)}</div>
+                      <div className="muted small">{t('仲裁人', 'Arbiters')} {ad.ad.arbiters.map((item, index) => (
+                        <span key={`${item.arbiter}-${index}`}>{index ? '、' : ''}<AccountNameList ids={item.backup_arbiter ? [item.arbiter, item.backup_arbiter] : [item.arbiter]} /></span>
+                      ))}</div>
                     </div>
                   </div>
                   <div className="pay-time muted small">{payWindowLabel(ad.ad.pay_secs)}</div>
@@ -200,14 +207,6 @@ function passes(ad: ListedAd, platform: string, arbiters: readonly string[], lim
 function avatarChar(name: string): string {
   const trimmed = name.trim();
   return trimmed ? [...trimmed][0]! : '?';
-}
-
-function arbiterLine(ad: ListedAd, accounts: Map<string, { name: string }> | null): string {
-  const names = ad.ad.arbiters.map((item) => {
-    const main = accounts?.get(item.arbiter)?.name || item.arbiter;
-    return item.backup_arbiter ? `${main}/${accounts?.get(item.backup_arbiter)?.name || item.backup_arbiter}` : main;
-  });
-  return names.join('、');
 }
 
 export function SoonPage({ page }: { page: string }) {

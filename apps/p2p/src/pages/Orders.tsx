@@ -9,6 +9,8 @@ import { loadOrdersFor, ordersFromSnapshot } from '../lib/orders';
 import { loadAccounts, loadSnapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel } from '../components/AccountLabel';
 
 export function OrdersPage() {
   const t = useT();
@@ -40,6 +42,8 @@ export function OrdersPage() {
     return () => { alive = false; };
   }, [wallet.account, tick]);
 
+  useResolveAccountNames((orders ?? []).flatMap((order) => [order.parties.user, order.parties.merchant, order.parties.fiatPayer, order.parties.coinSeller, order.order.escrow, order.order.arbiter, order.order.backup_arbiter]));
+
   return (
     <section className="page" data-testid="orders-page">
       <h1>{t('订单', 'Orders')}</h1>
@@ -50,15 +54,17 @@ export function OrdersPage() {
       {orders && orders.length === 0 && wallet.account ? <p className="muted" data-testid="orders-empty">{t('还没有订单。', 'No orders yet.')}</p> : null}
       {orders && orders.length > 0 ? (
         <table className="ads" data-testid="orders-table">
-          <thead><tr><th>{t('订单', 'Order')}</th><th>{t('角色', 'Role')}</th><th>{t('金额', 'Amount')}</th><th>{t('状态', 'Status')}</th><th>{t('剩余', 'Left')}</th></tr></thead>
+          <thead><tr><th>{t('订单', 'Order')}</th><th>{t('角色', 'Role')}</th><th>{t('对方', 'Counterparty')}</th><th>{t('金额', 'Amount')}</th><th>{t('状态', 'Status')}</th><th>{t('剩余', 'Left')}</th></tr></thead>
           <tbody>
             {orders.map((order) => {
               const mine = wallet.account?.id === order.parties.user ? t('下单用户', 'Taker') : t('商家', 'Merchant');
+              const other = wallet.account?.id === order.parties.user ? order.parties.merchant : order.parties.user;
               const left = order.state === 'ordered' ? remainSecs(order.orderTime, order.acceptSecs, now) : order.state === 'locked' ? remainSecs(order.lockTime, order.paySecs, now) : order.state === 'paid' ? remainSecs(order.paidTime, order.releaseSecs, now) : null;
               return (
                 <tr key={order.id}>
                   <td><a href={`#/order/${order.id}`} data-testid="order-link">{order.id.slice(0, 10)}…</a></td>
                   <td>{mine}</td>
+                  <td><AccountLabel id={other} href={other === order.parties.merchant ? `#/m/${other}` : undefined} /></td>
                   <td>{t(fiatWords(wallet.account?.id, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(wallet.account?.id, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price) ?? '—'}</td>
                   <td>{(() => { const account = accounts?.get(order.order.escrow); const custom = userOrderStatus(order, wallet.account?.id ?? null, { owner: account?.owner as AuthorityView | undefined, active: account?.active as AuthorityView | undefined, registrar }); return custom ? t(custom[0], custom[1]) : t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1]); })()}{order.transferGap ? <div className="hint warn-t" data-testid="order-history-gap">{t('转账历史不完整', 'Transfer history incomplete')}</div> : null}</td>
                   <td>{formatRemain(left)}</td>

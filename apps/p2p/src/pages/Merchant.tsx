@@ -10,6 +10,9 @@ import { BTS_ASSET, USD_ASSET, decodeRecord, fiatCents, formatFiat, type AdRecor
 import { loadAccounts, loadSnapshot, type ListedAd, type Snapshot } from '../lib/reader';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
+import { displayAccountName } from '../lib/account-names';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel } from '../components/AccountLabel';
 import { AuthorityNote, CancelControls, ProposalButtons, RefundControl, authorityIssue, guardEnding } from './OrderTools';
 import { delistAllOp, depositRefundProposal } from '../lib/later';
 
@@ -61,6 +64,7 @@ export function MerchantPage() {
   const reserved = unescrowedSellUsd(orders, me ?? '');
   const sellNeed = mine.filter((ad) => ad.ad.side === 'sell' && ad.ad.status === 'open').reduce((sum, ad) => sum + remainingAmount(ad.ad.total, orders.map((order) => ({ ad: order.order.ad, amount: order.order.amount.amount, state: order.state })), ad.ref), 0n);
   const low = usd < sellNeed + reserved;
+  useResolveAccountNames([me, ...mine.map((ad) => ad.ad.deposit_account), ...orders.flatMap((order) => [order.parties.user, order.order.escrow, ...extraRefunds(order, resolved?.registrar ?? null).map((row) => row.to)])]);
 
   async function send(ops: [string, Record<string, unknown>][]) {
     setMessage(null);
@@ -91,7 +95,7 @@ export function MerchantPage() {
                 const short = order.state === 'ordered' && reserveShort(escrow?.balances.find((item) => item.asset_id === '1.3.0')?.amount, resolved.limits.escrowReserve);
                 return (
                   <tr key={order.id}>
-                    <td><a href={`#/order/${order.id}`}>{formatUsdAmount(order.order.amount.amount)} USD</a><div className="muted small">{t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price)}</div></td>
+                    <td><a href={`#/order/${order.id}`}>{formatUsdAmount(order.order.amount.amount)} USD</a><div className="muted small"><AccountLabel id={order.parties.user} /> · {t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])} {cnyLimit(order.order.amount.amount, order.order.price)}</div></td>
                     <td>{t(STATUS_LABEL[order.state][0], STATUS_LABEL[order.state][1])}</td>
                     <td>{formatRemain(left)}</td>
                     <td className="trade-col">
@@ -105,7 +109,7 @@ export function MerchantPage() {
                       {order.state === 'accepted' && order.parties.side === 'sell' ? <button type="button" className="trade-btn sell" data-testid="merchant-escrow" onClick={() => void send(escrowInOps(me, order.order.escrow, order.order.amount.amount, order.order.bond))}>{t('转入交易币和保证金', 'Transfer coins and bond')}</button> : null}
                       {order.state === 'accepted' && order.parties.side === 'buy' ? <button type="button" className="ghost" data-testid="merchant-bond" onClick={() => void send([merchantBondOp(me, order.order.escrow, order.order.bond)])}>{t('转入商家保证金', 'Transfer merchant bond')}</button> : null}
                       {order.state === 'paid' && order.parties.coinSeller === me ? <button type="button" className="trade-btn sell" data-testid="merchant-release" onClick={() => void guardEnding(resolved.archiveConflict ? null : resolved.archive, order.order.escrow, releaseProposal(me, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, resolved.registrar), resolved.archiveConflict ? null : resolved.archive), send, setMessage, t)}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
-                      {extraRefunds(order, resolved.registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, resolved.registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
+                      {extraRefunds(order, resolved.registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, resolved.registrar).map((row) => `${row.amount} ${row.asset} → ${displayAccountName(row.to)}`).join('，')}</p> : null}
                       <ProposalButtons order={order} me={me} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} control={escrowControl(escrow?.owner as AuthorityView | undefined, escrow?.active as AuthorityView | undefined, resolved.registrar, resolved.archiveConflict ? null : resolved.archive)} onSign={send} />
                       <CancelControls order={order} me={me} now={now} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} onSign={send} />
                       <RefundControl order={order} me={me} now={now} registrar={resolved.registrar} archive={resolved.archiveConflict ? null : resolved.archive} control={escrowControl(escrow?.owner as AuthorityView | undefined, escrow?.active as AuthorityView | undefined, resolved.registrar, resolved.archiveConflict ? null : resolved.archive)} onSign={send} />
@@ -132,7 +136,7 @@ function DepositPanel({ ads, accounts, platform, me }: { ads: ListedAd[]; accoun
     <section data-testid="deposit-panel">
       <h2>{t('展示保证金', 'Display deposit')}</h2>
       {!depositId ? <p className="muted">{t('还没有广告，也就还没有展示保证金账户。', 'No ad yet, so there is no display-deposit account.')}</p> : (
-        <p>{depositId} · {scaleBts(bts)} BTS · {ok ? t('白名单通过', 'Whitelist ok') : t('白名单未通过', 'Whitelist not verified')}</p>
+        <p><AccountLabel id={depositId} /> · {scaleBts(bts)} BTS · {ok ? t('白名单通过', 'Whitelist ok') : t('白名单未通过', 'Whitelist not verified')}</p>
       )}
     </section>
   );

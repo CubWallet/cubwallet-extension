@@ -14,6 +14,9 @@ import { CUSTOM_OP_ID } from '../lib/protocol';
 import { encodeEventData } from '../lib/storage';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
+import { displayAccountName } from '../lib/account-names';
+import { useResolveAccountNames } from '../lib/account-names-ctx';
+import { AccountLabel, AccountNameList } from '../components/AccountLabel';
 
 export function OrderDetail({ id }: { id: string }) {
   const t = useT();
@@ -75,6 +78,7 @@ export function OrderDetail({ id }: { id: string }) {
   const buyer = order?.parties.fiatPayer === me;
   const coinSeller = order?.parties.coinSeller === me;
   const merchant = order?.parties.merchant === me;
+  useResolveAccountNames(order ? [order.parties.fiatPayer, order.parties.coinSeller, order.parties.merchant, order.parties.user, order.order.arbiter, order.order.backup_arbiter, order.order.escrow, ...extraRefunds(order, registrar).map((row) => row.to)] : []);
 
   async function send(ops: [string, Record<string, unknown>][]) {
     setMessage(null);
@@ -97,11 +101,11 @@ export function OrderDetail({ id }: { id: string }) {
             <span>{t('价格', 'Price')}</span><b>￥ {order.order.price}</b>
             <span>{t('数量', 'Amount')}</span><b>{formatUsdAmount(order.order.amount.amount)} USD</b>
             <span>{t(fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[0], fiatWords(me, order.parties.fiatPayer, order.parties.coinSeller)[1])}</span><b>{cnyLimit(order.order.amount.amount, order.order.price) ?? order.order.fiat_amount} CNY</b>
-            <span>{t('买家', 'Buyer')}</span><b>{order.parties.fiatPayer}</b>
-            <span>{t('卖币方', 'Coin seller')}</span><b>{order.parties.coinSeller}</b>
-            <span>{t('商家', 'Merchant')}</span><b>{order.parties.merchant}</b>
-            <span>{t('仲裁人', 'Arbiter')}</span><b>{order.order.arbiter}{order.order.backup_arbiter ? ` / ${order.order.backup_arbiter}` : ''}</b>
-            <span>{t('托管账户', 'Escrow')}</span><b>{order.order.escrow}</b>
+            <span>{t('买家', 'Buyer')}</span><b><AccountLabel id={order.parties.fiatPayer} /></b>
+            <span>{t('卖币方', 'Coin seller')}</span><b><AccountLabel id={order.parties.coinSeller} /></b>
+            <span>{t('商家', 'Merchant')}</span><b><AccountLabel id={order.parties.merchant} href={`#/m/${order.parties.merchant}`} /></b>
+            <span>{t('仲裁人', 'Arbiter')}</span><b><AccountNameList ids={[order.order.arbiter, order.order.backup_arbiter]} /></b>
+            <span>{t('托管账户', 'Escrow')}</span><b><AccountLabel id={order.order.escrow} /></b>
           </div>
           <ul className="timers">
             <li>{t('接受', 'Accept')} {formatRemain(order.state === 'ordered' ? remainSecs(order.orderTime, order.acceptSecs, now) : null)}</li>
@@ -120,7 +124,7 @@ export function OrderDetail({ id }: { id: string }) {
           {order.transferGap ? <p className="hint warn-t" data-testid="transfer-gap">{t('这笔订单的转账历史没有读全，保证金和放币状态可能不准。退回和收回不会用这份不完整的记录。', 'Transfer history for this order is incomplete, so bond and release figures may be wrong. Refunds are not calculated from this incomplete record.')}</p> : null}
           {me ? <ProposalButtons order={order} me={me} registrar={registrar} archive={archive} control={escrowControl(escrowAuth?.owner, escrowAuth?.active, registrar, archive)} onSign={send} /> : null}
           {coinSeller && order.state === 'paid' ? <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void guardEnding(archive, order.order.escrow, releaseProposal(me!, order.order.escrow, order.parties.coinBuyer, order.parties.user, order.parties.merchant, order.order.amount.amount, order.order.bond, proposalDeadline(now), extraRefunds(order, registrar), archive), send, setMessage, t)}>{t('确认收款并创建放币提案', 'Confirm receipt and create release')}</button> : null}
-          {extraRefunds(order, registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, registrar).map((row) => `${row.amount} ${row.asset} → ${row.to}`).join('，')}</p> : null}
+          {extraRefunds(order, registrar).length ? <p className="muted small">{t('另有不属于双方的转入，会按原路退回：', 'Other incoming amounts will be returned:')} {extraRefunds(order, registrar).map((row) => `${row.amount} ${row.asset} → ${displayAccountName(row.to)}`).join('，')}</p> : null}
           {me && (order.state === 'accepted' || order.state === 'locked' || order.state === 'paid' || order.state === 'negotiating') ? (
             <form className="inline-form" data-testid="dispute-form" onSubmit={(e) => { e.preventDefault(); void send([disputeOp(me, order.id, fraud ? 'fraud' : 'need_arbiter', now)]); }}>
               {order.state === 'paid' ? <label><input type="checkbox" checked={fraud} onChange={(e) => setFraud(e.target.checked)} data-testid="fraud-flag" />{t('已点付款但未到账，记为欺诈', 'Marked paid but not received; record as fraud')}</label> : null}
