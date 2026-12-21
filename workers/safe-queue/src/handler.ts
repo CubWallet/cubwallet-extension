@@ -31,20 +31,39 @@ export function corsOrigin(origin: string | null): string | null {
   return null;
 }
 
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+function corsHeaders(origin: string | null): Record<string, string> {
+  const allowed = corsOrigin(origin);
+  if (!allowed) return {};
+  return {
+    'access-control-allow-origin': allowed,
+    'access-control-allow-methods': 'GET,POST,OPTIONS',
+    'access-control-allow-headers': 'content-type',
+    'vary': 'Origin',
+  };
+}
+
 function json(status: number, body: unknown, origin: string | null, extra?: Record<string, string>): Response {
   const headers: Record<string, string> = {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
+    ...corsHeaders(origin),
     ...extra,
   };
-  const allowed = corsOrigin(origin);
-  if (allowed) {
-    headers['access-control-allow-origin'] = allowed;
-    headers['access-control-allow-methods'] = 'GET,POST,OPTIONS';
-    headers['access-control-allow-headers'] = 'content-type';
-    headers['vary'] = 'Origin';
-  }
+  // Fetch / Cloudflare Workers 不允许 204、205、304 带响应体。
+  if (NULL_BODY_STATUSES.has(status)) return new Response(null, { status, headers });
   return new Response(JSON.stringify(body), { status, headers });
+}
+
+function noContent(origin: string | null): Response {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'cache-control': 'no-store',
+      ...corsHeaders(origin),
+    },
+  });
 }
 
 function error(status: number, message: string, origin: string | null): Response {
@@ -139,7 +158,7 @@ export async function handleSafeQueue(request: Request, env: HandlerEnv, options
 
   if (request.method === 'OPTIONS') {
     if (!corsOrigin(origin) && origin) return error(403, '来源不被允许', origin);
-    return json(204, {}, origin);
+    return noContent(origin);
   }
 
   if (!(await rateLimit(env.SAFE_QUEUE, options.clientIp ?? request.headers.get('cf-connecting-ip') ?? 'unknown', nowMs))) {

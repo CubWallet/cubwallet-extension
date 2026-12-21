@@ -41,6 +41,41 @@ async function call(kv: MemoryKv, path: string, init: RequestInit & { ip?: strin
 }
 
 describe('队列后端', () => {
+  it('OPTIONS 预检返回无响应体的 204，并带上允许来源的 CORS 头', async () => {
+    const kv = new MemoryKv();
+    // Node 的 Response 与 Cloudflare Workers 一样：204 不能带响应体。
+    expect(() => new Response('{}', { status: 204 })).toThrow(TypeError);
+
+    const res = await handleSafeQueue(new Request('https://queue.example/v1/transactions', {
+      method: 'OPTIONS',
+      headers: {
+        origin: ALLOWED_ORIGIN,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+    }), { SAFE_QUEUE: kv }, { clientIp: '9.9.9.9' });
+
+    expect(res.status).toBe(204);
+    expect(res.body).toBeNull();
+    expect(await res.text()).toBe('');
+    expect(res.headers.get('access-control-allow-origin')).toBe(ALLOWED_ORIGIN);
+    expect(res.headers.get('access-control-allow-methods')).toBe('GET,POST,OPTIONS');
+    expect(res.headers.get('access-control-allow-headers')).toBe('content-type');
+    expect(res.headers.get('vary')).toBe('Origin');
+
+    const local = await handleSafeQueue(new Request('https://queue.example/v1/transactions', {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:5173', 'access-control-request-method': 'POST' },
+    }), { SAFE_QUEUE: kv }, { clientIp: '9.9.9.7' });
+    expect(local.status).toBe(204);
+    expect(local.body).toBeNull();
+    expect(await local.text()).toBe('');
+    expect(local.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+    expect(local.headers.get('access-control-allow-methods')).toBe('GET,POST,OPTIONS');
+    expect(local.headers.get('access-control-allow-headers')).toBe('content-type');
+    expect(local.headers.get('vary')).toBe('Origin');
+  });
+
   it('允许官网来源并拒绝未知来源的预检以外请求仍返回 CORS 头仅给允许来源', async () => {
     const kv = new MemoryKv();
     const ok = await handleSafeQueue(new Request('https://queue.example/health', { headers: { origin: ALLOWED_ORIGIN } }), { SAFE_QUEUE: kv }, { clientIp: '9.9.9.9' });
