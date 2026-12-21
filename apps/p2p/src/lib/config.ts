@@ -1,11 +1,12 @@
 /**
- * 平台账户、基金会账户和仲裁人名单都还没有确定。
- * 这里留空。不要在代码里写死真实账户。委员会固定是 committee-account（1.2.0）。
+ * 主网已配置平台账户、托管登记账户、存档账户和仲裁人名单。
+ * 基金会账户和评级发布账户仍为空，之后可由平台账户在链上发布 params 补充。
+ * 委员会固定是 committee-account（1.2.0）。
  *
  * 平台账户是信任根：只有它发布的参数、仲裁人名单和仲裁规则才会被采用。
  * 平台账户为空时，不采用链上参数。任意账户发布的 params 不能当成基金会。
  * 这时用与订单广告哈希一致的广告里的基金会；对不上就无法核对。
- * 托管登记账户只负责创建和分配托管账户。它可以写在代码里，没写时采用平台账户最新发布的 params.registrar。
+ * 托管登记账户只负责创建和分配托管账户。代码里写了登记账户时优先用代码；没写时采用平台账户最新发布的 params.registrar。
  * 评级发布账户同样可以写在代码里，没写时采用 params.rating_publisher。登记账户不能发布这些全局记录。
  * 存档账户只在订单结束时接收托管权限。代码里的 archiveAccount 优先；和平台发布的 archive 不一致时两边都不用。
  */
@@ -14,9 +15,9 @@ import { ACCOUNT_RE, COMMITTEE_ACCOUNT, limitsFromParams, type ArbRulesRecord, t
 export interface P2pConfig {
   platformAccount: string | null;
   foundationAccount: string | null;
-  /** 托管登记账户。为空时改用平台账户最新发布的 params.registrar。不要在这里写真实账户。 */
+  /** 托管登记账户。为空时改用平台账户最新发布的 params.registrar。 */
   registrarAccount: string | null;
-  /** 存档账户。为空时改用平台账户发布的 params.archive。不要在这里写真实账户。 */
+  /** 存档账户。为空时改用平台账户发布的 params.archive。 */
   archiveAccount: string | null;
   arbiterIds: string[];
   ratingPublisher: string | null;
@@ -26,11 +27,11 @@ export interface P2pConfig {
 }
 
 export const p2pConfig: P2pConfig = {
-  platformAccount: null,
+  platformAccount: '1.2.1865296',
   foundationAccount: null,
-  registrarAccount: null,
-  archiveAccount: null,
-  arbiterIds: [],
+  registrarAccount: '1.2.1865297',
+  archiveAccount: '1.2.1865298',
+  arbiterIds: ['1.2.1865299', '1.2.1865300'],
   ratingPublisher: null,
   esUrl: 'https://es.bitshares.dev',
   apiUrls: ['https://api.bts.mobi'],
