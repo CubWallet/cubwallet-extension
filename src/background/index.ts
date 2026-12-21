@@ -42,6 +42,14 @@ import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/fu
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMaterial, resolveKeyMaterial, type VaultKeyMaterial } from '../lib/sign-auth';
+import {
+  hasIncomingTransaction, legacySignResult, mergeSignatures, parseIncomingTransaction, parseRequestedSigners,
+  recoverSignaturePubs, signaturesAdded, transactionSignResult,
+} from '../lib/incoming-tx';
+import {
+  assessDappSigning, assertDappAuthoritiesAllowed, dappPrivsToSign, MAX_AUTHORITY_ACCOUNTS,
+  PARTIAL_WEIGHT_EN, PARTIAL_WEIGHT_ZH, resolveDappSigners, type DappAccountRef,
+} from '../lib/multisig-sign';
 import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
 import { humanPrice } from '../lib/order-update';
 import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
@@ -1001,6 +1009,12 @@ async function encryptPlainMemos(n: NetworkId, ops: Operation[]) {
 }
 
 // ---------------- approvals ----------------
+interface DappSignJob {
+  mode: 'legacy' | 'transaction';
+  existingSignatures: string[];
+  requestedSigners?: string[];
+}
+
 interface Pending {
   view: ApprovalView;
   bytes?: Uint8Array;
@@ -1008,6 +1022,7 @@ interface Pending {
   messageBytes?: Uint8Array;
   /** bts_memoCrypt 的明文或密文。只留在后台，确认页看不到私钥。 */
   memoJob?: import('../lib/memo-request').MemoRequest;
+  dappSign?: DappSignJob;
   windowId?: number;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
@@ -1217,13 +1232,14 @@ async function currentFeedInputOf(n: NetworkId, debtAssetId: string, debtPrecisi
   }
 }
 
-async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean): Promise<ApprovalView> {
+async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean, dapp?: DappSignJob): Promise<ApprovalView> {
   const net = NETWORKS[n];
   // everything shown is derived from the bytes, not from caller-supplied JSON
   const decoded = deserializeTransaction(bytes, net.prefix);
   const meta = await store.getMeta();
   const req = txAuthorities(decoded.operations);
-  const assessed = await signingAssessment(n, meta, req);
+  const dappAssessed = dapp ? await dappSigningAssessment(n, origin, meta, req, bytes, dapp) : null;
+  const assessed = dappAssessed ?? await signingAssessment(n, meta, req);
   const signers = assessed.accounts.map((a) => ({ accountId: a.accountId, role: a.role, enoughWeight: a.enough }));
   const myPubSet = new Set(meta.accounts.filter((a) => a.network === n && !a.watchOnly).flatMap((a) => a.pubs.filter((p) => p.role !== 'owner' || a.hasOwnerKey).map((p) => p.pub)));
   const keys = req.keys.map((pub) => ({ pub, have: myPubSet.has(pub) }));
@@ -1288,9 +1304,15 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     txError = (e as Error).message;
   }
   if (broadcast && assessed.refuseBroadcast && !txError) txError = assessed.noteZh || assessed.refuseBroadcast;
+  if (dappAssessed && broadcast && !dappAssessed.weightSatisfied && !txError) txError = PARTIAL_WEIGHT_ZH;
   const ownerAccounts = assessed.needsOwnerIds;
   const requiresOwner = assessed.needsOwner;
   const authNote = assessed.noteZh ? { zh: assessed.noteZh, en: assessed.noteEn } : undefined;
+  const names = dappAssessed ? await resolveAccounts(n, [
+    ...dappAssessed.members.flatMap((m) => [m.signerId, m.requiredId]),
+    ...dappAssessed.accounts.map((a) => a.accountId),
+  ]) : {};
+  Object.assign(accounts, names);
   return {
     id: crypto.randomUUID(),
     kind: 'sign',
@@ -1314,6 +1336,18 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     ownerAccounts,
     txError,
     authNote,
+    multisig: dappAssessed ? {
+      members: dappAssessed.members.map((m) => ({
+        signerId: m.signerId,
+        signerName: names[m.signerId] || m.signerId,
+        requiredId: m.requiredId,
+        requiredName: names[m.requiredId] || m.requiredId,
+        role: m.role,
+      })),
+      accounts: dappAssessed.accounts,
+      weightSatisfied: dappAssessed.weightSatisfied,
+      partialNote: dappAssessed.weightSatisfied ? undefined : { zh: PARTIAL_WEIGHT_ZH, en: PARTIAL_WEIGHT_EN },
+    } : undefined,
   };
 }
 
@@ -1639,12 +1673,138 @@ async function signingAssessment(n: NetworkId, meta: Meta, req: RequiredAuth) {
   });
 }
 
-async function signBytes(n: NetworkId, bytes: Uint8Array, ownerPassword?: string, broadcast = true): Promise<{ signed: Transaction; txid: string }> {
+async function loadChainAuthTree(n: NetworkId, seeds: string[]) {
+  const chain = new Map<string, { active: ReturnType<typeof cloneAuthority>; owner: ReturnType<typeof cloneAuthority> } | null>();
+  const queue = [...new Set(seeds.filter((id) => id && id !== TEMP_ACCOUNT))];
+  while (queue.length && chain.size < MAX_AUTHORITY_ACCOUNTS) {
+    const batch = queue.splice(0, Math.min(50, MAX_AUTHORITY_ACCOUNTS - chain.size)).filter((id) => !chain.has(id));
+    if (!batch.length) continue;
+    const objs = await client(n).getObjects(batch);
+    batch.forEach((id, i) => {
+      const acc = objs[i];
+      const row = acc?.active && acc?.owner ? { active: cloneAuthority(acc.active), owner: cloneAuthority(acc.owner) } : null;
+      chain.set(id, row);
+      if (!row) return;
+      for (const [mid] of [...row.active.account_auths, ...row.owner.account_auths]) {
+        const next = String(mid);
+        if (!chain.has(next) && !queue.includes(next)) queue.push(next);
+      }
+    });
+  }
+  return chain;
+}
+
+function dappAccountRefs(meta: Meta, n: NetworkId, allowedIds: Set<string>): DappAccountRef[] {
+  return meta.accounts.filter((a) => a.network === n && allowedIds.has(a.id)).map((a) => ({
+    id: a.id, name: a.name, watchOnly: a.watchOnly, pubs: a.pubs, hasOwnerKey: a.hasOwnerKey,
+  }));
+}
+
+function signerHeldPubs(signers: DappAccountRef[]) {
+  const mainPubs: string[] = [];
+  const ownerPubs: string[] = [];
+  const accountsWithOwnerKey: string[] = [];
+  for (const a of signers) {
+    if (a.watchOnly) continue;
+    if (a.hasOwnerKey) accountsWithOwnerKey.push(a.id);
+    for (const p of a.pubs) {
+      if (p.role === 'owner') { if (a.hasOwnerKey) ownerPubs.push(p.pub); }
+      else mainPubs.push(p.pub);
+    }
+  }
+  return { mainPubs, ownerPubs, accountsWithOwnerKey };
+}
+
+async function dappSigningAssessment(
+  n: NetworkId, origin: string, meta: Meta, req: RequiredAuth, bytes: Uint8Array, dapp: DappSignJob,
+) {
+  await syncDerivedPubs(meta);
+  const net = NETWORKS[n];
+  const allowed = await permittedAccounts(origin, n);
+  const permitted = dappAccountRefs(meta, n, new Set(allowed.map((a) => a.id)));
+  const signers = resolveDappSigners(permitted, dapp.requestedSigners);
+  const chain = await loadChainAuthTree(n, [...req.owner, ...req.active]);
+  const existingPubs = recoverSignaturePubs(net.chainId, bytes, dapp.existingSignatures, net.prefix);
+  const sets = signerHeldPubs(signers);
+  return assessDappSigning({
+    activeIds: req.active,
+    ownerIds: req.owner,
+    chain,
+    prefix: net.prefix,
+    existingPubs,
+    signerAccountIds: signers.map((s) => s.id),
+    signers,
+    ownerUnlocked: false,
+    ...sets,
+  });
+}
+
+async function signBytes(
+  n: NetworkId, bytes: Uint8Array, ownerPassword?: string, broadcast = true, dapp?: DappSignJob, origin?: string,
+): Promise<{ signed: Transaction; txid: string; addedSignatures: string[]; weightSatisfied: boolean }> {
   const net = NETWORKS[n];
   const decoded = deserializeTransaction(bytes, net.prefix); // re-validate exactly what we sign
   assertSignable(decoded.operations);
   await assertTxGuards(n, decoded);
   const req = txAuthorities(decoded.operations);
+  const meta = await store.getMeta();
+  if (dapp && origin) {
+    await syncDerivedPubs(meta);
+    const allowed = await permittedAccounts(origin, n);
+    const permitted = dappAccountRefs(meta, n, new Set(allowed.map((a) => a.id)));
+    const signers = resolveDappSigners(permitted, dapp.requestedSigners);
+    const chain = await loadChainAuthTree(n, [...req.owner, ...req.active]);
+    const existingPubs = recoverSignaturePubs(net.chainId, bytes, dapp.existingSignatures, net.prefix);
+    const hints = signerHeldPubs(signers);
+    const signerIds = new Set(signers.map((s) => s.id));
+    return withVault(async (data) => {
+      const main = vaultMaterial(data, net.chainId, 'main').filter((k) => signerIds.has(k.accountId));
+      const legacyOwner = vaultMaterial(data, net.chainId, 'owner').filter((k) => signerIds.has(k.accountId));
+      const legacyPubs = resolveKeyMaterial(legacyOwner, net.prefix).map((k) => k.derivedPub);
+      const base = {
+        activeIds: req.active,
+        ownerIds: req.owner,
+        chain,
+        prefix: net.prefix,
+        existingPubs,
+        signerAccountIds: [...signerIds],
+        signers,
+        accountsWithOwnerKey: hints.accountsWithOwnerKey,
+      };
+      let plan = assessDappSigning({
+        ...base,
+        keys: main,
+        ownerPubs: [...hints.ownerPubs, ...legacyPubs],
+        ownerUnlocked: false,
+      });
+      const privBytes: Uint8Array[] = [];
+      try {
+        if (plan.needsOwner) {
+          if (!ownerPassword) throw new Error(OWNER_PASSWORD_MESSAGE);
+          const rec = await store.getOwnerVault();
+          const unlocked = rec ? vaultMaterial((await unlockOwnerRecord(ownerPassword, rec)).data, net.chainId, 'owner').filter((k) => signerIds.has(k.accountId)) : [];
+          if (!rec) await verifyWalletPassword(ownerPassword);
+          if (!unlocked.length && !legacyOwner.length) throw new Error('钱包中没有单独保护的 owner 私钥');
+          plan = assessDappSigning({ ...base, keys: [...main, ...legacyOwner, ...unlocked], ownerUnlocked: true });
+        }
+        if (!plan.privs.length && dapp.existingSignatures.length && !plan.refuseSign) {
+          const signed = { ...decoded, signatures: mergeSignatures(dapp.existingSignatures, []) };
+          return { signed, txid: transactionId(bytes), addedSignatures: [], weightSatisfied: plan.weightSatisfied };
+        }
+        for (const k of dappPrivsToSign(plan, broadcast)) privBytes.push(hexToBytes(k.privHex));
+        const added = signTransactionBytes(net.chainId, bytes, privBytes);
+        const signatures = mergeSignatures(dapp.existingSignatures, added);
+        const afterPubs = recoverSignaturePubs(net.chainId, bytes, signatures, net.prefix);
+        const weightSatisfied = assessDappSigning({
+          ...base, keys: [...main, ...legacyOwner], ownerUnlocked: true, existingPubs: afterPubs, mainPubs: hints.mainPubs, ownerPubs: hints.ownerPubs,
+        }).weightSatisfied;
+        if (broadcast && !weightSatisfied) throw new Error(PARTIAL_WEIGHT_ZH);
+        return { signed: { ...decoded, signatures }, txid: transactionId(bytes), addedSignatures: signaturesAdded(dapp.existingSignatures, signatures), weightSatisfied };
+      } finally {
+        wipeAll(privBytes);
+      }
+    });
+  }
   const ids = [...new Set([...req.owner, ...req.active].filter((a) => a !== TEMP_ACCOUNT))];
   const objs = ids.length ? await client(n).getObjects(ids) : [];
   const chain = new Map<string, { active: ReturnType<typeof cloneAuthority>; owner: ReturnType<typeof cloneAuthority> } | null>();
@@ -1652,7 +1812,6 @@ async function signBytes(n: NetworkId, bytes: Uint8Array, ownerPassword?: string
     const acc = objs[i];
     chain.set(id, acc?.active && acc?.owner ? { active: cloneAuthority(acc.active), owner: cloneAuthority(acc.owner) } : null);
   });
-  const meta = await store.getMeta();
   const hints = heldPubSets(meta, n);
   const base = {
     activeIds: req.active,
@@ -1685,17 +1844,17 @@ async function signBytes(n: NetworkId, bytes: Uint8Array, ownerPassword?: string
       }
       for (const k of privsToSign(plan, broadcast)) privBytes.push(hexToBytes(k.privHex));
       const signatures = signTransactionBytes(net.chainId, bytes, privBytes);
-      return { signed: { ...decoded, signatures }, txid: transactionId(bytes) };
+      return { signed: { ...decoded, signatures }, txid: transactionId(bytes), addedSignatures: signatures, weightSatisfied: !plan.refuseBroadcast };
     } finally {
       wipeAll(privBytes);
     }
   });
 }
 
-async function signStored(p: Pending, ownerPassword?: string): Promise<{ signed: Transaction; txid: string }> {
+async function signStored(p: Pending, ownerPassword?: string): Promise<{ signed: Transaction; txid: string; addedSignatures: string[]; weightSatisfied: boolean }> {
   const v = p.view;
   if (!p.bytes || !v.txHex || bytesToHex(p.bytes) !== v.txHex) throw new Error('internal: bytes mismatch');
-  return signBytes(v.network, p.bytes, ownerPassword, !!v.broadcast);
+  return signBytes(v.network, p.bytes, ownerPassword, !!v.broadcast, p.dappSign, v.origin);
 }
 
 async function resolveApproval(id: string, approved: boolean, accountIds?: string[], ownerPassword?: string, confirmName?: string) {
@@ -1739,9 +1898,10 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
     finish(id, { value: result });
     return result;
   }
-  const { signed, txid } = await signStored(p, ownerPassword);
+  const { signed, txid, addedSignatures, weightSatisfied } = await signStored(p, ownerPassword);
   let broadcasted = false;
   if (p.view.broadcast) {
+    if (p.dappSign && !weightSatisfied) throw new Error(PARTIAL_WEIGHT_ZH);
     const accId = (p.view.signers?.[0]?.accountId) || (p.view.myAccounts?.[0]) || '';
     let brief = '交易';
     try {
@@ -1751,7 +1911,9 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
     await broadcastAndTrack(p.view.network, accId, brief, signed, txid);
     broadcasted = true;
   }
-  const result = { txid, broadcasted, signed_transaction: signed };
+  const result = p.dappSign?.mode === 'transaction'
+    ? transactionSignResult({ signed, txid, addedSignatures, weightSatisfied, broadcasted })
+    : legacySignResult(txid, broadcasted, signed);
   finish(id, { value: result });
   return result;
 }
@@ -3300,7 +3462,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       if (!p) throw new Error('请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。');
       // refresh memo decryption after an unlock that happened inside the approval window
       if (p.view.kind === 'sign' && p.bytes && Object.keys(p.view.memos ?? {}).length === 0 && (await isUnlocked())) {
-        const refreshed = await viewForSign(p.view.network, p.view.origin, deserializeTransaction(p.bytes, p.view.prefix), p.bytes, !!p.view.broadcast);
+        const refreshed = await viewForSign(p.view.network, p.view.origin, deserializeTransaction(p.bytes, p.view.prefix), p.bytes, !!p.view.broadcast, p.dappSign);
         p.view = { ...refreshed, id: p.view.id, createdAt: p.view.createdAt };
       }
       if (p.view.kind === 'connect') {
@@ -3662,10 +3824,32 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
     case 'bts_signAndBroadcast': {
       const allowed = await permittedAccounts(origin, n);
       if (!allowed.length) throw new Error('未授权:请先调用 bts_requestAccounts');
-      const operations = normalizeOperations(params?.operations);
-      const req = txAuthorities(operations);
-      const accountsNeeded = [...req.owner, ...req.active].filter((a) => a !== TEMP_ACCOUNT);
-      for (const s of [...accountsNeeded, ...plaintextMemoSenders(operations)]) {
+      await syncDerivedPubs(meta);
+      const incoming = hasIncomingTransaction(params);
+      const requestedSigners = parseRequestedSigners(params?.signers);
+      let operations: Operation[];
+      let tx: Transaction;
+      let bytes: Uint8Array;
+      let existingSignatures: string[] = [];
+      if (incoming) {
+        const parsed = parseIncomingTransaction(params.transaction, NETWORKS[n].prefix);
+        operations = parsed.tx.operations;
+        tx = parsed.tx;
+        bytes = parsed.bytes;
+        existingSignatures = parsed.signatures;
+        if (plaintextMemoSenders(operations).size) throw new Error('传入的交易含明文备注,不能改写原交易字节');
+        await assertTxGuards(n, tx);
+      } else {
+        operations = normalizeOperations(params?.operations);
+      }
+      const req = txAuthorities(operations!);
+      const permitted = dappAccountRefs(meta, n, new Set(allowed.map((a) => a.id)));
+      const signers = resolveDappSigners(permitted, requestedSigners);
+      const chain = await loadChainAuthTree(n, [...req.owner, ...req.active]);
+      assertDappAuthoritiesAllowed({
+        requiredActive: req.active, requiredOwner: req.owner, permitted, signers, chain,
+      });
+      for (const s of plaintextMemoSenders(operations!)) {
         if (!allowed.some((a) => a.id === s)) throw new Error(`账户 ${s} 未授权给此站点`);
         const m = meta.accounts.find((a) => a.id === s && a.network === n);
         if (!m || m.watchOnly) throw new Error(`账户 ${s} 在钱包中没有私钥`);
@@ -3675,12 +3859,18 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       for (const au of req.authorities) {
         if (!(au?.key_auths ?? []).some(([k]: [string]) => allowedPubs.has(k))) throw new Error('盲输入所需的密钥不属于已授权给此站点的账户(钱包不支持盲转账一次性密钥)');
       }
-      await encryptPlainMemos(n, operations);
-      const { tx, bytes } = await buildTransaction(n, operations);
-      const view = await viewForSign(n, origin, tx, bytes, method === 'bts_signAndBroadcast');
+      if (!incoming) {
+        await encryptPlainMemos(n, operations!);
+        ({ tx, bytes } = await buildTransaction(n, operations!));
+      }
+      const dappSign: DappSignJob = { mode: incoming ? 'transaction' : 'legacy', existingSignatures, requestedSigners };
+      const view = await viewForSign(n, origin, tx!, bytes!, method === 'bts_signAndBroadcast', dappSign);
       const pr = openApproval(view);
       const p = pending.get(view.id);
-      if (p) p.bytes = bytes;
+      if (p) {
+        p.bytes = bytes!;
+        p.dappSign = dappSign;
+      }
       return pr;
     }
     case 'bts_signMessage':

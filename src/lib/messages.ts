@@ -118,6 +118,13 @@ export interface ApprovalView {
   txError?: string;
   /** on-chain authority vs keys this wallet can actually sign with */
   authNote?: { zh: string; en: string };
+  /** dApp is adding a member signature for a multisig account */
+  multisig?: {
+    members: { signerId: string; signerName: string; requiredId: string; requiredName: string; role: string }[];
+    accounts: { accountId: string; role: string; threshold: number; have: number; enough: boolean }[];
+    weightSatisfied: boolean;
+    partialNote?: { zh: string; en: string };
+  };
   // connect
   candidates?: { id: string; name: string; watchOnly: boolean }[];
   // message (bts_signMessage) — not a transaction

@@ -365,6 +365,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
           </div>
         ))}
         {view.requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。owner 密钥单独加密存储,不会在普通解锁时解密。请输入账户名并重新输入钱包密码;签名后密钥会立即从内存清除。', 'This transaction needs the owner private key. Owner keys are stored in a separate encrypted blob and are not decrypted on a normal unlock. Type the account name and re-enter the wallet password; the key is wiped after signing.')}</p> : null}
+        <MultisigNote view={view} />
         <p className="risk-type-hint">{t(`请输入账户名「${expectedName}」以确认你了解后果。`, `Type the account name “${expectedName}” to confirm you understand the consequences.`)}</p>
         <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={expectedName} />
         {view.requiresOwner ? (
@@ -410,6 +411,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       <div className="approval-body">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+        <MultisigNote view={view} />
         <ChangePreview preview={sim?.preview ?? null} lang={lang} />
         {desc.ops.length === 1 ? (
           <ConfirmSummaryCard
@@ -474,6 +476,35 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         busy={busy}
       />
     </>
+  );
+}
+
+function MultisigNote({ view }: { view: ApprovalView }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const info = view.multisig;
+  if (!info) return null;
+  const partial = info.partialNote ? (lang === 'en' ? info.partialNote.en : info.partialNote.zh) : '';
+  return (
+    <div className="note" data-testid="multisig-note">
+      {info.members.map((m) => (
+        <div key={`${m.signerId}-${m.requiredId}-${m.role}`}>
+          {t(
+            `正在用成员账户 ${m.signerName} (${m.signerId}) 为多签账户 ${m.requiredId} 追加签名`,
+            `Adding a signature with member account ${m.signerName} (${m.signerId}) for multisig account ${m.requiredId}`,
+          )}
+        </div>
+      ))}
+      {info.accounts.map((a) => (
+        <div key={`${a.accountId}-${a.role}`}>
+          {t(
+            `账户 ${a.accountId} 的 ${a.role} 权限：阈值 ${a.threshold}，当前权重 ${a.have}`,
+            `Account ${a.accountId} ${a.role} authority: threshold ${a.threshold}, current weight ${a.have}`,
+          )}
+        </div>
+      ))}
+      {partial ? <div className="warn" data-testid="multisig-partial">{partial}</div> : null}
+    </div>
   );
 }
 
