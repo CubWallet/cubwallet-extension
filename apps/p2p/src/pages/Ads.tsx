@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { p2pConfig, resolveConfig } from '../lib/config';
 import { unescrowedSellUsd } from '../lib/flow';
 import { adMatchesFilters, cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, parseAmountFilter, payWindowLabel, remainingAmount, requiredDeposit, sortAds, type ChainAuthority } from '../lib/listing';
@@ -32,11 +32,16 @@ export function AdsPage() {
   const [ordering, setOrdering] = useState<ListedAd | null>(null);
   const wallet = useWallet();
   const [tick] = useReloadClock();
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
 
   useEffect(() => {
     let alive = true;
-    setLoading(true);
-    loadSnapshot(p2pConfig).then((next) => { if (alive) setSnap(next); }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoading(false); });
+    setError(null);
+    setLoading((current) => current && snapRef.current == null);
+    loadSnapshot(p2pConfig, fetch, new Date(), {
+      onPartial: (next) => { if (alive) { setSnap(next); setLoading(false); } },
+    }).then((next) => { if (alive) setSnap(next); }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [tick]);
 
@@ -101,6 +106,7 @@ export function AdsPage() {
       </div>
       {amountInvalid ? <p className="hint warn-t" data-testid="amount-invalid">{t('交易金额请填写 CNY，最多两位小数。', 'Enter the amount in CNY, with at most two decimal places.')}</p> : null}
       {error ? <div className="banner bad" data-testid="load-error">{t('读取失败：', 'Could not read chain data: ')}{error}</div> : null}
+      {snap?.esPending ? <p className="hint" data-testid="es-pending">{t('广告已列出，正在补齐链上时间和订单记录…', 'Ads are listed. Filling in chain times and order records…')}</p> : null}
       {resolved?.unconfigured ? (
         <div className="banner warn" data-testid="platform-unset">
           {t(

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOG, orderIdFromLoc } from '../apps/p2p/src/lib/protocol';
 import { analyze } from '../apps/p2p/src/lib/machine';
-import { PROTOCOL_HEX, apiWebSocketUrl, applyOps, chainOpFromRaw, customOpsFromNodeHistory, esCustomOpQuery, loadSnapshot, monthIndexes, parseEsHit, type FetchLike } from '../apps/p2p/src/lib/reader';
-import { encodeEventData, encodeStorageRecord } from '../apps/p2p/src/lib/storage';
+import { memoryCacheStore } from '../apps/p2p/src/lib/escache';
+import { apiWebSocketUrl, applyOps, chainOpFromRaw, customOpsFromNodeHistory, esCustomOpQuery, esSearchUrl, isCwp2pRaw, loadSnapshot, monthIndexes, parseEsHit, type FetchLike, type Snapshot } from '../apps/p2p/src/lib/reader';
+import { encodeEventData, encodeStorageData, encodeStorageRecord } from '../apps/p2p/src/lib/storage';
 import { p2pConfig, type P2pConfig } from '../apps/p2p/src/lib/config';
 import { MERCHANT, USER, ctx, sampleAd, sampleOrder } from './p2p-fixture';
 
@@ -47,14 +48,23 @@ describe('数据读取', () => {
     expect(snap.headTime).toBe(Date.parse('2026-12-16T00:00:00Z') / 1000);
   });
 
-  it('ES 全局扫描查 text 字段 operation_history.op，避开 keyword 的 256 字符上限', () => {
+  it('ES 全局扫描只按 operation_type 35 查询，不再使用 wildcard', () => {
     const query = esCustomOpQuery();
     const encoded = JSON.stringify(query);
-    expect(encoded).toContain('"operation_history.op"');
+    expect(encoded).toContain('"operation_type":35');
+    expect(encoded).not.toContain('wildcard');
     expect(encoded).not.toContain('operation_history.op.keyword');
-    expect(encoded).toContain(`*${PROTOCOL_HEX}*`);
     expect(query.search_after).toBeUndefined();
     expect(esCustomOpQuery([42]).search_after).toEqual([42]);
+    expect(JSON.stringify(esCustomOpQuery(undefined, 1402800000))).toContain('"operation_id_num":{"gte":1402800000}');
+    expect(esSearchUrl('https://es.bitshares.dev/', ['bitshares-2026-12', 'bitshares-2026-11'])).toBe('https://es.bitshares.dev/bitshares-2026-12,bitshares-2026-11/_search?ignore_unavailable=true');
+  });
+
+  it('本地按 cwp2p 协议过滤，丢掉其它 custom_operation', () => {
+    expect(isCwp2pRaw({ dataHex: encodeEventData(sampleOrder()) })).toBe(true);
+    expect(isCwp2pRaw({ dataHex: encodeStorageRecord(CATALOG.ad, 'a1', ad) })).toBe(true);
+    expect(isCwp2pRaw({ dataHex: encodeStorageData('settings', { note: '"hello"' }) })).toBe(false);
+    expect(isCwp2pRaw({ dataHex: '68656c6c6f' })).toBe(false);
   });
 
   it('超过 256 字符的 ES op 仍能解析成长记录', () => {
@@ -66,30 +76,138 @@ describe('数据读取', () => {
     expect(raw?.payer).toBe(USER);
   });
 
-  it('loadSnapshot 发出的 ES 查询使用 operation_history.op', async () => {
+  it('loadSnapshot 把回看月份合成一次查询，并且不再带 wildcard', async () => {
+    const urls: string[] = [];
     const bodies: string[] = [];
-    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 1, apiUrls: ['https://api.bts.mobi'] };
+    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 2, apiUrls: ['https://api.bts.mobi'] };
     const fetchFn: FetchLike = async (url, init) => {
       if (String(url).includes('es.bitshares.dev')) {
+        urls.push(String(url));
         bodies.push(init?.body ?? '');
         return { ok: true, status: 200, json: async () => ({ hits: { hits: [] } }), text: async () => '' };
       }
       return nodeResponse(init?.body, { ads: [], params: [] });
     };
     const snap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'));
-    expect(bodies.length).toBeGreaterThan(0);
-    for (const body of bodies) {
-      expect(body).toContain('"operation_history.op"');
-      expect(body).not.toContain('operation_history.op.keyword');
-      expect(body).toContain(`*${PROTOCOL_HEX}*`);
-    }
+    expect(urls).toEqual(['https://es.bitshares.dev/bitshares-2026-12,bitshares-2026-11/_search?ignore_unavailable=true']);
+    expect(bodies.length).toBe(1);
+    expect(bodies[0]).toContain('"operation_type":35');
+    expect(bodies[0]).not.toContain('wildcard');
     expect(snap.customOps).toEqual([]);
+  });
+
+  it('多索引 404 时回退到逐月查询，缺月当作空结果', async () => {
+    const urls: string[] = [];
+    const order = sampleOrder();
+    const hit = esHit(encodeEventData(order), { payer: USER, blockNum: 20, trxInBlock: 1, trxId: '11'.repeat(20), blockTime: '2026-12-10T00:00:10' });
+    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 2, apiUrls: ['https://api.bts.mobi'] };
+    const fetchFn: FetchLike = async (url, init) => {
+      if (String(url).includes('es.bitshares.dev')) {
+        urls.push(String(url));
+        if (String(url).includes(',')) return { ok: false, status: 404, json: async () => ({}), text: async () => 'missing' };
+        if (String(url).includes('bitshares-2026-11')) return { ok: false, status: 404, json: async () => ({}), text: async () => 'missing' };
+        return { ok: true, status: 200, json: async () => ({ hits: { hits: [{ _source: hit, sort: [99] }] } }), text: async () => '' };
+      }
+      return nodeResponse(init?.body, { ads: [], params: [] });
+    };
+    const snap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'));
+    expect(urls[0]).toContain('bitshares-2026-12,bitshares-2026-11');
+    expect(urls.some((item) => item.includes('/bitshares-2026-12/_search'))).toBe(true);
+    expect(urls.some((item) => item.includes('/bitshares-2026-11/_search'))).toBe(true);
+    expect(snap.customOps).toHaveLength(1);
+    expect(snap.customOps[0]?.trxId).toBe('11'.repeat(20));
+  });
+
+  it('ES 命中里的非 cwp2p 记录不会进入订单事件', async () => {
+    const order = sampleOrder();
+    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 1, apiUrls: ['https://api.bts.mobi'] };
+    const fetchFn: FetchLike = async (url, init) => {
+      if (String(url).includes('es.bitshares.dev')) {
+        return {
+          ok: true, status: 200,
+          json: async () => ({ hits: { hits: [
+            { _source: esHit(encodeEventData(order), { payer: USER, blockNum: 21, trxInBlock: 0, trxId: '22'.repeat(20), blockTime: '2026-12-10T00:00:10' }) },
+            { _source: esHit('68656c6c6f', { payer: USER, blockNum: 22, trxInBlock: 0, trxId: '33'.repeat(20), blockTime: '2026-12-10T00:00:11' }) },
+            { _source: esHit(encodeStorageData('settings', { note: '"hello"' }), { payer: USER, blockNum: 23, trxInBlock: 0, blockTime: '2026-12-10T00:00:12' }) },
+          ] } }),
+          text: async () => '',
+        };
+      }
+      return nodeResponse(init?.body, { ads: [], params: [] });
+    };
+    const snap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'));
+    expect(snap.customOps).toHaveLength(1);
+    expect(snap.customOps[0]?.trxId).toBe('22'.repeat(20));
+  });
+
+  it('节点先返回时先给出广告快照，不必等 ES', async () => {
+    let releaseEs: () => void = () => {};
+    const esGate = new Promise<void>((resolve) => { releaseEs = resolve; });
+    let nodeHits = 0;
+    const partials: Snapshot[] = [];
+    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 1, apiUrls: ['https://api.bts.mobi'] };
+    const fetchFn: FetchLike = async (url, init) => {
+      if (String(url).includes('es.bitshares.dev')) {
+        await esGate;
+        return { ok: true, status: 200, json: async () => ({ hits: { hits: [] } }), text: async () => '' };
+      }
+      nodeHits += 1;
+      return nodeResponse(init?.body, {
+        ads: [{ id: '7.0.9', account: MERCHANT, catalog: CATALOG.ad, key: 'a1', value: ad }],
+        params: [],
+      });
+    };
+    const pending = loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'), { onPartial: (snap) => partials.push(snap) });
+    await waitFor(() => partials.length > 0);
+    expect(nodeHits).toBeGreaterThan(0);
+    expect(partials[0]?.ads.map((row) => row.ref)).toEqual([`${MERCHANT}/a1`]);
+    expect(partials[0]?.customOps).toEqual([]);
+    expect(partials[0]?.esPending).toBe(true);
+    releaseEs();
+    const snap = await pending;
+    expect(snap.esPending).toBeUndefined();
+    expect(snap.ads.map((row) => row.ref)).toEqual([`${MERCHANT}/a1`]);
+  });
+
+  it('本地缓存损坏时全量拉取，之后按 operation_id_num 增量合并去重', async () => {
+    const cache = memoryCacheStore({ 'cwp2p.es.v1:https://es.bitshares.dev:1': '{not-json' });
+    const first = encodeEventData(sampleOrder());
+    const second = encodeEventData({ ...sampleOrder(), ts: 11 });
+    const bodies: string[] = [];
+    const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 1, apiUrls: ['https://api.bts.mobi'] };
+    const fetchFn: FetchLike = async (url, init) => {
+      if (String(url).includes('es.bitshares.dev')) {
+        bodies.push(init?.body ?? '');
+        const incremental = (init?.body ?? '').includes('"gte"');
+        const hits = incremental
+          ? [
+            { sort: [1402800100], _source: { ...esHit(first, { payer: USER, blockNum: 30, trxInBlock: 0, trxId: '44'.repeat(20), blockTime: '2026-12-10T00:00:10' }), operation_id_num: 1402800100 } },
+            { sort: [1402800200], _source: { ...esHit(second, { payer: USER, blockNum: 31, trxInBlock: 0, trxId: '55'.repeat(20), blockTime: '2026-12-10T00:00:20' }), operation_id_num: 1402800200 } },
+          ]
+          : [{ sort: [1402800100], _source: { ...esHit(first, { payer: USER, blockNum: 30, trxInBlock: 0, trxId: '44'.repeat(20), blockTime: '2026-12-10T00:00:10' }), operation_id_num: 1402800100 } }];
+        return { ok: true, status: 200, json: async () => ({ hits: { hits } }), text: async () => '' };
+      }
+      return nodeResponse(init?.body, { ads: [], params: [] });
+    };
+    const firstSnap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'), { cache });
+    expect(firstSnap.customOps.map((op) => op.trxId)).toEqual(['44'.repeat(20)]);
+    expect(bodies[0]).not.toContain('"gte"');
+    const secondSnap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'), { cache });
+    expect(bodies[1]).toContain('"gte":1402790100');
+    expect(secondSnap.customOps.map((op) => op.trxId).sort()).toEqual(['44'.repeat(20), '55'.repeat(20)]);
+    const other = memoryCacheStore();
+    await loadSnapshot({ ...config, esUrl: 'https://es.example.test' }, async (url, init) => {
+      if (String(url).includes('es.example.test')) return { ok: true, status: 200, json: async () => ({ hits: { hits: [] } }), text: async () => '' };
+      return nodeResponse(init?.body, { ads: [], params: [] });
+    }, new Date('2026-12-16T00:00:00Z'), { cache: other });
+    expect(other.getItem('cwp2p.es.v1:https://es.bitshares.dev:1')).toBeNull();
+    expect(cache.getItem('cwp2p.es.v1:https://es.example.test:1')).toBeNull();
   });
 
   it('ES 返回超过 256 字符的订单记录时写入 customOps', async () => {
     const order = sampleOrder();
     const dataHex = encodeEventData(order);
-    const hit = esHit(dataHex, { payer: USER, blockNum: 116971501, trxInBlock: 4, trxId: '2ca3dcdf1948897dd4bbff9715b14e1af4ab4a4b' });
+    const hit = esHit(dataHex, { payer: USER, blockNum: 116971501, trxInBlock: 4, trxId: '2ca3dcdf1948897dd4bbff9715b14e1af4ab4a4b', blockTime: '2026-12-10T00:00:10' });
     expect(hit.operation_history.op.length).toBeGreaterThan(256);
     const config: P2pConfig = { ...p2pConfig, esLookbackMonths: 1, apiUrls: ['https://api.bts.mobi'] };
     const fetchFn: FetchLike = async (url, init) => {
@@ -134,8 +252,8 @@ describe('数据读取', () => {
         return {
           ok: true, status: 200,
           json: async () => ({ hits: { hits: [
-            { _source: esHit(kept, { payer: MERCHANT, blockNum: 10, trxInBlock: 0, blockTime: '1970-01-01T03:25:45', trxId: 'cd'.repeat(20) }) },
-            { _source: esHit(removed, { payer: MERCHANT, blockNum: 11, trxInBlock: 0, blockTime: '1970-01-01T03:25:46', trxId: 'ef'.repeat(20) }) },
+            { _source: esHit(kept, { payer: MERCHANT, blockNum: 10, trxInBlock: 0, blockTime: '2026-12-10T03:25:45', trxId: 'cd'.repeat(20) }) },
+            { _source: esHit(removed, { payer: MERCHANT, blockNum: 11, trxInBlock: 0, blockTime: '2026-12-10T03:25:46', trxId: 'ef'.repeat(20) }) },
           ] } }),
           text: async () => '',
         };
@@ -148,7 +266,7 @@ describe('数据读取', () => {
     const snap = await loadSnapshot(config, fetchFn, new Date('2026-12-16T00:00:00Z'));
     expect(snap.source).toBe('es');
     expect(snap.ads.map((row) => row.ref)).toEqual([`${MERCHANT}/a1`]);
-    expect(snap.ads[0]?.updated).toBe(12345);
+    expect(snap.ads[0]?.updated).toBe(Date.parse('2026-12-10T03:25:45Z') / 1000);
     expect(snap.published.params.map((row) => row.payer)).toEqual(['1.2.600']);
   });
 
@@ -171,7 +289,7 @@ describe('数据读取', () => {
       block_time: '2026-12-04T15:31:18',
       is_virtual: false,
       virtual_op: 0,
-      op: [35, { payer: '1.2.1700686', required_auths: [], data: '00010873657474696e677301046e6f746500' }],
+      op: [35, { payer: '1.2.1700686', required_auths: [], data: encodeEventData(sampleOrder()) }],
     }], async (api, method) => {
       if (api === 'database' && method === 'get_transaction') return NODE_TX;
       throw new Error('unexpected');
@@ -197,6 +315,14 @@ describe('数据读取', () => {
 
 function raw(dataHex: string, blockTime: number) {
   return { payer: MERCHANT, requiredAuths: [], dataHex, blockTime, blockNum: blockTime, trxInBlock: 0, opInTrx: 0 };
+}
+
+async function waitFor(ok: () => boolean): Promise<void> {
+  for (let i = 0; i < 50; i++) {
+    if (ok()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('等待超时');
 }
 
 function json(result: unknown) {

@@ -34,7 +34,9 @@ export function MerchantPage() {
   useEffect(() => {
     let alive = true;
     if (!me) return;
-    loadSnapshot(p2pConfig).then(async (next) => {
+    loadSnapshot(p2pConfig, fetch, new Date(), {
+      onPartial: (partial) => { if (alive) setSnap(partial); },
+    }).then(async (next) => {
       if (!alive) return;
       setSnap(next);
       const resolved = resolveConfig(p2pConfig, next.published);

@@ -18,7 +18,9 @@ export function MerchantPublic({ id }: { id: string }) {
 
   useEffect(() => {
     let alive = true;
-    loadSnapshot(p2pConfig).then(async (snap) => {
+    loadSnapshot(p2pConfig, fetch, new Date(), {
+      onPartial: (snap) => { if (alive) setAds(snap.ads.filter((ad) => ad.account === id)); },
+    }).then(async (snap) => {
       const resolved = resolveConfig(p2pConfig, snap.published);
       const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
       const mine = snap.ads.filter((ad) => ad.account === id);

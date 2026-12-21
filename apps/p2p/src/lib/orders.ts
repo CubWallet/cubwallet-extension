@@ -9,7 +9,7 @@ import { type AuthorityView, parseEscrowPool, platformStillControls, transfersOf
 import { BOND_SETTLED_STATES } from './events';
 import { analyze, type ComputeContext, type OrderView } from './machine';
 import { ACCOUNT_RE, BTS_ASSET, USD_ASSET } from './protocol';
-import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, loadAccounts, monthIndexes, nodeCall, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
+import { chainOpFromRaw, chainTime, customOpsFromNodeHistory, esSearchUrl, loadAccounts, monthIndexes, nodeCall, parseEsHit, rpc, type FetchLike, type NodeHistoryItem, type Snapshot } from './reader';
 
 /**
  * 用快照里的全部 custom 事件还原订单，再补上托管账户的转账。
@@ -56,9 +56,9 @@ export async function loadOrdersFor(accounts: readonly string[], ctx: ComputeCon
       failed.add(account);
     }
   };
-  for (const account of ids) await pull(account);
+  await Promise.all(ids.map((account) => pull(account)));
   if (ids.length && ids.every((account) => failed.has(account))) throw new Error('history failed');
-  for (const account of counterpartiesOf(custom)) await pull(account);
+  await Promise.all(counterpartiesOf(custom).map((account) => pull(account)));
   const transfers = await loadEscrowTransfers(config, escrowsOf(custom), fetchFn, now);
   const wanted = new Set(ids);
   const orders = analyze([...custom, ...transfers.ops], withoutAds(ctx)).orders.filter((order) => wanted.has(order.parties.user) || wanted.has(order.parties.merchant)).map((order) => {
@@ -528,13 +528,13 @@ export async function loadOperationFee(apiUrl: string, opIndex: number, fetchFn:
 async function loadEscrowTransfers(config: P2pConfig, escrows: readonly string[], fetchFn: FetchLike, now: Date): Promise<{ ops: ChainOp[]; gaps: Set<string> }> {
   const ops: ChainOp[] = [];
   const gaps = new Set<string>();
-  for (const escrow of escrows) {
+  await Promise.all(escrows.map(async (escrow) => {
     try {
       ops.push(...await loadTransfers(config, escrow, fetchFn, now));
     } catch {
       gaps.add(escrow);
     }
-  }
+  }));
   return { ops, gaps };
 }
 
@@ -643,9 +643,7 @@ async function esSearch(esUrl: string, account: string, opType: number, indexes:
       _source: ['operation_history.op', 'operation_history.trx_in_block', 'operation_history.op_in_trx', 'operation_history.is_virtual', 'operation_history.virtual_op', 'block_data'],
     };
     if (searchAfter) body.search_after = searchAfter;
-    const res = await fetchFn(`${esUrl.replace(/\/+$/, '')}/${indexes.join(',')}/_search`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    if (!res.ok) throw new Error(`ES HTTP ${res.status}`);
-    const json = await res.json() as { hits?: { hits?: { sort?: unknown[]; _source?: Parameters<typeof parseEsHit>[0] }[] } };
+    const json = await postEsSearch(esUrl, indexes, body, fetchFn);
     const hits = json.hits?.hits ?? [];
     for (const hit of hits) if (hit._source) out.push(hit._source);
     const decision = esReadDecision(page, hits.length);
@@ -656,6 +654,31 @@ async function esSearch(esUrl: string, account: string, opType: number, indexes:
     if (!searchAfter) break;
   }
   return { hits: out, complete };
+}
+
+async function postEsSearch(esUrl: string, indexes: readonly string[], body: Record<string, unknown>, fetchFn: FetchLike): Promise<{ hits?: { hits?: { sort?: unknown[]; _source?: Parameters<typeof parseEsHit>[0] }[] } }> {
+  const attempt = async (url: string) => {
+    const res = await fetchFn(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(`ES HTTP ${res.status}`);
+    return await res.json() as { hits?: { hits?: { sort?: unknown[]; _source?: Parameters<typeof parseEsHit>[0] }[] } };
+  };
+  try {
+    return await attempt(esSearchUrl(esUrl, indexes, true));
+  } catch (error) {
+    if (indexes.length <= 1) {
+      if (error instanceof Error && /ES HTTP 404/.test(error.message)) return { hits: { hits: [] } };
+      throw error;
+    }
+    const pages = await Promise.all(indexes.map(async (index) => {
+      try {
+        return await attempt(esSearchUrl(esUrl, [index], true));
+      } catch (inner) {
+        if (inner instanceof Error && /ES HTTP 404/.test(inner.message)) return { hits: { hits: [] } };
+        throw inner;
+      }
+    }));
+    return { hits: { hits: pages.flatMap((page) => page.hits?.hits ?? []) } };
+  }
 }
 
 function withoutAds(ctx: ComputeContext): ComputeContext {
