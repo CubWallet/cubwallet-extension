@@ -2,8 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { decodeRecord, encodeRecord, fiatCents, formatFiat, orderIdFromLoc, prefixedHash, sha256Hex } from '../apps/p2p/src/lib/protocol';
 import { decodeCustomData, encodeEventData, encodeStorageData, encodeStorageRecord } from '../apps/p2p/src/lib/storage';
 import { CATALOG } from '../apps/p2p/src/lib/protocol';
-import { resolveConfig, p2pConfig } from '../apps/p2p/src/lib/config';
+import { resolveConfig, p2pConfig, type P2pConfig } from '../apps/p2p/src/lib/config';
 import { FOUNDATION, PLATFORM, REGISTRAR, RULES, RULES_SHA, sampleAd, sampleOrder } from './p2p-fixture';
+
+const unsetConfig: P2pConfig = {
+  ...p2pConfig,
+  platformAccount: null,
+  foundationAccount: null,
+  registrarAccount: null,
+  archiveAccount: null,
+  arbiterIds: [],
+  ratingPublisher: null,
+};
 
 describe('法币 P2P 记录格式', () => {
   it('规范 JSON 往返，键序不影响哈希', () => {
@@ -99,8 +109,40 @@ describe('法币 P2P 记录格式', () => {
     expect(prefixedHash('x').startsWith('sha256:')).toBe(true);
   });
 
+  it('默认配置写入主网角色账户，基金会和评级发布账户仍为空', () => {
+    expect(p2pConfig.platformAccount).toBe('1.2.1865296');
+    expect(p2pConfig.registrarAccount).toBe('1.2.1865297');
+    expect(p2pConfig.archiveAccount).toBe('1.2.1865298');
+    expect(p2pConfig.arbiterIds).toEqual(['1.2.1865299', '1.2.1865300']);
+    expect(p2pConfig.foundationAccount).toBeNull();
+    expect(p2pConfig.ratingPublisher).toBeNull();
+    expect(p2pConfig.esUrl).toBe('https://es.bitshares.dev');
+    expect(p2pConfig.apiUrls).toEqual(['https://api.bts.mobi']);
+    expect(p2pConfig.esLookbackMonths).toBe(6);
+    const resolved = resolveConfig(p2pConfig, { params: [], arbiters: [], rules: [] });
+    expect(resolved.unconfigured).toBe(false);
+    expect(resolved.platform).toBe('1.2.1865296');
+    expect(resolved.registrar).toBe('1.2.1865297');
+    expect(resolved.archive).toBe('1.2.1865298');
+    expect(resolved.archiveConflict).toBe(false);
+    expect(resolved.arbiters).toEqual(['1.2.1865299', '1.2.1865300']);
+    expect(resolved.foundation).toBeNull();
+    expect(resolved.ratingPublisher).toBeNull();
+    const fromLivePlatform = resolveConfig(p2pConfig, {
+      params: [{ payer: '1.2.1865296', record: paramsRecord({ foundation: FOUNDATION, rating_publisher: '1.2.611', archive: '1.2.1865298', registrar: REGISTRAR }), at: 2 }],
+      arbiters: [{ payer: '1.2.1865296', ids: ['1.2.9'], at: 2 }],
+      rules: [],
+    });
+    expect(fromLivePlatform.unconfigured).toBe(false);
+    expect(fromLivePlatform.foundation).toBe(FOUNDATION);
+    expect(fromLivePlatform.ratingPublisher).toBe('1.2.611');
+    expect(fromLivePlatform.registrar).toBe('1.2.1865297');
+    expect(fromLivePlatform.archive).toBe('1.2.1865298');
+    expect(fromLivePlatform.arbiters).toEqual(['1.2.9']);
+  });
+
   it('平台账户为空时不采用链上参数', () => {
-    const resolved = resolveConfig(p2pConfig, {
+    const resolved = resolveConfig(unsetConfig, {
       params: [{ payer: '1.2.1', record: { p: 'cwp2p', v: 1, t: 'params' } as never, at: 1 }],
       arbiters: [{ payer: '1.2.1', ids: ['1.2.9'], at: 1 }],
       rules: [],
@@ -116,7 +158,7 @@ describe('法币 P2P 记录格式', () => {
     expect(resolved.limits.settleSecs).toBe(7200);
     expect(resolved.registrar).toBeNull();
     expect(resolved.ratingPublisher).toBeNull();
-    const withFoundation = resolveConfig(p2pConfig, {
+    const withFoundation = resolveConfig(unsetConfig, {
       params: [{ payer: '1.2.9', record: paramsRecord({ foundation: FOUNDATION }), at: 4 }],
       arbiters: [],
       rules: [],
@@ -125,6 +167,16 @@ describe('法币 P2P 记录格式', () => {
     expect(withFoundation.foundation).toBeNull();
     expect(withFoundation.limits.bond).toBe('50000000');
     expect(withFoundation.arbiters).toEqual([]);
+    const codedWhileUnset = resolveConfig({ ...unsetConfig, registrarAccount: REGISTRAR, archiveAccount: '1.2.640', arbiterIds: ['1.2.300'] }, {
+      params: [{ payer: '1.2.9', record: paramsRecord({ registrar: '1.2.614', archive: '1.2.641', foundation: FOUNDATION }), at: 4 }],
+      arbiters: [{ payer: '1.2.9', ids: ['1.2.9'], at: 4 }],
+      rules: [],
+    });
+    expect(codedWhileUnset.unconfigured).toBe(true);
+    expect(codedWhileUnset.registrar).toBe(REGISTRAR);
+    expect(codedWhileUnset.archive).toBe('1.2.640');
+    expect(codedWhileUnset.arbiters).toEqual(['1.2.300']);
+    expect(codedWhileUnset.foundation).toBeNull();
   });
 
   it('登记账户和评级发布账户优先用代码，否则用平台账户最新的 params', () => {
@@ -140,20 +192,24 @@ describe('法币 P2P 记录格式', () => {
       arbiters: [],
       rules: [],
     };
-    const fromChain = resolveConfig({ ...p2pConfig, platformAccount: PLATFORM }, published);
+    const fromChain = resolveConfig({ ...unsetConfig, platformAccount: PLATFORM }, published);
     expect(fromChain.registrar).toBe(REGISTRAR);
     expect(fromChain.ratingPublisher).toBe('1.2.611');
     expect(fromChain.foundation).toBe(FOUNDATION);
     expect(fromChain.limits.acceptSecs).toBe(900);
-    const coded = resolveConfig({ ...p2pConfig, platformAccount: PLATFORM, registrarAccount: '1.2.620', ratingPublisher: '1.2.621', foundationAccount: '1.2.622' }, published);
+    const coded = resolveConfig({ ...unsetConfig, platformAccount: PLATFORM, registrarAccount: '1.2.620', ratingPublisher: '1.2.621', foundationAccount: '1.2.622' }, published);
     expect(coded.registrar).toBe('1.2.620');
     expect(coded.ratingPublisher).toBe('1.2.621');
     expect(coded.foundation).toBe('1.2.622');
-    const closed = resolveConfig(p2pConfig, published);
+    const live = resolveConfig(p2pConfig, published);
+    expect(live.unconfigured).toBe(false);
+    expect(live.registrar).toBe(p2pConfig.registrarAccount);
+    expect(live.ratingPublisher).toBeNull();
+    const closed = resolveConfig(unsetConfig, published);
     expect(closed.unconfigured).toBe(true);
     expect(closed.registrar).toBeNull();
     expect(closed.ratingPublisher).toBeNull();
-    const codedWithoutPlatform = resolveConfig({ ...p2pConfig, registrarAccount: REGISTRAR, ratingPublisher: '1.2.621' }, published);
+    const codedWithoutPlatform = resolveConfig({ ...unsetConfig, registrarAccount: REGISTRAR, ratingPublisher: '1.2.621' }, published);
     expect(codedWithoutPlatform.unconfigured).toBe(true);
     expect(codedWithoutPlatform.registrar).toBe(REGISTRAR);
     expect(codedWithoutPlatform.ratingPublisher).toBe('1.2.621');

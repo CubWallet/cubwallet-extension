@@ -464,7 +464,9 @@ describe('下单和放币操作', () => {
     expect(globalSignerOk({ p: 'cwp2p', v: 1, t: 'params' } as never, [archive], PLATFORM, null, archive)).toBe(false);
     const published = { params: [{ payer: PLATFORM, record: { p: 'cwp2p' as const, v: 1 as const, t: 'params' as const, archive: '1.2.641' } as never, at: 2 }], arbiters: [], rules: [] };
     expect(resolveConfig({ ...p2pConfig, platformAccount: PLATFORM, archiveAccount: archive }, published).archiveConflict).toBe(true);
-    expect(resolveConfig({ ...p2pConfig, platformAccount: null }, { params: [{ payer: '1.2.9', record: { archive: archive } as never, at: 1 }], arbiters: [], rules: [] }).archive).toBeNull();
+    expect(resolveConfig({ ...p2pConfig, platformAccount: p2pConfig.platformAccount, archiveAccount: p2pConfig.archiveAccount }, { params: [{ payer: p2pConfig.platformAccount!, record: { p: 'cwp2p' as const, v: 1 as const, t: 'params' as const, archive: '1.2.641' } as never, at: 2 }], arbiters: [], rules: [] }).archiveConflict).toBe(true);
+    expect(resolveConfig({ ...p2pConfig, platformAccount: null, archiveAccount: null }, { params: [{ payer: '1.2.9', record: { archive: archive } as never, at: 1 }], arbiters: [], rules: [] }).archive).toBeNull();
+    expect(resolveConfig({ ...p2pConfig, platformAccount: null }, { params: [{ payer: '1.2.9', record: { archive: archive } as never, at: 1 }], arbiters: [], rules: [] }).archive).toBe(p2pConfig.archiveAccount);
   });
 
   it('收回按实际可退余额计算，已结算保证金不混进来', () => {
