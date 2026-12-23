@@ -6,16 +6,33 @@ import {
   type GridConfig, type LiveGridOrder,
 } from './grid-v3';
 
-export async function loadPairPrice(base: AssetRef, quote: AssetRef): Promise<string | null> {
-  const ticker = await chain.db<{ latest?: string } | null>('get_ticker', quote.symbol, base.symbol).catch(() => null);
-  const latest = Number(ticker?.latest);
-  if (Number.isFinite(latest) && latest > 0) return trimPrice(latest);
-  const book = await chain.db<{ bids?: Array<{ price?: string }>; asks?: Array<{ price?: string }> }>('get_order_book', quote.symbol, base.symbol, 1).catch(() => null);
+/**
+ * quote_per_base means how much quote one unit of base is worth.
+ * bitshares-core get_ticker(base, quote).latest is base units per 1 quote.
+ * CNY per 1 BTS is therefore get_ticker('CNY', 'BTS').latest, about 0.039.
+ * get_ticker('BTS', 'CNY').latest is about 25.64, which is BTS per 1 CNY.
+ * get_order_book(base, quote).price uses the same orientation: base per 1 quote.
+ */
+export function quotePerBaseFromTicker(latest: unknown): string | null {
+  const n = Number(latest);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return trimPrice(n);
+}
+
+export function quotePerBaseFromBook(book: { bids?: Array<{ price?: string }>; asks?: Array<{ price?: string }> } | null | undefined): string | null {
   const bid = Number(book?.bids?.[0]?.price);
   const ask = Number(book?.asks?.[0]?.price);
   const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : bid > 0 ? bid : ask;
-  if (Number.isFinite(mid) && mid > 0) return trimPrice(mid);
-  return null;
+  if (!Number.isFinite(mid) || mid <= 0) return null;
+  return trimPrice(mid);
+}
+
+export async function loadPairPrice(base: AssetRef, quote: AssetRef): Promise<string | null> {
+  const ticker = await chain.db<{ latest?: string } | null>('get_ticker', quote.symbol, base.symbol).catch(() => null);
+  const fromTicker = quotePerBaseFromTicker(ticker?.latest);
+  if (fromTicker) return fromTicker;
+  const book = await chain.db<{ bids?: Array<{ price?: string }>; asks?: Array<{ price?: string }> }>('get_order_book', quote.symbol, base.symbol, 1).catch(() => null);
+  return quotePerBaseFromBook(book);
 }
 
 export async function estimateGridFees(ops: Array<[string, Record<string, unknown>]>): Promise<string | null> {
@@ -33,27 +50,59 @@ export async function estimateGridFees(ops: Array<[string, Record<string, unknow
   }
 }
 
+const HISTORY_PAGE = 100;
+const HISTORY_MAX_PAGES = 40;
+const STORAGE_PAGE = 100;
+const STORAGE_MAX_PAGES = 20;
+
 export async function loadGridConfigs(accountId: string): Promise<GridConfig[]> {
   const found = new Map<string, GridConfig>();
   try {
-    const rows = await chain.call<Array<{ key?: string; value?: unknown; catalog?: string }>>('custom_operations', 'get_storage_info', [accountId, GRID_CATALOG, null, 100, null]);
-    for (const row of rows || []) {
-      const config = asConfig(row.value, row.key);
-      if (config) found.set(config.id, config);
+    let start: string | null = null;
+    for (let page = 0; page < STORAGE_MAX_PAGES; page++) {
+      const rows = await chain.call<Array<{ id?: string; key?: string; value?: unknown; catalog?: string }>>('custom_operations', 'get_storage_info', [accountId, GRID_CATALOG, null, STORAGE_PAGE, start]);
+      if (!Array.isArray(rows) || rows.length === 0) break;
+      for (const row of rows) {
+        if (start && row.id === start) continue;
+        const config = asConfig(row.value, row.key);
+        if (config) found.set(config.id, config);
+      }
+      if (rows.length < STORAGE_PAGE) break;
+      const last = rows[rows.length - 1]?.id;
+      if (!last || last === start) break;
+      start = nextObjectId(last);
     }
   } catch { /* plugin may be absent; history still has the custom operation */ }
   if (found.size) return [...found.values()];
   try {
-    const history = await chain.call<Array<{ op?: [number, Record<string, unknown>] }>>('history', 'get_account_history', [accountId, '1.11.0', 100, '1.11.0']);
-    for (const item of history || []) {
-      if (item?.op?.[0] !== 35) continue;
-      const decoded = decodeGridStorage(String(item.op[1]?.data ?? ''));
-      if (!decoded || decoded.catalog !== GRID_CATALOG) continue;
-      if (decoded.remove) found.delete(decoded.id);
-      else if (decoded.config) found.set(decoded.config.id, decoded.config);
+    const events: Array<{ remove: boolean; id: string; config: GridConfig | null }> = [];
+    let start = '1.11.0';
+    for (let page = 0; page < HISTORY_MAX_PAGES; page++) {
+      const history = await chain.call<Array<{ id?: string; op?: [number, Record<string, unknown>] }>>('history', 'get_account_history', [accountId, '1.11.0', HISTORY_PAGE, start]);
+      if (!Array.isArray(history) || history.length === 0) break;
+      for (const item of history) {
+        if (item?.op?.[0] !== 35) continue;
+        const decoded = decodeGridStorage(String(item.op[1]?.data ?? ''));
+        if (!decoded || decoded.catalog !== GRID_CATALOG) continue;
+        events.push({ remove: decoded.remove, id: decoded.id, config: decoded.config });
+      }
+      if (history.length < HISTORY_PAGE) break;
+      const oldest = history[history.length - 1]?.id;
+      const n = Number(String(oldest ?? '').split('.')[2]);
+      if (!Number.isInteger(n) || n <= 1) break;
+      start = `1.11.${n - 1}`;
+    }
+    for (const event of events.reverse()) {
+      if (event.remove) found.delete(event.id);
+      else if (event.config) found.set(event.config.id, event.config);
     }
   } catch { /* read-only listing can still group live orders by marker */ }
   return [...found.values()];
+}
+
+function nextObjectId(id: string): string {
+  const parts = id.split('.');
+  return `${parts[0]}.${parts[1]}.${BigInt(parts[2] ?? '0') + 1n}`;
 }
 
 export async function loadLiveGridOrders(accountId: string): Promise<LiveGridOrder[]> {

@@ -39,13 +39,16 @@ export function PoolGridPanel() {
 
   useEffect(() => {
     if (!base || !quote) return;
+    setCurrentPrice('');
+    setMinPrice('');
+    setMaxPrice('');
     void loadPairPrice(base, quote).then((price) => {
       if (!price) return;
       setCurrentPrice(price);
       const n = Number(price);
       if (n > 0) {
-        setMinPrice((cur) => cur || trim(n * 0.8));
-        setMaxPrice((cur) => cur || trim(n * 1.2));
+        setMinPrice(trim(n * 0.8));
+        setMaxPrice(trim(n * 1.2));
       }
     }).catch(() => {});
   }, [base?.id, quote?.id, s.network]);
