@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { AssetIcon, ColumnLayer, Icon, Modal, PageHeader, TxSuccess, VerifiedBadge } from './kit';
@@ -141,22 +141,38 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     try { sell = parseAmount(amount, from.precision); if (sell <= 0n) amountErr = t('数量必须大于 0', 'Amount must be > 0'); } catch (e) { amountErr = shownError(e, t); }
   }
   const sellKey = sell?.toString() ?? '';
-  const refreshRoutes = () => {
+  const quoteGen = useRef(0);
+  const quoteBusy = useRef(false);
+  const quoteAgain = useRef(false);
+  const refreshRoutes = (fromPoll = false) => {
     if (!fromId) return Promise.resolve();
-    return send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => { setView(d); setUpdated(Date.now()); }, () => {});
+    if (quoteBusy.current) { if (!fromPoll) quoteAgain.current = true; return Promise.resolve(); }
+    const gen = ++quoteGen.current;
+    quoteBusy.current = true;
+    return send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => { if (quoteGen.current !== gen) return; setView(d); setUpdated(Date.now()); }, () => {}).finally(() => {
+      if (quoteGen.current !== gen) return;
+      quoteBusy.current = false;
+      if (quoteAgain.current) { quoteAgain.current = false; void refreshRoutes(); }
+    });
   };
   useEffect(() => {
     if (!fromId) { setView(null); return; }
     let alive = true;
     setQuoting(true);
     const timer = setTimeout(() => {
+      const gen = ++quoteGen.current;
+      quoteBusy.current = true;
       void send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => {
-        if (!alive) return;
+        if (!alive || quoteGen.current !== gen) return;
         setView(d); setUpdated(Date.now()); setQuoting(false); load.setError(null);
-      }, (e) => { if (alive) { setQuoting(false); load.setError?.(shownError(e, t)); } });
+      }, (e) => { if (alive && quoteGen.current === gen) { setQuoting(false); load.setError?.(shownError(e, t)); } }).finally(() => {
+        if (quoteGen.current !== gen) return;
+        quoteBusy.current = false;
+        if (quoteAgain.current) { quoteAgain.current = false; void refreshRoutes(); }
+      });
     }, sellKey ? 200 : 0);
-    const poll = setInterval(() => { void refreshRoutes(); }, 20000);
-    return () => { alive = false; clearTimeout(timer); clearInterval(poll); };
+    const poll = setInterval(() => { void refreshRoutes(true); }, 1000);
+    return () => { alive = false; quoteGen.current += 1; quoteBusy.current = false; quoteAgain.current = false; clearTimeout(timer); clearInterval(poll); };
   }, [fromId, toId, sellKey, slip, state.network]);
   // After a broadcast is included in a block: refresh balances and the route quote.
   useTxSettled(() => {

@@ -79,7 +79,7 @@ function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) 
   const [custom, setCustom] = useState('');
   const sell = side === 'buy' ? quote : token, recv = side === 'buy' ? token : quote;
   useEffect(() => setAmount(''), [side, token.id, quote.id]);
-  const pools = usePoll(() => (poolIds.length ? chain.db<PoolObject[]>('get_objects', poolIds) : Promise.resolve([] as PoolObject[])), [poolIds.join(',')], 10000);
+  const pools = usePoll(() => (poolIds.length ? chain.db<PoolObject[]>('get_objects', poolIds) : Promise.resolve([] as PoolObject[])), [poolIds.join(',')], 1000, true);
   const assets = useMemo(() => ({ [token.id]: token, [quote.id]: quote }) as Record<string, SwapAsset>, [token, quote]);
   const slipBps = custom ? Math.round(Number(custom) * 100) : slip;
   const calc = useMemo(() => {

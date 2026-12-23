@@ -117,16 +117,21 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
 }
 
 /** Simple polling hook. */
-export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], ms = 15000): { data: T | null; error: string | null; reload: () => void } {
+export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], ms = 15000, skipIfBusy = false): { data: T | null; error: string | null; reload: () => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [n, setN] = useState(0);
   const key = useRef('');
   useEffect(() => {
     let alive = true;
+    let busy = false;
     const k = JSON.stringify(deps);
     if (k !== key.current) { key.current = k; setData(null); }
-    const run = () => fn().then((d) => { if (alive) { setData(d); setError(null); } }, (e) => { if (alive) setError((e as Error).message); });
+    const run = () => {
+      if (skipIfBusy && busy) return;
+      busy = true;
+      return fn().then((d) => { if (alive) { setData(d); setError(null); } }, (e) => { if (alive) setError((e as Error).message); }).finally(() => { busy = false; });
+    };
     run();
     const t = ms > 0 ? setInterval(run, ms) : null;
     return () => { alive = false; if (t) clearInterval(t); };
