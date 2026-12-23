@@ -7,7 +7,8 @@ import { loadHtlcs, type HtlcRowView } from '../../../../src/background/extra-da
 import { AccountAvatar, AmountField, AssetPickerField, CapsuleTabs, Pager, TextField } from '../components/ui';
 import { manageChain } from '../lib/chain-client';
 import { lookupAccount, lookupAsset, type AssetRef } from '../lib/data';
-import { findSavedPreimage, savePreimage } from '../lib/htlc-store';
+import { findSavedPreimage, listSavedPreimages, savePreimage } from '../lib/htlc-store';
+import { chain } from '../lib/chain';
 import { useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
 import { useSession } from '../lib/session';
@@ -39,10 +40,22 @@ export function HtlcPage() {
   const [extendHours, setExtendHours] = useState('24');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [maxTimeout, setMaxTimeout] = useState(2592000);
+  const [maxPreimage, setMaxPreimage] = useState(10240);
+  const [savedRows, setSavedRows] = useState<ReturnType<typeof listSavedPreimages>>([]);
 
   useEffect(() => {
     void lookupAsset('BTS').then((a) => { if (a) setAsset({ id: a.id, symbol: a.symbol, precision: a.precision }); }).catch(() => {});
   }, [s.network]);
+  useEffect(() => {
+    void chain.db<Record<string, unknown>>('get_global_properties').then((gp) => {
+      const ext = (gp?.parameters as { extensions?: { updatable_htlc_options?: { max_timeout_secs?: number; max_preimage_size?: number } } } | undefined)?.extensions;
+      const opts = ext?.updatable_htlc_options;
+      if (opts?.max_timeout_secs) setMaxTimeout(Number(opts.max_timeout_secs));
+      if (opts?.max_preimage_size) setMaxPreimage(Number(opts.max_preimage_size));
+    }).catch(() => {});
+  }, [s.network]);
+  useEffect(() => { setSavedRows(listSavedPreimages(s.network)); }, [s.network, s.refreshKey, shownSecret]);
   const reload = () => {
     if (!s.viewed) { setRows([]); return; }
     void loadHtlcs(manageChain, s.viewed.id).then((r) => {
@@ -61,7 +74,9 @@ export function HtlcPage() {
     setErr(null);
     try {
       if (!s.viewed) throw new Error(t('请先选择账户', 'Choose an account first'));
-      const secret = generatePreimage(Number(preimageSize));
+      const size = Number(preimageSize);
+      if (!Number.isInteger(size) || size < 1 || size > maxPreimage) throw new Error(t(`原像长度须在 1–${maxPreimage} 字节`, `Preimage size must be 1–${maxPreimage} bytes`));
+      const secret = generatePreimage(size);
       const parts = prepareHtlcHash({ algo, preimage: secret });
       setShownSecret(parts.preimageHex);
       setPrepared({ hash: parts.preimageHash, size: parts.preimageSize });
@@ -80,6 +95,9 @@ export function HtlcPage() {
       if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
       const secs = Math.round(Number(hours) * 3600);
       if (!Number.isFinite(Number(hours)) || secs <= 0) throw new Error(t('超时时间无效', 'Timeout is invalid'));
+      if (secs > maxTimeout) throw new Error(t(`超时最长 ${Math.floor(maxTimeout / 86400)} 天`, `Timeout can be at most ${Math.floor(maxTimeout / 86400)} days`));
+      const sizeNum = Number(preimageSize);
+      if (!Number.isInteger(sizeNum) || sizeNum < 1 || sizeNum > maxPreimage) throw new Error(t(`原像长度须在 1–${maxPreimage} 字节`, `Preimage size must be 1–${maxPreimage} bytes`));
       let hash: [number, string];
       let size: number;
       if (mode === 'generate') {
@@ -88,7 +106,7 @@ export function HtlcPage() {
         hash = prepared.hash;
         size = prepared.size;
       } else {
-        const parts = prepareHtlcHash({ algo, hashHex, preimageSize: Number(preimageSize) });
+        const parts = prepareHtlcHash({ algo, hashHex, preimageSize: sizeNum });
         hash = parts.preimageHash;
         size = parts.preimageSize;
       }
@@ -97,6 +115,7 @@ export function HtlcPage() {
         amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id },
         preimage_hash: hash, preimage_size: size, claim_period_seconds: secs, extensions: [],
       }]]);
+      setToName(''); setAmount(''); setHashHex(''); setHours('24'); setPrepared(null); setShownSecret(null); setSavedAck(false);
       reload();
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
@@ -128,6 +147,7 @@ export function HtlcPage() {
       if (!/^1\.16\.\d+$/.test(id)) throw new Error(t('哈希时间锁 ID 格式不正确', 'HTLC id is not valid'));
       const secs = Math.round(Number(extendHours) * 3600);
       if (!Number.isInteger(secs) || secs <= 0) throw new Error(t('延长时间无效', 'Extension is invalid'));
+      if (secs > maxTimeout) throw new Error(t(`延长最长 ${Math.floor(maxTimeout / 86400)} 天`, `Extension can be at most ${Math.floor(maxTimeout / 86400)} days`));
       await s.sign([['htlc_extend', { fee: FEE, htlc_id: id, update_issuer: s.viewed.id, seconds_to_add: secs, extensions: [] }]]);
       reload();
     } catch (e) { setErr((e as Error).message); }
@@ -149,7 +169,7 @@ export function HtlcPage() {
       </section>
       {tab === 'list' ? (
         <section className="card">
-          <TextField label={t('搜索', 'Search')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} placeholder="1.16.x / account" />
+          <TextField label={t('搜索', 'Search')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} placeholder={t('1.16.x / 账户', '1.16.x / account')} />
           {note ? <div className="banner">{note}</div> : null}
           <div className="picker" data-testid="htlc-list" style={{ maxHeight: 'none' }}>
             {pageSlice(shown, safePage).length === 0 ? <p className="muted">{t('没有进行中的哈希时间锁', 'No open hash time locks')}</p> : pageSlice(shown, safePage).map((r) => (
@@ -164,6 +184,15 @@ export function HtlcPage() {
             ))}
           </div>
           <Pager page={safePage} pages={pages} onChange={setPage} />
+          <h3>{t('本机保存的原像', 'Preimages saved in this browser')}</h3>
+          <p className="small muted">{t('原像只保存在本机浏览器，不会上传。可在此查看或复制备份。', 'Preimages stay in this browser and are never uploaded. You can view or copy them here.')}</p>
+          {savedRows.length === 0 ? <p className="muted">{t('本机还没有保存原像。', 'No preimage is saved in this browser yet.')}</p> : savedRows.map((row) => (
+            <div key={row.hash} className="secret-box">
+              <div className="row-sub">{row.accountId} · {row.algo} · {row.size} {t('字节', 'bytes')} · {row.savedAt}</div>
+              <p className="mono-secret">{row.preimage}</p>
+              <button type="button" className="ghost" onClick={() => void navigator.clipboard.writeText(row.preimage)}>{t('复制原像', 'Copy preimage')}</button>
+            </div>
+          ))}
         </section>
       ) : null}
       {tab === 'create' ? (
@@ -173,7 +202,7 @@ export function HtlcPage() {
           <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="htlc-amount" />
           <CapsuleTabs value={algo} onChange={setAlgo} items={HTLC_ALGOS.map((a) => [a.id, a.zh] as [HtlcAlgo, string])} />
           <CapsuleTabs value={mode} onChange={setMode} items={[['generate', t('本地生成原像', 'Generate preimage locally')], ['hash', t('我已有哈希', 'I have a hash')]]} />
-          <AmountField label={t('原像长度（字节）', 'Preimage size (bytes)')} value={preimageSize} onChange={setPreimageSize} testid="htlc-size" />
+          <AmountField label={t('原像长度（字节）', 'Preimage size (bytes)')} value={preimageSize} onChange={setPreimageSize} testid="htlc-size" hint={t(`最长 ${maxPreimage} 字节`, `At most ${maxPreimage} bytes`)} />
           {mode === 'hash' ? <TextField label={t('原像哈希（十六进制）', 'Preimage hash (hex)')} value={hashHex} onChange={setHashHex} testid="htlc-hash" /> : (
             <>
               <div className="actions"><button type="button" className="ghost" data-testid="htlc-reveal" onClick={reveal}>{t('生成并保存在本机', 'Generate and save locally')}</button></div>
@@ -190,7 +219,7 @@ export function HtlcPage() {
               ) : null}
             </>
           )}
-          <AmountField label={t('超时（小时）', 'Timeout (hours)')} value={hours} onChange={setHours} testid="htlc-hours" hint={`${t('到期时间约', 'Expires about')} ${formatProposalExpiration(chainTimePlus(Math.round((Number(hours) || 0) * 3600))).local}`} />
+          <AmountField label={t('超时（小时）', 'Timeout (hours)')} value={hours} onChange={setHours} testid="htlc-hours" hint={`${t('最长', 'At most')} ${Math.floor(maxTimeout / 3600)} ${t('小时', 'hours')} · ${t('到期时间约', 'Expires about')} ${formatProposalExpiration(chainTimePlus(Math.round((Number(hours) || 0) * 3600))).local}`} />
           {err ? <div className="banner bad">{err}</div> : null}
           <div className="actions"><button type="button" className="primary" data-testid="htlc-create-go" disabled={!s.canSign || busy} onClick={() => void create()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
         </section>

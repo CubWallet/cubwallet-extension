@@ -9,9 +9,10 @@ import { loadAccountTickets, loadVestingBalances, type VestingRowView } from '..
 import { loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee } from '../../../../src/background/defi-data';
 import type { VoteCandidate, VotingInfo, WitnessAccountView } from '../../../../src/lib/messages';
 import type { TicketChoice } from '../../../../src/lib/pickers';
-import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, CheckRow, Pager, TextField } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, CheckRow, Pager, SubmitHint, TextField } from '../components/ui';
 import { manageChain } from '../lib/chain-client';
 import { lookupAccount, lookupAsset, type AssetRef } from '../lib/data';
+import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
 import { useSession } from '../lib/session';
@@ -168,6 +169,7 @@ function TicketsPanel() {
   const [asset, setAsset] = useState<AssetRef | null>(null);
   const [amount, setAmount] = useState('');
   const [target, setTarget] = useState('1');
+  const selected = tickets.find((tk) => tk.id === ticketId) ?? null;
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [err, setErr] = useState<string | null>(null);
@@ -182,19 +184,30 @@ function TicketsPanel() {
   }, [s.viewed?.id, s.network, s.refreshKey]);
 
   const shown = tickets.filter((tk) => matchesQuery(query, tk.id, tk.assetId, String(tk.currentType)));
+  useEffect(() => {
+    if (mode !== 'update' || !selected) return;
+    const next = TICKET_TYPES.find((x) => x.id !== selected.targetType && x.id !== 4)?.id
+      ?? TICKET_TYPES.find((x) => x.id !== selected.targetType)?.id
+      ?? 0;
+    setTarget(String(next));
+  }, [mode, selected?.id, selected?.currentType]);
   const submit = async () => {
     if (!s.viewed || !asset) return;
     setBusy(true); setErr(null);
     try {
+      if (asset.id !== '1.3.0') throw new Error(t('锁仓票只能使用 BTS', 'Lock tickets can only use BTS'));
       if (mode === 'create') {
         await s.sign([['ticket_create', {
           fee: FEE, account: s.viewed.id, target_type: Number(target),
-          amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id }, extensions: [],
+          amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: '1.3.0' }, extensions: [],
         }]]);
       } else {
+        if (!selected) throw new Error(t('请选择一张锁仓票', 'Choose a ticket'));
+        if (selected.currentType === 4) throw new Error(t('永久锁定的票不能修改', 'A forever-locked ticket cannot be updated'));
+        if (Number(target) === selected.targetType) throw new Error(t('目标类型必须与当前目标不同', 'The target type must change'));
         await s.sign([['ticket_update', {
           fee: FEE, ticket: ticketId.trim(), account: s.viewed.id, target_type: Number(target),
-          amount_for_new_target: amount.trim() ? { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id } : undefined,
+          amount_for_new_target: amount.trim() ? { amount: parseAmount(amount, asset.precision).toString(), asset_id: '1.3.0' } : undefined,
           extensions: [],
         }]]);
       }
@@ -210,11 +223,11 @@ function TicketsPanel() {
           <TextField label={t('搜索我的投票票', 'Search your tickets')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} />
           <div className="picker" data-testid="lock-tickets" style={{ maxHeight: 'none' }}>
             {pageSlice(shown, clampPage(page, shown.length)).map((tk) => (
-              <button key={tk.id} type="button" className={`pick-row ${ticketId === tk.id ? 'on' : ''}`} onClick={() => setTicketId(tk.id)}>
+              <button key={tk.id} type="button" className={`pick-row ${ticketId === tk.id ? 'on' : ''} ${tk.currentType === 4 ? 'disabled' : ''}`} disabled={tk.currentType === 4} onClick={() => setTicketId(tk.id)}>
                 <AssetIcon symbol="BTS" />
                 <div>
                   <div className="row-title">{t(TICKET_TYPES.find((x) => x.id === tk.currentType)?.zh ?? '票', TICKET_TYPES.find((x) => x.id === tk.currentType)?.en ?? 'Ticket')} · {formatAmount(tk.amount, 5)}</div>
-                  <div className="row-sub">{tk.id}</div>
+                  <div className="row-sub">{tk.id} · {tk.status || t('状态未知', 'Unknown status')}{tk.currentType !== tk.targetType ? ` · ${t('目标', 'Target')} ${t(TICKET_TYPES.find((x) => x.id === tk.targetType)?.zh ?? '', TICKET_TYPES.find((x) => x.id === tk.targetType)?.en ?? '')}` : ''}{tk.nextTypeDowngradeTime ? ` · ${t('下次变更', 'Next change')} ${formatProposalExpiration(tk.nextTypeDowngradeTime).local}` : ''}{tk.currentType === 4 ? ` · ${t('永久锁定，不能修改', 'Locked forever, cannot update')}` : ''}</div>
                 </div>
               </button>
             ))}
@@ -222,12 +235,13 @@ function TicketsPanel() {
           <Pager page={clampPage(page, shown.length)} pages={pageCount(shown.length)} onChange={setPage} />
         </>
       ) : null}
-      <CapsuleTabs value={target} onChange={setTarget} items={TICKET_TYPES.filter((x) => mode === 'update' || x.id !== 0).map((x) => [String(x.id), t(x.zh, x.en)])} />
-      <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} testid="lock-asset" />
-      <AmountField label={mode === 'update' && !amount ? t('数量（可选，转入新目标）', 'Amount (optional, move to new target)') : t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="lock-amount" />
+      <CapsuleTabs value={target} onChange={setTarget} items={TICKET_TYPES.filter((x) => (mode === 'update' || x.id !== 0) && (mode !== 'update' || !selected || x.id !== selected.targetType)).map((x) => [String(x.id), t(x.zh, x.en)])} />
+      <p className="small muted">{t('锁仓票资产固定为 BTS。', 'Lock tickets always use BTS.')} {asset ? `${asset.symbol} ${asset.id}` : ''}</p>
+      <AmountField label={mode === 'update' && !amount ? t('数量（可选，转入新目标）', 'Amount (optional, move to new target)') : t('数量', 'Amount')} value={amount} onChange={setAmount} unit="BTS" icon="BTS" testid="lock-amount" />
       <p className="small muted">{t('提前将锁仓改为活期需要等待解锁期。永久锁定无法再解锁。', 'Changing a lock back to liquid requires a waiting period. A forever lock cannot be unlocked.')}</p>
       {err ? <div className="banner bad">{err}</div> : null}
-      <div className="actions"><button type="button" className="primary" data-testid="lock-continue" disabled={!s.canSign || busy || (mode === 'create' && !amount) || (mode === 'update' && !ticketId)} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+      <div className="actions"><button type="button" className="primary" data-testid="lock-continue" disabled={!s.canSign || busy || (mode === 'create' && !amount) || (mode === 'update' && (!ticketId || selected?.currentType === 4))} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+      <SubmitHint hint={!s.canSign ? s.signHint : mode === 'create' && !amount ? t('请填写锁仓数量。', 'Enter the lock amount.') : mode === 'update' && !ticketId ? t('请选择一张可修改的锁仓票。', 'Choose a ticket that can be updated.') : null} />
     </section>
   );
 }
@@ -241,13 +255,15 @@ function WitnessPanel() {
   const [signingKey, setSigningKey] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const reload = () => {
-    if (!s.viewed) return;
+    if (!s.viewed) { setView(null); setLoading(false); return; }
+    setLoading(true); setErr(null);
     void loadWitnessAccount(manageChain, s.viewed.id).then((v) => {
       setView(v);
       setUrl(v.witness?.url ?? '');
       setSigningKey(v.witness?.signingKey ?? '');
-    }, (e) => setErr((e as Error).message));
+    }, (e) => { setView(null); setErr((e as Error).message); }).finally(() => setLoading(false));
   };
   useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
   const witness = view?.witness ?? null;
@@ -265,6 +281,8 @@ function WitnessPanel() {
   };
   return (
     <section className="card stack" data-testid="gov-witness">
+      {loading ? <p className="muted">{t('正在读取见证人信息…', 'Loading witness information…')}</p> : null}
+      {!loading && err && !view ? <div className="banner bad">{err}</div> : null}
       {view && !witness && !view.isLifetime ? (
         <div data-testid="witness-need-ltm">
           <p>{t('创建见证人需要终身会员。请先到账户权限页完成升级。', 'Creating a witness requires a lifetime membership. Upgrade on the permissions page first.')}</p>
@@ -286,7 +304,6 @@ function WitnessPanel() {
           <div className="actions"><button type="button" className="primary" data-testid="witness-continue" disabled={!s.canSign || busy} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
         </>
       ) : null}
-      {err && !view ? <div className="banner bad">{err}</div> : null}
     </section>
   );
 }
@@ -302,6 +319,7 @@ function VestingPanel() {
   const [page, setPage] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showZero, setShowZero] = useState(false);
   const reload = () => {
     if (!s.viewed) { setRows([]); return; }
     void loadVestingBalances(manageChain, s.viewed.id).then((book) => {
@@ -310,7 +328,7 @@ function VestingPanel() {
     }, (e) => setErr((e as Error).message));
   };
   useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
-  const shown = rows.filter((r) => matchesQuery(query, r.id, r.symbol, r.kind, r.assetId));
+  const shown = rows.filter((r) => (showZero || BigInt(r.total) > 0n) && matchesQuery(query, r.id, r.symbol, r.kind, r.assetId));
   const row = rows.find((r) => r.id === pick) ?? null;
   const submit = async () => {
     if (!s.viewed || !row) return;
@@ -328,6 +346,7 @@ function VestingPanel() {
       <p className="muted">{t('可提取数量按链上规则用当前时间计算。', 'Withdrawable amounts use chain time.')}</p>
       {note ? <div className="banner">{note}</div> : null}
       <TextField label={t('搜索锁仓余额', 'Search vesting balances')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} />
+      <CheckRow checked={showZero} onChange={() => setShowZero((v) => !v)} title={t('显示余额为 0 的记录', 'Show zero-balance records')} testid="vesting-show-zero" />
       <div className="picker" data-testid="vesting-list" style={{ maxHeight: 'none' }}>
         {pageSlice(shown, clampPage(page, shown.length)).length === 0 ? <p className="muted">{t('没有锁仓余额', 'No vesting balances')}</p> : pageSlice(shown, clampPage(page, shown.length)).map((r) => {
           const lab = VESTING_KIND_LABEL[r.kind];

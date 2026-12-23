@@ -36,6 +36,7 @@ export interface PoolShareRow {
 export interface OrderRow {
   id: string;
   sell: string;
+  sellPrecision: number;
   sellSymbol: string;
   receiveSymbol: string;
 }
@@ -44,6 +45,10 @@ export interface CreditRow {
   id: string;
   kind: 'offer' | 'deal';
   text: string;
+  symbol: string;
+  amount: string;
+  precision: number;
+  detail: string;
 }
 
 export interface OverviewData {
@@ -149,7 +154,7 @@ export async function listIssuedAssets(accountId: string): Promise<Array<AssetRe
   return out;
 }
 
-export async function assetManageTarget(assetId: string): Promise<{ section: 'stablecoin' | 'pools' | 'assets'; asset?: string; pool?: string }> {
+export async function assetManageTarget(assetId: string, accountId?: string): Promise<{ section: 'stablecoin' | 'pools' | 'assets' | 'overview'; asset?: string; pool?: string }> {
   const [asset] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [assetId]);
   if (asset?.bitasset_data_id) return { section: 'stablecoin', asset: assetId };
   try {
@@ -157,7 +162,8 @@ export async function assetManageTarget(assetId: string): Promise<{ section: 'st
     const pool = (pools || []).find((p) => p?.id);
     if (pool?.id) return { section: 'pools', pool: String(pool.id) };
   } catch { /* not a share asset */ }
-  return { section: 'assets', asset: assetId };
+  if (accountId && String(asset?.issuer ?? '') === accountId) return { section: 'assets', asset: assetId };
+  return { section: 'overview' };
 }
 
 export async function loadFull(accountId: string): Promise<Record<string, unknown>> {
@@ -240,17 +246,52 @@ export async function loadOverview(account: AccountRef): Promise<OverviewData> {
     return {
       id: String(o.id ?? ''),
       sell: String(o.for_sale ?? p?.base?.amount ?? 0),
+      sellPrecision: assets[sellId]?.precision ?? 5,
       sellSymbol: assets[sellId]?.symbol ?? sellId,
       receiveSymbol: assets[recvId]?.symbol ?? recvId,
     };
   });
 
+  const creditAssetIds = [
+    ...(((full.credit_offers as Array<Record<string, unknown>>) ?? []).map((o) => String(o.asset_type ?? ''))),
+    ...(((full.credit_deals as Array<Record<string, unknown>>) ?? []).flatMap((d) => [String(d.debt_asset ?? ''), String(d.collateral_asset ?? '')])),
+  ];
+  const creditAssets = await assetsById(creditAssetIds);
   const credit: CreditRow[] = [];
   for (const offer of (full.credit_offers as Array<Record<string, unknown>>) ?? []) {
-    credit.push({ id: String(offer.id ?? ''), kind: 'offer', text: String(offer.id ?? '') });
+    const assetId = String(offer.asset_type ?? '');
+    const meta = creditAssets[assetId] ?? assets[assetId];
+    const symbol = meta?.symbol ?? assetId;
+    const precision = meta?.precision ?? 5;
+    const amount = String(offer.current_balance ?? offer.total_balance ?? 0);
+    const fee = Number(offer.fee_rate ?? 0);
+    const days = Math.round(Number(offer.max_duration_seconds ?? 0) / 86400);
+    credit.push({
+      id: String(offer.id ?? ''),
+      kind: 'offer',
+      text: String(offer.id ?? ''),
+      symbol,
+      amount,
+      precision,
+      detail: `${symbol} · ${offer.enabled ? '启用' : '关闭'} · 费率 ${(fee / 10000).toString()}% · 最长 ${days} 天`,
+    });
   }
   for (const deal of (full.credit_deals as Array<Record<string, unknown>>) ?? []) {
-    credit.push({ id: String(deal.id ?? ''), kind: 'deal', text: String(deal.id ?? '') });
+    const debtId = String(deal.debt_asset ?? '');
+    const colId = String(deal.collateral_asset ?? '');
+    const debt = creditAssets[debtId] ?? assets[debtId];
+    const col = creditAssets[colId] ?? assets[colId];
+    const symbol = debt?.symbol ?? debtId;
+    const precision = debt?.precision ?? 5;
+    credit.push({
+      id: String(deal.id ?? ''),
+      kind: 'deal',
+      text: String(deal.id ?? ''),
+      symbol,
+      amount: String(deal.debt_amount ?? 0),
+      precision,
+      detail: `${symbol} · 抵押 ${col?.symbol ?? colId} · 最晚还 ${String(deal.latest_repay_time ?? '')}`,
+    });
   }
 
   return { account, balances, calls, pools, orders, credit };
@@ -424,18 +465,31 @@ export interface PoolChoice {
   assetA: AssetRef;
   assetB: AssetRef;
   share: AssetRef;
+  owner: string;
+  ownerName?: string;
 }
 
 export async function listPools(): Promise<PoolChoice[]> {
   const raw = await pageObjects('list_liquidity_pools', '1.19.0');
+  const shareIds = [...new Set(raw.map((p) => String(p.share_asset ?? '')).filter((id) => /^1\.3\.\d+$/.test(id)))];
   const ids = raw.flatMap((p) => [String(p.asset_a ?? ''), String(p.asset_b ?? ''), String(p.share_asset ?? '')]);
   const assets = await assetsById(ids);
-  return raw.filter((p) => p?.id).map((p) => ({
-    id: String(p.id),
-    assetA: assets[String(p.asset_a)] ?? { id: String(p.asset_a), symbol: String(p.asset_a), precision: 5 },
-    assetB: assets[String(p.asset_b)] ?? { id: String(p.asset_b), symbol: String(p.asset_b), precision: 5 },
-    share: assets[String(p.share_asset)] ?? { id: String(p.share_asset), symbol: String(p.share_asset), precision: 8 },
-  }));
+  const shareObjs = shareIds.length ? await chain.db<Array<Record<string, unknown> | null>>('get_assets', shareIds) : [];
+  const ownerByShare = new Map<string, string>();
+  for (const a of shareObjs || []) if (a?.id) ownerByShare.set(String(a.id), String(a.issuer ?? ''));
+  const owners = await accountsById([...ownerByShare.values()]);
+  return raw.filter((p) => p?.id).map((p) => {
+    const shareId = String(p.share_asset ?? '');
+    const owner = ownerByShare.get(shareId) ?? '';
+    return {
+      id: String(p.id),
+      assetA: assets[String(p.asset_a)] ?? { id: String(p.asset_a), symbol: String(p.asset_a), precision: 5 },
+      assetB: assets[String(p.asset_b)] ?? { id: String(p.asset_b), symbol: String(p.asset_b), precision: 5 },
+      share: assets[shareId] ?? { id: shareId, symbol: shareId, precision: 8 },
+      owner,
+      ownerName: owners[owner]?.name,
+    };
+  });
 }
 
 export async function loadAccountObject(accountId: string) {

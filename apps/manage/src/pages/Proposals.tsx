@@ -3,7 +3,9 @@ import { parseAmount } from '../../../../src/lib/amount';
 import { cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { expirationFromHead, formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { AuthEditor } from '../components/auth';
-import { AccountAvatar, AmountField, AssetPickerField, CapsuleTabs, Pager, TextField } from '../components/ui';
+import { AccountAvatar, AmountField, AssetPickerField, CapsuleTabs, Pager, SubmitHint, TextField, confirmAction } from '../components/ui';
+import { PROPOSABLE_OPS } from '../../../../src/lib/defi-ops';
+import { OPS_BY_NAME } from '../../../../src/lib/ops';
 import { loadAccountObject, lookupAccount, type AssetRef } from '../lib/data';
 import { useLang, useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
@@ -81,7 +83,7 @@ export function ProposalsPage() {
                 </ol>
                 <div className="auth-meta">
                   {p.status.map((st) => (
-                    <span key={st.accountId + st.role} className="weight-pill">{st.satisfied ? '✓' : '○'} {p.names[st.accountId] ?? st.accountId} · {st.role}</span>
+                    <span key={st.accountId + st.role} className="weight-pill">{st.satisfied ? '✓' : '○'} {p.names[st.accountId] ?? st.accountId} · {st.role === 'owner' ? t('所有者', 'Owner') : t('活跃', 'Active')}</span>
                   ))}
                 </div>
                 {p.inReview ? <p className="small muted">{t('审核期内不能再添加批准，只能撤销。', 'No new approvals during the review period; you can only revoke.')}</p> : null}
@@ -90,7 +92,14 @@ export function ProposalsPage() {
                   {p.canApproveOwner && !p.approvedOwner && !p.inReview ? <button type="button" className="ghost" data-testid="proposal-approve-owner" disabled={!s.canSign || busy} onClick={() => update(p, { owner_approvals_to_add: [s.viewed!.id] })}>{t('以 owner 批准', 'Approve as owner')}</button> : null}
                   {p.approvedActive ? <button type="button" className="ghost" data-testid="proposal-revoke" disabled={!s.canSign || busy} onClick={() => update(p, { active_approvals_to_remove: [s.viewed!.id] })}>{t('撤销批准', 'Revoke')}</button> : null}
                   {p.approvedOwner ? <button type="button" className="ghost" data-testid="proposal-revoke-owner" disabled={!s.canSign || busy} onClick={() => update(p, { owner_approvals_to_remove: [s.viewed!.id] })}>{t('撤销 owner 批准', 'Revoke owner')}</button> : null}
-                  {p.canDelete ? <button type="button" className="danger" data-testid="proposal-delete" disabled={!s.canSign || busy} onClick={() => void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: false, proposal: p.id, extensions: [] }]])}>{t('删除', 'Delete')}</button> : null}
+                  {p.canDelete ? <button type="button" className="danger" data-testid="proposal-delete" disabled={!s.canSign || busy} onClick={() => {
+                    if (!confirmAction(t('确认删除提案？', 'Delete this proposal?'))) return;
+                    void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: false, proposal: p.id, extensions: [] }]]);
+                  }}>{t('删除', 'Delete')}</button> : null}
+                  {p.canDeleteOwner ? <button type="button" className="danger" data-testid="proposal-delete-owner" disabled={!s.canSign || busy} onClick={() => {
+                    if (!confirmAction(t('确认以所有者权限删除提案？', 'Delete this proposal with owner authority?'))) return;
+                    void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: true, proposal: p.id, extensions: [] }]]);
+                  }}>{t('以所有者删除', 'Delete as owner')}</button> : null}
                 </div>
               </div>
             ))}
@@ -106,7 +115,9 @@ export function ProposalsPage() {
 function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy: (v: boolean) => void; err: string | null; setErr: (v: string | null) => void }) {
   const t = useT();
   const s = useSession();
-  const [kind, setKind] = useState<'transfer' | 'authority'>('transfer');
+  const [kind, setKind] = useState<'transfer' | 'authority' | 'other'>('transfer');
+  const [otherName, setOtherName] = useState('limit_order_cancel');
+  const [otherJson, setOtherJson] = useState('{\n  "fee_paying_account": "",\n  "order": "1.7.0",\n  "extensions": []\n}');
   const [from, setFrom] = useState(s.viewed?.name ?? '');
   const [to, setTo] = useState('');
   const [asset, setAsset] = useState<AssetRef | null>(null);
@@ -167,7 +178,7 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
         const amt = parseAmount(amount, asset.precision);
         if (amt <= 0n) throw new Error(t('数量必须大于 0', 'Amount must be greater than 0'));
         inner = ['transfer', { fee: FEE, from: f.id, to: r.id, amount: { amount: amt.toString(), asset_id: asset.id }, extensions: [] }];
-      } else {
+      } else if (kind === 'authority') {
         if (!loaded || !owner || !active) throw new Error(t('请先读取要修改的账户', 'Load the account first'));
         validateAuthority(owner, { prefix: s.network === 'testnet' ? 'TEST' : 'BTS', label: 'owner', selfId: loaded.id });
         validateAuthority(active, { prefix: s.network === 'testnet' ? 'TEST' : 'BTS', label: 'active', selfId: loaded.id });
@@ -176,6 +187,12 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
         if (!sameAuthority(active, loaded.active)) op.active = active;
         if (!op.owner && !op.active) throw new Error(t('权限没有任何修改', 'No authority changes'));
         inner = ['account_update', op];
+      } else {
+        const name = otherName.trim();
+        if (!(PROPOSABLE_OPS as readonly string[]).includes(name) || !OPS_BY_NAME.has(name)) throw new Error(t('该操作不能放进提案', 'This operation cannot be proposed'));
+        let parsed: Record<string, unknown>;
+        try { parsed = JSON.parse(otherJson) as Record<string, unknown>; } catch { throw new Error(t('操作内容不是有效的 JSON', 'Operation body is not valid JSON')); }
+        inner = [name, { fee: FEE, extensions: [], ...parsed }];
       }
       const data: Record<string, unknown> = {
         fee: FEE, fee_paying_account: s.viewed.id, expiration_time: expirationFromHead(params.headTime, life),
@@ -190,7 +207,7 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
   return (
     <section className="card stack">
       <p className="muted">{t('把操作包装成提案，由多签账户的成员分别批准。当前账户支付手续费。', 'Wrap an operation in a proposal for multi-sig members to approve. This account pays the fee.')}</p>
-      <CapsuleTabs value={kind} onChange={setKind} items={[['transfer', t('转账', 'Transfer')], ['authority', t('修改账户权限', 'Change permissions')]]} />
+      <CapsuleTabs value={kind} onChange={setKind} items={[['transfer', t('转账', 'Transfer')], ['authority', t('修改账户权限', 'Change permissions')], ['other', t('其他操作', 'Other operation')]]} />
       {kind === 'transfer' ? (
         <>
           <TextField label={t('付款账户（通常是多签账户）', 'From (usually the multi-sig account)')} value={from} onChange={setFrom} testid="proposal-from" />
@@ -198,28 +215,38 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
           <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} testid="proposal-asset" />
           <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="proposal-amount" />
         </>
-      ) : (
+      ) : kind === 'authority' ? (
         <>
           <TextField label={t('要修改的账户', 'Account to change')} value={target} onChange={setTarget} placeholder={s.viewed?.name} testid="proposal-target" />
           <div className="actions"><button type="button" className="ghost" data-testid="proposal-target-load" onClick={() => void loadTarget()}>{t('读取', 'Load')}</button></div>
           {loaded && owner && active ? (
             <>
               <div className="hero-id"><AccountAvatar name={loaded.name} size={40} /><div><div className="row-title">{loaded.name}</div><div className="row-sub">{loaded.id}</div></div></div>
-              <AuthEditor label="Active" value={active} onChange={setActive} />
-              <AuthEditor label="Owner" value={owner} onChange={setOwner} />
+              <AuthEditor label={t('活跃权限', 'Active')} value={active} onChange={setActive} />
+              <AuthEditor label={t('所有者权限', 'Owner')} value={owner} onChange={setOwner} />
             </>
           ) : null}
+        </>
+      ) : (
+        <>
+          <TextField label={t('操作名称', 'Operation name')} value={otherName} onChange={setOtherName} testid="proposal-op-name" placeholder="limit_order_cancel" />
+          <label className="amount-field">
+            <span className="amount-label">{t('操作内容（JSON）', 'Operation body (JSON)')}</span>
+            <textarea data-testid="proposal-op-json" value={otherJson} onChange={(e) => setOtherJson(e.target.value)} rows={8} style={{ width: '100%', borderRadius: 16, border: '1px solid var(--line)', padding: 12, background: '#f7f8fb' }} />
+          </label>
+          <p className="small muted">{t('可填写链上允许放入提案的操作。手续费字段可省略，页面会补上。', 'Enter an operation the chain allows in a proposal. The fee field can be omitted.')}</p>
         </>
       )}
       <div className="two-col">
         <AmountField label={t('有效期（天）', 'Lifetime (days)')} value={days} onChange={setDays} testid="proposal-days" />
         <AmountField label={t('审核期（秒，可选）', 'Review (s, optional)')} value={review} onChange={(v) => { setReview(v); setReviewTouched(true); }} testid="proposal-review" />
       </div>
-      <p className="small muted">{committeeTarget
-        ? t(`涉及理事会账户，审核期至少 ${params?.committeeReview ?? '…'} 秒。`, `Committee account: review period of at least ${params?.committeeReview ?? '…'} s is required.`)
-        : t('修改权限默认审核期 1 小时。批准足够后链上自动执行。', 'Permission changes default to a 1 hour review. The proposal executes once approvals are enough.')}</p>
+      {committeeTarget && (params?.committeeReview ?? 0) > 0 ? <p className="small muted">{t(`涉及理事会账户，审核期至少 ${params?.committeeReview} 秒。`, `Committee account: review period of at least ${params?.committeeReview} s is required.`)}</p> : null}
+      {kind === 'authority' && !committeeTarget ? <p className="small muted">{t('修改权限默认审核期 1 小时。批准足够后链上自动执行。', 'Permission changes default to a 1 hour review. The proposal executes once approvals are enough.')}</p> : null}
+      {kind === 'transfer' && !committeeTarget ? <p className="small muted">{t('批准足够后链上自动执行。', 'The proposal executes once approvals are enough.')}</p> : null}
       {err ? <div className="banner bad">{err}</div> : null}
       <div className="actions"><button type="button" className="primary" data-testid="proposal-continue" disabled={!s.canSign || busy} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+      <SubmitHint hint={!s.canSign ? s.signHint : null} />
     </section>
   );
 }

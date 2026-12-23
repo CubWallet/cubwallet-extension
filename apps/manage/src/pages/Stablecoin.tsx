@@ -32,13 +32,14 @@ export function StablecoinPage() {
     const timer = setTimeout(() => {
       void searchBitassets(query).then((rows) => {
         setHits(rows);
-        if (!assetId && !query && rows[0]) setAssetId(rows[0].id);
+        if (!assetId && s.route.asset) setAssetId(s.route.asset);
       }).catch(() => setHits([]));
     }, 180);
     return () => clearTimeout(timer);
   }, [s.network, query]);
   useEffect(() => { if (s.route.asset) setAssetId(s.route.asset); }, [s.route.asset]);
   useEffect(() => { if (s.route.mode) setMode(s.route.mode as Mode); }, [s.route.mode]);
+  useEffect(() => { setCol(''); setDebt(''); setTcr(''); setSettleAmt(''); }, [mode, assetId]);
   useEffect(() => {
     if (!assetId || !s.viewed) return;
     let alive = true;
@@ -85,6 +86,7 @@ export function StablecoinPage() {
         const amount = parseAmount(settleAmt, market.asset.precision);
         await s.sign([buildAssetSettle(s.viewed.id, market.asset.id, amount)]);
       } else if (mode === 'bid') {
+        if (!market.globallySettled) throw new Error(t('只有全局清算后才能竞价抵押', 'Collateral can be bid only after global settlement'));
         if (!preview || 'error' in preview || preview.dCol <= 0n || preview.dDebt <= 0n) throw new Error(t('请填写竞价数量', 'Enter bid amounts'));
         await s.sign([['bid_collateral', {
           fee: FEE, bidder: s.viewed.id,
@@ -108,7 +110,7 @@ export function StablecoinPage() {
   };
 
   const modes: [Mode, string][] = [
-    ['borrow', t('借款', 'Borrow')], ['repay', t('还款', 'Repay')], ['add', t('增加抵押', 'Add collateral')],
+    ['borrow', t('抵押借款', 'Borrow against collateral')], ['repay', t('还款', 'Repay')], ['add', t('增加抵押', 'Add collateral')],
     ['remove', t('减少抵押', 'Remove collateral')], ['tcr', t('目标抵押率', 'Target ratio')],
     ['bid', t('竞价抵押', 'Bid collateral')], ['settle', t('清算', 'Settle')],
   ];
@@ -132,6 +134,7 @@ export function StablecoinPage() {
           ))}
         </div>
       </section>
+      {!assetId ? <section className="card"><p className="muted">{t('请先选择一种稳定币。', 'Choose a stablecoin first.')}</p></section> : (
       <section className="card">
         {market ? (
           <div className="page-head">
@@ -154,9 +157,11 @@ export function StablecoinPage() {
             </>
           )}
           {err ? <div className="banner bad">{err}</div> : null}
-          <div className="actions"><button type="button" className="primary" data-testid="smartcoin-submit" disabled={!s.canSign || busy || !market} onClick={() => void submit()}>{busy ? t('等待钱包确认…', 'Waiting for wallet…') : t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+          {mode === 'bid' && market && !market.globallySettled ? <p className="warn">{t('当前没有全局清算，不能竞价抵押。', 'There is no global settlement, so collateral cannot be bid.')}</p> : null}
+          <div className="actions"><button type="button" className="primary" data-testid="smartcoin-submit" disabled={!s.canSign || busy || !market || (mode === 'bid' && !market.globallySettled)} onClick={() => void submit()}>{busy ? t('等待钱包确认…', 'Waiting for wallet…') : t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
         </div>
       </section>
+      )}
     </div>
   );
 }

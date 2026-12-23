@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { cloneAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
+import { cloneAuthority, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { buildHolderAccountUpdate, holderForKind, NULL_ACCOUNT_ID, TEMP_ACCOUNT_ID } from '../../../../src/lib/account-control';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
 import type { AccountOptions } from '../../../../src/lib/voting';
@@ -8,7 +8,7 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AuthEditor } from '../components/auth';
-import { CapsuleTabs, TextField } from '../components/ui';
+import { CapsuleTabs, SubmitHint, TextField } from '../components/ui';
 
 function optionsOf(acc: Record<string, unknown>): AccountOptions {
   const o = (acc.options ?? {}) as Record<string, unknown>;
@@ -40,14 +40,23 @@ export function PermissionsPage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedMemo, setCopiedMemo] = useState(false);
+  const [loadedOwner, setLoadedOwner] = useState<Authority | null>(null);
+  const [loadedActive, setLoadedActive] = useState<Authority | null>(null);
+  const [loadedMemo, setLoadedMemo] = useState('');
 
   useEffect(() => {
     if (!s.viewed) return;
     void loadAccountObject(s.viewed.id).then((a) => {
       setAcc(a);
-      setOwner(cloneAuthority(a.owner as Authority));
-      setActive(cloneAuthority(a.active as Authority));
-      setMemo(String((a.options as { memo_key?: string } | undefined)?.memo_key ?? ''));
+      const nextOwner = cloneAuthority(a.owner as Authority);
+      const nextActive = cloneAuthority(a.active as Authority);
+      const nextMemo = String((a.options as { memo_key?: string } | undefined)?.memo_key ?? '');
+      setOwner(nextOwner);
+      setActive(nextActive);
+      setMemo(nextMemo);
+      setLoadedOwner(cloneAuthority(nextOwner));
+      setLoadedActive(cloneAuthority(nextActive));
+      setLoadedMemo(nextMemo);
       setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));
     }).catch((e) => setErr((e as Error).message));
   }, [s.viewed?.id, s.refreshKey]);
@@ -57,14 +66,18 @@ export function PermissionsPage() {
     if (!s.viewed || !acc || !owner || !active) return;
     setBusy(true); setErr(null);
     try {
-      validateAuthority(owner, { prefix: s.network === 'testnet' ? 'TEST' : 'BTS', label: 'owner', selfId: s.viewed.id });
-      validateAuthority(active, { prefix: s.network === 'testnet' ? 'TEST' : 'BTS', label: 'active', selfId: s.viewed.id });
-      const opts = optionsOf(acc);
-      await s.sign([['account_update', {
-        fee: FEE, account: s.viewed.id, owner, active,
-        new_options: { ...opts, memo_key: memo.trim() },
-        extensions: [],
-      }]]);
+      const prefix = s.network === 'testnet' ? 'TEST' : 'BTS';
+      const ownerChanged = !!(loadedOwner && !sameAuthority(owner, loadedOwner));
+      const activeChanged = !!(loadedActive && !sameAuthority(active, loadedActive));
+      const memoChanged = memo.trim() !== loadedMemo.trim();
+      if (!ownerChanged && !activeChanged && !memoChanged) throw new Error(t('没有要修改的内容', 'Nothing to update'));
+      if (ownerChanged) validateAuthority(owner, { prefix, label: 'owner', selfId: s.viewed.id });
+      if (activeChanged) validateAuthority(active, { prefix, label: 'active', selfId: s.viewed.id });
+      const body: Record<string, unknown> = { fee: FEE, account: s.viewed.id, extensions: [] };
+      if (ownerChanged) body.owner = owner;
+      if (activeChanged) body.active = active;
+      if (memoChanged) body.new_options = { ...optionsOf(acc), memo_key: memo.trim() };
+      await s.sign([['account_update', body]]);
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -110,11 +123,11 @@ export function PermissionsPage() {
             <p className="muted">{t('修改 owner 或高风险操作时，扩展会要求再次输入钱包密码。本页不收集助记词或私钥。', 'Changing owner or other high-risk actions makes the extension ask for the wallet password again. This page never asks for a phrase or private key.')}</p>
           </div>
         </div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['active', 'Active'], ['owner', 'Owner'], ['memo', t('备注密钥', 'Memo key')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} />
+        <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('活跃权限', 'Active')], ['owner', t('所有者权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} />
       </section>
       <section className="card">
-        {tab === 'active' && active ? <AuthEditor label="Active" value={active} onChange={setActive} /> : null}
-        {tab === 'owner' && owner ? <AuthEditor label="Owner" value={owner} onChange={setOwner} /> : null}
+        {tab === 'active' && active ? <AuthEditor label={t('活跃权限', 'Active')} value={active} onChange={setActive} /> : null}
+        {tab === 'owner' && owner ? <AuthEditor label={t('所有者权限', 'Owner')} value={owner} onChange={setOwner} /> : null}
         {tab === 'memo' ? (
           <div className="stack">
             <TextField label={t('备注公钥', 'Memo public key')} value={memo} onChange={setMemo} testid="perm-memo-key" />
@@ -126,7 +139,13 @@ export function PermissionsPage() {
             ) : null}
           </div>
         ) : null}
-        {tab !== 'risk' && tab !== 'ltm' ? <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div> : null}
+        {tab !== 'risk' && tab !== 'ltm' ? (
+          <>
+            <p className="small muted">{t('本次只会提交有改动的字段。只改活跃权限或备注密钥时，不需要所有者权限。', 'Only changed fields are submitted. Changing active authority or the memo key does not require owner authority.')}</p>
+            <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+            <SubmitHint hint={!s.canSign ? s.signHint : null} />
+          </>
+        ) : null}
         {tab === 'ltm' ? (
           <div className="stack" data-testid="perm-ltm">
             {lifetime ? <div className="banner ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div> : (

@@ -7,7 +7,11 @@ import { FEE, namedOp } from '../apps/manage/src/lib/wallet';
 import { coreExchangeFromBtsPer, percentToMillionths, settlementPrice } from '../apps/manage/src/lib/feed';
 import { hundredthsToPercent, percentToHundredths } from '../apps/manage/src/lib/fees';
 import { pageCount, pageSlice } from '../apps/manage/src/lib/list';
-import { findSavedPreimage, savePreimage } from '../apps/manage/src/lib/htlc-store';
+import { findSavedPreimage, listSavedPreimages, savePreimage } from '../apps/manage/src/lib/htlc-store';
+import { buildPoolFeeUpdate } from '../apps/manage/src/lib/pool-update';
+import { parseSignedAmount } from '../apps/manage/src/lib/signed-amount';
+import { ticketTypeId } from '../src/lib/pickers';
+import { classifyVesting } from '../src/lib/vesting';
 import { assetLabel } from '../apps/manage/src/lib/data';
 import { descriptionForSubmit, readableDescription } from '../apps/manage/src/lib/description';
 import { creditFee } from '../src/lib/credit';
@@ -111,6 +115,20 @@ describe('manage operations', () => {
     savePreimage('mainnet', '1.2.9', { hash: parts.preimageHash[1], preimage: parts.preimageHex!, algo: 'sha256', size: 32, savedAt: 'now' });
     expect(findSavedPreimage('mainnet', '1.2.9', parts.preimageHash[1])?.preimage).toBe(parts.preimageHex);
     expect([...store.keys()][0]).toContain('cubwallet-manage-htlc:mainnet:1.2.9');
+    Object.defineProperty(globalThis.localStorage, 'length', { configurable: true, get: () => store.size });
+    globalThis.localStorage.key = (i: number) => [...store.keys()][i] ?? null;
+    expect(listSavedPreimages('mainnet')[0]?.preimage).toBe(parts.preimageHex);
+  });
+
+  it('maps chain ticket type names and builds a pool fee update with only changed fields', () => {
+    expect(ticketTypeId('lock_forever')).toBe(4);
+    expect(ticketTypeId('lock_180_days')).toBe(1);
+    expect(ticketTypeId(1)).toBe(1);
+    expect(classifyVesting([2, {}], undefined, 'market_fee_sharing')).toBe('market_fee_sharing');
+    expect(() => buildPoolFeeUpdate({ currentTaker: 10, currentWithdrawal: 50, takerText: '0.1', withdrawalText: '0.5' })).toThrow(/没有要修改的费率/);
+    expect(buildPoolFeeUpdate({ currentTaker: 10, currentWithdrawal: 50, takerText: '0.2', withdrawalText: '0' })).toEqual({ taker_fee_percent: 20, withdrawal_fee_percent: 0 });
+    expect(() => buildPoolFeeUpdate({ currentTaker: 10, currentWithdrawal: 50, takerText: '0.2', withdrawalText: '0.5' })).toThrow(/撤资手续费改为 0/);
+    expect(parseSignedAmount('-1.5', 5)).toBe(-150000n);
   });
 
   it('shows the asset id when a symbol is missing', () => {

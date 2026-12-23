@@ -70,7 +70,7 @@ export function App() {
           <div className="top-right">
             <label className="capsule">
               <Icon name="globe" size={15} />
-              <select data-testid="network-select" value={s.network} disabled={!!s.connected} onChange={(e) => s.setNetwork(e.target.value === 'testnet' ? 'testnet' : 'mainnet')}>
+              <select data-testid="network-select" value={s.network} onChange={(e) => s.setNetwork(e.target.value === 'testnet' ? 'testnet' : 'mainnet')}>
                 <option value="mainnet">{networkLabel('mainnet', lang !== 'en')}</option>
                 <option value="testnet">{networkLabel('testnet', lang !== 'en')}</option>
               </select>
@@ -86,9 +86,11 @@ export function App() {
         <div className="content">
           {s.walletStatus === 'none' ? <div className="banner" data-testid="readonly-banner">{t('未安装小熊钱包。可以按网址中的账户只读查看，不能签名。', 'CubWallet is not installed. You can view the account in the URL, but you cannot sign.')}</div> : null}
           {s.connected && s.viewed && s.connected.id !== s.viewed.id ? <div className="banner">{t('正在查看其他账户，当前为只读。', 'Viewing another account. This page is read-only.')}</div> : null}
+          {s.walletNetwork && s.walletNetwork !== s.network ? <div className="banner" data-testid="network-mismatch">{t('钱包当前网络与本页不一致。页面继续使用网址中的网络，签名已暂停。请在钱包中切换到相同网络。', 'The wallet network differs from this page. The page keeps the network in the URL and signing is paused. Switch the wallet to the same network.')}</div> : null}
           {s.chainError ? <div className="banner bad">{s.chainError}</div> : null}
           {s.lookupError ? <div className="banner bad">{s.lookupError}</div> : null}
-          {s.txNote ? <div className="banner ok" data-testid="tx-note">{t('交易已提交', 'Transaction submitted')} {s.txNote}</div> : null}
+          {s.txPending ? <div className="banner" data-testid="tx-pending">{t('交易已广播，正在等待链上确认…', 'Transaction broadcast. Waiting for chain confirmation…')} {s.txNote ?? ''}</div> : null}
+          {!s.txPending && s.txNote ? <div className="banner ok" data-testid="tx-note">{t('交易已提交', 'Transaction submitted')} {s.txNote}</div> : null}
           {!s.viewed ? <div className="card"><p>{t('请在上方搜索账户，或从钱包打开本页。', 'Search for an account above, or open this page from the wallet.')}</p></div> : page}
         </div>
       </div>

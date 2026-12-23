@@ -95,6 +95,15 @@ export function AmountField({ label, value, onChange, unit, icon, testid, hint }
   );
 }
 
+export function SubmitHint({ hint }: { hint?: string | null }) {
+  if (!hint) return null;
+  return <p className="small muted" data-testid="submit-hint">{hint}</p>;
+}
+
+export function confirmAction(message: string): boolean {
+  return window.confirm(message);
+}
+
 export function TextField({ label, value, onChange, testid, placeholder }: { label: string; value: string; onChange: (v: string) => void; testid?: string; placeholder?: string }) {
   return (
     <label className="amount-field">

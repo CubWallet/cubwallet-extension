@@ -262,7 +262,7 @@ export async function loadVestingBalances(c: ChainClient, accountId: string): Pr
     const meta = assets[assetId];
     rows.push({
       id,
-      kind: classifyVesting(o.policy, Number.isFinite(cashbackSeconds) ? cashbackSeconds : undefined),
+      kind: classifyVesting(o.policy, Number.isFinite(cashbackSeconds) ? cashbackSeconds : undefined, o.balance_type),
       assetId,
       symbol: meta?.symbol || assetId,
       precision: meta?.precision ?? (assetId === '1.3.0' ? 5 : 0),

@@ -33,3 +33,18 @@ export function findSavedPreimage(network: string, accountId: string, hash: stri
   const want = hash.trim().toLowerCase();
   return loadSavedPreimages(network, accountId).find((r) => r.hash.toLowerCase() === want) ?? null;
 }
+
+/** All locally saved preimages for this browser, across accounts. Never uploaded. */
+export function listSavedPreimages(network: string): Array<SavedPreimage & { accountId: string }> {
+  const prefix = `cubwallet-manage-htlc:${network}:`;
+  const out: Array<SavedPreimage & { accountId: string }> = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      const accountId = k.slice(prefix.length);
+      for (const row of loadSavedPreimages(network, accountId)) out.push({ ...row, accountId });
+    }
+  } catch { /* private mode */ }
+  return out;
+}

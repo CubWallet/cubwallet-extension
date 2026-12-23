@@ -40,7 +40,10 @@ export function AssetsPage() {
   const [loadedSupply, setLoadedSupply] = useState('');
   const [amount, setAmount] = useState('');
   const [claimFees, setClaimFees] = useState('');
+  const [fundPool, setFundPool] = useState('');
+  const [claimPool, setClaimPool] = useState('');
   const [accumFees, setAccumFees] = useState('0');
+  const [feePool, setFeePool] = useState('0');
   const [to, setTo] = useState('');
   const [feedPx, setFeedPx] = useState('');
   const [mcr, setMcr] = useState('');
@@ -57,6 +60,7 @@ export function AssetsPage() {
     else if (s.route.asset === 'create' || s.route.mode === 'create') setTab('create');
     else if (s.route.asset) { setSelectedId(s.route.asset); setTab('update'); }
   }, [s.route.asset, s.route.mode]);
+  useEffect(() => { setAmount(''); setClaimFees(''); setFundPool(''); setClaimPool(''); }, [tab, selectedId]);
 
   useEffect(() => {
     if (!s.viewed) { setIssued([]); return; }
@@ -82,7 +86,8 @@ export function AssetsPage() {
       if (dynId) {
         const [dyn] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [dynId]);
         setAccumFees(plainAmount(String(dyn?.accumulated_fees ?? 0), prec));
-      } else setAccumFees('0');
+        setFeePool(plainAmount(String(dyn?.fee_pool ?? 0), 5));
+      } else { setAccumFees('0'); setFeePool('0'); }
       const maxWhole = plainAmount(String(opts.max_supply ?? 0), prec);
       const description = String(opts.description ?? '');
       const readable = readableDescription(description);
@@ -275,22 +280,29 @@ export function AssetsPage() {
             {tab === 'fees' ? (
               <>
                 <p className="muted">{t('可提取的市场手续费', 'Claimable market fees')} {accumFees} {info ? String(info.symbol) : ''}</p>
+                <p className="muted">{t('手续费池余额', 'Fee pool balance')} {feePool} BTS</p>
+                {info && s.viewed && String(info.issuer) !== s.viewed.id ? <p className="warn">{t('当前账户不是该资产的发行人，提取会失败。', 'This account is not the issuer, so claiming will fail.')}</p> : null}
                 <AmountField label={t('提取市场手续费', 'Claim market fees')} value={claimFees} onChange={setClaimFees} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} testid="asset-claim-fees-amount" />
                 <div className="actions">
-                  <button type="button" className="primary" data-testid="asset-claim-fees-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                  <button type="button" className="primary" data-testid="asset-claim-fees-go" disabled={!s.canSign || busy || !claimFees || claimFees === '0'} onClick={() => void run(async () => {
                     const a = needAsset();
+                    if (s.viewed && String(a.issuer) !== s.viewed.id) throw new Error(t('只有发行人可以提取市场手续费', 'Only the issuer can claim market fees'));
                     await s.sign([buildAssetClaimFees(String(a.issuer), String(a.id), parseAmount(claimFees, Number(a.precision)))]);
                   })}>{t('提取市场手续费', 'Claim market fees')}</button>
                 </div>
-                <AmountField label={t('向手续费池注入核心资产', 'Fund the fee pool with core asset')} value={amount} onChange={setAmount} unit="BTS" icon="BTS" />
+                <AmountField label={t('向手续费池注入核心资产', 'Fund the fee pool with core asset')} value={fundPool} onChange={setFundPool} unit="BTS" icon="BTS" />
                 <div className="actions">
-                  <button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                  <button type="button" className="primary" disabled={!s.canSign || busy || !fundPool || fundPool === '0'} onClick={() => void run(async () => {
                     const a = needAsset();
-                    await s.sign([buildAssetFundFeePool(s.viewed!.id, String(a.id), parseAmount(amount, 5))]);
+                    await s.sign([buildAssetFundFeePool(s.viewed!.id, String(a.id), parseAmount(fundPool, 5))]);
                   })}>{t('注资手续费池', 'Fund fee pool')}</button>
-                  <button type="button" className="ghost" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                </div>
+                <AmountField label={t('提取手续费池', 'Claim fee pool')} value={claimPool} onChange={setClaimPool} unit="BTS" icon="BTS" />
+                <div className="actions">
+                  <button type="button" className="ghost" disabled={!s.canSign || busy || !claimPool || claimPool === '0'} onClick={() => void run(async () => {
                     const a = needAsset();
-                    await s.sign([buildAssetClaimPool(String(a.issuer), String(a.id), parseAmount(amount, 5))]);
+                    if (s.viewed && String(a.issuer) !== s.viewed.id) throw new Error(t('只有发行人可以提取手续费池', 'Only the issuer can claim the fee pool'));
+                    await s.sign([buildAssetClaimPool(String(a.issuer), String(a.id), parseAmount(claimPool, 5))]);
                   })}>{t('提取手续费池', 'Claim fee pool')}</button>
                 </div>
               </>
