@@ -1,6 +1,6 @@
 import type { NetworkId } from '../../../../src/lib/networks';
 
-export const SECTIONS = ['overview', 'stablecoin', 'pools', 'assets', 'flash', 'credit', 'htlc', 'proposals', 'governance', 'permissions'] as const;
+export const SECTIONS = ['overview', 'stablecoin', 'pools', 'assets', 'flash', 'credit', 'htlc', 'proposals', 'governance', 'permissions', 'withdraw'] as const;
 export type Section = (typeof SECTIONS)[number];
 
 export interface ManageRoute {

@@ -1,21 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { parseAmount, plainAmount } from '../../../../src/lib/amount';
 import {
-  NEW_ASSET_PLACEHOLDER, UIA_PERMISSION_MASK,
+  NEW_ASSET_PLACEHOLDER,
   buildAssetClaimFees, buildAssetClaimPool, buildAssetCreate, buildAssetFundFeePool, buildAssetIssue, buildAssetPublishFeed,
-  buildAssetReserve, buildAssetUpdate, buildAssetUpdateFeedProducers, buildAssetUpdateIssuer, wholeToSat,
+  buildAssetReserve, buildAssetUpdate, buildAssetUpdateBitasset, buildAssetUpdateFeedProducers, buildAssetUpdateIssuer, wholeToSat,
   type AssetOptionsInput, type BitassetOptionsInput, type Price,
 } from '../../../../src/lib/asset-ops';
+import { ASSET_FLAG_BITS } from '../../../../src/lib/asset-info';
+import { NULL_ACCOUNT_ID, NULL_ACCOUNT_NAME } from '../../../../src/lib/account-control';
+import { buildBlackholeTransfer } from '../../../../src/lib/holder-ops';
 import { tickerMid, type TickerQuote } from '../../../../src/lib/prices';
 import { chain } from '../lib/chain';
-import { accountsById, assetLabel, listIssuedAssets, lookupAccount, lookupAsset, searchAssets, type AccountRef, type AssetRef } from '../lib/data';
+import { accountsById, assetLabel, listIssuedAssets, loadFull, lookupAccount, lookupAsset, searchAssets, type AccountRef, type AssetRef } from '../lib/data';
 import { descriptionForSubmit, readableDescription } from '../lib/description';
 import { coreExchangeFromBtsPer, coreOneToOne, settlementPrice } from '../lib/feed';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
-import { AmountField, AssetIcon, CapsuleTabs, TextField } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, TextField, confirmAction } from '../components/ui';
+import { AssetBitBoxes } from '../components/asset-bits';
+import { buildAccountWhitelist, buildAssetGlobalSettle, buildOverrideTransfer, chainIds, parseIdList, WHITELIST_LISTING } from '../lib/ops-build';
 
-type Tab = 'create' | 'create-mpa' | 'update' | 'issue' | 'burn' | 'fees' | 'feed' | 'issuer';
+type Tab = 'create' | 'create-mpa' | 'update' | 'issue' | 'burn' | 'blackhole' | 'fees' | 'feed' | 'issuer' | 'advanced';
 
 export function AssetsPage() {
   const t = useT();
@@ -27,6 +32,37 @@ export function AssetsPage() {
   const [supply, setSupply] = useState('1000000');
   const [desc, setDesc] = useState('');
   const [marketFee, setMarketFee] = useState('0');
+  const [maxMarketFee, setMaxMarketFee] = useState('');
+  const [createPerms, setCreatePerms] = useState(0x01);
+  const [createFlags, setCreateFlags] = useState(0);
+  const [editFee, setEditFee] = useState('0');
+  const [editMaxFee, setEditMaxFee] = useState('');
+  const [editPerms, setEditPerms] = useState(0);
+  const [editFlags, setEditFlags] = useState(0);
+  const [loadedFee, setLoadedFee] = useState('0');
+  const [loadedMaxFee, setLoadedMaxFee] = useState('');
+  const [wlAuth, setWlAuth] = useState('');
+  const [blAuth, setBlAuth] = useState('');
+  const [wlMkt, setWlMkt] = useState('');
+  const [blMkt, setBlMkt] = useState('');
+  const [loadedWlAuth, setLoadedWlAuth] = useState('');
+  const [loadedBlAuth, setLoadedBlAuth] = useState('');
+  const [loadedWlMkt, setLoadedWlMkt] = useState('');
+  const [loadedBlMkt, setLoadedBlMkt] = useState('');
+  const [holderBal, setHolderBal] = useState('0');
+  const [confirmSym, setConfirmSym] = useState('');
+  const [feedLife, setFeedLife] = useState('86400');
+  const [minFeeds, setMinFeeds] = useState('1');
+  const [settleDelay, setSettleDelay] = useState('86400');
+  const [settleOffset, setSettleOffset] = useState('0');
+  const [settleVol, setSettleVol] = useState('2000');
+  const [gsBase, setGsBase] = useState('1');
+  const [gsQuote, setGsQuote] = useState('1');
+  const [ovFrom, setOvFrom] = useState('');
+  const [ovTo, setOvTo] = useState('');
+  const [ovAmt, setOvAmt] = useState('');
+  const [listAcc, setListAcc] = useState('');
+  const [listing, setListing] = useState('1');
   const [issued, setIssued] = useState<Array<AssetRef & { issuer: string; bitasset: boolean }>>([]);
   const [assetQ, setAssetQ] = useState('');
   const [searchHits, setSearchHits] = useState<AssetRef[]>([]);
@@ -60,7 +96,11 @@ export function AssetsPage() {
     else if (s.route.asset === 'create' || s.route.mode === 'create') setTab('create');
     else if (s.route.asset) { setSelectedId(s.route.asset); setTab('update'); }
   }, [s.route.asset, s.route.mode]);
-  useEffect(() => { setAmount(''); setClaimFees(''); setFundPool(''); setClaimPool(''); }, [tab, selectedId]);
+  useEffect(() => { setAmount(''); setClaimFees(''); setFundPool(''); setClaimPool(''); setConfirmSym(''); }, [tab, selectedId]);
+  useEffect(() => {
+    if (tab === 'create-mpa') { setCreatePerms(0x01 | 0x10 | 0x20 | 0x80); setCreateFlags(0); }
+    else if (tab === 'create') { setCreatePerms(0x01); setCreateFlags(0); }
+  }, [tab]);
 
   useEffect(() => {
     if (!s.viewed) { setIssued([]); return; }
@@ -96,6 +136,23 @@ export function AssetsPage() {
       setLoadedDesc(readable);
       setLoadedRawDesc(description);
       setLoadedSupply(maxWhole);
+      const feePct = String(Number(opts.market_fee_percent ?? 0) / 100);
+      const maxFeeWhole = plainAmount(String(opts.max_market_fee ?? opts.max_supply ?? 0), prec);
+      setEditFee(feePct); setLoadedFee(feePct);
+      setEditMaxFee(maxFeeWhole); setLoadedMaxFee(maxFeeWhole);
+      setEditPerms(Number(opts.issuer_permissions ?? 0));
+      setEditFlags(Number(opts.flags ?? 0));
+      const wa = chainIds(opts.whitelist_authorities).join(', ');
+      const ba = chainIds(opts.blacklist_authorities).join(', ');
+      const wm = chainIds(opts.whitelist_markets).join(', ');
+      const bm = chainIds(opts.blacklist_markets).join(', ');
+      setWlAuth(wa); setLoadedWlAuth(wa); setBlAuth(ba); setLoadedBlAuth(ba);
+      setWlMkt(wm); setLoadedWlMkt(wm); setBlMkt(bm); setLoadedBlMkt(bm);
+      if (s.viewed) {
+        const full = await loadFull(s.viewed.id).catch(() => ({} as Record<string, unknown>));
+        const bals = (full.balances as Array<{ asset_type?: string; balance?: string }>) ?? [];
+        setHolderBal(plainAmount(String(bals.find((b) => b.asset_type === a.id)?.balance ?? 0), prec));
+      }
       const names = await accountsById([String(row.issuer ?? '')]);
       setIssuer(names[String(row.issuer ?? '')] ?? null);
       if (row.bitasset_data_id) {
@@ -104,9 +161,16 @@ export function AssetsPage() {
         const [back] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [backingId]);
         const backRef = back?.id ? { id: String(back.id), symbol: String(back.symbol), precision: Number(back.precision) } : { id: backingId, symbol: backingId, precision: 5 };
         setBacking(backRef);
+        const bao = (ba?.options ?? {}) as Record<string, unknown>;
+        const bae = bao.extensions && !Array.isArray(bao.extensions) ? bao.extensions as Record<string, unknown> : {};
+        setFeedLife(String(bao.feed_lifetime_sec ?? 86400));
+        setMinFeeds(String(bao.minimum_feeds ?? 1));
+        setSettleDelay(String(bao.force_settlement_delay_sec ?? 86400));
+        setSettleOffset(String(bao.force_settlement_offset_percent ?? 0));
+        setSettleVol(String(bao.maximum_force_settlement_volume ?? 2000));
         const feed = (ba?.current_feed ?? {}) as { maintenance_collateral_ratio?: number; maximum_short_squeeze_ratio?: number; core_exchange_rate?: Price };
-        setMcr(String(feed.maintenance_collateral_ratio ?? (ba?.options as { maintenance_collateral_ratio?: number } | undefined)?.maintenance_collateral_ratio ?? 1750));
-        setMssr(String(feed.maximum_short_squeeze_ratio ?? (ba?.options as { maximum_short_squeeze_ratio?: number } | undefined)?.maximum_short_squeeze_ratio ?? 1500));
+        setMcr(String(feed.maintenance_collateral_ratio ?? bae.maintenance_collateral_ratio ?? 1750));
+        setMssr(String(feed.maximum_short_squeeze_ratio ?? bae.maximum_short_squeeze_ratio ?? 1500));
         if (backRef.id === '1.3.0') setCoreRate(coreOneToOne());
         else {
           const ticker = await chain.db<TickerQuote>('get_ticker', 'BTS', backRef.symbol).catch(() => null);
@@ -146,9 +210,10 @@ export function AssetsPage() {
     if (!s.viewed) return;
     const prec = Number(precision);
     const maxSupply = wholeToSat(supply, prec);
+    const maxFee = maxMarketFee.trim() ? wholeToSat(maxMarketFee, prec) : maxSupply;
     const options: AssetOptionsInput = {
-      maxSupply, marketFeePercent: Math.round(Number(marketFee) * 100) || 0, maxMarketFee: maxSupply,
-      issuerPermissions: mpa ? 0x01 | 0x10 | 0x20 | 0x80 : 0x01, flags: 0, description: desc.trim(),
+      maxSupply, marketFeePercent: Math.round(Number(marketFee) * 100) || 0, maxMarketFee: maxFee,
+      issuerPermissions: createPerms, flags: createFlags, description: desc.trim(),
       coreExchangeRate: { base: { amount: (10n ** BigInt(prec)).toString(), asset_id: NEW_ASSET_PLACEHOLDER }, quote: { amount: '100000', asset_id: '1.3.0' } },
     };
     const bitasset: BitassetOptionsInput | null = mpa ? {
@@ -174,7 +239,8 @@ export function AssetsPage() {
         <CapsuleTabs value={tab} onChange={setTab} items={[
           ['create', t('创建资产', 'Create asset')], ['create-mpa', t('创建智能资产', 'Create smart asset')],
           ['update', t('参数', 'Parameters')], ['issue', t('发行', 'Issue')], ['burn', t('销毁', 'Burn')],
-          ['fees', t('手续费池', 'Fee pool')], ['feed', t('喂价', 'Feed')], ['issuer', t('转让发行人', 'Transfer issuer')],
+          ['blackhole', t('转入黑洞', 'Black hole')], ['fees', t('手续费池', 'Fee pool')], ['feed', t('喂价', 'Feed')],
+          ['advanced', t('发行人高级', 'Issuer advanced')], ['issuer', t('转让发行人', 'Transfer issuer')],
         ]} />
       </section>
       {creating ? (
@@ -193,7 +259,12 @@ export function AssetsPage() {
                 <AmountField label={t('最大供应量', 'Max supply')} value={supply} onChange={setSupply} />
                 <AmountField label={t('市场手续费 %', 'Market fee %')} value={marketFee} onChange={setMarketFee} />
               </div>
+              <AmountField label={t('最大市场手续费（空则等于最大供应量）', 'Max market fee (blank = max supply)')} value={maxMarketFee} onChange={setMaxMarketFee} />
               <TextField label={t('描述', 'Description')} value={desc} onChange={setDesc} />
+            </div>
+            <div className="subcard">
+              <h3>{t('发行人权限和标志', 'Issuer permissions and flags')}</h3>
+              <AssetBitBoxes mpa={tab === 'create-mpa'} perms={createPerms} flags={createFlags} locked={new Set()} onPerm={(bit, on) => { setCreatePerms(on ? createPerms | bit : createPerms & ~bit); if (!on) setCreateFlags((f) => f & ~bit); }} onFlag={(bit, on) => setCreateFlags(on ? createFlags | bit : createFlags & ~bit)} />
             </div>
             {tab === 'create-mpa' ? (
               <div className="subcard">
@@ -235,20 +306,36 @@ export function AssetsPage() {
               <>
                 <TextField label={t('描述', 'Description')} value={editDesc} onChange={setEditDesc} />
                 <AmountField label={t('最大供应量', 'Max supply')} value={editSupply} onChange={setEditSupply} />
-                <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                <div className="two-col">
+                  <AmountField label={t('市场手续费 %', 'Market fee %')} value={editFee} onChange={setEditFee} testid="asset-update-fee" />
+                  <AmountField label={t('最大市场手续费', 'Max market fee')} value={editMaxFee} onChange={setEditMaxFee} testid="asset-update-max-fee" />
+                </div>
+                <AssetBitBoxes
+                  mpa={!!info?.bitasset_data_id}
+                  perms={editPerms}
+                  flags={editFlags}
+                  locked={new Set(ASSET_FLAG_BITS.filter((b) => (Number((info?.options as { issuer_permissions?: number } | undefined)?.issuer_permissions ?? 0) & b.bit) === 0).map((b) => b.bit))}
+                  onPerm={(bit, on) => { setEditPerms(on ? editPerms | bit : editPerms & ~bit); if (!on) setEditFlags((f) => f & ~bit); }}
+                  onFlag={(bit, on) => setEditFlags(on ? editFlags | bit : editFlags & ~bit)}
+                />
+                <div className="actions"><button type="button" className="primary" data-testid="asset-update-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
                   const a = needAsset();
                   const opts = a.options as Record<string, unknown>;
                   const prec = Number(a.precision);
                   const unchangedSupply = editSupply.trim() === loadedSupply;
-                  const unchangedDesc = editDesc === loadedDesc;
                   const options: AssetOptionsInput = {
                     maxSupply: unchangedSupply || !editSupply.trim() ? BigInt(String(opts.max_supply ?? 0)) : wholeToSat(editSupply, prec),
-                    marketFeePercent: Number(opts.market_fee_percent ?? 0),
-                    maxMarketFee: BigInt(String(opts.max_market_fee ?? opts.max_supply ?? 0)),
-                    issuerPermissions: Number(opts.issuer_permissions ?? UIA_PERMISSION_MASK),
-                    flags: Number(opts.flags ?? 0),
+                    marketFeePercent: editFee.trim() === loadedFee ? Number(opts.market_fee_percent ?? 0) : Math.round(Number(editFee) * 100),
+                    maxMarketFee: editMaxFee.trim() === loadedMaxFee || !editMaxFee.trim() ? BigInt(String(opts.max_market_fee ?? opts.max_supply ?? 0)) : wholeToSat(editMaxFee, prec),
+                    issuerPermissions: editPerms,
+                    flags: editFlags,
                     description: descriptionForSubmit(loadedRawDesc || String(opts.description ?? ''), editDesc, loadedDesc),
                     coreExchangeRate: opts.core_exchange_rate as AssetOptionsInput['coreExchangeRate'],
+                    whitelistAuthorities: wlAuth.trim() === loadedWlAuth.trim() ? chainIds(opts.whitelist_authorities) : parseIdList(wlAuth, 'account'),
+                    blacklistAuthorities: blAuth.trim() === loadedBlAuth.trim() ? chainIds(opts.blacklist_authorities) : parseIdList(blAuth, 'account'),
+                    whitelistMarkets: wlMkt.trim() === loadedWlMkt.trim() ? chainIds(opts.whitelist_markets) : parseIdList(wlMkt, 'asset'),
+                    blacklistMarkets: blMkt.trim() === loadedBlMkt.trim() ? chainIds(opts.blacklist_markets) : parseIdList(blMkt, 'asset'),
+                    extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
                   };
                   await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);
                 })}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
@@ -275,6 +362,21 @@ export function AssetsPage() {
                   if (a.bitasset_data_id) throw new Error(t('智能币不能销毁', 'Smartcoins cannot be burned'));
                   await s.sign([buildAssetReserve(s.viewed!.id, String(a.id), parseAmount(amount, Number(a.precision)))]);
                 })}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+              </>
+            ) : null}
+            {tab === 'blackhole' ? (
+              <>
+                <p className="warn" data-testid="blackhole-warn">{t(`转入黑洞是转到 ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}) 的普通转账。此操作不可恢复，不会减少资产供应量。`, `Sending to the black hole is a normal transfer to ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}). It cannot be undone and does not reduce supply.`)}</p>
+                {info?.bitasset_data_id ? <p className="warn" data-testid="blackhole-debt">{t('若转入智能币，对应债务不会因为这次转账而减少。', 'If a smartcoin is sent, the matching debt is not reduced by this transfer.')}</p> : null}
+                <p className="small muted">{t('可用余额', 'Available')} {holderBal} {info ? String(info.symbol) : ''}</p>
+                <AmountField label={t('转入数量', 'Amount')} value={amount} onChange={setAmount} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} testid="blackhole-amount" />
+                <TextField label={t('输入资产符号以确认', 'Type the asset symbol to confirm')} value={confirmSym} onChange={setConfirmSym} testid="blackhole-confirm" />
+                <div className="actions"><button type="button" className="danger" data-testid="blackhole-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                  const a = needAsset();
+                  if (confirmSym.trim().toUpperCase() !== String(a.symbol).toUpperCase()) throw new Error(t('请输入资产符号确认。此操作不可恢复。', 'Type the asset symbol to confirm. This cannot be undone.'));
+                  if (!confirmAction(t('确认将这些资产转入黑洞？此操作不可恢复。', 'Send these tokens to the black hole? This cannot be undone.'))) return;
+                  await s.sign([buildBlackholeTransfer(s.viewed!.id, String(a.id), parseAmount(amount, Number(a.precision)))]);
+                })}>{t('转入黑洞', 'Send to black hole')}</button></div>
               </>
             ) : null}
             {tab === 'fees' ? (
@@ -337,6 +439,107 @@ export function AssetsPage() {
                   }
                   await s.sign([buildAssetUpdateFeedProducers(String(a.issuer), String(a.id), ids)]);
                 })}>{t('更新喂价人', 'Update feed producers')}</button></div>
+                {info?.bitasset_data_id ? (
+                  <div className="subcard" data-testid="bitasset-edit">
+                    <h3>{t('智能币参数', 'Smartcoin options')}</h3>
+                    <p className="small muted">{t('以下为链上当前值，修改后提交 asset_update_bitasset。', 'These are the current on-chain values. Submitting sends asset_update_bitasset.')}</p>
+                    <div className="two-col">
+                      <AmountField label={t('喂价有效期（秒）', 'Feed lifetime (seconds)')} value={feedLife} onChange={setFeedLife} testid="bitasset-feed-life" />
+                      <AmountField label={t('最少喂价数', 'Minimum feeds')} value={minFeeds} onChange={setMinFeeds} testid="bitasset-min-feeds" />
+                    </div>
+                    <div className="two-col">
+                      <AmountField label={t('强制清算延迟（秒）', 'Force settlement delay (seconds)')} value={settleDelay} onChange={setSettleDelay} testid="bitasset-delay" />
+                      <AmountField label={t('强制清算偏移', 'Force settlement offset')} value={settleOffset} onChange={setSettleOffset} hint={t('10000 = 100%', '10000 = 100%')} testid="bitasset-offset" />
+                    </div>
+                    <AmountField label={t('最大强制清算比例', 'Maximum force settlement volume')} value={settleVol} onChange={setSettleVol} hint={t('10000 = 100%', '10000 = 100%')} testid="bitasset-volume" />
+                    <div className="actions"><button type="button" className="primary" data-testid="bitasset-update-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                      const a = needAsset();
+                      if (!backing) throw new Error(t('找不到背书资产', 'Backing asset not found'));
+                      await s.sign([buildAssetUpdateBitasset(String(a.issuer), String(a.id), {
+                        feedLifetimeSec: Number(feedLife), minimumFeeds: Number(minFeeds),
+                        forceSettlementDelaySec: Number(settleDelay), forceSettlementOffsetPercent: Number(settleOffset),
+                        maximumForceSettlementVolume: Number(settleVol), shortBackingAsset: backing.id,
+                        maintenanceCollateralRatio: Number(mcr), maximumShortSqueezeRatio: Number(mssr),
+                      })]);
+                    })}>{t('提交智能币参数', 'Submit smartcoin options')}</button></div>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+            {tab === 'advanced' ? (
+              <>
+                <div className="subcard">
+                  <h3>{t('白名单与黑名单', 'Whitelist and blacklist')}</h3>
+                  <TextField label={t('白名单账户 ID', 'Whitelist authority ids')} value={wlAuth} onChange={setWlAuth} testid="asset-wl-auth" />
+                  <TextField label={t('黑名单账户 ID', 'Blacklist authority ids')} value={blAuth} onChange={setBlAuth} testid="asset-bl-auth" />
+                  <TextField label={t('白名单市场资产 ID', 'Whitelist market asset ids')} value={wlMkt} onChange={setWlMkt} />
+                  <TextField label={t('黑名单市场资产 ID', 'Blacklist market asset ids')} value={blMkt} onChange={setBlMkt} />
+                  <p className="small muted">{t('保存时会连同当前参数一起提交，未改动的名单保持原样。', 'Saving submits these lists with the current options. Unchanged lists stay as they are.')}</p>
+                  <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                    const a = needAsset();
+                    const opts = a.options as Record<string, unknown>;
+                    const options: AssetOptionsInput = {
+                      maxSupply: BigInt(String(opts.max_supply ?? 0)),
+                      marketFeePercent: Number(opts.market_fee_percent ?? 0),
+                      maxMarketFee: BigInt(String(opts.max_market_fee ?? opts.max_supply ?? 0)),
+                      issuerPermissions: Number(opts.issuer_permissions ?? 0),
+                      flags: Number(opts.flags ?? 0),
+                      description: String(opts.description ?? ''),
+                      coreExchangeRate: opts.core_exchange_rate as AssetOptionsInput['coreExchangeRate'],
+                      whitelistAuthorities: parseIdList(wlAuth, 'account'),
+                      blacklistAuthorities: parseIdList(blAuth, 'account'),
+                      whitelistMarkets: parseIdList(wlMkt, 'asset'),
+                      blacklistMarkets: parseIdList(blMkt, 'asset'),
+                      extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
+                    };
+                    await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);
+                  })}>{t('保存名单', 'Save lists')}</button></div>
+                </div>
+                <div className="subcard">
+                  <h3>{t('账户白名单管理', 'Account whitelist')}</h3>
+                  <TextField label={t('目标账户', 'Account to list')} value={listAcc} onChange={setListAcc} testid="whitelist-account" />
+                  <CapsuleTabs value={listing} onChange={setListing} items={WHITELIST_LISTING.map((x) => [String(x.id), t(x.zh, x.en)])} />
+                  <div className="actions"><button type="button" className="primary" data-testid="whitelist-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                    const acc = await lookupAccount(listAcc);
+                    if (!acc) throw new Error(t('找不到账户', 'Account not found'));
+                    await s.sign([buildAccountWhitelist(s.viewed!.id, acc.id, Number(listing))]);
+                  })}>{t('提交名单变更', 'Submit listing')}</button></div>
+                </div>
+                <div className="subcard">
+                  <h3>{t('发行人强制转移', 'Override transfer')}</h3>
+                  <p className="warn">{t('这会强制转移他人持有的该资产，需要发行人覆盖权限。', 'This force-moves tokens held by someone else and needs override authority.')}</p>
+                  <TextField label={t('从账户', 'From')} value={ovFrom} onChange={setOvFrom} />
+                  <TextField label={t('到账户', 'To')} value={ovTo} onChange={setOvTo} />
+                  <AmountField label={t('数量', 'Amount')} value={ovAmt} onChange={setOvAmt} unit={info ? String(info.symbol) : undefined} />
+                  <div className="actions"><button type="button" className="danger" data-testid="override-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                    const a = needAsset();
+                    const from = await lookupAccount(ovFrom);
+                    const toAcc = await lookupAccount(ovTo);
+                    if (!from || !toAcc) throw new Error(t('找不到账户', 'Account not found'));
+                    if (!confirmAction(t('确认强制转移他人资产？', 'Force-transfer someone else’s tokens?'))) return;
+                    await s.sign([buildOverrideTransfer(String(a.issuer), from.id, toAcc.id, String(a.id), parseAmount(ovAmt, Number(a.precision)))]);
+                  })}>{t('强制转移', 'Override transfer')}</button></div>
+                </div>
+                {info?.bitasset_data_id ? (
+                  <div className="subcard">
+                    <h3>{t('全局清算', 'Global settlement')}</h3>
+                    <p className="warn">{t('全局清算会关闭该智能币的所有债仓，不可恢复。', 'Global settlement closes every debt position of this smartcoin and cannot be undone.')}</p>
+                    <AmountField label={t('清算价：1 资产对应的背书数量', 'Settle price: backing per 1 asset')} value={gsQuote} onChange={setGsQuote} />
+                    <AmountField label={t('清算价基数（通常为 1）', 'Settle price base (usually 1)')} value={gsBase} onChange={setGsBase} />
+                    <TextField label={t('输入资产符号以确认', 'Type the asset symbol to confirm')} value={confirmSym} onChange={setConfirmSym} />
+                    <div className="actions"><button type="button" className="danger" data-testid="global-settle-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                      const a = needAsset();
+                      if (!backing) throw new Error(t('找不到背书资产', 'Backing asset not found'));
+                      if (confirmSym.trim().toUpperCase() !== String(a.symbol).toUpperCase()) throw new Error(t('请输入资产符号确认', 'Type the asset symbol to confirm'));
+                      if (!confirmAction(t('确认全局清算？', 'Confirm global settlement?'))) return;
+                      const price = settlementPrice(String(a.id), Number(a.precision), backing.id, backing.precision, gsQuote);
+                      if (gsBase.trim() && gsBase.trim() !== '1') {
+                        price.base.amount = parseAmount(gsBase, Number(a.precision)).toString();
+                      }
+                      await s.sign([buildAssetGlobalSettle(String(a.issuer), String(a.id), price)]);
+                    })}>{t('全局清算', 'Global settle')}</button></div>
+                  </div>
+                ) : null}
               </>
             ) : null}
             {tab === 'issuer' ? (

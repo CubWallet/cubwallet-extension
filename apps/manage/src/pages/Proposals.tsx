@@ -115,7 +115,11 @@ export function ProposalsPage() {
 function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy: (v: boolean) => void; err: string | null; setErr: (v: string | null) => void }) {
   const t = useT();
   const s = useSession();
-  const [kind, setKind] = useState<'transfer' | 'authority' | 'other'>('transfer');
+  const [kind, setKind] = useState<'transfer' | 'authority' | 'issue' | 'reserve' | 'override' | 'settle' | 'vesting' | 'committee' | 'other'>('transfer');
+  const [issueTo, setIssueTo] = useState('');
+  const [ovFrom, setOvFrom] = useState('');
+  const [vestingId, setVestingId] = useState('');
+  const [committeeUrl, setCommitteeUrl] = useState('');
   const [otherName, setOtherName] = useState('limit_order_cancel');
   const [otherJson, setOtherJson] = useState('{\n  "fee_paying_account": "",\n  "order": "1.7.0",\n  "extensions": []\n}');
   const [from, setFrom] = useState(s.viewed?.name ?? '');
@@ -187,6 +191,29 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
         if (!sameAuthority(active, loaded.active)) op.active = active;
         if (!op.owner && !op.active) throw new Error(t('权限没有任何修改', 'No authority changes'));
         inner = ['account_update', op];
+      } else if (kind === 'issue') {
+        if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
+        const r = await lookupAccount(issueTo);
+        if (!r) throw new Error(t('找不到接收账户', 'Recipient not found'));
+        inner = ['asset_issue', { fee: FEE, issuer: s.viewed.id, asset_to_issue: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id }, issue_to_account: r.id, extensions: [] }];
+      } else if (kind === 'reserve') {
+        if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
+        inner = ['asset_reserve', { fee: FEE, payer: s.viewed.id, amount_to_reserve: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id }, extensions: [] }];
+      } else if (kind === 'override') {
+        if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
+        const f = await lookupAccount(ovFrom);
+        const r = await lookupAccount(to);
+        if (!f || !r) throw new Error(t('找不到账户', 'Account not found'));
+        inner = ['override_transfer', { fee: FEE, issuer: s.viewed.id, from: f.id, to: r.id, amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id }, extensions: [] }];
+      } else if (kind === 'settle') {
+        if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
+        inner = ['asset_settle', { fee: FEE, account: s.viewed.id, amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id }, extensions: [] }];
+      } else if (kind === 'vesting') {
+        if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
+        if (!/^1\.13\.\d+$/.test(vestingId.trim())) throw new Error(t('锁仓余额 ID 无效', 'Vesting balance id is invalid'));
+        inner = ['vesting_balance_withdraw', { fee: FEE, vesting_balance: vestingId.trim(), owner: s.viewed.id, amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id } }];
+      } else if (kind === 'committee') {
+        inner = ['committee_member_create', { fee: FEE, committee_member_account: s.viewed.id, url: committeeUrl.trim() }];
       } else {
         const name = otherName.trim();
         if (!(PROPOSABLE_OPS as readonly string[]).includes(name) || !OPS_BY_NAME.has(name)) throw new Error(t('该操作不能放进提案', 'This operation cannot be proposed'));
@@ -207,7 +234,13 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
   return (
     <section className="card stack">
       <p className="muted">{t('把操作包装成提案，由多签账户的成员分别批准。当前账户支付手续费。', 'Wrap an operation in a proposal for multi-sig members to approve. This account pays the fee.')}</p>
-      <CapsuleTabs value={kind} onChange={setKind} items={[['transfer', t('转账', 'Transfer')], ['authority', t('修改账户权限', 'Change permissions')], ['other', t('其他操作', 'Other operation')]]} />
+      <CapsuleTabs value={kind} onChange={setKind} items={[
+        ['transfer', t('转账', 'Transfer')], ['authority', t('修改账户权限', 'Change permissions')],
+        ['issue', t('发行资产', 'Issue asset')], ['reserve', t('销毁资产', 'Reserve asset')],
+        ['override', t('强制转移', 'Override transfer')], ['settle', t('强制清算', 'Settle')],
+        ['vesting', t('提取锁仓', 'Withdraw vesting')], ['committee', t('注册理事会', 'Committee')],
+        ['other', t('其他操作（操作名 + JSON）', 'Other (name + JSON)')],
+      ]} />
       {kind === 'transfer' ? (
         <>
           <TextField label={t('付款账户（通常是多签账户）', 'From (usually the multi-sig account)')} value={from} onChange={setFrom} testid="proposal-from" />
@@ -215,6 +248,27 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
           <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} testid="proposal-asset" />
           <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="proposal-amount" />
         </>
+      ) : kind === 'issue' || kind === 'reserve' || kind === 'settle' ? (
+        <>
+          <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} />
+          <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} />
+          {kind === 'issue' ? <TextField label={t('接收账户', 'Recipient')} value={issueTo} onChange={setIssueTo} /> : null}
+        </>
+      ) : kind === 'override' ? (
+        <>
+          <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} />
+          <TextField label={t('从账户', 'From')} value={ovFrom} onChange={setOvFrom} />
+          <TextField label={t('到账户', 'To')} value={to} onChange={setTo} />
+          <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} />
+        </>
+      ) : kind === 'vesting' ? (
+        <>
+          <TextField label={t('锁仓余额 ID', 'Vesting balance id')} value={vestingId} onChange={setVestingId} placeholder="1.13.x" />
+          <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} />
+          <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} />
+        </>
+      ) : kind === 'committee' ? (
+        <TextField label={t('网址', 'URL')} value={committeeUrl} onChange={setCommitteeUrl} />
       ) : kind === 'authority' ? (
         <>
           <TextField label={t('要修改的账户', 'Account to change')} value={target} onChange={setTarget} placeholder={s.viewed?.name} testid="proposal-target" />

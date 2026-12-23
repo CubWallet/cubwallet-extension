@@ -9,6 +9,10 @@ import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AuthEditor } from '../components/auth';
 import { CapsuleTabs, SubmitHint, TextField } from '../components/ui';
+import { loadCustomAuthorities, type CustomAuthView } from '../lib/account-lists';
+import { buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, toChainTime } from '../lib/ops-build';
+import { ALL_OPS } from '../../../../src/lib/ops';
+import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 
 function optionsOf(acc: Record<string, unknown>): AccountOptions {
   const o = (acc.options ?? {}) as Record<string, unknown>;
@@ -29,7 +33,14 @@ function shortKey(key: string): string {
 export function PermissionsPage() {
   const t = useT();
   const s = useSession();
-  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'ltm' | 'risk'>(s.route.mode === 'ltm' ? 'ltm' : 'active');
+  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'ltm' | 'risk' | 'custom'>(s.route.mode === 'ltm' ? 'ltm' : s.route.mode === 'custom' ? 'custom' : 'active');
+  const [customs, setCustoms] = useState<CustomAuthView[]>([]);
+  const [customNote, setCustomNote] = useState<string | null>(null);
+  const [caOp, setCaOp] = useState('0');
+  const [caFrom, setCaFrom] = useState('');
+  const [caTo, setCaTo] = useState('');
+  const [caWho, setCaWho] = useState('');
+  const [caEnabled, setCaEnabled] = useState(true);
   const [lifetime, setLifetime] = useState<boolean | null>(null);
   const [acc, setAcc] = useState<Record<string, unknown> | null>(null);
   const [owner, setOwner] = useState<Authority | null>(null);
@@ -60,7 +71,11 @@ export function PermissionsPage() {
       setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));
     }).catch((e) => setErr((e as Error).message));
   }, [s.viewed?.id, s.refreshKey]);
-  useEffect(() => { if (s.route.mode === 'ltm') setTab('ltm'); }, [s.route.mode]);
+  useEffect(() => { if (s.route.mode === 'ltm') setTab('ltm'); if (s.route.mode === 'custom') setTab('custom'); }, [s.route.mode]);
+  useEffect(() => {
+    if (!s.viewed) { setCustoms([]); return; }
+    void loadCustomAuthorities(s.viewed.id).then((r) => { setCustoms(r.rows); setCustomNote(r.note ?? null); }).catch(() => setCustoms([]));
+  }, [s.viewed?.id, s.network, s.refreshKey]);
 
   const submitAuth = async () => {
     if (!s.viewed || !acc || !owner || !active) return;
@@ -123,7 +138,7 @@ export function PermissionsPage() {
             <p className="muted">{t('修改 owner 或高风险操作时，扩展会要求再次输入钱包密码。本页不收集助记词或私钥。', 'Changing owner or other high-risk actions makes the extension ask for the wallet password again. This page never asks for a phrase or private key.')}</p>
           </div>
         </div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('活跃权限', 'Active')], ['owner', t('所有者权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} />
+        <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('活跃权限', 'Active')], ['owner', t('所有者权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['custom', t('自定义权限', 'Custom authority')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} />
       </section>
       <section className="card">
         {tab === 'active' && active ? <AuthEditor label={t('活跃权限', 'Active')} value={active} onChange={setActive} /> : null}
@@ -139,12 +154,68 @@ export function PermissionsPage() {
             ) : null}
           </div>
         ) : null}
-        {tab !== 'risk' && tab !== 'ltm' ? (
+        {tab !== 'risk' && tab !== 'ltm' && tab !== 'custom' ? (
           <>
             <p className="small muted">{t('本次只会提交有改动的字段。只改活跃权限或备注密钥时，不需要所有者权限。', 'Only changed fields are submitted. Changing active authority or the memo key does not require owner authority.')}</p>
             <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
             <SubmitHint hint={!s.canSign ? s.signHint : null} />
           </>
+        ) : null}
+        {tab === 'custom' ? (
+          <div className="stack" data-testid="perm-custom">
+            <p className="muted">{t('自定义权限允许指定账户在有效期内执行某一种操作。创建和修改需要 owner 权限。', 'A custom authority lets a chosen account perform one operation during a time window. Create and update need owner authority.')}</p>
+            {customNote ? <div className="banner">{customNote}</div> : null}
+            <div className="stack" data-testid="custom-auth-list">
+              {customs.length === 0 ? <p className="muted">{t('当前账户没有自定义权限。', 'This account has no custom authorities.')}</p> : customs.map((c) => (
+                <div key={c.id} className="subcard" data-testid="custom-auth-row">
+                  <div className="row-title">{c.id} · {ALL_OPS[c.operationType]?.label ?? c.operationType}</div>
+                  <div className="row-sub">{c.enabled ? t('启用', 'Enabled') : t('停用', 'Disabled')} · {formatProposalExpiration(c.validFrom).local} → {formatProposalExpiration(c.validTo).local}</div>
+                  <div className="actions">
+                    <button type="button" className="ghost" disabled={!s.canSign || busy} onClick={() => void (async () => {
+                      if (!s.viewed) return;
+                      setBusy(true); setErr(null);
+                      try { await s.sign([buildCustomAuthorityUpdate({ account: s.viewed.id, authorityId: c.id, enabled: !c.enabled })]); }
+                      catch (e) { setErr((e as Error).message); }
+                      finally { setBusy(false); }
+                    })()}>{c.enabled ? t('停用', 'Disable') : t('启用', 'Enable')}</button>
+                    <button type="button" className="danger" disabled={!s.canSign || busy} onClick={() => void (async () => {
+                      if (!s.viewed) return;
+                      setBusy(true); setErr(null);
+                      try { await s.sign([buildCustomAuthorityDelete(s.viewed.id, c.id)]); }
+                      catch (e) { setErr((e as Error).message); }
+                      finally { setBusy(false); }
+                    })()}>{t('删除', 'Delete')}</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <h3>{t('创建自定义权限', 'Create custom authority')}</h3>
+            <label className="amount-field">
+              <span className="amount-label">{t('操作类型', 'Operation type')}</span>
+              <span className="amount-box">
+                <select data-testid="custom-op" value={caOp} onChange={(e) => setCaOp(e.target.value)}>
+                  {ALL_OPS.filter((d) => !d.virtual).map((d) => <option key={d.id} value={String(d.id)}>{d.id} · {d.label}</option>)}
+                </select>
+              </span>
+            </label>
+            <TextField label={t('授权账户', 'Authorized account')} value={caWho} onChange={setCaWho} testid="custom-who" />
+            <TextField label={t('开始时间 UTC', 'Valid from UTC')} value={caFrom} onChange={setCaFrom} placeholder="YYYY-MM-DDTHH:mm:ss" />
+            <TextField label={t('结束时间 UTC', 'Valid to UTC')} value={caTo} onChange={setCaTo} placeholder="YYYY-MM-DDTHH:mm:ss" />
+            <div className="actions"><button type="button" className="primary" data-testid="custom-create-go" disabled={!s.canSign || busy} onClick={() => void (async () => {
+              if (!s.viewed) return;
+              setBusy(true); setErr(null);
+              try {
+                const acc = await lookupAccount(caWho);
+                if (!acc) throw new Error(t('找不到授权账户', 'Authorized account not found'));
+                await s.sign([buildCustomAuthorityCreate({
+                  account: s.viewed.id, enabled: caEnabled, validFrom: toChainTime(caFrom), validTo: toChainTime(caTo),
+                  operationType: Number(caOp),
+                  auth: { weight_threshold: 1, account_auths: [[acc.id, 1]], key_auths: [], address_auths: [] },
+                })]);
+              } catch (e) { setErr((e as Error).message); }
+              finally { setBusy(false); }
+            })()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+          </div>
         ) : null}
         {tab === 'ltm' ? (
           <div className="stack" data-testid="perm-ltm">

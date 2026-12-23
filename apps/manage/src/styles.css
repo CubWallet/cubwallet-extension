@@ -108,6 +108,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .check-dot.on { background: var(--ink); border-color: var(--ink); }
 .secret-box { background: #f8f9fb; border-radius: 16px; padding: 14px; }
 .mono-secret { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
+.check-line { display: flex; align-items: center; gap: 8px; }
+.perm-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.perm-name { min-width: 140px; font-weight: 600; }
 .kv { display: grid; grid-template-columns: 160px 1fr; gap: 6px 12px; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; }
 @media (max-width: 960px) {

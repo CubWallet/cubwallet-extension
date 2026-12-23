@@ -17,27 +17,31 @@ import { useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
+import { buildCommitteeMemberCreate, buildVestingBalanceCreate, buildWorkerCreate, toChainTime, vestingPolicy, workerInitializer, type VestingPolicyKind, type WorkerInitKind } from '../lib/ops-build';
 
-type Tab = 'voting' | 'tickets' | 'witness' | 'vesting';
+type Tab = 'voting' | 'tickets' | 'witness' | 'vesting' | 'committee' | 'worker';
 
 export function GovernancePage() {
   const t = useT();
   const s = useSession();
-  const initial: Tab = s.route.mode === 'tickets' || s.route.mode === 'witness' || s.route.mode === 'vesting' ? s.route.mode : 'voting';
+  const modes: Tab[] = ['tickets', 'witness', 'vesting', 'voting', 'committee', 'worker'];
+  const initial: Tab = modes.includes(s.route.mode as Tab) ? s.route.mode as Tab : 'voting';
   const [tab, setTab] = useState<Tab>(initial);
   useEffect(() => {
-    if (s.route.mode === 'tickets' || s.route.mode === 'witness' || s.route.mode === 'vesting' || s.route.mode === 'voting') setTab(s.route.mode);
+    if (modes.includes(s.route.mode as Tab)) setTab(s.route.mode as Tab);
   }, [s.route.mode]);
   return (
     <div className="stack" data-testid="page-governance">
       <section className="card">
         <div className="page-head"><h2>{t('治理', 'Governance')}</h2></div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['voting', t('投票', 'Voting')], ['tickets', t('锁仓票', 'Lock tickets')], ['witness', t('见证人', 'Witness')], ['vesting', t('锁仓余额', 'Vesting balances')]]} testid="gov-tabs" />
+        <CapsuleTabs value={tab} onChange={setTab} items={[['voting', t('投票', 'Voting')], ['tickets', t('锁仓票', 'Lock tickets')], ['witness', t('见证人', 'Witness')], ['vesting', t('锁仓余额', 'Vesting balances')], ['committee', t('理事会', 'Committee')], ['worker', t('预算项目', 'Workers')]]} testid="gov-tabs" />
       </section>
       {tab === 'voting' ? <VotingPanel /> : null}
       {tab === 'tickets' ? <TicketsPanel /> : null}
       {tab === 'witness' ? <WitnessPanel /> : null}
       {tab === 'vesting' ? <VestingPanel /> : null}
+      {tab === 'committee' ? <CommitteePanel /> : null}
+      {tab === 'worker' ? <WorkerPanel /> : null}
     </div>
   );
 }
@@ -365,6 +369,117 @@ function VestingPanel() {
       {row && BigInt(row.withdrawable) > 0n ? <AmountField label={t('提取数量', 'Amount to withdraw')} value={amount} onChange={setAmount} unit={row.symbol} icon={row.symbol} testid="vesting-amount" /> : null}
       {err ? <div className="banner bad">{err}</div> : null}
       <div className="actions"><button type="button" className="primary" data-testid="vesting-continue" disabled={!s.canSign || busy || !row || BigInt(row?.withdrawable ?? '0') <= 0n || !amount} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+      <VestingCreateForm />
+    </section>
+  );
+}
+
+function VestingCreateForm() {
+  const t = useT();
+  const s = useSession();
+  const [owner, setOwner] = useState('');
+  const [asset, setAsset] = useState<AssetRef | null>(null);
+  const [amount, setAmount] = useState('');
+  const [kind, setKind] = useState<VestingPolicyKind>('cdd');
+  const [begin, setBegin] = useState('');
+  const [cliffDays, setCliffDays] = useState('0');
+  const [durationDays, setDurationDays] = useState('30');
+  const [vestDays, setVestDays] = useState('180');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void lookupAsset('BTS').then((a) => { if (a) setAsset({ id: a.id, symbol: a.symbol, precision: a.precision }); }).catch(() => {}); }, [s.network]);
+  useEffect(() => { if (s.viewed && !owner) setOwner(s.viewed.name); }, [s.viewed?.name]);
+  return (
+    <div className="subcard" data-testid="vesting-create">
+      <h3>{t('创建锁仓余额', 'Create vesting balance')}</h3>
+      <p className="small muted">{t('线性释放按开始时间、悬崖期和总时长解锁。CDD 按币天累积，达到锁仓秒数后可领取。即时策略创建后即可提取。', 'Linear vesting unlocks after the start, cliff and duration. CDD vesting accrues coin-days until the vesting seconds are reached. Instant vesting can be withdrawn immediately.')}</p>
+      <TextField label={t('接收账户', 'Owner')} value={owner} onChange={setOwner} testid="vesting-owner" />
+      <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="vesting-create-amount" />
+      <CapsuleTabs value={kind} onChange={setKind} items={[['cdd', t('CDD 币天', 'CDD')], ['linear', t('线性释放', 'Linear')], ['instant', t('即时', 'Instant')]]} />
+      {kind !== 'instant' ? <TextField label={t('开始时间（UTC，可空则现在）', 'Start (UTC, empty = now)')} value={begin} onChange={setBegin} placeholder="YYYY-MM-DDTHH:mm:ss" /> : null}
+      {kind === 'linear' ? (
+        <div className="two-col">
+          <AmountField label={t('悬崖期（天）', 'Cliff (days)')} value={cliffDays} onChange={setCliffDays} />
+          <AmountField label={t('释放时长（天）', 'Duration (days)')} value={durationDays} onChange={setDurationDays} />
+        </div>
+      ) : null}
+      {kind === 'cdd' ? <AmountField label={t('锁仓天数', 'Vesting days')} value={vestDays} onChange={setVestDays} /> : null}
+      {err ? <div className="banner bad">{err}</div> : null}
+      <div className="actions"><button type="button" className="primary" data-testid="vesting-create-go" disabled={!s.canSign || busy || !amount} onClick={() => void (async () => {
+        if (!s.viewed || !asset) return;
+        setBusy(true); setErr(null);
+        try {
+          const acc = await lookupAccount(owner.trim() || s.viewed.name);
+          if (!acc) throw new Error(t('找不到接收账户', 'Owner not found'));
+          const start = begin.trim() ? toChainTime(begin) : new Date().toISOString().slice(0, 19);
+          const policy = vestingPolicy(kind, {
+            begin: start, cliffSec: Math.round(Number(cliffDays) * 86400), durationSec: Math.round(Number(durationDays) * 86400),
+            startClaim: start, vestingSec: Math.round(Number(vestDays) * 86400),
+          });
+          await s.sign([buildVestingBalanceCreate({ creator: s.viewed.id, owner: acc.id, assetId: asset.id, amount: parseAmount(amount, asset.precision), policy })]);
+        } catch (e) { setErr((e as Error).message); }
+        finally { setBusy(false); }
+      })()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+    </div>
+  );
+}
+
+function CommitteePanel() {
+  const t = useT();
+  const s = useSession();
+  const [url, setUrl] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="card stack" data-testid="gov-committee">
+      <p className="muted">{t('注册成为理事会成员后，账户会出现在理事会投票名单中。', 'After registering, the account appears on the committee ballot.')}</p>
+      <TextField label={t('网址', 'URL')} value={url} onChange={setUrl} testid="committee-url" placeholder="https://" />
+      {err ? <div className="banner bad">{err}</div> : null}
+      <div className="actions"><button type="button" className="primary" data-testid="committee-go" disabled={!s.canSign || busy} onClick={() => void (async () => {
+        if (!s.viewed) return;
+        setBusy(true); setErr(null);
+        try { await s.sign([buildCommitteeMemberCreate(s.viewed.id, url)]); }
+        catch (e) { setErr((e as Error).message); }
+        finally { setBusy(false); }
+      })()}>{t('注册理事会成员', 'Register as committee member')}</button></div>
+    </section>
+  );
+}
+
+function WorkerPanel() {
+  const t = useT();
+  const s = useSession();
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [pay, setPay] = useState('');
+  const [begin, setBegin] = useState('');
+  const [end, setEnd] = useState('');
+  const [kind, setKind] = useState<WorkerInitKind>('vesting');
+  const [vestDays, setVestDays] = useState('7');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <section className="card stack" data-testid="gov-worker">
+      <p className="muted">{t('预算项目按日薪从工人预算支付。锁仓发放会把日薪先放入锁仓余额。', 'A worker is paid daily from the worker budget. Vesting pay is placed in a vesting balance first.')}</p>
+      <TextField label={t('名称', 'Name')} value={name} onChange={setName} testid="worker-name" />
+      <TextField label={t('网址', 'URL')} value={url} onChange={setUrl} />
+      <AmountField label={t('日薪（BTS）', 'Daily pay (BTS)')} value={pay} onChange={setPay} unit="BTS" icon="BTS" />
+      <TextField label={t('开始时间 UTC', 'Begin UTC')} value={begin} onChange={setBegin} placeholder="YYYY-MM-DDTHH:mm:ss" />
+      <TextField label={t('结束时间 UTC', 'End UTC')} value={end} onChange={setEnd} placeholder="YYYY-MM-DDTHH:mm:ss" />
+      <CapsuleTabs value={kind} onChange={setKind} items={[['vesting', t('锁仓发放', 'Vesting')], ['refund', t('退款', 'Refund')], ['burn', t('销毁', 'Burn')]]} />
+      {kind === 'vesting' ? <AmountField label={t('锁仓天数', 'Vesting days')} value={vestDays} onChange={setVestDays} /> : null}
+      {err ? <div className="banner bad">{err}</div> : null}
+      <div className="actions"><button type="button" className="primary" data-testid="worker-go" disabled={!s.canSign || busy} onClick={() => void (async () => {
+        if (!s.viewed) return;
+        setBusy(true); setErr(null);
+        try {
+          await s.sign([buildWorkerCreate({
+            owner: s.viewed.id, begin: toChainTime(begin), end: toChainTime(end),
+            dailyPay: parseAmount(pay, 5), name, url, initializer: workerInitializer(kind, Number(vestDays)),
+          })]);
+        } catch (e) { setErr((e as Error).message); }
+        finally { setBusy(false); }
+      })()}>{t('创建预算项目', 'Create worker')}</button></div>
     </section>
   );
 }

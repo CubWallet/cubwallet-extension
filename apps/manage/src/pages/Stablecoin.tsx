@@ -3,6 +3,8 @@ import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { applyDeltas, asBig, collateralRatioX1000, formatRatioPct, percentToRatio } from '../../../../src/lib/smartcoin';
 import { buildAssetSettle, estimateSettlePayout } from '../../../../src/lib/holder-ops';
 import { loadFull, loadSmartMarket, searchBitassets, settleBlocked, type AssetRef, type SmartMarket } from '../lib/data';
+import { loadPendingSettles, type PendingSettleRow } from '../lib/account-lists';
+import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
@@ -25,6 +27,7 @@ export function StablecoinPage() {
   const [settleAmt, setSettleAmt] = useState('');
   const [pos, setPos] = useState<{ collateral: string; debt: string } | null>(null);
   const [bal, setBal] = useState('0');
+  const [pending, setPending] = useState<PendingSettleRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -54,6 +57,9 @@ export function StablecoinPage() {
       setMarket(m);
       setPos(hit ? { collateral: String(hit.collateral ?? 0), debt: String(hit.debt ?? 0) } : null);
       setBal(String(bals.find((b) => b.asset_type === assetId)?.balance ?? 0));
+      const waits = await loadPendingSettles(s.viewed!.id, assetId).catch(() => [] as PendingSettleRow[]);
+      if (!alive) return;
+      setPending(waits);
       if (m.globallySettled && mode !== 'settle' && mode !== 'bid') setMode('bid');
     })().catch((e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
@@ -147,6 +153,15 @@ export function StablecoinPage() {
             <>
               <AmountField label={t('清算数量', 'Amount to settle')} value={settleAmt} onChange={setSettleAmt} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="settle-amount" hint={`${t('可用', 'Available')} ${market ? formatAmount(bal, market.asset.precision) : '0'}`} />
               {market && settleAmt ? <p className="small muted">{t('预计取回抵押', 'Estimated collateral')} {(() => { try { const p = estimateSettlePayout({ amount: parseAmount(settleAmt, market.asset.precision), debtAssetId: market.asset.id, globallySettled: market.globallySettled, offsetPercent: market.offsetPercent, feed: market.feed }); return p != null ? formatAmount(p.toString(), market.backing.precision) : '—'; } catch { return '—'; } })()} {market.backing.symbol}</p> : null}
+              <h3>{t('待处理的强制清算', 'Pending force settlements')}</h3>
+              <div className="stack" data-testid="settle-pending">
+                {pending.length === 0 ? <p className="muted">{t('当前没有待处理的强制清算。', 'No pending force settlements.')}</p> : pending.map((row) => (
+                  <div key={row.id || row.settlementDate} className="subcard" data-testid="settle-pending-row">
+                    <div className="row-title">{market ? `${formatAmount(row.amount, market.asset.precision)} ${market.asset.symbol}` : row.amount}</div>
+                    <div className="row-sub">{row.id || t('清算单', 'Settlement')} · {t('到期', 'Due')} {row.settlementDate ? formatProposalExpiration(row.settlementDate).local : '—'}</div>
+                  </div>
+                ))}
+              </div>
             </>
           ) : (
             <>

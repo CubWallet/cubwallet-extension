@@ -13,6 +13,8 @@ import { HtlcPage } from './pages/Htlc';
 import { ProposalsPage } from './pages/Proposals';
 import { GovernancePage } from './pages/Governance';
 import { PermissionsPage } from './pages/Permissions';
+import { WithdrawPage } from './pages/Withdraw';
+import { ProposeBar } from './components/propose';
 
 const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfolio' | 'manage' }[] = [
   { id: 'overview', zh: '总览', en: 'Overview', icon: 'home', group: 'portfolio' },
@@ -25,6 +27,7 @@ const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfoli
   { id: 'proposals', zh: '提案 / 多签', en: 'Proposals', icon: 'contacts', group: 'manage' },
   { id: 'governance', zh: '治理', en: 'Governance', icon: 'ballot', group: 'manage' },
   { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'manage' },
+  { id: 'withdraw', zh: '定期提款', en: 'Withdrawals', icon: 'history', group: 'manage' },
 ];
 
 export function App() {
@@ -41,6 +44,7 @@ export function App() {
     : s.route.section === 'proposals' ? <ProposalsPage />
     : s.route.section === 'governance' ? <GovernancePage />
     : s.route.section === 'permissions' ? <PermissionsPage />
+    : s.route.section === 'withdraw' ? <WithdrawPage />
     : <OverviewPage />;
 
   const nav = (group: 'portfolio' | 'manage') => NAV.filter((item) => item.group === group).map((item) => (
@@ -91,7 +95,12 @@ export function App() {
           {s.lookupError ? <div className="banner bad">{s.lookupError}</div> : null}
           {s.txPending ? <div className="banner" data-testid="tx-pending">{t('交易已广播，正在等待链上确认…', 'Transaction broadcast. Waiting for chain confirmation…')} {s.txNote ?? ''}</div> : null}
           {!s.txPending && s.txNote ? <div className="banner ok" data-testid="tx-note">{t('交易已提交', 'Transaction submitted')} {s.txNote}</div> : null}
-          {!s.viewed ? <div className="card"><p>{t('请在上方搜索账户，或从钱包打开本页。', 'Search for an account above, or open this page from the wallet.')}</p></div> : page}
+          {!s.viewed ? <div className="card"><p>{t('请在上方搜索账户，或从钱包打开本页。', 'Search for an account above, or open this page from the wallet.')}</p></div> : (
+            <>
+              {s.route.section !== 'overview' && s.route.section !== 'proposals' ? <ProposeBar /> : null}
+              {page}
+            </>
+          )}
         </div>
       </div>
     </div>

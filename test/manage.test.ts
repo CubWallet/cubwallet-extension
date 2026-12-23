@@ -53,6 +53,7 @@ describe('manage router', () => {
     expect(parseManageLocation('#/governance/alice?mode=vesting', '')).toMatchObject({ section: 'governance', account: 'alice', mode: 'vesting' });
     expect(manageHash({ section: 'assets', account: 'alice', network: 'mainnet', mode: 'create' })).toBe('#/assets/alice?network=mainnet&mode=create');
     expect(manageHash({ section: 'htlc', account: 'alice', network: 'testnet' })).toBe('#/htlc/alice?network=testnet');
+    expect(parseManageLocation('#/withdraw/alice?network=mainnet', '')).toMatchObject({ section: 'withdraw', account: 'alice' });
   });
 });
 
