@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { parseAmount, plainAmount } from '../../../../src/lib/amount';
+import { formatAmount, parseAmount, plainAmount } from '../../../../src/lib/amount';
 import {
   NEW_ASSET_PLACEHOLDER,
   buildAssetClaimFees, buildAssetClaimPool, buildAssetCreate, buildAssetFundFeePool, buildAssetIssue, buildAssetPublishFeed,
@@ -11,23 +11,28 @@ import { NULL_ACCOUNT_ID, NULL_ACCOUNT_NAME } from '../../../../src/lib/account-
 import { buildBlackholeTransfer } from '../../../../src/lib/holder-ops';
 import { tickerMid, type TickerQuote } from '../../../../src/lib/prices';
 import { chain } from '../lib/chain';
-import { accountsById, assetLabel, assetsById, listIssuedAssets, loadFull, lookupAccount, lookupAsset, resolveAccountInputs, resolveAssetInputs, searchAssets, type AccountRef, type AssetRef } from '../lib/data';
+import { accountsById, assetLabel, assetsById, listIssuedAssets, loadFull, loadOverview, lookupAccount, lookupAsset, resolveAccountInputs, resolveAssetInputs, searchAssets, type AccountRef, type AssetRef, type BalanceRow } from '../lib/data';
 import { displayResolvedList } from '../lib/ops-build';
 import { descriptionForSubmit, readableDescription } from '../lib/description';
 import { coreExchangeFromBtsPer, coreOneToOne, settlementPrice } from '../lib/feed';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
-import { AmountField, AssetIcon, CapsuleTabs, TextField, confirmAction } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, EmptyState, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { AssetBitBoxes } from '../components/asset-bits';
-import { buildAccountWhitelist, buildAssetGlobalSettle, buildOverrideTransfer, chainIds, WHITELIST_LISTING } from '../lib/ops-build';
+import { buildAssetGlobalSettle, buildOverrideTransfer, chainIds } from '../lib/ops-build';
 
-type Tab = 'create' | 'create-mpa' | 'update' | 'issue' | 'burn' | 'blackhole' | 'fees' | 'feed' | 'issuer' | 'advanced';
+type Tab = 'mine' | 'create' | 'create-mpa' | 'holder';
+type IssuerTab = 'update' | 'issue' | 'fees' | 'feed' | 'advanced' | 'issuer';
+type HolderTab = 'burn' | 'blackhole';
 
 export function AssetsPage() {
   const t = useT();
   const s = useSession();
-  const initial: Tab = s.route.mode === 'create-mpa' ? 'create-mpa' : s.route.asset && s.route.asset !== 'create' ? 'update' : 'create';
+  const submitText = useSubmitText();
+  const initial: Tab = s.route.mode === 'create-mpa' ? 'create-mpa' : s.route.asset === 'create' || s.route.mode === 'create' ? 'create' : s.route.mode === 'holder' || s.route.mode === 'burn' || s.route.mode === 'blackhole' ? 'holder' : 'mine';
   const [tab, setTab] = useState<Tab>(initial);
+  const [issuerTab, setIssuerTab] = useState<IssuerTab>('update');
+  const [holderTab, setHolderTab] = useState<HolderTab>(s.route.mode === 'blackhole' ? 'blackhole' : 'burn');
   const [symbol, setSymbol] = useState('');
   const [precision, setPrecision] = useState('4');
   const [supply, setSupply] = useState('1000000');
@@ -62,9 +67,8 @@ export function AssetsPage() {
   const [ovFrom, setOvFrom] = useState('');
   const [ovTo, setOvTo] = useState('');
   const [ovAmt, setOvAmt] = useState('');
-  const [listAcc, setListAcc] = useState('');
-  const [listing, setListing] = useState('1');
   const [issued, setIssued] = useState<Array<AssetRef & { issuer: string; bitasset: boolean }>>([]);
+  const [held, setHeld] = useState<BalanceRow[]>([]);
   const [assetQ, setAssetQ] = useState('');
   const [searchHits, setSearchHits] = useState<AssetRef[]>([]);
   const [selectedId, setSelectedId] = useState(s.route.asset && s.route.asset !== 'create' ? s.route.asset : '');
@@ -96,17 +100,21 @@ export function AssetsPage() {
   useEffect(() => {
     if (s.route.mode === 'create-mpa') setTab('create-mpa');
     else if (s.route.asset === 'create' || s.route.mode === 'create') setTab('create');
-    else if (s.route.asset) { setSelectedId(s.route.asset); setTab('update'); }
+    else if (s.route.mode === 'holder' || s.route.mode === 'burn' || s.route.mode === 'blackhole') {
+      setTab('holder');
+      if (s.route.mode === 'blackhole') setHolderTab('blackhole');
+    } else if (s.route.asset) { setSelectedId(s.route.asset); setTab('mine'); }
   }, [s.route.asset, s.route.mode]);
-  useEffect(() => { setAmount(''); setClaimFees(''); setFundPool(''); setClaimPool(''); setConfirmSym(''); }, [tab, selectedId]);
+  useEffect(() => { setAmount(''); setClaimFees(''); setFundPool(''); setClaimPool(''); setConfirmSym(''); }, [tab, issuerTab, holderTab, selectedId]);
   useEffect(() => {
     if (tab === 'create-mpa') { setCreatePerms(0x01 | 0x10 | 0x20 | 0x80); setCreateFlags(0); }
     else if (tab === 'create') { setCreatePerms(0x01); setCreateFlags(0); }
   }, [tab]);
 
   useEffect(() => {
-    if (!s.viewed) { setIssued([]); return; }
+    if (!s.viewed) { setIssued([]); setHeld([]); return; }
     void listIssuedAssets(s.viewed.id).then(setIssued).catch(() => setIssued([]));
+    void loadOverview(s.viewed).then((d) => setHeld(d.balances.filter((b) => BigInt(b.amount) > 0n))).catch(() => setHeld([]));
   }, [s.viewed?.id, s.network, s.refreshKey]);
 
   useEffect(() => {
@@ -116,7 +124,14 @@ export function AssetsPage() {
   }, [assetQ]);
 
   useEffect(() => {
-    if (!selectedId || tab === 'create' || tab === 'create-mpa') { setInfo(null); setIssuer(null); return; }
+    if (tab !== 'mine' || selectedId || issued.length !== 1) return;
+    setSelectedId(issued[0]!.id);
+    setPickerOpen(false);
+  }, [tab, issued, selectedId]);
+
+  const managing = tab === 'mine' || tab === 'holder';
+  useEffect(() => {
+    if (!selectedId || !managing) { setInfo(null); setIssuer(null); return; }
     void lookupAsset(selectedId).then(async (a) => {
       if (!a) { setInfo(null); setIssuer(null); return; }
       const [full] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [a.id]);
@@ -150,33 +165,33 @@ export function AssetsPage() {
       const bmIds = chainIds(opts.blacklist_markets);
       const accLabels = await accountsById([...waIds, ...baIds]).catch(() => ({} as Record<string, AccountRef>));
       const assetLabels = await assetsById([...wmIds, ...bmIds]).catch(() => ({} as Record<string, AssetRef>));
-      const wa = displayResolvedList(waIds, Object.fromEntries(Object.entries(accLabels).map(([id, a]) => [id, a.name])));
-      const ba = displayResolvedList(baIds, Object.fromEntries(Object.entries(accLabels).map(([id, a]) => [id, a.name])));
-      const wm = displayResolvedList(wmIds, Object.fromEntries(Object.entries(assetLabels).map(([id, a]) => [id, a.symbol])));
-      const bm = displayResolvedList(bmIds, Object.fromEntries(Object.entries(assetLabels).map(([id, a]) => [id, a.symbol])));
+      const wa = displayResolvedList(waIds, Object.fromEntries(Object.entries(accLabels).map(([id, acc]) => [id, acc.name])));
+      const ba = displayResolvedList(baIds, Object.fromEntries(Object.entries(accLabels).map(([id, acc]) => [id, acc.name])));
+      const wm = displayResolvedList(wmIds, Object.fromEntries(Object.entries(assetLabels).map(([id, ast]) => [id, ast.symbol])));
+      const bm = displayResolvedList(bmIds, Object.fromEntries(Object.entries(assetLabels).map(([id, ast]) => [id, ast.symbol])));
       setWlAuth(wa); setLoadedWlAuth(wa); setBlAuth(ba); setLoadedBlAuth(ba);
       setWlMkt(wm); setLoadedWlMkt(wm); setBlMkt(bm); setLoadedBlMkt(bm);
       if (s.viewed) {
-        const full = await loadFull(s.viewed.id).catch(() => ({} as Record<string, unknown>));
-        const bals = (full.balances as Array<{ asset_type?: string; balance?: string }>) ?? [];
+        const fullAcc = await loadFull(s.viewed.id).catch(() => ({} as Record<string, unknown>));
+        const bals = (fullAcc.balances as Array<{ asset_type?: string; balance?: string }>) ?? [];
         setHolderBal(plainAmount(String(bals.find((b) => b.asset_type === a.id)?.balance ?? 0), prec));
       }
       const names = await accountsById([String(row.issuer ?? '')]);
       setIssuer(names[String(row.issuer ?? '')] ?? null);
       if (row.bitasset_data_id) {
-        const [ba] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [row.bitasset_data_id]);
-        const backingId = String((ba?.options as { short_backing_asset?: string } | undefined)?.short_backing_asset ?? '1.3.0');
+        const [baObj] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [row.bitasset_data_id]);
+        const backingId = String((baObj?.options as { short_backing_asset?: string } | undefined)?.short_backing_asset ?? '1.3.0');
         const [back] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [backingId]);
         const backRef = back?.id ? { id: String(back.id), symbol: String(back.symbol), precision: Number(back.precision) } : { id: backingId, symbol: backingId, precision: 5 };
         setBacking(backRef);
-        const bao = (ba?.options ?? {}) as Record<string, unknown>;
+        const bao = (baObj?.options ?? {}) as Record<string, unknown>;
         const bae = bao.extensions && !Array.isArray(bao.extensions) ? bao.extensions as Record<string, unknown> : {};
         setFeedLife(String(bao.feed_lifetime_sec ?? 86400));
         setMinFeeds(String(bao.minimum_feeds ?? 1));
         setSettleDelay(String(bao.force_settlement_delay_sec ?? 86400));
         setSettleOffset(String(bao.force_settlement_offset_percent ?? 0));
         setSettleVol(String(bao.maximum_force_settlement_volume ?? 2000));
-        const feed = (ba?.current_feed ?? {}) as { maintenance_collateral_ratio?: number; maximum_short_squeeze_ratio?: number; core_exchange_rate?: Price };
+        const feed = (baObj?.current_feed ?? {}) as { maintenance_collateral_ratio?: number; maximum_short_squeeze_ratio?: number; core_exchange_rate?: Price };
         setMcr(String(feed.maintenance_collateral_ratio ?? bae.maintenance_collateral_ratio ?? 1750));
         setMssr(String(feed.maximum_short_squeeze_ratio ?? bae.maximum_short_squeeze_ratio ?? 1500));
         if (backRef.id === '1.3.0') setCoreRate(coreOneToOne());
@@ -187,7 +202,7 @@ export function AssetsPage() {
           else if (feed.core_exchange_rate?.base?.amount && feed.core_exchange_rate?.quote?.amount) setCoreRate(feed.core_exchange_rate);
           else setCoreRate(null);
         }
-        const producersIds = Array.isArray(ba?.feeds) ? (ba!.feeds as unknown[]).map((f) => Array.isArray(f) ? String(f[0]) : '').filter(Boolean) : [];
+        const producersIds = Array.isArray(baObj?.feeds) ? (baObj!.feeds as unknown[]).map((f) => Array.isArray(f) ? String(f[0]) : '').filter(Boolean) : [];
         if (producersIds.length) {
           const prodNames = await accountsById(producersIds);
           setProducers(producersIds.map((id) => prodNames[id]?.name ?? id).join(', '));
@@ -197,9 +212,9 @@ export function AssetsPage() {
         setCoreRate(null);
       }
     }).catch(() => { setInfo(null); setIssuer(null); });
-  }, [selectedId, tab, s.refreshKey]);
+  }, [selectedId, managing, s.refreshKey]);
 
-  const shownAssets = useMemo(() => {
+  const shownIssued = useMemo(() => {
     const q = assetQ.trim().toUpperCase();
     const base = issued.map((a) => ({ id: a.id, symbol: a.symbol, precision: a.precision }));
     const extra = searchHits.filter((a) => !base.some((b) => b.id === a.id));
@@ -207,6 +222,17 @@ export function AssetsPage() {
     if (!q) return base;
     return rows.filter((a) => a.symbol.includes(q) || a.id.includes(q));
   }, [issued, searchHits, assetQ]);
+
+  const shownHeld = useMemo(() => {
+    const q = assetQ.trim().toUpperCase();
+    const extra = searchHits.filter((a) => !held.some((b) => b.id === a.id)).map((a) => ({ ...a, amount: held.find((h) => h.id === a.id)?.amount ?? '0' }));
+    const rows = q ? [...held, ...extra] : held;
+    if (!q) return held;
+    return rows.filter((a) => a.symbol.toUpperCase().includes(q) || a.id.includes(q));
+  }, [held, searchHits, assetQ]);
+
+  const isIssuer = !!(s.viewed && info && String(info.issuer) === s.viewed.id);
+  const issuerOnly = tab === 'mine';
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setErr(null);
@@ -244,12 +270,12 @@ export function AssetsPage() {
     <div className="stack" data-testid="page-assets">
       <section className="card">
         <div className="page-head"><h2>{t('资产发行', 'Asset issuance')}</h2></div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[
-          ['create', t('创建资产', 'Create asset')], ['create-mpa', t('创建智能资产', 'Create smart asset')],
-          ['update', t('参数', 'Parameters')], ['issue', t('发行', 'Issue')], ['burn', t('销毁', 'Burn')],
-          ['blackhole', t('转入黑洞', 'Black hole')], ['fees', t('手续费池', 'Fee pool')], ['feed', t('喂价', 'Feed')],
-          ['advanced', t('发行人高级', 'Issuer advanced')], ['issuer', t('转让发行人', 'Transfer issuer')],
-        ]} />
+        <CapsuleTabs value={tab} onChange={(v) => { setTab(v); setAssetQ(''); setPickerOpen(true); if (v !== 'mine' && v !== 'holder') setSelectedId(''); }} items={[
+          ['mine', t('我发行的资产', 'My issued assets')],
+          ['create', t('创建资产', 'Create asset')],
+          ['create-mpa', t('创建智能资产', 'Create smart asset')],
+          ['holder', t('销毁 / 转入黑洞', 'Burn / black hole')],
+        ]} testid="asset-tabs" />
       </section>
       {creating ? (
         <div className="create-grid">
@@ -280,7 +306,7 @@ export function AssetsPage() {
                 <p className="muted">{t('创建时背书资产为 BTS，维护抵押率 175%，最大挤压比例 150%。之后可在喂价页按链上当前值发布。', 'Creation uses BTS as backing, a 175% maintenance ratio and a 150% short-squeeze ratio. Later feeds use the current on-chain values.')}</p>
               </div>
             ) : null}
-            <div className="actions"><button type="button" className="primary" data-testid="asset-create-submit" disabled={!s.canSign || busy} onClick={() => void create(tab === 'create-mpa')}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+            <div className="actions"><button type="button" className="primary" data-testid="asset-create-submit" disabled={!s.canSign || busy} onClick={() => void create(tab === 'create-mpa')}>{submitText}</button></div>
             {err ? <div className="banner bad">{err}</div> : null}
           </section>
           <aside className="preview-card" data-testid="asset-preview">
@@ -299,25 +325,43 @@ export function AssetsPage() {
       ) : (
         <section className="card">
           <div className="stack">
-            <h3>{t('选择资产', 'Choose an asset')}</h3>
+            <h3>{tab === 'holder' ? t('我持有的资产', 'Assets I hold') : t('我发行的资产', 'Assets I issued')}</h3>
+            {tab === 'holder' ? <p className="muted">{t('销毁和转入黑洞是持有人操作。默认列出当前账户持有的资产和可用余额，也可以搜索其他资产。', 'Burn and black-hole are holder actions. This list shows assets held by this account and the available balance. You can still search.')}</p> : null}
             <label className="amount-field">
               <span className="amount-label">{t('搜索资产', 'Search assets')}</span>
               <span className="amount-box">
-                <input data-testid="asset-manage-id" value={assetQ} onChange={(e) => { setAssetQ(e.target.value); setPickerOpen(true); }} onFocus={() => setPickerOpen(true)} placeholder={t('当前账户发行的资产，或搜索其他资产', 'Assets issued by this account, or search others')} spellCheck={false} />
+                <input data-testid="asset-manage-id" value={assetQ} onChange={(e) => { setAssetQ(e.target.value); setPickerOpen(true); }} onFocus={() => setPickerOpen(true)} placeholder={tab === 'holder' ? t('当前账户持有的资产，或搜索其他资产', 'Assets held by this account, or search others') : t('当前账户发行的资产，或搜索其他资产', 'Assets issued by this account, or search others')} spellCheck={false} />
               </span>
             </label>
             {pickerOpen || !selectedId ? (
             <div className="picker" data-testid="issued-assets">
-              {shownAssets.length === 0 ? <p className="muted">{t('当前账户还没有发行资产。可以搜索其他资产。', 'This account has not issued assets yet. Search for another asset.')}</p> : shownAssets.map((a) => (
+              {tab === 'mine' && shownIssued.length === 0 ? (
+                <EmptyState text={t('当前账户还没有发行资产。可以搜索其他资产，或去创建。', 'This account has not issued assets yet. Search for another asset, or create one.')} action={t('去创建', 'Create one')} onAction={() => setTab('create')} testid="assets-empty" />
+              ) : tab === 'holder' && shownHeld.length === 0 ? (
+                <p className="muted">{t('当前账户没有可显示的持仓。可以搜索其他资产。', 'This account has no holdings to show. Search for another asset.')}</p>
+              ) : (tab === 'holder' ? shownHeld : shownIssued).map((a) => (
                 <button key={a.id} type="button" className={`pick-row ${selectedId === a.id ? 'on' : ''}`} onClick={() => { setSelectedId(a.id); setPickerOpen(false); }}>
                   <AssetIcon symbol={assetLabel(a.symbol, a.id)} />
-                  <div><div className="row-title">{assetLabel(a.symbol, a.id)}</div><div className="row-sub">{a.id}</div></div>
+                  <div>
+                    <div className="row-title">{assetLabel(a.symbol, a.id)}</div>
+                    <div className="row-sub">{a.id}{tab === 'holder' && 'amount' in a ? ` · ${t('可用余额', 'Available')} ${formatAmount(String((a as BalanceRow).amount), a.precision)}` : ''}</div>
+                  </div>
                 </button>
               ))}
             </div>
             ) : null}
-            {info ? <div className="hero-id"><AssetIcon symbol={assetLabel(info.symbol, String(info.id))} /><div><div className="row-title">{assetLabel(info.symbol, String(info.id))}</div><div className="row-sub">{String(info.id)} · {t('发行人', 'Issuer')} {issuer?.name ?? t('正在读取…', 'Loading…')}</div></div></div> : null}
-            {tab === 'update' ? (
+            {info ? <div className="hero-id"><AssetIcon symbol={assetLabel(info.symbol, String(info.id))} /><div><div className="row-title">{assetLabel(info.symbol, String(info.id))}</div><div className="row-sub">{String(info.id)} · {t('发行人', 'Issuer')} {issuer?.name ?? t('正在读取…', 'Loading…')} · {t('可用余额', 'Available')} {holderBal}</div></div></div> : null}
+            {tab === 'mine' && info && !isIssuer ? <div className="banner" data-testid="asset-not-issuer">{t('当前账户不是该资产的发行人。下面的发行人操作会失败，只能查看。', 'This account is not the issuer of this asset. Issuer actions below will fail; you can only view.')}</div> : null}
+            {tab === 'mine' && selectedId ? (
+              <CapsuleTabs value={issuerTab} onChange={setIssuerTab} items={[
+                ['update', t('参数', 'Parameters')], ['issue', t('发行', 'Issue')], ['fees', t('手续费池', 'Fee pool')],
+                ['feed', t('喂价', 'Feed')], ['advanced', t('发行人高级', 'Issuer advanced')], ['issuer', t('转让发行人', 'Transfer issuer')],
+              ]} testid="asset-issuer-tabs" />
+            ) : null}
+            {tab === 'holder' && selectedId ? (
+              <CapsuleTabs value={holderTab} onChange={setHolderTab} items={[['burn', t('销毁', 'Burn')], ['blackhole', t('转入黑洞', 'Black hole')]]} />
+            ) : null}
+            {issuerOnly && issuerTab === 'update' && selectedId ? (
               <>
                 <TextField label={t('描述', 'Description')} value={editDesc} onChange={setEditDesc} />
                 <AmountField label={t('最大供应量', 'Max supply')} value={editSupply} onChange={setEditSupply} />
@@ -333,7 +377,7 @@ export function AssetsPage() {
                   onPerm={(bit, on) => { setEditPerms(on ? editPerms | bit : editPerms & ~bit); if (!on) setEditFlags((f) => f & ~bit); }}
                   onFlag={(bit, on) => setEditFlags(on ? editFlags | bit : editFlags & ~bit)}
                 />
-                <div className="actions"><button type="button" className="primary" data-testid="asset-update-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                <div className="actions"><button type="button" className="primary" data-testid="asset-update-go" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                   const a = needAsset();
                   const opts = a.options as Record<string, unknown>;
                   const prec = Number(a.precision);
@@ -353,33 +397,34 @@ export function AssetsPage() {
                     extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
                   };
                   await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);
-                })}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+                })}>{submitText}</button></div>
               </>
             ) : null}
-            {tab === 'issue' ? (
+            {issuerOnly && issuerTab === 'issue' && selectedId ? (
               <>
                 <AmountField label={t('发行数量', 'Issue amount')} value={amount} onChange={setAmount} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} />
                 <TextField label={t('接收账户', 'Recipient')} value={to} onChange={setTo} />
-                <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                   const a = needAsset();
                   const recv = await lookupAccount(to);
                   if (!recv) throw new Error(t('找不到接收账户', 'Recipient not found'));
                   await s.sign([buildAssetIssue(String(a.issuer), String(a.id), parseAmount(amount, Number(a.precision)), recv.id, Number(a.precision))]);
-                })}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+                })}>{submitText}</button></div>
               </>
             ) : null}
-            {tab === 'burn' ? (
+            {tab === 'holder' && holderTab === 'burn' && selectedId ? (
               <>
                 <p className="muted">{t('智能币不能用销毁取回，请到稳定币页清算。', 'Smartcoins cannot be burned this way. Use Settle on the stablecoin page.')}</p>
+                <p className="small muted">{t('可用余额', 'Available')} {holderBal} {info ? String(info.symbol) : ''}</p>
                 <AmountField label={t('销毁数量', 'Burn amount')} value={amount} onChange={setAmount} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} />
                 <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
                   const a = needAsset();
                   if (a.bitasset_data_id) throw new Error(t('智能币不能销毁', 'Smartcoins cannot be burned'));
                   await s.sign([buildAssetReserve(s.viewed!.id, String(a.id), parseAmount(amount, Number(a.precision)))]);
-                })}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+                })}>{submitText}</button></div>
               </>
             ) : null}
-            {tab === 'blackhole' ? (
+            {tab === 'holder' && holderTab === 'blackhole' && selectedId ? (
               <>
                 <p className="warn" data-testid="blackhole-warn">{t(`转入黑洞是转到 ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}) 的普通转账。此操作不可恢复，不会减少资产供应量。`, `Sending to the black hole is a normal transfer to ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}). It cannot be undone and does not reduce supply.`)}</p>
                 {info?.bitasset_data_id ? <p className="warn" data-testid="blackhole-debt">{t('若转入智能币，对应债务不会因为这次转账而减少。', 'If a smartcoin is sent, the matching debt is not reduced by this transfer.')}</p> : null}
@@ -391,40 +436,40 @@ export function AssetsPage() {
                   if (confirmSym.trim().toUpperCase() !== String(a.symbol).toUpperCase()) throw new Error(t('请输入资产符号确认。此操作不可恢复。', 'Type the asset symbol to confirm. This cannot be undone.'));
                   if (!confirmAction(t('确认将这些资产转入黑洞？此操作不可恢复。', 'Send these tokens to the black hole? This cannot be undone.'))) return;
                   await s.sign([buildBlackholeTransfer(s.viewed!.id, String(a.id), parseAmount(amount, Number(a.precision)))]);
-                })}>{t('转入黑洞', 'Send to black hole')}</button></div>
+                })}>{s.propose.on ? submitText : t('转入黑洞', 'Send to black hole')}</button></div>
               </>
             ) : null}
-            {tab === 'fees' ? (
+            {issuerOnly && issuerTab === 'fees' && selectedId ? (
               <>
                 <p className="muted">{t('可提取的市场手续费', 'Claimable market fees')} {accumFees} {info ? String(info.symbol) : ''}</p>
                 <p className="muted">{t('手续费池余额', 'Fee pool balance')} {feePool} BTS</p>
                 {info && s.viewed && String(info.issuer) !== s.viewed.id ? <p className="warn">{t('当前账户不是该资产的发行人，提取会失败。', 'This account is not the issuer, so claiming will fail.')}</p> : null}
                 <AmountField label={t('提取市场手续费', 'Claim market fees')} value={claimFees} onChange={setClaimFees} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} testid="asset-claim-fees-amount" />
                 <div className="actions">
-                  <button type="button" className="primary" data-testid="asset-claim-fees-go" disabled={!s.canSign || busy || !claimFees || claimFees === '0'} onClick={() => void run(async () => {
+                  <button type="button" className="primary" data-testid="asset-claim-fees-go" disabled={!s.canSign || busy || !claimFees || claimFees === '0' || !isIssuer} onClick={() => void run(async () => {
                     const a = needAsset();
                     if (s.viewed && String(a.issuer) !== s.viewed.id) throw new Error(t('只有发行人可以提取市场手续费', 'Only the issuer can claim market fees'));
                     await s.sign([buildAssetClaimFees(String(a.issuer), String(a.id), parseAmount(claimFees, Number(a.precision)))]);
-                  })}>{t('提取市场手续费', 'Claim market fees')}</button>
+                  })}>{s.propose.on ? submitText : t('提取市场手续费', 'Claim market fees')}</button>
                 </div>
                 <AmountField label={t('向手续费池注入核心资产', 'Fund the fee pool with core asset')} value={fundPool} onChange={setFundPool} unit="BTS" icon="BTS" />
                 <div className="actions">
                   <button type="button" className="primary" disabled={!s.canSign || busy || !fundPool || fundPool === '0'} onClick={() => void run(async () => {
                     const a = needAsset();
                     await s.sign([buildAssetFundFeePool(s.viewed!.id, String(a.id), parseAmount(fundPool, 5))]);
-                  })}>{t('注资手续费池', 'Fund fee pool')}</button>
+                  })}>{s.propose.on ? submitText : t('注资手续费池', 'Fund fee pool')}</button>
                 </div>
                 <AmountField label={t('提取手续费池', 'Claim fee pool')} value={claimPool} onChange={setClaimPool} unit="BTS" icon="BTS" />
                 <div className="actions">
-                  <button type="button" className="ghost" disabled={!s.canSign || busy || !claimPool || claimPool === '0'} onClick={() => void run(async () => {
+                  <button type="button" className="ghost" disabled={!s.canSign || busy || !claimPool || claimPool === '0' || !isIssuer} onClick={() => void run(async () => {
                     const a = needAsset();
                     if (s.viewed && String(a.issuer) !== s.viewed.id) throw new Error(t('只有发行人可以提取手续费池', 'Only the issuer can claim the fee pool'));
                     await s.sign([buildAssetClaimPool(String(a.issuer), String(a.id), parseAmount(claimPool, 5))]);
-                  })}>{t('提取手续费池', 'Claim fee pool')}</button>
+                  })}>{s.propose.on ? submitText : t('提取手续费池', 'Claim fee pool')}</button>
                 </div>
               </>
             ) : null}
-            {tab === 'feed' ? (
+            {issuerOnly && issuerTab === 'feed' && selectedId ? (
               <>
                 <AmountField label={backing ? t(`喂价：1 ${String(info?.symbol ?? '')} 等于多少 ${backing.symbol}`, `Feed: ${backing.symbol} per 1 ${String(info?.symbol ?? '')}`) : t('喂价', 'Feed')} value={feedPx} onChange={setFeedPx} unit={backing?.symbol} icon={backing?.symbol} />
                 <div className="two-col">
@@ -442,9 +487,9 @@ export function AssetsPage() {
                     publisher: s.viewed!.id, assetId: String(a.id), settlement, coreExchange: coreRate,
                     maintenanceCollateralRatio: Number(mcr), maximumShortSqueezeRatio: Number(mssr),
                   })]);
-                })}>{t('发布喂价', 'Publish feed')}</button></div>
+                })}>{s.propose.on ? submitText : t('发布喂价', 'Publish feed')}</button></div>
                 <TextField label={t('喂价人账户，逗号分隔', 'Feed producers, comma-separated')} value={producers} onChange={setProducers} />
-                <div className="actions"><button type="button" className="ghost" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                <div className="actions"><button type="button" className="ghost" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                   const a = needAsset();
                   const ids: string[] = [];
                   for (const part of producers.split(/[\s,]+/).filter(Boolean)) {
@@ -453,7 +498,7 @@ export function AssetsPage() {
                     ids.push(acc.id);
                   }
                   await s.sign([buildAssetUpdateFeedProducers(String(a.issuer), String(a.id), ids)]);
-                })}>{t('更新喂价人', 'Update feed producers')}</button></div>
+                })}>{s.propose.on ? submitText : t('更新喂价人', 'Update feed producers')}</button></div>
                 {info?.bitasset_data_id ? (
                   <div className="subcard" data-testid="bitasset-edit">
                     <h3>{t('智能币参数', 'Smartcoin options')}</h3>
@@ -467,7 +512,7 @@ export function AssetsPage() {
                       <AmountField label={t('强制清算偏移', 'Force settlement offset')} value={settleOffset} onChange={setSettleOffset} hint={t('10000 = 100%', '10000 = 100%')} testid="bitasset-offset" />
                     </div>
                     <AmountField label={t('最大强制清算比例', 'Maximum force settlement volume')} value={settleVol} onChange={setSettleVol} hint={t('10000 = 100%', '10000 = 100%')} testid="bitasset-volume" />
-                    <div className="actions"><button type="button" className="primary" data-testid="bitasset-update-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                    <div className="actions"><button type="button" className="primary" data-testid="bitasset-update-go" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                       const a = needAsset();
                       if (!backing) throw new Error(t('找不到背书资产', 'Backing asset not found'));
                       await s.sign([buildAssetUpdateBitasset(String(a.issuer), String(a.id), {
@@ -476,12 +521,12 @@ export function AssetsPage() {
                         maximumForceSettlementVolume: Number(settleVol), shortBackingAsset: backing.id,
                         maintenanceCollateralRatio: Number(mcr), maximumShortSqueezeRatio: Number(mssr),
                       })]);
-                    })}>{t('提交智能币参数', 'Submit smartcoin options')}</button></div>
+                    })}>{s.propose.on ? submitText : t('提交智能币参数', 'Submit smartcoin options')}</button></div>
                   </div>
                 ) : null}
               </>
             ) : null}
-            {tab === 'advanced' ? (
+            {issuerOnly && issuerTab === 'advanced' && selectedId ? (
               <>
                 <div className="subcard">
                   <h3>{t('白名单与黑名单', 'Whitelist and blacklist')}</h3>
@@ -490,7 +535,7 @@ export function AssetsPage() {
                   <TextField label={t('白名单市场（资产符号或 1.3.x，逗号分隔）', 'Whitelist markets (symbol or 1.3.x, comma-separated)')} value={wlMkt} onChange={setWlMkt} testid="asset-wl-mkt" />
                   <TextField label={t('黑名单市场（资产符号或 1.3.x，逗号分隔）', 'Blacklist markets (symbol or 1.3.x, comma-separated)')} value={blMkt} onChange={setBlMkt} testid="asset-bl-mkt" />
                   <p className="small muted">{t('可填写账户名或资产符号。保存前会解析成链上 ID；找不到时会提示具体名称。', 'Enter account names or asset symbols. They are resolved to chain ids before submit.')}</p>
-                  <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                  <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                     const a = needAsset();
                     const opts = a.options as Record<string, unknown>;
                     const options: AssetOptionsInput = {
@@ -508,32 +553,23 @@ export function AssetsPage() {
                       extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
                     };
                     await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);
-                  })}>{t('保存名单', 'Save lists')}</button></div>
+                  })}>{s.propose.on ? submitText : t('保存名单', 'Save lists')}</button></div>
                 </div>
-                <div className="subcard">
-                  <h3>{t('账户白名单管理', 'Account whitelist')}</h3>
-                  <TextField label={t('目标账户', 'Account to list')} value={listAcc} onChange={setListAcc} testid="whitelist-account" />
-                  <CapsuleTabs value={listing} onChange={setListing} items={WHITELIST_LISTING.map((x) => [String(x.id), t(x.zh, x.en)])} />
-                  <div className="actions"><button type="button" className="primary" data-testid="whitelist-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
-                    const acc = await lookupAccount(listAcc);
-                    if (!acc) throw new Error(t('找不到账户', 'Account not found'));
-                    await s.sign([buildAccountWhitelist(s.viewed!.id, acc.id, Number(listing))]);
-                  })}>{t('提交名单变更', 'Submit listing')}</button></div>
-                </div>
+                <p className="small muted">{t('账户白名单管理已移到「账户权限」页，不再挂在所选资产下面。', 'Account whitelist management now lives on the Permissions page, not under the selected asset.')} <button type="button" className="ghost" onClick={() => s.go('permissions', { mode: 'whitelist' })}>{t('去账户权限', 'Open permissions')}</button></p>
                 <div className="subcard">
                   <h3>{t('发行人强制转移', 'Override transfer')}</h3>
                   <p className="warn">{t('这会强制转移他人持有的该资产，需要发行人覆盖权限。', 'This force-moves tokens held by someone else and needs override authority.')}</p>
                   <TextField label={t('从账户', 'From')} value={ovFrom} onChange={setOvFrom} />
                   <TextField label={t('到账户', 'To')} value={ovTo} onChange={setOvTo} />
                   <AmountField label={t('数量', 'Amount')} value={ovAmt} onChange={setOvAmt} unit={info ? String(info.symbol) : undefined} />
-                  <div className="actions"><button type="button" className="danger" data-testid="override-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                  <div className="actions"><button type="button" className="danger" data-testid="override-go" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                     const a = needAsset();
                     const from = await lookupAccount(ovFrom);
                     const toAcc = await lookupAccount(ovTo);
                     if (!from || !toAcc) throw new Error(t('找不到账户', 'Account not found'));
                     if (!confirmAction(t('确认强制转移他人资产？', 'Force-transfer someone else’s tokens?'))) return;
                     await s.sign([buildOverrideTransfer(String(a.issuer), from.id, toAcc.id, String(a.id), parseAmount(ovAmt, Number(a.precision)))]);
-                  })}>{t('强制转移', 'Override transfer')}</button></div>
+                  })}>{s.propose.on ? submitText : t('强制转移', 'Override transfer')}</button></div>
                 </div>
                 {info?.bitasset_data_id ? (
                   <div className="subcard">
@@ -542,7 +578,7 @@ export function AssetsPage() {
                     <AmountField label={t('清算价：1 资产对应的背书数量', 'Settle price: backing per 1 asset')} value={gsQuote} onChange={setGsQuote} />
                     <AmountField label={t('清算价基数（通常为 1）', 'Settle price base (usually 1)')} value={gsBase} onChange={setGsBase} />
                     <TextField label={t('输入资产符号以确认', 'Type the asset symbol to confirm')} value={confirmSym} onChange={setConfirmSym} />
-                    <div className="actions"><button type="button" className="danger" data-testid="global-settle-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                    <div className="actions"><button type="button" className="danger" data-testid="global-settle-go" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                       const a = needAsset();
                       if (!backing) throw new Error(t('找不到背书资产', 'Backing asset not found'));
                       if (confirmSym.trim().toUpperCase() !== String(a.symbol).toUpperCase()) throw new Error(t('请输入资产符号确认', 'Type the asset symbol to confirm'));
@@ -552,21 +588,21 @@ export function AssetsPage() {
                         price.base.amount = parseAmount(gsBase, Number(a.precision)).toString();
                       }
                       await s.sign([buildAssetGlobalSettle(String(a.issuer), String(a.id), price)]);
-                    })}>{t('全局清算', 'Global settle')}</button></div>
+                    })}>{s.propose.on ? submitText : t('全局清算', 'Global settle')}</button></div>
                   </div>
                 ) : null}
               </>
             ) : null}
-            {tab === 'issuer' ? (
+            {issuerOnly && issuerTab === 'issuer' && selectedId ? (
               <>
                 <p className="warn">{t('转让发行人需要 owner 权限。扩展会要求再次输入钱包密码。', 'Transferring the issuer needs owner authority. The extension will ask for the wallet password again.')}</p>
                 <TextField label={t('新发行人', 'New issuer')} value={newIssuer} onChange={setNewIssuer} />
-                <div className="actions"><button type="button" className="danger" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                <div className="actions"><button type="button" className="danger" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                   const a = needAsset();
                   const acc = await lookupAccount(newIssuer);
                   if (!acc) throw new Error(t('找不到账户', 'Account not found'));
                   await s.sign([buildAssetUpdateIssuer(String(a.issuer), String(a.id), acc.id)]);
-                })}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+                })}>{submitText}</button></div>
               </>
             ) : null}
           </div>

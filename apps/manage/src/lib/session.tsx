@@ -110,6 +110,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return () => { alive = false; };
   }, [route.account, connected?.id, network, refreshKey]);
 
+  useEffect(() => {
+    setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
+  }, [viewed?.id]);
+
   const go = useCallback((section: Section, extra?: Partial<ManageRoute>) => {
     const account = extra?.account ?? viewed?.name ?? viewed?.id ?? route.account;
     writeRoute({ section, account, network, asset: extra?.asset, pool: extra?.pool, mode: extra?.mode });
@@ -186,6 +190,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         if (Number(now?.head_block_number ?? 0) > startHead) break;
       }
       setRefreshKey((k) => k + 1);
+      setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
       return r.txid;
     } finally {
       setTxPending(false);

@@ -4,6 +4,8 @@ import { PATHS } from '../../../../src/ui/icon-paths';
 import { assetLogoUrl, letterColor } from '../lib/icons';
 import { searchAssets, type AssetRef } from '../lib/data';
 import { useT } from '../lib/i18n';
+import { localTimeZoneLabel } from '../lib/local-time';
+import { useSession } from '../lib/session';
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const d = PATHS[name] ?? PATHS.info;
@@ -113,6 +115,36 @@ export function TextField({ label, value, onChange, testid, placeholder }: { lab
       </span>
     </label>
   );
+}
+
+export function DateTimeField({ label, value, onChange, testid, hint }: { label: string; value: string; onChange: (v: string) => void; testid?: string; hint?: string }) {
+  const t = useT();
+  const zone = localTimeZoneLabel();
+  return (
+    <label className="amount-field">
+      <span className="amount-label">{label} · {t('本地时间', 'Local time')} {zone}</span>
+      <span className="amount-box">
+        <input data-testid={testid} type="datetime-local" value={value} onChange={(e) => onChange(e.target.value)} />
+      </span>
+      {hint ? <span className="hint">{hint}</span> : <span className="hint">{t('提交前会转换成链上 UTC 时间。', 'Converted to chain UTC before submit.')}</span>}
+    </label>
+  );
+}
+
+export function EmptyState({ text, action, onAction, testid }: { text: string; action?: string; onAction?: () => void; testid?: string }) {
+  return (
+    <div className="empty-state" data-testid={testid}>
+      <p className="muted">{text}</p>
+      {action && onAction ? <div className="actions"><button type="button" className="primary" onClick={onAction}>{action}</button></div> : null}
+    </div>
+  );
+}
+
+export function useSubmitText(idle?: string) {
+  const t = useT();
+  const s = useSession();
+  if (s.propose.on) return t('作为提案提交', 'Submit as proposal');
+  return idle ?? t('提交到钱包确认', 'Submit for wallet confirmation');
 }
 
 export function AssetPickerField({ label, value, onChange, testid, exclude }: {
