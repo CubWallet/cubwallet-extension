@@ -1,0 +1,481 @@
+/**
+ * Concentrated-range liquidity simulated with a BitShares limit-order grid.
+ *
+ * Full range stays the native constant-product pool (1.19.x). Custom range places
+ * one limit order per grid cell. Each order carries BSIP-85 on_fill take-profit
+ * with repeat=true, so a fill is replaced on chain by the reverse order.
+ *
+ * The reference mainnet grid (tx fd99fcaf…, account ebit) stores its config in a
+ * custom operation using the custom_operations plugin pack:
+ *   variant 0, remove=false, catalog, one key, JSON value.
+ * That transaction used catalog `system.bots.grid_bots`. This wallet writes the
+ * same pack under `cubwallet.grid.v1` so the record is ours and is not picked up
+ * by that third-party bot.
+ *
+ * Live orders are grouped by on_fill.expiration_seconds. The reference used
+ * 4294920000 + cell index. Those values are markers: added to the fill time they
+ * pass time_point_sec::maximum(), so the reverse order expires at the chain
+ * maximum, while repeat copies the same marker onto the replacement order.
+ */
+import { LIMIT_ORDER_EXPIRATION_MAX } from '../../../../src/lib/limit-order';
+
+export const GRID_CATALOG = 'cubwallet.grid.v1';
+export const GRID_PRICE_PRECISION = 12;
+export const GRID_MIN_CELLS = 2;
+export const GRID_MAX_CELLS = 30;
+export const GRID_MARK_ORIGIN = 4_200_000_000;
+export const GRID_MARK_LIMIT = 4_294_000_000;
+export const GRID_SIZE_PERCENT = 10_000;
+
+const TEXT = new TextEncoder();
+const TEXT_DEC = new TextDecoder('utf-8', { fatal: true });
+const SCALE = 10n ** BigInt(GRID_PRICE_PRECISION);
+
+export interface GridAsset {
+  id: string;
+  symbol: string;
+  precision: number;
+}
+
+export interface GridCell {
+  index: number;
+  price: string;
+  side: 'sell' | 'buy' | 'empty';
+  sellAmount: string;
+  sellAsset: string;
+  receiveAmount: string;
+  receiveAsset: string;
+  spreadPercent: number;
+  mark: number;
+}
+
+export interface GridPlan {
+  base: GridAsset;
+  quote: GridAsset;
+  minPrice: string;
+  maxPrice: string;
+  currentPrice: string;
+  gridN: number;
+  quotePerGrid: string;
+  cells: GridCell[];
+  needBase: string;
+  needQuote: string;
+  markBase: number;
+  emptyIndex: number;
+}
+
+export interface GridConfig {
+  v: 1;
+  app: 'cubwallet';
+  kind: 'grid';
+  id: string;
+  base: string;
+  quote: string;
+  min_price: string;
+  max_price: string;
+  price_precision: number;
+  price_unit: 'quote_per_base';
+  grid_n: number;
+  quote_per_grid: string;
+  mark_base: number;
+  created: number;
+}
+
+export interface LiveGridOrder {
+  id: string;
+  mark: number;
+  sellAsset: string;
+  sellAmount: string;
+  receiveAsset: string;
+  receiveAmount: string;
+}
+
+export function parsePrice(text: string): bigint {
+  const t = String(text ?? '').trim();
+  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('价格格式不正确');
+  const [i, f = ''] = t.split('.') as [string, string?];
+  if (f.length > GRID_PRICE_PRECISION) throw new Error(`价格最多 ${GRID_PRICE_PRECISION} 位小数`);
+  const scaled = BigInt(i + f.padEnd(GRID_PRICE_PRECISION, '0'));
+  if (scaled <= 0n) throw new Error('价格必须大于 0');
+  return scaled;
+}
+
+export function formatPrice(scaled: bigint): string {
+  const neg = scaled < 0n;
+  let v = neg ? -scaled : scaled;
+  const s = v.toString().padStart(GRID_PRICE_PRECISION + 1, '0');
+  const int = s.slice(0, s.length - GRID_PRICE_PRECISION) || '0';
+  const frac = s.slice(s.length - GRID_PRICE_PRECISION).replace(/0+$/, '');
+  return (neg ? '-' : '') + int + (frac ? `.${frac}` : '');
+}
+
+export function gridPrice(minScaled: bigint, maxScaled: bigint, gridN: number, index: number): bigint {
+  if (gridN < GRID_MIN_CELLS || gridN > GRID_MAX_CELLS) throw new Error(`格数须在 ${GRID_MIN_CELLS} 到 ${GRID_MAX_CELLS} 之间`);
+  if (index < 0 || index >= gridN) throw new Error('格子编号超出范围');
+  if (maxScaled <= minScaled) throw new Error('最高价必须高于最低价');
+  return minScaled + ((maxScaled - minScaled) * BigInt(index)) / BigInt(gridN);
+}
+
+/** Base raw amount sold or bought for one grid, given a constant quote amount. Price is quote per base. */
+export function baseForQuote(quoteRaw: bigint, priceScaled: bigint, basePrecision: number, quotePrecision: number): bigint {
+  if (quoteRaw <= 0n || priceScaled <= 0n) throw new Error('每格数量和价格必须大于 0');
+  const raw = (quoteRaw * SCALE * 10n ** BigInt(basePrecision)) / (priceScaled * 10n ** BigInt(quotePrecision));
+  if (raw <= 0n) throw new Error('按当前价格算出的基础资产数量太小');
+  return raw;
+}
+
+/** Quote raw amount for a base amount at a quote-per-base price. */
+export function quoteForBase(baseRaw: bigint, priceScaled: bigint, basePrecision: number, quotePrecision: number): bigint {
+  if (baseRaw <= 0n || priceScaled <= 0n) throw new Error('每格数量和价格必须大于 0');
+  const raw = (baseRaw * priceScaled * 10n ** BigInt(quotePrecision)) / (SCALE * 10n ** BigInt(basePrecision));
+  if (raw <= 0n) throw new Error('按当前价格算出的报价资产数量太小');
+  return raw;
+}
+
+/** Chain take-profit: reverse min_to_receive after a full fill, size 100%. */
+export function takeProfitReceive(sellRaw: bigint, receiveRaw: bigint, spreadPercent: number): bigint {
+  if (sellRaw <= 0n || receiveRaw <= 0n) throw new Error('挂单数量必须大于 0');
+  if (!Number.isInteger(spreadPercent) || spreadPercent <= 0 || spreadPercent > 0xffff) throw new Error('止盈价差必须大于 0');
+  // ~price has base=receiveRaw, quote=sellRaw. Multiplying by 10000/(10000+spread) scales base/quote.
+  const base = receiveRaw * 10000n;
+  const quote = sellRaw * BigInt(10000 + spreadPercent);
+  // Reverse order sells the received asset, which is the base of the inverted price.
+  return (receiveRaw * quote + base - 1n) / base;
+}
+
+export function spreadForNeighbor(sellRaw: bigint, receiveRaw: bigint, neighborSellRaw: bigint): number {
+  let best = 1;
+  let bestDiff: bigint | null = null;
+  for (let spread = 1; spread <= 5000; spread++) {
+    const got = takeProfitReceive(sellRaw, receiveRaw, spread);
+    const diff = got > neighborSellRaw ? got - neighborSellRaw : neighborSellRaw - got;
+    if (bestDiff == null || diff < bestDiff) {
+      best = spread;
+      bestDiff = diff;
+      if (diff === 0n) break;
+    }
+    if (got < neighborSellRaw && bestDiff != null && diff > bestDiff) break;
+  }
+  return best;
+}
+
+export function newGridId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function allocateMarkBase(used: Iterable<number>, gridN: number): number {
+  const taken = new Set([...used].filter((n) => Number.isInteger(n)));
+  for (let base = GRID_MARK_ORIGIN; base + gridN < GRID_MARK_LIMIT; base += gridN) {
+    let free = true;
+    for (let i = 0; i < gridN; i++) if (taken.has(base + i)) { free = false; break; }
+    if (free) return base;
+  }
+  throw new Error('没有可用的网格标记，请先撤掉不用的网格');
+}
+
+export function planGrid(input: {
+  base: GridAsset;
+  quote: GridAsset;
+  minPrice: string;
+  maxPrice: string;
+  currentPrice: string;
+  gridN: number;
+  quotePerGrid: string;
+  markBase: number;
+}): GridPlan {
+  if (input.base.id === input.quote.id) throw new Error('请选择两个不同的资产');
+  const gridN = Math.floor(Number(input.gridN));
+  if (!Number.isInteger(gridN) || gridN < GRID_MIN_CELLS || gridN > GRID_MAX_CELLS) {
+    throw new Error(`格数须在 ${GRID_MIN_CELLS} 到 ${GRID_MAX_CELLS} 之间`);
+  }
+  const minScaled = parsePrice(input.minPrice);
+  const maxScaled = parsePrice(input.maxPrice);
+  const current = parsePrice(input.currentPrice);
+  if (maxScaled <= minScaled) throw new Error('最高价必须高于最低价');
+  const quoteRaw = parseRaw(input.quotePerGrid, input.quote.precision);
+  const cells: GridCell[] = [];
+  let needBase = 0n;
+  let needQuote = 0n;
+  let emptyIndex = -1;
+  for (let i = 0; i < gridN; i++) {
+    const price = gridPrice(minScaled, maxScaled, gridN, i);
+    const baseRaw = baseForQuote(quoteRaw, price, input.base.precision, input.quote.precision);
+    let side: GridCell['side'] = 'empty';
+    if (price > current) side = 'sell';
+    else if (price < current) side = 'buy';
+    else if (emptyIndex < 0) emptyIndex = i;
+    const neighborIndex = side === 'sell' ? Math.max(0, i - 1) : side === 'buy' ? Math.min(gridN - 1, i + 1) : i;
+    const neighborPrice = gridPrice(minScaled, maxScaled, gridN, neighborIndex);
+    let spread = 1;
+    if (side === 'sell') {
+      const neighborBase = baseForQuote(quoteRaw, neighborPrice, input.base.precision, input.quote.precision);
+      spread = spreadForNeighbor(baseRaw, quoteRaw, neighborBase);
+    } else if (side === 'buy') {
+      const neighborQuote = quoteForBase(baseRaw, neighborPrice, input.base.precision, input.quote.precision);
+      spread = spreadForNeighbor(quoteRaw, baseRaw, neighborQuote > quoteRaw ? neighborQuote : quoteRaw + 1n);
+    }
+    if (side === 'sell') needBase += baseRaw;
+    if (side === 'buy') needQuote += quoteRaw;
+    cells.push({
+      index: i,
+      price: formatPrice(price),
+      side,
+      sellAmount: side === 'sell' ? baseRaw.toString() : side === 'buy' ? quoteRaw.toString() : '0',
+      sellAsset: side === 'buy' ? input.quote.id : input.base.id,
+      receiveAmount: side === 'sell' ? quoteRaw.toString() : side === 'buy' ? baseRaw.toString() : '0',
+      receiveAsset: side === 'buy' ? input.base.id : input.quote.id,
+      spreadPercent: spread,
+      mark: input.markBase + i,
+    });
+  }
+  if (!cells.some((c) => c.side !== 'empty')) throw new Error('当前价格下没有可挂的格子，请调整区间');
+  return {
+    base: input.base,
+    quote: input.quote,
+    minPrice: formatPrice(minScaled),
+    maxPrice: formatPrice(maxScaled),
+    currentPrice: formatPrice(current),
+    gridN,
+    quotePerGrid: quoteRaw.toString(),
+    cells,
+    needBase: needBase.toString(),
+    needQuote: needQuote.toString(),
+    markBase: input.markBase,
+    emptyIndex,
+  };
+}
+
+export function buildGridConfig(plan: GridPlan, id: string, created = Math.floor(Date.now() / 1000)): GridConfig {
+  if (!/^[0-9a-f]{32}$/.test(id)) throw new Error('网格编号无效');
+  return {
+    v: 1,
+    app: 'cubwallet',
+    kind: 'grid',
+    id,
+    base: plan.base.id,
+    quote: plan.quote.id,
+    min_price: parsePrice(plan.minPrice).toString(),
+    max_price: parsePrice(plan.maxPrice).toString(),
+    price_precision: GRID_PRICE_PRECISION,
+    price_unit: 'quote_per_base',
+    grid_n: plan.gridN,
+    quote_per_grid: plan.quotePerGrid,
+    mark_base: plan.markBase,
+    created,
+  };
+}
+
+export function encodeGridStorage(config: GridConfig, remove = false): string {
+  return bytesToHex(packStorage({
+    remove,
+    catalog: GRID_CATALOG,
+    entries: [{ key: config.id, value: remove ? null : JSON.stringify(config) }],
+  }));
+}
+
+export function decodeGridStorage(hex: string): { catalog: string; remove: boolean; id: string; config: GridConfig | null } | null {
+  try {
+    const map = unpackStorage(hexToBytes(hex));
+    const entry = map.entries[0];
+    if (!entry) return null;
+    let config: GridConfig | null = null;
+    if (entry.value) {
+      const parsed = JSON.parse(entry.value) as GridConfig;
+      if (parsed?.kind === 'grid' && parsed.app === 'cubwallet' && parsed.id === entry.key) config = parsed;
+    }
+    return { catalog: map.catalog, remove: map.remove, id: entry.key, config };
+  } catch {
+    return null;
+  }
+}
+
+export function buildGridOperations(plan: GridPlan, accountId: string, config: GridConfig): Array<[string, Record<string, unknown>]> {
+  if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('挂单账户无效');
+  const ops: Array<[string, Record<string, unknown>]> = [];
+  for (const cell of plan.cells) {
+    if (cell.side === 'empty') continue;
+    ops.push(['limit_order_create', {
+      fee: { amount: 0, asset_id: '1.3.0' },
+      seller: accountId,
+      amount_to_sell: { amount: cell.sellAmount, asset_id: cell.sellAsset },
+      min_to_receive: { amount: cell.receiveAmount, asset_id: cell.receiveAsset },
+      expiration: LIMIT_ORDER_EXPIRATION_MAX,
+      fill_or_kill: false,
+      extensions: {
+        on_fill: [[0, {
+          fee_asset_id: '1.3.0',
+          spread_percent: cell.spreadPercent,
+          size_percent: GRID_SIZE_PERCENT,
+          expiration_seconds: cell.mark,
+          repeat: true,
+          extensions: [],
+        }]],
+      },
+    }]);
+  }
+  ops.push(['custom', {
+    fee: { amount: 0, asset_id: '1.3.0' },
+    payer: accountId,
+    required_auths: [],
+    id: 0,
+    data: encodeGridStorage(config),
+  }]);
+  return ops;
+}
+
+export function markOfOrder(order: { on_fill?: unknown }): number | null {
+  const onFill = order.on_fill;
+  if (!Array.isArray(onFill) || !onFill.length) return null;
+  const first = onFill[0];
+  const data = Array.isArray(first) ? first[1] : first;
+  if (!data || typeof data !== 'object') return null;
+  const seconds = Number((data as { expiration_seconds?: unknown }).expiration_seconds);
+  if (!Number.isInteger(seconds) || seconds < GRID_MARK_ORIGIN || seconds >= GRID_MARK_LIMIT) return null;
+  if ((data as { repeat?: unknown }).repeat !== true) return null;
+  return seconds;
+}
+
+export function groupOrdersByGrid(orders: LiveGridOrder[], configs: GridConfig[]): Array<{ config: GridConfig | null; markBase: number; gridN: number; orders: LiveGridOrder[] }> {
+  const used = new Set<string>();
+  const groups: Array<{ config: GridConfig | null; markBase: number; gridN: number; orders: LiveGridOrder[] }> = [];
+  for (const config of configs) {
+    const rows = orders.filter((o) => o.mark >= config.mark_base && o.mark < config.mark_base + config.grid_n);
+    rows.forEach((o) => used.add(o.id));
+    groups.push({ config, markBase: config.mark_base, gridN: config.grid_n, orders: rows });
+  }
+  const leftover = orders.filter((o) => !used.has(o.id));
+  const byMark = new Map<number, LiveGridOrder[]>();
+  for (const order of leftover) {
+    const list = byMark.get(order.mark) ?? [];
+    list.push(order);
+    byMark.set(order.mark, list);
+  }
+  // Unconfigured markers stay visible as single-cell groups so they can still be cancelled.
+  for (const [mark, rows] of byMark) groups.push({ config: null, markBase: mark, gridN: 1, orders: rows });
+  return groups;
+}
+
+export function cancelGridOperations(accountId: string, orderIds: string[], config: GridConfig | null): Array<[string, Record<string, unknown>]> {
+  const ops: Array<[string, Record<string, unknown>]> = orderIds.map((id) => ['limit_order_cancel', {
+    fee: { amount: 0, asset_id: '1.3.0' },
+    fee_paying_account: accountId,
+    order: id,
+    extensions: [],
+  }]);
+  if (config) {
+    ops.push(['custom', {
+      fee: { amount: 0, asset_id: '1.3.0' },
+      payer: accountId,
+      required_auths: [],
+      id: 0,
+      data: encodeGridStorage(config, true),
+    }]);
+  }
+  if (!ops.length) throw new Error('这个网格没有可撤的挂单');
+  return ops;
+}
+
+function parseRaw(text: string, precision: number): bigint {
+  const t = String(text ?? '').trim();
+  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('每格数量格式不正确');
+  const [i, f = ''] = t.split('.') as [string, string?];
+  if (f.length > precision) throw new Error(`该资产最多 ${precision} 位小数`);
+  const v = BigInt(i + f.padEnd(precision, '0'));
+  if (v <= 0n) throw new Error('每格数量必须大于 0');
+  return v;
+}
+
+function packStorage(map: { remove: boolean; catalog: string; entries: Array<{ key: string; value: string | null }> }): Uint8Array {
+  const w = new Writer();
+  w.varint(0);
+  w.bool(map.remove);
+  w.str(map.catalog);
+  w.varint(map.entries.length);
+  for (const entry of map.entries) {
+    w.str(entry.key);
+    w.bool(entry.value != null);
+    if (entry.value != null) w.str(entry.value);
+  }
+  return w.finish();
+}
+
+function unpackStorage(bytes: Uint8Array): { remove: boolean; catalog: string; entries: Array<{ key: string; value: string | null }> } {
+  const r = new Reader(bytes);
+  if (r.varint() !== 0) throw new Error('不认识的存储变体');
+  const remove = r.bool();
+  const catalog = r.str();
+  const n = r.varint();
+  const entries: Array<{ key: string; value: string | null }> = [];
+  for (let i = 0; i < n; i++) {
+    const key = r.str();
+    const present = r.bool();
+    entries.push({ key, value: present ? r.str() : null });
+  }
+  if (!r.done) throw new Error('存储数据有尾部字节');
+  return { remove, catalog, entries };
+}
+
+class Writer {
+  private parts: number[] = [];
+  bool(v: boolean) { this.parts.push(v ? 1 : 0); }
+  varint(v: number) {
+    let x = v >>> 0;
+    while (x >= 0x80) { this.parts.push((x & 0x7f) | 0x80); x >>>= 7; }
+    this.parts.push(x);
+  }
+  str(s: string) {
+    const b = TEXT.encode(s);
+    this.varint(b.length);
+    for (const x of b) this.parts.push(x);
+  }
+  finish() { return Uint8Array.from(this.parts); }
+}
+
+class Reader {
+  private o = 0;
+  constructor(private readonly b: Uint8Array) {}
+  get done() { return this.o >= this.b.length; }
+  u8() {
+    if (this.o >= this.b.length) throw new Error('数据意外结束');
+    return this.b[this.o++]!;
+  }
+  bool() {
+    const b = this.u8();
+    if (b > 1) throw new Error('布尔值无效');
+    return b === 1;
+  }
+  varint() {
+    let result = 0;
+    let shift = 0;
+    for (let i = 0; i < 5; i++) {
+      const byte = this.u8();
+      result += (byte & 0x7f) * 2 ** shift;
+      if ((byte & 0x80) === 0) return result;
+      shift += 7;
+    }
+    throw new Error('变长整数过长');
+  }
+  str() {
+    const n = this.varint();
+    if (this.o + n > this.b.length) throw new Error('数据意外结束');
+    const slice = this.b.subarray(this.o, this.o + n);
+    this.o += n;
+    return TEXT_DEC.decode(slice);
+  }
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const s = hex.trim().toLowerCase();
+  if (s.length % 2 !== 0 || !/^[0-9a-f]*$/.test(s)) throw new Error('十六进制无效');
+  const out = new Uint8Array(s.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function bytesToHex(b: Uint8Array): string {
+  let s = '';
+  for (const x of b) s += x.toString(16).padStart(2, '0');
+  return s;
+}

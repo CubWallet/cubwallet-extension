@@ -65,9 +65,15 @@ describe('manage flow pages', () => {
     const pools = read('../apps/manage/src/pages/Pools.tsx');
     expect(pools).toContain("t('我参与的池子', 'Pools I joined')");
     expect(pools).toContain('默认只列出当前账户持有份额的池子');
-    expect(pools).toContain('] : heldChoices;');
+    expect(pools).toContain(': heldChoices;');
     expect(pools).toContain("t('我创建的池子', 'Pools I created')");
     expect(pools).toContain('!mine.some((p) => p.id === poolId)');
+    expect(pools).toContain("t('全部流动池', 'All pools')");
+    expect(pools).toContain("t('全区间', 'Full range')");
+    expect(pools).toContain("t('自定义区间', 'Custom range')");
+    expect(pools).toContain('filterPoolsByAssets');
+    expect(pools).toContain('pool-filter-a');
+    expect(pools).toContain('pool-filter-b');
     const assets = read('../apps/manage/src/pages/Assets.tsx');
     expect(assets).toContain("t('我发行的资产', 'My issued assets')");
     expect(assets).toContain("t('销毁 / 转入黑洞', 'Burn / black hole')");

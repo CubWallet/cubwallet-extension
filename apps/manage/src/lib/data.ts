@@ -546,6 +546,10 @@ export interface PoolChoice {
   share: AssetRef;
   owner: string;
   ownerName?: string;
+  balanceA?: string;
+  balanceB?: string;
+  takerFeePercent?: number;
+  withdrawalFeePercent?: number;
 }
 
 export async function listPools(): Promise<PoolChoice[]> {
@@ -567,6 +571,10 @@ export async function listPools(): Promise<PoolChoice[]> {
       share: assets[shareId] ?? { id: shareId, symbol: shareId, precision: 8 },
       owner,
       ownerName: owners[owner]?.name,
+      balanceA: String(p.balance_a ?? 0),
+      balanceB: String(p.balance_b ?? 0),
+      takerFeePercent: Number(p.taker_fee_percent ?? 0),
+      withdrawalFeePercent: Number(p.withdrawal_fee_percent ?? 0),
     };
   });
 }

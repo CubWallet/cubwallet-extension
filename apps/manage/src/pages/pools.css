@@ -1,0 +1,36 @@
+.pool-range { display: flex; gap: 8px; flex-wrap: wrap; }
+.pool-range button { border: 1px solid var(--line); background: #f7f8fb; color: var(--muted); border-radius: 999px; padding: 10px 16px; font-weight: 650; }
+.pool-range button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.pool-filters { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
+.pool-table-wrap { overflow-x: auto; margin-top: 8px; }
+.pool-table { width: 100%; border-collapse: collapse; }
+.pool-table th, .pool-table td { text-align: left; padding: 12px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.pool-table td, .grid-preview td, .grid-preview th { white-space: nowrap; }
+.pool-table th { color: var(--muted); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.pool-table tbody tr { cursor: pointer; }
+.pool-table tbody tr:hover, .pool-table tbody tr.on { background: #f4f7ff; }
+.pool-pair { display: flex; align-items: center; gap: 10px; }
+.pool-pair .icons { display: flex; }
+.pool-pair .icons img, .pool-pair .icons .asset-icon { margin-left: -8px; border: 2px solid #fff; }
+.pool-pair .icons img:first-child, .pool-pair .icons .asset-icon:first-child { margin-left: 0; }
+.pool-reserve-mobile { display: none; }
+.pool-note { background: var(--accent-soft); color: #35507a; border-radius: 16px; padding: 12px 14px; }
+.grid-preview { width: 100%; border-collapse: collapse; font-size: 13px; }
+.grid-preview th, .grid-preview td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; }
+.grid-side-sell { color: var(--down); font-weight: 650; }
+.grid-side-buy { color: var(--up); font-weight: 650; }
+.grid-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.grid-stat { background: #f8f9fb; border-radius: 16px; padding: 12px; }
+.grid-stat b { display: block; margin-top: 4px; }
+@media (max-width: 960px) {
+  .pool-filters, .grid-stats { grid-template-columns: 1fr; }
+  .pool-table-wrap { overflow-x: auto; }
+  .pool-filters .ghost { width: 100%; }
+  .pool-table th:nth-child(2), .pool-table td:nth-child(2),
+  .pool-table th:nth-child(4), .pool-table td:nth-child(4),
+  .pool-table th:nth-child(5), .pool-table td:nth-child(5) { display: none; }
+  .pool-reserve-mobile { display: block; white-space: normal; }
+  .pool-table td, .pool-pair .row-title { white-space: normal; }
+  .pool-table th, .pool-table td, .grid-preview th, .grid-preview td { padding: 8px 4px; font-size: 12px; }
+  .grid-preview { font-size: 12px; }
+}
