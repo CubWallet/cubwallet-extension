@@ -7,7 +7,7 @@ const NODES = {
   // 与钱包内置列表一致;连接后会核对 get_chain_id
   '4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8': {
     name: 'mainnet', label: 'BitShares 主网',
-    urls: ['wss://api.bitshares.dev', 'wss://api.bts.mobi/ws', 'wss://dex.iobanker.com/ws', 'wss://node.xbts.io/ws', 'wss://api.dex.trading/'],
+    urls: ['wss://api.bitshares.dev', 'wss://api.bts.mobi/ws', 'wss://dex.iobanker.com/ws', 'wss://api.dex.trading/'],
   },
   '39f5e2ede1f8bc1a3a54a7914414e3779e33193f1f5693510e73cb7a87617447': {
     name: 'testnet', label: 'BitShares 测试网',

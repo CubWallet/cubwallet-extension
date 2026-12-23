@@ -105,6 +105,12 @@ async function ensureSettings(): Promise<Settings> {
       settingsCache = fresh;
     } else {
       settingsCache = await store.getSettings();
+      const storedMain = (raw.settings as Settings | undefined)?.networks?.mainnet;
+      const storedHasRetired = Boolean(
+        storedMain?.nodes?.some((n) => n.url === 'wss://node.xbts.io/ws')
+        || storedMain?.active === 'wss://node.xbts.io/ws',
+      );
+      if (storedHasRetired) await store.setSettings(settingsCache);
     }
     for (const n of Object.keys(clients) as NetworkId[]) clients[n]!.setNodes(nodeOrder(settingsCache.networks[n]));
   }

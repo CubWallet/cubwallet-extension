@@ -113,6 +113,62 @@ describe('node settings', () => {
     expect(urls).toContain('wss://my-custom.example/ws');
     expect(s.networks.mainnet.active).toBe('wss://api.bitshares.dev');
   });
+  it('drops retired wss://node.xbts.io/ws from saved settings and falls back to the default mainnet node', () => {
+    const stored = {
+      networks: {
+        mainnet: {
+          nodes: [
+            { url: 'wss://api.bitshares.dev', builtin: true },
+            { url: 'wss://api.bts.mobi/ws', builtin: true },
+            { url: 'wss://dex.iobanker.com/ws', builtin: true },
+            { url: 'wss://node.xbts.io/ws', builtin: true },
+            { url: 'wss://api.dex.trading/', builtin: true },
+            { url: 'wss://my-custom.example/ws' },
+            { url: 'ws://127.0.0.1:8090', builtin: true },
+          ],
+          active: 'wss://node.xbts.io/ws',
+          es: 'https://es.bitshares.dev',
+        },
+        testnet: {
+          nodes: [
+            { url: 'wss://testnet.dex.trading/', builtin: true },
+            { url: 'wss://testnet.xbts.io/ws', builtin: true },
+            { url: 'ws://127.0.0.1:8090', builtin: true },
+          ],
+          active: 'wss://testnet.xbts.io/ws',
+          es: '',
+        },
+      },
+    };
+    const s = normalizeSettings(stored);
+    const urls = s.networks.mainnet.nodes.map((n) => n.url);
+    expect(urls).not.toContain('wss://node.xbts.io/ws');
+    expect(urls).toContain('wss://api.bitshares.dev');
+    expect(urls).toContain('wss://my-custom.example/ws');
+    expect(s.networks.mainnet.active).toBe('wss://api.bitshares.dev');
+    expect(s.networks.testnet.nodes.map((n) => n.url)).toContain('wss://testnet.xbts.io/ws');
+    expect(s.networks.testnet.active).toBe('wss://testnet.xbts.io/ws');
+    expect(defaultSettings().networks.mainnet.nodes.map((n) => n.url)).not.toContain('wss://node.xbts.io/ws');
+  });
+  it('also drops wss://node.xbts.io/ws if it was saved without the builtin flag', () => {
+    const stored = {
+      networks: {
+        mainnet: {
+          nodes: [
+            { url: 'wss://api.bitshares.dev', builtin: true },
+            { url: 'wss://node.xbts.io/ws' },
+            { url: 'wss://my-custom.example/ws' },
+          ],
+          active: 'wss://my-custom.example/ws',
+        },
+      },
+    };
+    const s = normalizeSettings(stored);
+    const urls = s.networks.mainnet.nodes.map((n) => n.url);
+    expect(urls).not.toContain('wss://node.xbts.io/ws');
+    expect(urls).toContain('wss://my-custom.example/ws');
+    expect(s.networks.mainnet.active).toBe('wss://my-custom.example/ws');
+  });
 });
 
 describe('preferences', () => {

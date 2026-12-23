@@ -28,7 +28,6 @@ export const NETWORKS: Record<NetworkId, Network> = {
       'wss://api.bitshares.dev',
       'wss://api.bts.mobi/ws',
       'wss://dex.iobanker.com/ws',
-      'wss://node.xbts.io/ws',
       'wss://api.dex.trading/',
       'ws://127.0.0.1:8090',
     ],

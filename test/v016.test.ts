@@ -34,6 +34,9 @@ describe('v0.16 defaults', () => {
     expect(tradeNodeList('ws://127.0.0.1:8090')[0]).toBe('ws://127.0.0.1:8090');
     expect(tradeNodeList('http://localhost:8090')[0]).toBe('http://localhost:8090');
     expect(tradeNodeList('ws://localhost:8090')).toContain('wss://api.bitshares.dev');
+    expect(NODES).not.toContain('wss://node.xbts.io/ws');
+    expect(tradeNodeList('wss://node.xbts.io/ws')).toEqual(NODES);
+    expect(tradeNodeList('wss://node.xbts.io/ws')[0]).toBe('wss://api.bitshares.dev');
   });
   it('default slippage 0.5% (trade site + wallet)', () => {
     const tp = readFileSync(join(__dirname, '../apps/trade/src/components/TradePanel.tsx'), 'utf8');
