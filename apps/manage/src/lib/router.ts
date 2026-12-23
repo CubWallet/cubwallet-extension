@@ -1,6 +1,6 @@
 import type { NetworkId } from '../../../../src/lib/networks';
 
-export const SECTIONS = ['overview', 'stablecoin', 'pools', 'assets', 'flash', 'credit', 'htlc', 'proposals', 'governance', 'permissions', 'withdraw'] as const;
+export const SECTIONS = ['overview', 'stablecoin', 'pools', 'assets', 'flash', 'credit', 'htlc', 'proposals', 'governance', 'vesting', 'permissions', 'withdraw'] as const;
 export type Section = (typeof SECTIONS)[number];
 
 export interface ManageRoute {
@@ -30,7 +30,11 @@ export function parseManageLocation(hash: string, search: string): ManageRoute {
   const network: NetworkId | null = netRaw === 'testnet' || netRaw === 'mainnet' ? netRaw : null;
   const asset = (q.get('asset') || hq.get('asset') || parts[2] || '').trim();
   const pool = (q.get('pool') || hq.get('pool') || '').trim();
-  const mode = (q.get('mode') || hq.get('mode') || '').trim();
+  const tab = (q.get('tab') || hq.get('tab') || '').trim();
+  const mode = (q.get('mode') || hq.get('mode') || tab || '').trim();
+  if (section === 'governance' && (mode === 'vesting' || tab === 'vesting')) {
+    return { section: 'vesting', account, network, asset, pool, mode: mode === 'vesting' ? '' : mode };
+  }
   return { section, account, network, asset, pool, mode };
 }
 

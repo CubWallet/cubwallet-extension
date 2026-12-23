@@ -152,6 +152,14 @@ export function buildCommitteeMemberCreate(accountId: string, url: string): [str
   return ['committee_member_create', { fee: FEE, committee_member_account: accountId, url: url.trim() }];
 }
 
+export function buildCommitteeMemberUpdate(accountId: string, memberId: string, url: string): [string, Record<string, unknown>] {
+  accountOk(accountId, '理事');
+  if (!/^1\.5\.\d+$/.test(memberId)) throw new Error('理事会成员 ID 无效');
+  return ['committee_member_update', {
+    fee: FEE, committee_member: memberId, committee_member_account: accountId, new_url: url.trim(),
+  }];
+}
+
 export type WorkerInitKind = 'refund' | 'vesting' | 'burn';
 
 /** Chain `worker_initializer`: 0 refund, 1 vesting, 2 burn. */

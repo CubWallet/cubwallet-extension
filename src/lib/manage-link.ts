@@ -3,7 +3,7 @@ import type { NetworkId } from './networks';
 
 export const MANAGE_SITE = 'https://cubwallet.github.io/manage/';
 
-export type ManageSection = 'overview' | 'stablecoin' | 'pools' | 'assets' | 'flash' | 'credit' | 'htlc' | 'proposals' | 'governance' | 'permissions';
+export type ManageSection = 'overview' | 'stablecoin' | 'pools' | 'assets' | 'flash' | 'credit' | 'htlc' | 'proposals' | 'governance' | 'vesting' | 'permissions';
 
 export function manageUrl(opts: {
   account?: string;

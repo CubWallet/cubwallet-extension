@@ -50,7 +50,9 @@ describe('manage router', () => {
     expect(parseManageLocation('#/overview/alice', '?network=testnet')).toMatchObject({ section: 'overview', account: 'alice', network: 'testnet' });
     expect(parseManageLocation('#/stablecoin/1.2.9?asset=1.3.15&mode=settle', '')).toMatchObject({ section: 'stablecoin', account: '1.2.9', asset: '1.3.15', mode: 'settle' });
     expect(parseManageLocation('#/credit/alice?network=mainnet', '')).toMatchObject({ section: 'credit', account: 'alice' });
-    expect(parseManageLocation('#/governance/alice?mode=vesting', '')).toMatchObject({ section: 'governance', account: 'alice', mode: 'vesting' });
+    expect(parseManageLocation('#/governance/alice?mode=vesting', '')).toMatchObject({ section: 'vesting', account: 'alice' });
+    expect(parseManageLocation('#/governance/alice?tab=vesting', '')).toMatchObject({ section: 'vesting', account: 'alice' });
+    expect(parseManageLocation('#/vesting/alice?network=mainnet', '')).toMatchObject({ section: 'vesting', account: 'alice', network: 'mainnet' });
     expect(manageHash({ section: 'assets', account: 'alice', network: 'mainnet', mode: 'create' })).toBe('#/assets/alice?network=mainnet&mode=create');
     expect(manageHash({ section: 'htlc', account: 'alice', network: 'testnet' })).toBe('#/htlc/alice?network=testnet');
     expect(parseManageLocation('#/withdraw/alice?network=mainnet', '')).toMatchObject({ section: 'withdraw', account: 'alice' });
@@ -167,9 +169,10 @@ describe('extension manage entries', () => {
     expect(defi).toContain("section: 'proposals'");
     expect(defi).toContain("section: 'governance'");
     expect(defi).toContain("mode: 'tickets'");
-    expect(defi).toContain("mode: 'vesting'");
+    expect(defi).toContain("section: 'vesting'");
     expect(defi).toContain("section: 'overview', mode: 'ltm'");
     expect(defi).not.toContain("section: 'permissions', mode: 'ltm'");
+    expect(defi).not.toContain("mode: 'vesting'");
     expect(defi).not.toContain("onClick={() => open('credit')}");
     expect(defi).toContain('function LockForm');
     expect(defi).toContain('CreditScreen');
