@@ -8,7 +8,7 @@ import type { WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import type { HistoryEntry, HistoryResult } from '../lib/messages';
 import { historyIcon } from '../lib/history-icons';
-import { filterHistory, HISTORY_GROUPS, historySummary, type HistoryFilter } from '../lib/history-export';
+import { historySummary } from '../lib/history-export';
 
 /** Round tinted badge with the operation's icon (shared by the list and the detail header). */
 export function TxIcon({ it, size = 16 }: { it: HistoryEntry; size?: number }) {
@@ -24,7 +24,6 @@ export function ActivityList({ accountId, network, focusId }: { accountId: strin
   const [next, setNext] = useState<number | null>(null);
   const [meta, setMeta] = useState<{ source: string; esError?: string } | null>(null);
   const [detail, setDetail] = useState<HistoryEntry | null>(null);
-  const [filter, setFilter] = useState<HistoryFilter>({ group: '', asset: '', direction: '', from: '', to: '' });
   const { busy, error, run } = useAsync();
   const load = (before: number | null, reset: boolean) => run(async () => {
     const r = await send<HistoryResult>({ type: 'getHistory', accountId, before, limit: 15 });
@@ -72,33 +71,12 @@ export function ActivityList({ accountId, network, focusId }: { accountId: strin
     focusPages.current += 1;
     void load(next, false).finally(() => { seeking.current = false; });
   }, [focusId, items, next, busy]);
-  const shown = filterHistory(items, filter);
   return (
     <div className="activity" data-testid="history" data-source={meta?.source ?? ''} data-es-error={meta?.esError ?? ''}>
-      <div className="history-filters" data-testid="history-filters">
-        <label className="field"><span className="field-label">{t('类型', 'Type')}</span>
-          <select data-testid="history-filter-group" value={filter.group ?? ''} onChange={(e) => setFilter({ ...filter, group: e.target.value })}>
-            <option value="">{t('全部', 'All')}</option>
-            {HISTORY_GROUPS.map((g) => <option key={g.id} value={g.id}>{t(g.zh, g.en)}</option>)}
-          </select></label>
-        <label className="field"><span className="field-label">{t('资产', 'Asset')}</span>
-          <input data-testid="history-filter-asset" value={filter.asset ?? ''} onChange={(e) => setFilter({ ...filter, asset: e.target.value.trim() })} placeholder="BTS" spellCheck={false} /></label>
-        <label className="field"><span className="field-label">{t('方向', 'Direction')}</span>
-          <select data-testid="history-filter-dir" value={filter.direction ?? ''} onChange={(e) => setFilter({ ...filter, direction: e.target.value as HistoryFilter['direction'] })}>
-            <option value="">{t('全部', 'All')}</option>
-            <option value="in">{t('转入', 'In')}</option>
-            <option value="out">{t('转出', 'Out')}</option>
-          </select></label>
-        <label className="field"><span className="field-label">{t('从', 'From')}</span>
-          <input data-testid="history-filter-from" type="date" value={filter.from ?? ''} onChange={(e) => setFilter({ ...filter, from: e.target.value })} /></label>
-        <label className="field"><span className="field-label">{t('到', 'To')}</span>
-          <input data-testid="history-filter-to" type="date" value={filter.to ?? ''} onChange={(e) => setFilter({ ...filter, to: e.target.value })} /></label>
-      </div>
       <ErrorBox error={error} />
       {!busy && meta && items.length === 0 ? <div className="empty">{t('暂无活动', 'No activity yet')}</div> : null}
-      {!busy && items.length > 0 && shown.length === 0 ? <div className="empty">{t('没有符合筛选的记录', 'Nothing matches these filters')}</div> : null}
       <ul className="tx-list">
-        {shown.map((it) => (
+        {items.map((it) => (
           <li key={it.id}>
             <button type="button" className={`tx-row compact${focusId === it.id ? ' is-focus' : ''}`} data-testid="history-item" data-op={it.name} data-id={it.id} onClick={() => setDetail(it)}>
               <TxIcon it={it} />
