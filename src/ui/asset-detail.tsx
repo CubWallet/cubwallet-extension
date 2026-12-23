@@ -7,6 +7,7 @@ import { formatFiatFixed } from '../lib/prices';
 import type { AssetDetails, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
+import { openManage } from '../lib/manage-link';
 import { useWhitelist } from './whitelist-store';
 import { receiveRouteArg } from './product-copy';
 
@@ -77,9 +78,9 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
           <button type="button" data-testid="asset-receive" disabled={!account} onClick={() => nav.go('receive', receiveRouteArg(info.id, info.symbol))}>{t('接收', 'Receive')}</button>
           <button type="button" data-testid="asset-swap" disabled={!account || account.watchOnly} onClick={() => nav.go('swap', info.id)}>{t('兑换', 'Swap')}</button>
           {tradeAvailable(state.network) ? <button type="button" data-testid="asset-trade" title={t('在 CubWallet Trade 打开该币的行情和交易页(新标签页)', 'Open this token on CubWallet Trade (new tab)')} onClick={() => openTrade(info.symbol)}><Icon name="candles" size={14} /> {t('交易', 'Trade')}</button> : null}
-          {account && info.issuer === account.id ? <button type="button" data-testid="asset-manage" onClick={() => nav.go('asset-tools', info.id)}>{t('管理资产', 'Manage asset')}</button> : null}
-          <button type="button" data-testid="asset-create" onClick={() => nav.go('asset-tools', 'create')}>{t('创建资产', 'Create asset')}</button>
-          {info.isBitasset ? <button type="button" data-testid="asset-settle" disabled={!account} onClick={() => nav.go('asset-settle', info.id)}>{t('清算', 'Settle')}</button> : null}
+          {account && info.issuer === account.id ? <button type="button" data-testid="asset-manage" onClick={() => openManage({ account: account.name, network: state.network, section: 'assets', asset: info.id })}>{t('管理资产', 'Manage asset')}</button> : null}
+          <button type="button" data-testid="asset-create" onClick={() => openManage({ account: account?.name, network: state.network, section: 'assets', mode: 'create' })}>{t('创建资产', 'Create asset')}</button>
+          {info.isBitasset ? <button type="button" data-testid="asset-settle" disabled={!account} onClick={() => account && openManage({ account: account.name, network: state.network, section: 'stablecoin', asset: info.id, mode: 'settle' })}>{t('清算', 'Settle')}</button> : null}
         </div>
         <dl className="kv-list" data-testid="asset-meta">
           <dt>{t('资产 ID', 'Asset ID')}</dt><dd className="mono">{info.id}</dd>

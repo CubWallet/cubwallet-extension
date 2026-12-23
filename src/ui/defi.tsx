@@ -9,6 +9,7 @@ import type { BalanceView, LifetimeStatus, WalletState } from '../lib/messages';
 import type { FundChoice, TicketChoice } from '../lib/pickers';
 import type { Nav } from './nav';
 import { parseDefiTarget, type DefiSection } from './route';
+import { openManage } from '../lib/manage-link';
 import { SmartcoinScreen } from './smartcoin';
 import { PoolLpScreen } from './pool-lp';
 import { PoolCreateScreen } from './pool-create';
@@ -65,24 +66,25 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
     <div className="defi" data-testid="defi">
       <div className="screen-body">
         <h2 className="defi-title">{t('去中心化金融', 'DeFi')}</h2>
+        <button type="button" className="small-btn" data-testid="defi-open-manage" onClick={() => openManage({ account: account.name, network: state.network, section: 'overview' })}>{t('在网页中打开', 'Open on the web')}</button>
         <section className="defi-group" data-testid="defi-group-trade">
           <h3 className="defi-group-title">{t('交易', 'Trading')}</h3>
-          <button type="button" className="defi-card" data-testid="defi-smartcoin" onClick={() => open('smartcoin')}>
+          <button type="button" className="defi-card" data-testid="defi-smartcoin" onClick={() => openManage({ account: account.name, network: state.network, section: 'stablecoin' })}>
             <span className="action-icon"><Icon name="shield" /></span>
             <span className="grow left"><b>{t('智能币', 'Smartcoins')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-pool" onClick={() => open('pool')}>
+          <button type="button" className="defi-card" data-testid="defi-pool" onClick={() => openManage({ account: account.name, network: state.network, section: 'pools' })}>
             <span className="action-icon"><Icon name="swap" /></span>
             <span className="grow left"><b>{t('流动池注资 / 撤资', 'Pool deposit / withdraw')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-pool-create" onClick={() => open('pool-create')}>
+          <button type="button" className="defi-card" data-testid="defi-pool-create" onClick={() => openManage({ account: account.name, network: state.network, section: 'pools', mode: 'create' })}>
             <span className="action-icon"><Icon name="plus" /></span>
             <span className="grow left"><b>{t('创建流动池', 'Create liquidity pool')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-assets" onClick={() => nav.go('asset-tools', 'create')}>
+          <button type="button" className="defi-card" data-testid="defi-assets" onClick={() => openManage({ account: account.name, network: state.network, section: 'assets', mode: 'create' })}>
             <span className="action-icon"><Icon name="plus" /></span>
             <span className="grow left"><b>{t('创建资产', 'Create asset')}</b></span>
             <Icon name="right" size={16} />
@@ -123,7 +125,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
         </section>
         <section className="defi-group" data-testid="defi-group-advanced">
           <h3 className="defi-group-title">{t('账户与高级', 'Account and advanced')}</h3>
-          <button type="button" className="defi-card" data-testid="defi-security" onClick={() => open('security')}>
+          <button type="button" className="defi-card" data-testid="defi-security" onClick={() => openManage({ account: account.name, network: state.network, section: 'permissions' })}>
             <span className="action-icon"><Icon name="key" /></span>
             <span className="grow left"><b>{t('账户权限', 'Account permissions')}</b></span>
             <Icon name="right" size={16} />
@@ -138,7 +140,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
             <span className="grow left"><b>{t('锁仓余额', 'Vesting balances')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => open('flash')}>
+          <button type="button" className="defi-card" data-testid="defi-flash" onClick={() => openManage({ account: account.name, network: state.network, section: 'flash' })}>
             <span className="action-icon"><Icon name="defi" /></span>
             <span className="grow left"><b>{t('闪电贷', 'Flash loan')}</b></span>
             <Icon name="right" size={16} />

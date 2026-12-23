@@ -228,7 +228,7 @@ body.full .drawer { max-height: 100%; }
 .balance-block { padding: 18px 16px 2px; text-align: center; }
 .balance-big { font-size: 30px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; word-break: break-all; }
 .balance-big span { font-size: 18px; color: var(--fg2); font-weight: 600; }
-.action-row { display: flex; justify-content: center; gap: 28px; padding: 6px 16px 4px; }
+.action-row { display: flex; justify-content: center; gap: 18px; padding: 6px 16px 4px; }
 .action-btn { flex-direction: column; border-radius: 12px; padding: 0; gap: 6px; font-size: 12px; font-weight: 500; background: none; border: none; min-width: 56px; color: var(--fg); }
 .action-btn:hover:not(:disabled) { filter: none; }
 .action-btn:hover:not(:disabled) .action-icon { filter: brightness(1.25); }
