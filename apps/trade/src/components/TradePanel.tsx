@@ -144,14 +144,14 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
   const [touched, setTouched] = useState(false);
   const [amount, setAmount] = useState('');
   const [days, setDays] = useState('28');
-  const [forever, setForever] = useState(false);
+  const [forever, setForever] = useState(true);
   const [priceInv, setPriceInv] = useState(false);
   const [pctPick, setPctPick] = useState<'market' | '1' | '5' | '10' | null>('market');
   const [tpMode, setTpMode] = useState<TakeProfitMode>('none');
   const [tpSpread, setTpSpread] = useState('1');
   const [tpSize, setTpSize] = useState('100');
   const [tpDays, setTpDays] = useState('28');
-  const [tpForever, setTpForever] = useState(false);
+  const [tpForever, setTpForever] = useState(true);
   useEffect(() => { if (!touched) { setPrice(formatOrderPrice(mid.mid, Math.max(quote.precision, 8))); setPctPick('market'); setPriceInv(false); } }, [mid.mid, touched, quote.precision]);
   useEffect(() => { setTouched(false); setAmount(''); setPriceInv(false); setPctPick('market'); }, [token.id, quote.id]);
   useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); setTouched(true); } }, [pickedPrice, quote.precision]);

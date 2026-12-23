@@ -10,7 +10,7 @@ import type { ConfirmVisual } from '../lib/confirm-visual';
 import { displayPrice, formatOrderPrice, markupLimitPrice, MarketMid } from '../lib/market-mid';
 import { buildLimitOrderUpdate, humanPrice, knownAssetPrecision, previewLimitOrderUpdate } from '../lib/order-update';
 import {
-  buildLimitOrderCreate, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
+  assetWithExactSymbol, buildLimitOrderCreate, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
   takeProfitExpirationSeconds, takeProfitFromOnFill, takeProfitSummary, type TakeProfitMode,
 } from '../lib/limit-order';
 import { usePropose } from './propose';
@@ -19,6 +19,9 @@ import { invertCandle, type MarketCandle } from '../lib/market-candles';
 
 const DAY_CHIPS = ['1', '7', '28'] as const;
 const PCT_CHIPS = [1, 5, 10] as const;
+/** Default receive asset for Swap → Limit: the current network asset whose symbol is exactly USD. */
+const DEFAULT_LIMIT_RECV_SYMBOL = 'USD';
+const DEFAULT_LIMIT_SELL_SYMBOL = 'BTS';
 
 function invertPriceText(price: string, precision: number): string {
   const n = Number(price);
@@ -56,8 +59,8 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     const timer = window.setTimeout(() => setLitOrder(undefined), 4000);
     return () => window.clearTimeout(timer);
   }, [focusOrderId]);
-  const [sellQ, setSellQ] = useState('BTS');
-  const [recvQ, setRecvQ] = useState('CNY');
+  const [sellQ, setSellQ] = useState(DEFAULT_LIMIT_SELL_SYMBOL);
+  const [recvQ, setRecvQ] = useState(DEFAULT_LIMIT_RECV_SYMBOL);
   const [sellAst, setSellAst] = useState<AssetRef | null>(null);
   const [recvAst, setRecvAst] = useState<AssetRef | null>(null);
   const [amount, setAmount] = useState('');
@@ -69,12 +72,12 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const [showChart, setShowChart] = useState(false);
   const [candles, setCandles] = useState<MarketCandle[]>([]);
   const [chartBusy, setChartBusy] = useState(false);
-  const [days, setDays] = useState('28');
+  const [days, setDays] = useState('forever');
   const [fok, setFok] = useState(false);
   const [tpMode, setTpMode] = useState<TakeProfitMode>('none');
   const [tpSpread, setTpSpread] = useState('1');
   const [tpSize, setTpSize] = useState('100');
-  const [tpDays, setTpDays] = useState('28');
+  const [tpDays, setTpDays] = useState('forever');
   const [formError, setFormError] = useState<string | null>(null);
   const [balances, setBalances] = useState<BalanceView[]>([]);
   const [mid, setMid] = useState<MarketMid | null>(null);
@@ -113,10 +116,23 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     const el = document.querySelector(`[data-order-id="${focusOrderId}"]`);
     if (el && 'scrollIntoView' in el) el.scrollIntoView({ block: 'nearest' });
   }, [focusOrderId, orders]);
-  useEffect(() => { setOrdersReady(false); void reload(); void resolve('BTS', setSellAst); void resolve('CNY', setRecvAst); }, [accountId]);
+  useEffect(() => {
+    setOrdersReady(false);
+    setSellQ(DEFAULT_LIMIT_SELL_SYMBOL);
+    setRecvQ(DEFAULT_LIMIT_RECV_SYMBOL);
+    void reload();
+    void resolve(DEFAULT_LIMIT_SELL_SYMBOL, setSellAst);
+    void resolveDefaultReceive();
+  }, [accountId, state.network]);
   const resolve = async (q: string, set: (a: AssetRef | null) => void) => {
-    const rows = await send<AssetRef[]>({ type: 'searchAssets', query: q });
-    set(rows[0] ?? null);
+    const query = q.trim();
+    const rows = await send<AssetRef[]>({ type: 'searchAssets', query });
+    const exact = assetWithExactSymbol(rows, query) ?? rows.find((a) => a.id === query) ?? null;
+    set(exact ?? rows[0] ?? null);
+  };
+  const resolveDefaultReceive = async () => {
+    const ast = await send<AssetRef | null>({ type: 'lookupAssetSymbol', symbol: DEFAULT_LIMIT_RECV_SYMBOL });
+    setRecvAst(ast && ast.symbol === DEFAULT_LIMIT_RECV_SYMBOL ? ast : null);
   };
 
   const expirationLabel = (expiration: string) => (
@@ -183,13 +199,26 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     const packed = await propose.wrap(raw);
     void flow.runPreview(packed.operations, packed.signer);
   };
+  const cancelOp = (id: string): ['limit_order_cancel', Record<string, unknown>] => ['limit_order_cancel', {
+    fee: { amount: 0, asset_id: '1.3.0' }, fee_paying_account: accountId, order: id, extensions: [],
+  }];
   const cancel = async (id: string) => {
     setConfirmHead(t('撤单', 'Cancel order'));
     setConfirmVisual({ headlineZh: '撤单', headlineEn: 'Cancel order' });
     setConfirmDetails(null);
-    const packed = await propose.wrap([['limit_order_cancel', {
-      fee: { amount: 0, asset_id: '1.3.0' }, fee_paying_account: accountId, order: id, extensions: [],
-    }]]);
+    const packed = await propose.wrap([cancelOp(id)]);
+    void flow.runPreview(packed.operations, packed.signer);
+  };
+  const cancelAll = async () => {
+    if (!orders.length) return;
+    setConfirmHead(t('全撤', 'Cancel all'));
+    setConfirmVisual({ headlineZh: '全撤', headlineEn: 'Cancel all' });
+    setConfirmDetails(
+      <dl className="kv-list" data-testid="order-cancel-all-details">
+        <dt>{t('挂单数量', 'Orders')}</dt><dd data-testid="order-cancel-all-count">{orders.length}</dd>
+      </dl>,
+    );
+    const packed = await propose.wrap(orders.map((o) => cancelOp(o.id)));
     void flow.runPreview(packed.operations, packed.signer);
   };
   const beginEdit = (o: OpenOrderView) => {
@@ -239,8 +268,8 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const canPlace = !watchOnly && !flow.previewRun.busy && !!sellAst && !!recvAst && !!px && (side === 'buy' ? !!buyAmt : !!amount);
   const go = () => { setFormError(null); void place().catch((e) => setFormError(shownError(e, t))); };
   const resetForm = () => {
-    setAmount(''); setBuyAmt(''); setFormError(null); setDays('28'); setFok(false);
-    setTpMode('none'); setTpSpread('1'); setTpSize('100'); setTpDays('28');
+    setAmount(''); setBuyAmt(''); setFormError(null); setDays('forever'); setFok(false);
+    setTpMode('none'); setTpSpread('1'); setTpSize('100'); setTpDays('forever');
     setPriceInv(false); setPctPick('market');
     loadMid(true);
   };
@@ -362,7 +391,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
               <div className="limit-pcts">
                 {DAY_CHIPS.map((d) => <button type="button" key={d} className={`limit-chip${days === d ? ' on' : ''}`} data-testid={`order-days-${d}`} onClick={() => setDays(d)}>{t(`${d} 天`, `${d} d`)}</button>)}
                 <button type="button" className={`limit-chip${days === 'forever' ? ' on' : ''}`} data-testid="order-days-forever" onClick={() => setDays('forever')}>{t('永久', 'Never')}</button>
-                <input className="slip-input" data-testid="order-days" value={DAY_CHIPS.includes(days as typeof DAY_CHIPS[number]) || days === 'forever' ? '' : days} onChange={(e) => setDays(e.target.value.trim() || '28')} inputMode="numeric" placeholder={t('自定义天数', 'Custom days')} />
+                <input className="slip-input" data-testid="order-days" value={DAY_CHIPS.includes(days as typeof DAY_CHIPS[number]) || days === 'forever' ? '' : days} onChange={(e) => setDays(e.target.value.trim() || 'forever')} inputMode="numeric" placeholder={t('自定义天数', 'Custom days')} />
               </div>
             </div>
             <div className="swap-slip" data-testid="order-tp">
@@ -383,7 +412,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                     <div className="chips">
                       {DAY_CHIPS.map((d) => <button type="button" key={d} className={`word-chip${tpDays === d ? ' on' : ''}`} data-testid={`order-tp-days-${d}`} onClick={() => setTpDays(d)}>{t(`${d} 天`, `${d} d`)}</button>)}
                       <button type="button" className={`word-chip${tpDays === 'forever' ? ' on' : ''}`} data-testid="order-tp-days-forever" onClick={() => setTpDays('forever')}>{t('永久', 'Never')}</button>
-                      <input className="slip-input" data-testid="order-tp-days" value={DAY_CHIPS.includes(tpDays as typeof DAY_CHIPS[number]) || tpDays === 'forever' ? '' : tpDays} onChange={(e) => setTpDays(e.target.value.trim() || '28')} inputMode="numeric" placeholder={t('自定义天数', 'Custom days')} />
+                      <input className="slip-input" data-testid="order-tp-days" value={DAY_CHIPS.includes(tpDays as typeof DAY_CHIPS[number]) || tpDays === 'forever' ? '' : tpDays} onChange={(e) => setTpDays(e.target.value.trim() || 'forever')} inputMode="numeric" placeholder={t('自定义天数', 'Custom days')} />
                     </div>
                   </div>
                   <p className="small muted">{t('成交后按更好的价格挂出止盈单。循环止盈会在止盈成交后再次挂回原方向。1 表示 1%。', 'After a fill, a take-profit order is placed at a better price. Repeating take profit places the original side again after the take-profit fill. 1 means 1%.')}</p>
@@ -400,12 +429,18 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
           </div>
         ) : (
           <>
-            <p className="small muted" data-testid="orders-manage-only">{t('新建限价挂单请到「兑换 → 限价」。这里可以查看、改单和撤单。', 'Place new limit orders from Swap → Limit. You can still review, update and cancel open orders here.')}</p>
+            <p className="small muted" data-testid="orders-manage-only">{t('新建限价挂单请到「兑换 → 限价」。这里可以查看、改单、撤单和全撤。', 'Place new limit orders from Swap → Limit. You can still review, update, cancel, or cancel all open orders here.')}</p>
             {watchOnly ? <div className="warn">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
             <ErrorBox error={formError || flow.previewRun.error} />
           </>
         )}
-        <div className="section-head"><h3 className="defi-sub">{t('我的挂单', 'My open orders')}</h3>{orders.length ? <span className="small muted">{orders.length}</span> : null}</div>
+        <div className="section-head">
+          <h3 className="defi-sub">{t('我的挂单', 'My open orders')}</h3>
+          <div className="section-head-actions">
+            {orders.length ? <span className="small muted">{orders.length}</span> : null}
+            {orders.length ? <button type="button" className="small-btn" data-testid="order-cancel-all" disabled={watchOnly} onClick={() => { setFormError(null); void cancelAll().catch((e) => setFormError(shownError(e, t))); }}>{t('全撤', 'Cancel all')}</button> : null}
+          </div>
+        </div>
         <ErrorBox error={load.error} />
         {ordersReady && focusOrderId && !orders.some((o) => o.id === focusOrderId) ? <div className="empty-card small muted" data-testid="order-focus-missing">{t('这笔挂单已经不在未成交列表里。', 'This order is no longer open.')}</div> : null}
         {orders.length === 0 && !(ordersReady && focusOrderId) ? <div className="empty-card small muted" data-testid="orders-empty">{t('没有未成交的挂单。', 'No open orders.')}</div> : orders.length === 0 ? null : (

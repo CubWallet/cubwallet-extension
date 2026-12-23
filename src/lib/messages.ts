@@ -185,6 +185,7 @@ export type UiRequest =
   | { type: 'registerAccount'; name: string; phrase: string; walletPassword?: string }
   | { type: 'previewKeys'; name: string; phrase: string }
   | { type: 'searchAssets'; query: string }
+  | { type: 'lookupAssetSymbol'; symbol: string }
   | { type: 'getWhitelist'; force?: boolean }
   | { type: 'searchAssetsRanked'; query: string }
   | { type: 'getCustomAssets' }

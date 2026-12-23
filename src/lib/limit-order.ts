@@ -9,6 +9,16 @@ export const LIMIT_ORDER_EXPIRATION_MAX = '2106-02-07T06:28:15';
 export const TAKE_PROFIT_EXPIRATION_MAX_SEC = 0xffff_ffff;
 export const CORE_ASSET_ID = '1.3.0';
 
+/** Asset whose symbol is exactly `symbol`. Prefix hits such as USD1 are ignored. */
+export function assetWithExactSymbol<T extends { symbol: string }>(rows: Array<T | null | undefined> | null | undefined, symbol: string): T | null {
+  const want = String(symbol ?? '').trim().toUpperCase();
+  if (!want || !rows) return null;
+  for (const row of rows) {
+    if (row && String(row.symbol).toUpperCase() === want) return row;
+  }
+  return null;
+}
+
 export type TakeProfitMode = 'none' | 'once' | 'loop';
 
 export interface TakeProfitInput {

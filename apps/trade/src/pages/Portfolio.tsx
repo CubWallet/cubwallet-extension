@@ -107,7 +107,7 @@ export function PortfolioPage() {
           <>
             <div className="order-toolbar" data-testid="orders-toolbar">
               {pickedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(pickedOrders)} data-testid="pf-cancel-selected">{t(`撤销所选 (${pickedOrders.length})`, `Cancel selected (${pickedOrders.length})`)}</button> : null}
-              <button type="button" className="small-btn" onClick={() => setCancelOrders(w.orders)} data-testid="pf-cancel-all">{t('全部撤单', 'Cancel all')}</button>
+              <button type="button" className="small-btn" onClick={() => setCancelOrders(w.orders)} data-testid="pf-cancel-all">{t('全撤', 'Cancel all')}</button>
             </div>
             <div className="tbl-wrap"><table className="tbl" data-testid="orders-table">
               <thead><tr>

@@ -36,6 +36,7 @@ import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
+import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
 import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
 import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/full-site';
@@ -1442,6 +1443,16 @@ async function searchAssets(query: string) {
   if (!/^[A-Z0-9.]{1,16}$/.test(q)) return [];
   const r = await client(n).call<any[]>('database', 'list_assets', [q, 10]);
   return r.filter((a) => a.symbol.startsWith(q)).map((a) => ({ id: a.id, symbol: a.symbol, precision: a.precision }));
+}
+
+/** Exact symbol on the current network. Does not use list_assets prefix order. */
+async function lookupAssetSymbol(symbol: string) {
+  const n = (await store.getMeta()).network;
+  const q = String(symbol ?? '').trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9.]{0,15}$/.test(q)) return null;
+  const rows = await client(n).call<any[]>('database', 'lookup_asset_symbols', [[q]]);
+  const hit = assetWithExactSymbol(rows ?? [], q);
+  return hit ? { id: hit.id, symbol: hit.symbol, precision: hit.precision } : null;
 }
 
 // ---------------- swap asset whitelist, liquidity ranking, custom assets ----------------
@@ -3876,6 +3887,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return executeTransfer(req);
     case 'searchAssets':
       return searchAssets(req.query);
+    case 'lookupAssetSymbol':
+      return lookupAssetSymbol(req.symbol);
     case 'getWhitelist':
       return getWhitelist(!!req.force);
     case 'searchAssetsRanked':
