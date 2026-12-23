@@ -110,8 +110,18 @@ export function OverviewPage() {
               </button>
             ))}
             <h3>{t('借贷', 'Credit')}</h3>
-            {data.credit.length === 0 ? <p className="muted">{t('没有借贷仓位。借贷操作将在第二期提供。', 'No credit positions. Credit actions come in a later version.')}</p> : data.credit.map((c) => (
-              <div key={c.id} className="pos-row"><AssetIcon symbol="BTS" /><div><div className="row-title">{c.kind}</div><div className="row-sub">{c.id}</div></div></div>
+            {data.credit.length === 0 ? (
+              <button type="button" className="pos-row" data-testid="overview-credit-open" onClick={() => s.go('credit')}>
+                <AssetIcon symbol="BTS" />
+                <div><div className="row-title">{t('借贷', 'Credit')}</div><div className="row-sub">{t('没有借贷仓位。可以查看报价、借款和合约。', 'No credit positions. You can browse offers, borrow and manage deals.')}</div></div>
+                <span className="ghost">{t('进入', 'Open')}</span>
+              </button>
+            ) : data.credit.map((c) => (
+              <button key={c.id} type="button" className="pos-row" onClick={() => s.go('credit')}>
+                <AssetIcon symbol="BTS" />
+                <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')}</div><div className="row-sub">{c.id}</div></div>
+                <span className="ghost">{t('管理', 'Manage')}</span>
+              </button>
             ))}
             <h3>{t('挂单', 'Open orders')}</h3>
             {data.orders.length === 0 ? <p className="muted">{t('没有挂单', 'No open orders')}</p> : data.orders.map((o) => (

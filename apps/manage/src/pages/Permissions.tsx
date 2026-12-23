@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { cloneAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { buildHolderAccountUpdate, holderForKind, NULL_ACCOUNT_ID, TEMP_ACCOUNT_ID } from '../../../../src/lib/account-control';
-import { parsePublicKey } from '../../../../src/lib/keys';
+import { isLifetimeMember } from '../../../../src/lib/defi-ops';
 import type { AccountOptions } from '../../../../src/lib/voting';
-import { accountsById, loadAccountObject, lookupAccount, type AccountRef } from '../lib/data';
+import { loadAccountObject, lookupAccount } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { AccountAvatar, CapsuleTabs, TextField } from '../components/ui';
+import { AuthEditor } from '../components/auth';
+import { CapsuleTabs, TextField } from '../components/ui';
 
 function optionsOf(acc: Record<string, unknown>): AccountOptions {
   const o = (acc.options ?? {}) as Record<string, unknown>;
@@ -25,103 +26,11 @@ function shortKey(key: string): string {
   return key.length > 16 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key;
 }
 
-function AuthEditor({ label, value, onChange }: { label: string; value: Authority; onChange: (a: Authority) => void }) {
-  const t = useT();
-  const s = useSession();
-  const [kind, setKind] = useState<'key' | 'account'>('key');
-  const [who, setWho] = useState('');
-  const [weight, setWeight] = useState('1');
-  const [addErr, setAddErr] = useState<string | null>(null);
-  const [names, setNames] = useState<Record<string, AccountRef>>({});
-  const [copied, setCopied] = useState<string | null>(null);
-
-  useEffect(() => {
-    const ids = value.account_auths.map(([id]) => id);
-    if (!ids.length) { setNames({}); return; }
-    void accountsById(ids).then(setNames).catch(() => setNames({}));
-  }, [value.account_auths.map(([id]) => id).join(',')]);
-
-  const copy = async (key: string) => {
-    try {
-      await navigator.clipboard.writeText(key);
-      setCopied(key);
-      setTimeout(() => setCopied((cur) => (cur === key ? null : cur)), 1200);
-    } catch { setAddErr(t('复制失败', 'Copy failed')); }
-  };
-
-  const add = async () => {
-    setAddErr(null);
-    const w = Number(weight);
-    if (!Number.isInteger(w) || w < 1) { setAddErr(t('权重必须是大于 0 的整数', 'Weight must be a positive integer')); return; }
-    if (kind === 'key') {
-      const key = who.trim();
-      try {
-        const parsed = parsePublicKey(key);
-        const prefix = s.network === 'testnet' ? 'TEST' : 'BTS';
-        if (parsed.prefix !== prefix) throw new Error('prefix');
-      } catch {
-        setAddErr(t('公钥无效', 'Invalid public key'));
-        return;
-      }
-      if (value.key_auths.some(([k]) => k === key)) { setAddErr(t('这个公钥已经在成员里', 'This public key is already a member')); return; }
-      onChange({ ...value, key_auths: [...value.key_auths, [key, w]] });
-      setWho('');
-      return;
-    }
-    const acc = await lookupAccount(who).catch(() => null);
-    if (!acc) { setAddErr(t('找不到账户', 'Account not found')); return; }
-    if (value.account_auths.some(([id]) => id === acc.id)) { setAddErr(t('这个账户已经在成员里', 'This account is already a member')); return; }
-    onChange({ ...value, account_auths: [...value.account_auths, [acc.id, w]] });
-    setWho('');
-  };
-
-  return (
-    <div className="stack">
-      <h3>{label}</h3>
-      <TextField label={t('阈值', 'Threshold')} value={String(value.weight_threshold)} onChange={(v) => onChange({ ...value, weight_threshold: Number(v) || 0 })} />
-      {value.key_auths.map(([k, w]) => (
-        <div key={k} className="auth-item">
-          <div className="auth-who">
-            <div>
-              <div className="row-title" title={k}>{shortKey(k)}</div>
-              <div className="auth-meta">
-                <span className="weight-pill">{t('权重', 'Weight')} {w}</span>
-                <button type="button" className="copy-btn" onClick={() => void copy(k)}>{copied === k ? t('已复制', 'Copied') : t('复制公钥', 'Copy key')}</button>
-              </div>
-            </div>
-          </div>
-          <button type="button" className="ghost" onClick={() => onChange({ ...value, key_auths: value.key_auths.filter(([x]) => x !== k) })}>{t('移除', 'Remove')}</button>
-        </div>
-      ))}
-      {value.account_auths.map(([k, w]) => {
-        const acc = names[k];
-        return (
-          <div key={k} className="auth-item">
-            <div className="auth-who">
-              <AccountAvatar name={acc?.name ?? k} size={36} />
-              <div>
-                <div className="row-title">{acc?.name ?? t('正在读取账户…', 'Loading account…')}</div>
-                <div className="row-sub">{k}</div>
-                <span className="weight-pill">{t('权重', 'Weight')} {w}</span>
-              </div>
-            </div>
-            <button type="button" className="ghost" onClick={() => onChange({ ...value, account_auths: value.account_auths.filter(([x]) => x !== k) })}>{t('移除', 'Remove')}</button>
-          </div>
-        );
-      })}
-      <CapsuleTabs value={kind} onChange={setKind} items={[['key', t('公钥', 'Public key')], ['account', t('账户', 'Account')]]} />
-      <TextField label={kind === 'key' ? t('公钥', 'Public key') : t('账户名或 1.2.x', 'Name or 1.2.x')} value={who} onChange={setWho} />
-      <TextField label={t('权重', 'Weight')} value={weight} onChange={setWeight} />
-      {addErr ? <div className="banner bad">{addErr}</div> : null}
-      <div className="actions"><button type="button" className="ghost" onClick={() => void add()}>{t('添加', 'Add')}</button></div>
-    </div>
-  );
-}
-
 export function PermissionsPage() {
   const t = useT();
   const s = useSession();
-  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'risk'>('active');
+  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'ltm' | 'risk'>(s.route.mode === 'ltm' ? 'ltm' : 'active');
+  const [lifetime, setLifetime] = useState<boolean | null>(null);
   const [acc, setAcc] = useState<Record<string, unknown> | null>(null);
   const [owner, setOwner] = useState<Authority | null>(null);
   const [active, setActive] = useState<Authority | null>(null);
@@ -139,8 +48,10 @@ export function PermissionsPage() {
       setOwner(cloneAuthority(a.owner as Authority));
       setActive(cloneAuthority(a.active as Authority));
       setMemo(String((a.options as { memo_key?: string } | undefined)?.memo_key ?? ''));
+      setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));
     }).catch((e) => setErr((e as Error).message));
   }, [s.viewed?.id, s.refreshKey]);
+  useEffect(() => { if (s.route.mode === 'ltm') setTab('ltm'); }, [s.route.mode]);
 
   const submitAuth = async () => {
     if (!s.viewed || !acc || !owner || !active) return;
@@ -199,7 +110,7 @@ export function PermissionsPage() {
             <p className="muted">{t('修改 owner 或高风险操作时，扩展会要求再次输入钱包密码。本页不收集助记词或私钥。', 'Changing owner or other high-risk actions makes the extension ask for the wallet password again. This page never asks for a phrase or private key.')}</p>
           </div>
         </div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['active', 'Active'], ['owner', 'Owner'], ['memo', t('备注密钥', 'Memo key')], ['risk', t('高风险操作', 'High-risk actions')]]} />
+        <CapsuleTabs value={tab} onChange={setTab} items={[['active', 'Active'], ['owner', 'Owner'], ['memo', t('备注密钥', 'Memo key')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} />
       </section>
       <section className="card">
         {tab === 'active' && active ? <AuthEditor label="Active" value={active} onChange={setActive} /> : null}
@@ -215,7 +126,24 @@ export function PermissionsPage() {
             ) : null}
           </div>
         ) : null}
-        {tab !== 'risk' ? <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div> : null}
+        {tab !== 'risk' && tab !== 'ltm' ? <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div> : null}
+        {tab === 'ltm' ? (
+          <div className="stack" data-testid="perm-ltm">
+            {lifetime ? <div className="banner ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div> : (
+              <>
+                <p>{t('升级为终身会员需要支付一次性会费，之后不必再缴年费。会费金额会在钱包确认页显示。', 'Upgrading to a lifetime member requires a one-time fee and no annual fee afterwards. The fee is shown on the wallet confirmation page.')}</p>
+                <div className="actions"><button type="button" className="primary" data-testid="ltm-continue" disabled={!s.canSign || busy || lifetime == null} onClick={() => void (async () => {
+                  if (!s.viewed) return;
+                  setBusy(true); setErr(null);
+                  try {
+                    await s.sign([['account_upgrade', { fee: FEE, account_to_upgrade: s.viewed.id, upgrade_to_lifetime_member: true, extensions: [] }]]);
+                  } catch (e) { setErr((e as Error).message); }
+                  finally { setBusy(false); }
+                })()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+              </>
+            )}
+          </div>
+        ) : null}
         {tab === 'risk' ? (
           <div className="stack">
             <TextField label={t('输入账户名确认', 'Type the account name to confirm')} value={confirmName} onChange={setConfirmName} testid="perm-confirm-name" />

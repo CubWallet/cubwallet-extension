@@ -88,7 +88,7 @@ export class Chain {
     else p.resolve(m.result);
   }
 
-  async call<T = unknown>(api: 'database' | 'history', method: string, params: unknown[], retry = true): Promise<T> {
+  async call<T = unknown>(api: string, method: string, params: unknown[], retry = true): Promise<T> {
     const ws = await this.open();
     const id = ++this.seq;
     try {
