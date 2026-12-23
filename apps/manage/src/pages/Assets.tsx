@@ -414,7 +414,7 @@ export function AssetsPage() {
             ) : null}
             {tab === 'holder' && holderTab === 'burn' && selectedId ? (
               <>
-                <p className="muted">{t('智能币不能用销毁取回，请到稳定币页清算。', 'Smartcoins cannot be burned this way. Use Settle on the stablecoin page.')}</p>
+                <p className="muted">{t('智能币不能用销毁取回，请到智能币页清算。', 'Smartcoins cannot be burned this way. Use Settle on the smartcoin page.')}</p>
                 <p className="small muted">{t('可用余额', 'Available')} {holderBal} {info ? String(info.symbol) : ''}</p>
                 <AmountField label={t('销毁数量', 'Burn amount')} value={amount} onChange={setAmount} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} />
                 <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {

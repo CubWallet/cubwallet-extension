@@ -1,5 +1,6 @@
 import { chain } from './chain';
 import { asBig, collateralRatioX1000, formatRatioPct, isGloballySettled, type PriceLike } from '../../../../src/lib/smartcoin';
+import { readInitialCollateralRatio } from './smartcoin-form';
 import { settleBlockReason } from '../../../../src/lib/holder-ops';
 import type { PoolObject } from '../../../../src/lib/swap';
 import { loadCreditOffers, type CreditOfferView } from '../../../../src/background/extra-data';
@@ -325,6 +326,12 @@ export async function loadOverview(account: AccountRef): Promise<OverviewData> {
   return { account, balances, calls, pools, orders, credit };
 }
 
+export async function lookupDefaultSmartcoins(): Promise<AssetRef[]> {
+  const symbols = ['USD', 'EUR', 'CNY'];
+  const r = await chain.db<Array<Record<string, unknown> | null>>('lookup_asset_symbols', symbols);
+  return (r || []).filter((a) => a?.bitasset_data_id).map((a) => ({ id: String(a!.id), symbol: assetLabel(a!.symbol, String(a!.id)), precision: Number(a!.precision) }));
+}
+
 export async function searchBitassets(query: string): Promise<AssetRef[]> {
   const q = query.trim().toUpperCase();
   if (!q) {
@@ -345,6 +352,7 @@ export interface SmartMarket {
   backing: AssetRef;
   feed: PriceLike | null;
   mcr: number;
+  icr: number;
   globallySettled: boolean;
   flags: number;
   feedNull: boolean;
@@ -364,11 +372,13 @@ export async function loadSmartMarket(assetId: string): Promise<SmartMarket> {
   const assets = await assetsById([String(asset.id), backingId]);
   const feedRaw = (ba.current_feed as { settlement_price?: PriceLike; maintenance_collateral_ratio?: number } | undefined)?.settlement_price;
   const feed = feedRaw && asBig(feedRaw.base.amount) > 0n && asBig(feedRaw.quote.amount) > 0n ? feedRaw : null;
+  const mcr = Number((ba.current_feed as { maintenance_collateral_ratio?: number } | undefined)?.maintenance_collateral_ratio ?? 1750);
   return {
     asset: assets[String(asset.id)] ?? { id: String(asset.id), symbol: String(asset.symbol), precision: Number(asset.precision) },
     backing: assets[backingId] ?? { id: backingId, symbol: backingId, precision: 5 },
     feed,
-    mcr: Number((ba.current_feed as { maintenance_collateral_ratio?: number } | undefined)?.maintenance_collateral_ratio ?? 1750),
+    mcr,
+    icr: readInitialCollateralRatio(ba, mcr),
     globallySettled: isGloballySettled(ba as { settlement_price?: PriceLike | null; settlement_fund?: string | number }),
     flags: Number((asset.options as { flags?: number } | undefined)?.flags ?? 0),
     feedNull: !feed,
