@@ -118,6 +118,17 @@ export function sameHolderAuthority(a: Authority, holderId: string): boolean {
     && Number(got.account_auths[0]![1]) === 1;
 }
 
+/** True only after the chain account actually holds the replacement owner, active and memo keys. */
+export function rekeyAppliedOnChain(
+  acc: { owner?: { key_auths?: [string, number][] }; active?: { key_auths?: [string, number][] }; options?: { memo_key?: unknown } } | null | undefined,
+  keep: { owner: string; active: string; memo: string },
+): boolean {
+  if (!acc) return false;
+  const has = (auth: { key_auths?: [string, number][] } | undefined, pub: string) =>
+    !!auth?.key_auths?.some(([k]) => String(k) === pub);
+  return has(acc.owner, keep.owner) && has(acc.active, keep.active) && String(acc.options?.memo_key ?? '') === keep.memo;
+}
+
 export function controlBroadcastBrief(kind: AccountControlKind): string {
   if (kind === 'destroy') return '销毁账户';
   if (kind === 'abandon') return '放弃账户';

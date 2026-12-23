@@ -143,7 +143,7 @@ function RekeyFlow({ state, accountId, accountName, onBack, onDone }: {
   ];
 
   if (txid) {
-    return <TxSuccess title={t('密钥更新已提交', 'Key update submitted')} message={t('交易已提交。上链后请只用新密钥操作该账户。', 'Submitted. After inclusion, use only the new keys for this account.')} txid={txid} txUrl={explorer('tx', txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onDone} onDone={onDone} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
+    return <TxSuccess title={t('密钥更新已提交', 'Key update submitted')} message={t('交易已提交。链上确认新权限生效后才会删除旧密钥；如果交易失败或过期，旧密钥会保留。', 'Submitted. Old keys are removed only after the chain confirms the new authorities. If the transaction fails or expires, the old keys stay.')} txid={txid} txUrl={explorer('tx', txid)} pendingLabel={t('处理中', 'Pending')} doneLabel={t('完成', 'Done')} onBack={onDone} onDone={onDone} pageTestId="defi-success" cardTestId="defi-success-card" txidTestId="defi-txid" doneTestId="defi-done" />;
   }
   if (preview) {
     return <ControlConfirm preview={preview} accountName={accountName} kind="rekey" busy={submit.busy} error={submit.error} onBack={() => { setPreview(null); submit.setError(null); }}

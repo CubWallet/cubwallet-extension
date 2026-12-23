@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import {
   NULL_ACCOUNT_ID, NULL_ACCOUNT_NAME, TEMP_ACCOUNT_ID, TEMP_ACCOUNT_NAME,
   assertSpecialAccount, buildHolderAccountUpdate, buildRekeyAccountUpdate,
-  holderForKind, soleAccountAuthority, soleKeyAuthority,
+  holderForKind, rekeyAppliedOnChain, soleAccountAuthority, soleKeyAuthority,
 } from '../src/lib/account-control';
 import { deriveReplacementKeys, replacementPubs, wipeReplacementKeys } from '../src/lib/account-rekey';
 import { deriveAccountKeys, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
@@ -206,6 +206,34 @@ describe('replacement key derivation', () => {
     } finally {
       wipeReplacementKeys(keys);
     }
+  });
+});
+
+describe('rekey confirmation before pruning old keys', () => {
+  const keep = { owner: 'BTSowner', active: 'BTSactive', memo: 'BTSmemo' };
+
+  it('treats the update as applied only when owner, active and memo all match the new keys', () => {
+    const applied = {
+      owner: { key_auths: [['BTSowner', 1]] },
+      active: { key_auths: [['BTSactive', 1]] },
+      options: { memo_key: 'BTSmemo' },
+    };
+    expect(rekeyAppliedOnChain(applied, keep)).toBe(true);
+    expect(rekeyAppliedOnChain({ ...applied, options: { memo_key: 'BTSold' } }, keep)).toBe(false);
+    expect(rekeyAppliedOnChain({ ...applied, owner: { key_auths: [['BTSold', 1]] } }, keep)).toBe(false);
+    expect(rekeyAppliedOnChain(null, keep)).toBe(false);
+  });
+
+  it('does not prune old keys in the same turn as broadcast acceptance', () => {
+    const bg = read('src/background/index.ts');
+    const start = bg.indexOf('async function executeAccountRekey');
+    const end = bg.indexOf('// ---------------- proposals ----------------');
+    const body = bg.slice(start, end);
+    expect(body).toContain('rememberPendingRekey');
+    expect(body).toContain('finishPendingRekeys');
+    expect(body).not.toMatch(/broadcastAndTrack[\s\S]*pruneAccountKeys/);
+    expect(bg).toContain('rekeyAppliedOnChain');
+    expect(bg).toContain('if (!rekeyAppliedOnChain(acc, job.keep))');
   });
 });
 

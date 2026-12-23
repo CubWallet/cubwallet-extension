@@ -165,3 +165,24 @@ export async function getPendingTxs(): Promise<PendingTx[]> {
 export async function setPendingTxs(list: PendingTx[]) {
   await chrome.storage.local.set({ pendingTxs: list });
 }
+
+/** Public cleanup jobs for key updates. No private keys. Optional phrase ciphertext uses the wallet password. */
+export interface PendingRekey {
+  txid: string;
+  network: NetworkId;
+  accountId: string;
+  accountName: string;
+  keep: { owner: string; active: string; memo: string };
+  /** Encrypted replacement backup phrase, or null when the old phrase should be dropped after confirmation. */
+  phraseRecord: PhraseVaultRecord | null;
+  dropOldPhrase: boolean;
+  createdAt: number;
+}
+
+export async function getPendingRekeys(): Promise<PendingRekey[]> {
+  const r = await chrome.storage.local.get('pendingRekeys');
+  return Array.isArray(r.pendingRekeys) ? r.pendingRekeys : [];
+}
+export async function setPendingRekeys(list: PendingRekey[]) {
+  await chrome.storage.local.set({ pendingRekeys: list });
+}

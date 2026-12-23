@@ -31,7 +31,7 @@ import {
   type DappLang, type MessageKeyCheck, type SignedMessage,
 } from '../lib/sign-message';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
-import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn, removePhraseFromData } from '../lib/phrase-vault';
+import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn, removePhraseFromData, createPhraseRecord } from '../lib/phrase-vault';
 import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
@@ -42,7 +42,7 @@ import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/fu
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import {
   assertSpecialAccount, buildHolderAccountUpdate, buildRekeyAccountUpdate, controlBroadcastBrief,
-  holderForKind, isGenesisAccountId, type AccountControlKind,
+  holderForKind, isGenesisAccountId, rekeyAppliedOnChain, type AccountControlKind,
 } from '../lib/account-control';
 import { deriveReplacementKeys, replacementPubs, wipeReplacementKeys, type ReplacementKeys } from '../lib/account-rekey';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
@@ -174,6 +174,7 @@ chrome.runtime.onStartup.addListener(() => {
       meta.network = s.preferences.defaultNetwork;
       await store.setMeta(meta);
     }
+    if ((await store.getPendingRekeys()).length) schedulePendingWatch();
   })();
 });
 
@@ -705,6 +706,16 @@ async function changePassword(oldPassword: string, newPassword: string) {
   await store.setVaultBlob(nb);
   if (ownerData) await store.setOwnerVault(await createOwnerRecord(newPassword, ownerData));
   if (phraseRec) await store.setPhraseVault(nextPhraseRec);
+  const rekeys = await store.getPendingRekeys();
+  if (rekeys.length) {
+    const nextRekeys = [];
+    for (const job of rekeys) {
+      if (!job.phraseRecord) { nextRekeys.push(job); continue; }
+      const data = await unlockPhraseRecord(oldPassword, job.phraseRecord);
+      nextRekeys.push({ ...job, phraseRecord: await createPhraseRecord(newPassword, data) });
+    }
+    await store.setPendingRekeys(nextRekeys);
+  }
   await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
   wipe(key);
   await armAutoLock();
@@ -2306,6 +2317,7 @@ async function markPending(txid: string, status: PendingTx['status'], payload?: 
   if (error) cur.error = error;
   await store.setPendingTxs(list);
   await notifyPending(cur);
+  if (status === 'completed' || status === 'failed') void finishPendingRekeys();
 }
 
 async function notifyPending(p: PendingTx) {
@@ -2373,7 +2385,8 @@ async function pollPending() {
   const list = await store.getPendingTxs();
   const open = list.filter((p) => p.status === 'pending');
   if (!open.length) {
-    await chrome.alarms.clear(PENDING_ALARM);
+    await finishPendingRekeys();
+    if (!(await store.getPendingRekeys()).length) await chrome.alarms.clear(PENDING_ALARM);
     return;
   }
   for (const p of open) {
@@ -2387,6 +2400,7 @@ async function pollPending() {
       if (again && again.status === 'pending') await markPending(p.txid, 'failed', undefined, '等待确认超时');
     }
   }
+  await finishPendingRekeys();
 }
 
 interface PriceMap {
@@ -3130,13 +3144,26 @@ async function storeReplacementKeys(accountId: string, keys: ReplacementKeys, wa
     }
     await saveVault(data);
   });
+  // Keep the old pubs until the chain confirms the update. Add the new ones so signing can use them.
+  const meta2 = await store.getMeta();
+  const entry = meta2.accounts.find((a) => a.id === accountId && a.network === n);
+  if (entry) {
+    for (const p of [
+      { role: 'owner' as const, pub: keys.owner.pub },
+      { role: 'active' as const, pub: keys.active.pub },
+      { role: 'memo' as const, pub: keys.memo.pub },
+    ]) {
+      if (!entry.pubs.some((x) => x.role === p.role && x.pub === p.pub)) entry.pubs.push(p);
+    }
+    await store.setMeta(meta2);
+  }
 }
 
-async function pruneAccountKeys(accountId: string, keep: { owner: string; active: string; memo: string }, walletPassword: string, n: NetworkId) {
+async function pruneAccountKeys(accountId: string, keep: { owner: string; active: string; memo: string }, walletPassword: string | null, n: NetworkId) {
   const meta = await store.getMeta();
   const net = NETWORKS[n];
   const rec = await store.getOwnerVault();
-  if (rec) {
+  if (rec && walletPassword) {
     const od = await unlockOwnerRecord(walletPassword, rec);
     const accounts = od.data.accounts.map((a) => {
       if (a.id !== accountId || a.chainId !== net.chainId) return a;
@@ -3145,11 +3172,13 @@ async function pruneAccountKeys(accountId: string, keep: { owner: string; active
     const next = await writeOwnerRecord(walletPassword, rec, { accounts });
     await store.setOwnerVault(next.index.length ? next : null);
   }
-  await withVault(async (data) => {
-    const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
-    if (acc) acc.keys = acc.keys.filter((k) => (k.role === 'active' && k.pub === keep.active) || (k.role === 'memo' && k.pub === keep.memo));
-    await saveVault(data);
-  });
+  if (await isUnlocked()) {
+    await withVault(async (data) => {
+      const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
+      if (acc) acc.keys = acc.keys.filter((k) => (k.role === 'active' && k.pub === keep.active) || (k.role === 'memo' && k.pub === keep.memo));
+      await saveVault(data);
+    });
+  }
   const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
   if (acct) {
     acct.pubs = [
@@ -3160,6 +3189,56 @@ async function pruneAccountKeys(accountId: string, keep: { owner: string; active
     await store.setMeta(meta);
   }
   await syncHasOwnerKey();
+}
+
+async function rememberPendingRekey(job: store.PendingRekey) {
+  const list = (await store.getPendingRekeys()).filter((x) => !(x.accountId === job.accountId && x.network === job.network));
+  list.unshift(job);
+  await store.setPendingRekeys(list.slice(0, 20));
+}
+
+async function ownerKeysPruned(accountId: string, chainId: string): Promise<boolean> {
+  const rec = await store.getOwnerVault();
+  if (!rec?.index.some((x) => x.id === accountId && x.chainId === chainId)) return true;
+  // The public index cannot show whether superseded owner keys are still in the blob.
+  // Leave the job until a password check rewrites the owner vault.
+  return false;
+}
+
+/**
+ * Delete superseded keys only after the chain account holds the new owner, active and memo keys.
+ * A failed or expired broadcast leaves the old keys in place.
+ */
+async function finishPendingRekeys(walletPassword?: string) {
+  const jobs = await store.getPendingRekeys();
+  if (!jobs.length) return;
+  const kept: store.PendingRekey[] = [];
+  for (const job of jobs) {
+    try {
+      const [acc] = await client(job.network).getObjects([job.accountId]);
+      if (!rekeyAppliedOnChain(acc, job.keep)) {
+        kept.push(job);
+        continue;
+      }
+      await pruneAccountKeys(job.accountId, job.keep, walletPassword ?? null, job.network);
+      if (walletPassword) {
+        let phrase: string | null = null;
+        if (job.phraseRecord) {
+          const data = await unlockPhraseRecord(walletPassword, job.phraseRecord);
+          phrase = data.phrases[0]?.phrase ?? null;
+        }
+        if (phrase || job.dropOldPhrase) {
+          await updateBackupPhraseAfterRekey({ id: job.accountId, name: job.accountName }, NETWORKS[job.network].chainId, walletPassword, phrase);
+        }
+      }
+      const ownerDone = walletPassword ? true : await ownerKeysPruned(job.accountId, NETWORKS[job.network].chainId);
+      const phraseDone = !walletPassword && (job.phraseRecord || job.dropOldPhrase) ? false : true;
+      if (!ownerDone || !phraseDone || !(await isUnlocked())) kept.push(job);
+    } catch {
+      kept.push(job);
+    }
+  }
+  await store.setPendingRekeys(kept);
 }
 
 async function updateBackupPhraseAfterRekey(account: { id: string; name: string }, chainId: string, walletPassword: string, phrase: string | null) {
@@ -3195,8 +3274,21 @@ async function executeAccountRekey(req: Extract<UiRequest, { type: 'executeAccou
       active: built.active as SecurityUpdateRequest['active'],
       memoKey: pubs.memo,
     }, controlBroadcastBrief('rekey'));
-    await pruneAccountKeys(acct.id, pubs, req.ownerPassword, n);
-    await updateBackupPhraseAfterRekey(acct, NETWORKS[n].chainId, req.ownerPassword, keys.backupPhrase);
+    // Broadcast acceptance is not inclusion. Keep the old keys until the chain shows the new authorities.
+    await rememberPendingRekey({
+      txid: r.txid,
+      network: n,
+      accountId: acct.id,
+      accountName: acct.name,
+      keep: pubs,
+      phraseRecord: keys.backupPhrase
+        ? await createPhraseRecord(req.ownerPassword, { phrases: [{ id: acct.id, name: acct.name, chainId: NETWORKS[n].chainId, phrase: keys.backupPhrase }] })
+        : null,
+      dropOldPhrase: !keys.backupPhrase,
+      createdAt: Date.now(),
+    });
+    schedulePendingWatch();
+    void finishPendingRekeys(req.ownerPassword);
     return { txid: r.txid };
   } finally {
     wipeReplacementKeys(keys);
@@ -3497,6 +3589,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     case 'unlock': {
       await unlockWithMigration(req.password);
       await armAutoLock();
+      void finishPendingRekeys(req.password);
       broadcastToDapps({ event: 'unlock' });
       void runAlertScan();
       return getState();
@@ -3573,8 +3666,11 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return revealKeys(req.accountId, req.password);
     case 'revealBackupPhrase':
       return revealBackupPhrase(req.accountId, req.password);
-    case 'verifyPassword':
-      return verifyWalletPassword(req.password);
+    case 'verifyPassword': {
+      const ok = await verifyWalletPassword(req.password);
+      void finishPendingRekeys(req.password);
+      return ok;
+    }
     case 'removeOwnerKey':
       return removeOwnerKey(req.accountId, req.password);
     case 'resolveAccount':
