@@ -9,6 +9,7 @@ import { rankPools, minToReceive, PRICE_IMPACT_WARN_BPS, PRICE_IMPACT_HIGH_BPS, 
 import { formatOrderPrice, marketMid } from '../../../../src/lib/market-mid';
 import { expirationIn, fmtPrice, limitOrderAmounts } from '../lib/market';
 import { swapOp, limitOrderOp } from '../lib/wallet';
+import { parseGraphenePercent, takeProfitExpirationSeconds, type TakeProfitMode } from '../../../../src/lib/limit-order';
 import { ConnectButton } from './Header';
 import { Icon, Tabs, TokenIcon, explorer, useToast } from './ui';
 
@@ -143,11 +144,28 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
   const [touched, setTouched] = useState(false);
   const [amount, setAmount] = useState('');
   const [days, setDays] = useState('28');
+  const [forever, setForever] = useState(false);
+  const [tpMode, setTpMode] = useState<TakeProfitMode>('none');
+  const [tpSpread, setTpSpread] = useState('1');
+  const [tpSize, setTpSize] = useState('100');
+  const [tpDays, setTpDays] = useState('28');
+  const [tpForever, setTpForever] = useState(false);
   useEffect(() => { if (!touched) setPrice(formatOrderPrice(mid.mid, Math.max(quote.precision, 8))); }, [mid.mid, touched, quote.precision]);
   useEffect(() => { setTouched(false); setAmount(''); }, [token.id, quote.id]);
   useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); setTouched(true); } }, [pickedPrice, quote.precision]);
   let calc: { sell: bigint; receive: bigint } | null = null, err = '';
   try { if (amount && price) calc = limitOrderAmounts(side, parseAmount(amount, token.precision), price, token.precision, quote.precision); } catch (e) { err = shownError(e, t); }
+  let takeProfit: { mode: 'once' | 'loop'; spreadPercent: number; sizePercent: number; expirationSeconds: number } | null = null;
+  if (tpMode !== 'none') {
+    try {
+      takeProfit = {
+        mode: tpMode,
+        spreadPercent: parseGraphenePercent(tpSpread, t('止盈价差', 'Take-profit spread')),
+        sizePercent: parseGraphenePercent(tpSize, t('止盈数量', 'Take-profit size')),
+        expirationSeconds: tpForever ? takeProfitExpirationSeconds('forever') : takeProfitExpirationSeconds(Number(tpDays) || 28),
+      };
+    } catch (e) { if (!err) err = shownError(e, t); }
+  }
   const sellAsset = side === 'buy' ? quote : token;
   const bal = w.account ? w.balanceOf(sellAsset.id) : null;
   const insufficient = calc && bal != null && calc.sell > bal;
@@ -160,10 +178,10 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
     setAmount(String(Math.floor(tokenAmt * 10 ** token.precision) / 10 ** token.precision));
   };
   const submit = async () => {
-    if (!w.account || !calc) return;
+    if (!w.account || !calc || err || (tpMode !== 'none' && !takeProfit)) return;
     const sellA = side === 'buy' ? { amount: calc.sell, asset_id: quote.id } : { amount: calc.sell, asset_id: token.id };
     const recvA = side === 'buy' ? { amount: calc.receive, asset_id: token.id } : { amount: calc.receive, asset_id: quote.id };
-    const ok = await run([limitOrderOp(w.account.id, sellA, recvA, expirationIn(Number(days) || 28))], t('挂单已提交', 'Order placed'));
+    const ok = await run([limitOrderOp(w.account.id, sellA, recvA, expirationIn(forever ? 'forever' : (Number(days) || 28)), takeProfit)], t('挂单已提交', 'Order placed'));
     if (ok) setAmount('');
   };
   const dev = mid.mid && Number(price) > 0 ? (Number(price) / mid.mid - 1) * 100 : 0;
@@ -184,12 +202,32 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
       <dl className="kv small" data-testid="limit-details">
         <dt>{side === 'buy' ? t('需支付', 'You pay') : t('将获得', 'You receive')}</dt><dd data-testid="limit-total">{total || '—'} {quote.symbol}</dd>
         <dt>{t('可用', 'Available')}</dt><dd>{bal != null ? `${formatAmount(bal, sellAsset.precision)} ${sellAsset.symbol}` : '—'}</dd>
-        <dt>{t('有效期', 'Expires in')}</dt><dd><input className="days" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} /> {t('天', 'days')}</dd>
+        <dt>{t('有效期', 'Expires in')}</dt><dd className="limit-exp">
+          <label className="check"><input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} data-testid="limit-forever" /> {t('永久', 'Never')}</label>
+          {forever ? null : <><input className="days" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} data-testid="limit-days" /> {t('天', 'days')}</>}
+        </dd>
+        <dt>{t('止盈', 'Take profit')}</dt><dd className="limit-tp" data-testid="limit-tp">
+          <select value={tpMode} onChange={(e) => setTpMode(e.target.value as TakeProfitMode)} data-testid="limit-tp-mode">
+            <option value="none">{t('不设止盈', 'None')}</option>
+            <option value="once">{t('一次性止盈', 'One-time')}</option>
+            <option value="loop">{t('循环止盈', 'Repeating')}</option>
+          </select>
+        </dd>
       </dl>
+      {tpMode !== 'none' ? (
+        <dl className="kv small" data-testid="limit-tp-fields">
+          <dt>{t('价差 %', 'Spread %')}</dt><dd><input className="days" value={tpSpread} onChange={(e) => setTpSpread(e.target.value.replace(/[^\d.]/g, ''))} data-testid="limit-tp-spread" /></dd>
+          <dt>{t('数量 %', 'Size %')}</dt><dd><input className="days" value={tpSize} onChange={(e) => setTpSize(e.target.value.replace(/[^\d.]/g, ''))} data-testid="limit-tp-size" /></dd>
+          <dt>{t('止盈单有效期', 'Take-profit expires in')}</dt><dd className="limit-exp">
+            <label className="check"><input type="checkbox" checked={tpForever} onChange={(e) => setTpForever(e.target.checked)} data-testid="limit-tp-forever" /> {t('永久', 'Never')}</label>
+            {tpForever ? null : <><input className="days" value={tpDays} onChange={(e) => setTpDays(e.target.value.replace(/\D/g, ''))} data-testid="limit-tp-days" /> {t('天', 'days')}</>}
+          </dd>
+        </dl>
+      ) : null}
       {Math.abs(dev) >= 10 ? <div className="warn-box small" data-testid="price-dev">{t(`价格偏离中间价 ${dev.toFixed(1)}%`, `Price is ${dev.toFixed(1)}% from mid`)}{(side === 'buy' && dev > 0) || (side === 'sell' && dev < 0) ? t(',会立即以更差的价格成交', ' and will fill immediately at a worse price') : ''}</div> : null}
       {err ? <div className="err-box small">{err}</div> : null}
       {!w.account ? <ConnectButton big /> : (
-        <button className={`cta ${side}`} disabled={busy || !calc || !!insufficient || !!w.wrongNetwork} onClick={() => void submit()} data-testid="limit-submit">
+        <button className={`cta ${side}`} disabled={busy || !calc || !!err || !!insufficient || !!w.wrongNetwork} onClick={() => void submit()} data-testid="limit-submit">
           {w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : insufficient ? t(`${sellAsset.symbol} 余额不足`, `Insufficient ${sellAsset.symbol}`) : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`限价买入 ${token.symbol}`, `Place buy order`) : t(`限价卖出 ${token.symbol}`, `Place sell order`)}
         </button>
       )}

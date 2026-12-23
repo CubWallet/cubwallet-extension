@@ -187,6 +187,8 @@ button.book-row:hover { background: var(--bg3) !important; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; margin: 0; }
 .kv dt { color: var(--fg2); } .kv dd { margin: 0; text-align: right; }
 .kv input.days { width: 52px; padding: 2px 6px; text-align: right; }
+.limit-exp, .limit-tp { display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap; }
+.limit-exp .check, .limit-tp select { font-size: 12px; }
 .mid-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
 .pct-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .pct-row button { justify-content: center; font-size: 12px; padding: 5px; }

@@ -639,6 +639,14 @@ export interface OpenOrderView {
   /** On-chain sell_price.quote.amount (receive asset). */
   priceQuote: string;
   expiration: string;
+  takeProfit?: {
+    fee_asset_id: string;
+    spread_percent: number;
+    size_percent: number;
+    expiration_seconds: number;
+    repeat: boolean;
+    extensions: [];
+  } | null;
 }
 
 export interface HomeAlerts {

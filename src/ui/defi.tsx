@@ -53,7 +53,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
   if (section === 'smartcoin') return <SmartcoinScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'pool') return <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} initialPoolId={target.poolId} onCreate={() => open('pool-create')} />;
   if (section === 'pool-create') return <PoolCreateScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} onOpenPool={(id) => nav.tab('defi', `pool/${id}`)} onUpgrade={() => open('ltm')} />;
-  if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} focusOrderId={target.orderId} />;
+  if (section === 'orders') return <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} focusOrderId={target.orderId} allowCreate={false} />;
   if (section === 'proposals') return <ProposalsScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
   if (section === 'security') return <SecurityScreen state={state} accountId={account.id} onBack={() => open('menu')} />;
   if (section === 'voting') return <VotingScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => open('menu')} />;
@@ -85,11 +85,6 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
           <button type="button" className="defi-card" data-testid="defi-assets" onClick={() => nav.go('asset-tools', 'create')}>
             <span className="action-icon"><Icon name="plus" /></span>
             <span className="grow left"><b>{t('创建资产', 'Create asset')}</b></span>
-            <Icon name="right" size={16} />
-          </button>
-          <button type="button" className="defi-card" data-testid="defi-orders" onClick={() => open('orders')}>
-            <span className="action-icon"><Icon name="list" /></span>
-            <span className="grow left"><b>{t('限价挂单', 'Limit orders')}</b></span>
             <Icon name="right" size={16} />
           </button>
           <button type="button" className="defi-card" data-testid="defi-credit" onClick={() => open('credit')}>
