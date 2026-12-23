@@ -6,6 +6,7 @@ import {
 } from '../apps/manage/src/lib/local-time';
 import { loadSavedPreimages, savePreimage } from '../apps/manage/src/lib/htlc-store';
 import { prepareHtlcHash } from '../src/lib/htlc';
+import { MANAGE_CURRENCY_KEY, persistCurrency, readStoredCurrency } from '../apps/manage/src/lib/valuation';
 
 const read = (rel: string) => readFileSync(join(__dirname, rel), 'utf8');
 
@@ -29,6 +30,28 @@ describe('manage local time', () => {
     expect(nowLocalInput(now)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
     expect(plusDaysLocalInput(30, now)).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/);
     expect(plusDaysLocalInput(30, now)).not.toBe(nowLocalInput(now));
+  });
+});
+
+describe('manage valuation currency', () => {
+  it('defaults to USD and remembers CNY in local storage', () => {
+    const store = new Map<string, string>();
+    (globalThis as { localStorage?: Storage }).localStorage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => { store.set(k, v); },
+      removeItem: (k) => { store.delete(k); },
+      clear: () => store.clear(),
+      key: () => null,
+      length: 0,
+    };
+    expect(readStoredCurrency()).toBe('USD');
+    persistCurrency('CNY');
+    expect(store.get(MANAGE_CURRENCY_KEY)).toBe('CNY');
+    expect(readStoredCurrency()).toBe('CNY');
+    persistCurrency('USD');
+    expect(readStoredCurrency()).toBe('USD');
+    store.set(MANAGE_CURRENCY_KEY, 'EUR');
+    expect(readStoredCurrency()).toBe('USD');
   });
 });
 
@@ -108,12 +131,35 @@ describe('manage flow pages', () => {
     expect(overview).toContain("s.go('flash', { mode: 'mine' })");
     expect(overview).toContain("c.kind === 'offer' ? 'mine' : 'deals'");
     expect(overview).toContain('overview-ltm');
+    expect(overview).toContain('id="overview-ltm"');
+    expect(overview).toContain('ltm-already');
     expect(overview).toContain('account_upgrade');
     expect(overview).toContain('ltm-continue');
+    expect(overview).toContain('useSubmitText');
+    expect(overview).toContain("t('普通会员', 'Basic member')");
+    expect(overview).toContain("t('终身会员', 'Lifetime member')");
+    expect(overview).not.toContain('className="card" data-testid="overview-ltm"');
+    expect(overview).not.toContain("t('查看当前账户的会员状态。升级后不必再缴年费。'");
+    expect(overview).toContain('s.currency');
+    expect(overview).not.toContain("useState<Fiat>('CNY')");
+    expect(overview).not.toContain("onClick={() => setCurrency('CNY')}");
+    expect(overview).not.toContain("onClick={() => setCurrency('USD')}");
+    expect(overview).toContain('data-testid="overview-core"');
+    expect(overview).not.toContain("t('锁仓票', 'Tickets')} ${formatAmount(lockedBts, 5)} BTS");
+    expect(overview).not.toContain("t('总估值包含锁仓票中的 BTS。'");
+    const app = read('../apps/manage/src/App.tsx');
+    expect(app).toContain('data-testid="currency-select"');
+    expect(app).toContain('className="top-right"');
+    expect(app).toContain('<option value="USD">USD</option>');
+    expect(app).toContain('<option value="CNY">CNY</option>');
+    const session = read('../apps/manage/src/lib/session.tsx');
+    expect(session).toContain('readStoredCurrency');
+    expect(session).toContain('setCurrency');
+    expect(session).toContain('setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur))');
+    const valuation = read('../apps/manage/src/lib/valuation.ts');
+    expect(valuation).toContain("=== 'CNY' ? 'CNY' : 'USD'");
     const propose = read('../apps/manage/src/components/propose.tsx');
     expect(propose).toContain('propose-active');
-    const session = read('../apps/manage/src/lib/session.tsx');
-    expect(session).toContain('setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur))');
   });
 
   it('keeps HTLC preimages scoped to one account', () => {
