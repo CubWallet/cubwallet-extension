@@ -2,7 +2,7 @@
  * Account-permission helpers for the manage page: classify add-member input,
  * validate memo keys, and build an account_update that only carries changed fields.
  */
-import { cloneAuthority, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
+import { canonicalAuthority, cloneAuthority, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { parsePublicKey, parsePublicKeyAllowNull } from '../../../../src/lib/keys';
 import { parseAddress } from '../../../../src/lib/serializer';
 import type { AccountOptions } from '../../../../src/lib/voting';
@@ -125,8 +125,8 @@ export function buildPermissionUpdateBody(opts: {
   if (activeChanged) validateDraftAuthority(opts.active, { prefix: opts.prefix, label: 'active', selfId: opts.accountId });
   if (memoChanged && memoKeyStatus(opts.memo, opts.prefix) !== 'valid') throw new Error('备注公钥无效');
   const body: Record<string, unknown> = { fee: FEE, account: opts.accountId, extensions: [] };
-  if (ownerChanged) body.owner = cloneAuthority(opts.owner);
-  if (activeChanged) body.active = cloneAuthority(opts.active);
+  if (ownerChanged) body.owner = canonicalAuthority(opts.owner);
+  if (activeChanged) body.active = canonicalAuthority(opts.active);
   if (memoChanged) body.new_options = { ...opts.currentOptions, memo_key: opts.memo.trim() };
   return body;
 }

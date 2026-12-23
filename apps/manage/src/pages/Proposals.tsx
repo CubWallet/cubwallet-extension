@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { parseAmount } from '../../../../src/lib/amount';
-import { cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
+import { canonicalAuthority, cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { expirationFromHead, formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { AuthEditor } from '../components/auth';
 import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
@@ -196,8 +196,8 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
         validateAuthority(owner, { prefix: s.network === 'testnet' ? 'TEST' : 'BTS', label: 'owner', selfId: loaded.id });
         validateAuthority(active, { prefix: s.network === 'testnet' ? 'TEST' : 'BTS', label: 'active', selfId: loaded.id });
         const op: Record<string, unknown> = { fee: FEE, account: loaded.id, extensions: [] };
-        if (!sameAuthority(owner, loaded.owner)) op.owner = owner;
-        if (!sameAuthority(active, loaded.active)) op.active = active;
+        if (!sameAuthority(owner, loaded.owner)) op.owner = canonicalAuthority(owner);
+        if (!sameAuthority(active, loaded.active)) op.active = canonicalAuthority(active);
         if (!op.owner && !op.active) throw new Error(t('权限没有任何修改', 'No authority changes'));
         inner = ['account_update', op];
       } else if (kind === 'issue') {

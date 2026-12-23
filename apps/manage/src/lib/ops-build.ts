@@ -2,6 +2,7 @@
  * Builders for manage-page operations that the extension already serializes.
  * Field names follow src/lib/ops.ts and BitShares-Core FC_REFLECT.
  */
+import { canonicalAuthority } from '../../../../src/lib/authority';
 import { FEE } from './wallet';
 
 const accountOk = (id: string, label: string) => {
@@ -203,7 +204,7 @@ export function buildCustomAuthorityCreate(input: {
   }
   return ['custom_authority_create', {
     fee: FEE, account: input.account, enabled: input.enabled, valid_from: input.validFrom, valid_to: input.validTo,
-    operation_type: input.operationType, auth: input.auth, restrictions: input.restrictions ?? [], extensions: [],
+    operation_type: input.operationType, auth: canonicalAuthority(input.auth), restrictions: input.restrictions ?? [], extensions: [],
   }];
 }
 
@@ -220,7 +221,7 @@ export function buildCustomAuthorityUpdate(input: {
   if (input.enabled != null) body.new_enabled = input.enabled;
   if (input.validFrom) body.new_valid_from = input.validFrom;
   if (input.validTo) body.new_valid_to = input.validTo;
-  if (input.auth) body.new_auth = input.auth;
+  if (input.auth) body.new_auth = canonicalAuthority(input.auth);
   if (body.new_enabled == null && !body.new_valid_from && !body.new_valid_to && !body.new_auth) {
     throw new Error('没有要修改的自定义权限字段');
   }

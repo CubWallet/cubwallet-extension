@@ -11,7 +11,7 @@
  * `{ weight_threshold: 1, account_auths: [[holder, 1]] }`, and memo_key
  * becomes that holder's current memo public key.
  */
-import { cloneAuthority, type Authority } from './authority';
+import { canonicalAuthority, cloneAuthority, type Authority } from './authority';
 import { buildVotingOptions, type AccountOptions } from './voting';
 
 export const NULL_ACCOUNT_ID = '1.2.3';
@@ -33,13 +33,13 @@ export interface HolderTarget {
 
 export function soleAccountAuthority(accountId: string): Authority {
   if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('账户 ID 格式不正确');
-  return { weight_threshold: 1, account_auths: [[accountId, 1]], key_auths: [], address_auths: [] };
+  return canonicalAuthority({ weight_threshold: 1, account_auths: [[accountId, 1]], key_auths: [], address_auths: [] });
 }
 
 export function soleKeyAuthority(pub: string): Authority {
   const key = String(pub ?? '').trim();
   if (!key) throw new Error('公钥不能为空');
-  return { weight_threshold: 1, account_auths: [], key_auths: [[key, 1]], address_auths: [] };
+  return canonicalAuthority({ weight_threshold: 1, account_auths: [], key_auths: [[key, 1]], address_auths: [] });
 }
 
 export function isGenesisAccountId(id: string): boolean {

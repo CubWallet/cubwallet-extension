@@ -12,6 +12,7 @@ import {
   ACCOUNT_RE, BTS_ASSET, CATALOG, CUSTOM_OP_ID, USD_ASSET, adHash, decodeRecord, fiatCents, formatFiat,
   type AdRecord, type Limits, type OrderRecord, type PayMethod, type SplitLine,
 } from './protocol';
+import { canonicalAuthority } from '../../../../src/lib/authority';
 import { encodeEventData, encodeStorageData, encodeStorageRecord } from './storage';
 
 export const ESCROW_CATALOG = 'cwp2p.pool.v1';
@@ -41,7 +42,7 @@ export function parseEscrowPool(value: unknown, key?: string): string[] {
  * 不写 new_options，备注公钥、投票和其它选项保持原样。费用由托管账户从储备里付。
  */
 export function handoffUpdate(escrow: string, archive: string): FlowOp {
-  const auth = { weight_threshold: 1, account_auths: [[archive, 1]] as [string, number][], key_auths: [] as [string, number][], address_auths: [] as [string, number][] };
+  const auth = canonicalAuthority({ weight_threshold: 1, account_auths: [[archive, 1]], key_auths: [], address_auths: [] });
   return ['account_update', { account: escrow, owner: auth, active: auth, extensions: [] }];
 }
 

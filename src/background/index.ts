@@ -51,7 +51,7 @@ import {
   deriveOwnerSecretKeys, matchOwnerControlSaveKeys, ownerAuthorityCovered, ownerSecretMaterial,
   pubsOfOwnerSecret, selectOwnerControlPrivs, wipeOwnerSecretKeys, type OwnerSecretKey,
 } from '../lib/account-owner-auth';
-import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
+import { canonicalAuthority, checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMaterial, resolveKeyMaterial, type VaultKeyMaterial } from '../lib/sign-auth';
 import {
   hasIncomingTransaction, legacySignResult, mergeSignatures, parseIncomingTransaction, parseRequestedSigners,
@@ -2945,12 +2945,12 @@ async function buildSecurityUpdate(req: SecurityUpdateRequest) {
   if (req.owner) {
     const a = cloneAuthority(req.owner);
     validateAuthority(a, { prefix, label: 'owner', selfId: acct.id, maxMembership });
-    if (!sameAuthority(a, ownerBefore)) { d.owner = a; ownerAfter = a; }
+    if (!sameAuthority(a, ownerBefore)) { d.owner = canonicalAuthority(a); ownerAfter = a; }
   }
   if (req.active) {
     const a = cloneAuthority(req.active);
     validateAuthority(a, { prefix, label: 'active', selfId: acct.id, maxMembership });
-    if (!sameAuthority(a, activeBefore)) { d.active = a; activeAfter = a; }
+    if (!sameAuthority(a, activeBefore)) { d.active = canonicalAuthority(a); activeAfter = a; }
   }
   let memo: { from: string; to: string } | undefined;
   const newMemo = String(req.memoKey ?? '').trim();
