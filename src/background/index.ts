@@ -105,6 +105,12 @@ async function ensureSettings(): Promise<Settings> {
       settingsCache = fresh;
     } else {
       settingsCache = await store.getSettings();
+      const stored = raw.settings as { networks?: Partial<Record<NetworkId, { explorer?: string }>> };
+      const explorerMigrated = (Object.keys(settingsCache.networks) as NetworkId[]).some((id) => {
+        const prev = stored.networks?.[id]?.explorer;
+        return prev !== undefined && prev !== settingsCache!.networks[id].explorer;
+      });
+      if (explorerMigrated) await store.setSettings(settingsCache);
     }
     for (const n of Object.keys(clients) as NetworkId[]) clients[n]!.setNodes(nodeOrder(settingsCache.networks[n]));
   }

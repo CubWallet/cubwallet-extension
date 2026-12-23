@@ -263,7 +263,7 @@ async def main():
                 ok(f'about shows version {PKG_VER}', PKG_VER in v, v)
             if key == 'advanced':
                 cur = await pop.input_value('[data-testid=explorer-url]')
-                ok('advanced: explorer defaults to BitSharesScan', cur == 'https://bitsharescan.deed.page/', cur)
+                ok('advanced: explorer defaults to BitSharesScan', cur == 'https://bitsharescan.github.io/', cur)
                 await pop.fill('[data-testid=explorer-url]', 'http://insecure.example')
                 await pop.click('[data-testid=explorer-save]')
                 e = await wait_text(pop, '[data-testid=explorer-settings] .error', lambda t: len(t) > 0, 10)
@@ -276,7 +276,7 @@ async def main():
                 await pop.click('[data-testid=explorer-default]')
                 await pop.wait_for_selector('[data-testid=explorer-saved]')
                 st = (await sw.evaluate("chrome.storage.local.get('settings')"))['settings']
-                ok('advanced: explorer reset to default', st['networks']['mainnet']['explorer'] == 'https://bitsharescan.deed.page/')
+                ok('advanced: explorer reset to default', st['networks']['mainnet']['explorer'] == 'https://bitsharescan.github.io/')
             if key == 'security':
                 await pop.select_option('[data-testid=pref-autolock]', '30')
                 await pop.wait_for_timeout(300)
