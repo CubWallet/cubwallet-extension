@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
-import { loadOverview, type OverviewData } from '../lib/data';
+import { assetManageTarget, loadOverview, type OverviewData } from '../lib/data';
 import { formatMoney, loadFiatPrices, type Fiat, type PricedBalance } from '../lib/valuation';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -78,12 +78,17 @@ export function OverviewPage() {
         {tab === 'assets' ? (
           <div className="asset-list" data-testid="overview-balances">
             {priced.map((b) => (
-              <div key={b.id} className="asset-row">
+              <button key={b.id} type="button" className="asset-row clickable" data-testid={`overview-asset-${b.symbol}`} onClick={() => {
+                void assetManageTarget(b.id).then((target) => {
+                  if (target.section === 'pools') s.go('pools', { pool: target.pool });
+                  else s.go(target.section, { asset: target.asset });
+                }).catch(() => s.go('assets', { asset: b.id }));
+              }}>
                 <AssetIcon symbol={b.symbol} />
                 <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id}</div></div>
                 <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub">{b.share ? `${(b.share * 100).toFixed(1)}%` : '—'}</div></div>
                 <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
-              </div>
+              </button>
             ))}
           </div>
         ) : (

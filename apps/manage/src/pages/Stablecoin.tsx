@@ -6,7 +6,7 @@ import { loadFull, loadSmartMarket, searchBitassets, settleBlocked, type AssetRe
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { AmountField, AssetIcon, CapsuleTabs } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, TextField } from '../components/ui';
 
 type Mode = 'borrow' | 'repay' | 'add' | 'remove' | 'tcr' | 'bid' | 'settle';
 
@@ -15,6 +15,7 @@ export function StablecoinPage() {
   const { lang } = useLang();
   const s = useSession();
   const [hits, setHits] = useState<AssetRef[]>([]);
+  const [query, setQuery] = useState('');
   const [assetId, setAssetId] = useState(s.route.asset);
   const [mode, setMode] = useState<Mode>((s.route.mode as Mode) || 'borrow');
   const [market, setMarket] = useState<SmartMarket | null>(null);
@@ -28,11 +29,14 @@ export function StablecoinPage() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void searchBitassets('').then((rows) => {
-      setHits(rows);
-      if (!assetId && rows[0]) setAssetId(rows[0].id);
-    }).catch(() => setHits([]));
-  }, [s.network]);
+    const timer = setTimeout(() => {
+      void searchBitassets(query).then((rows) => {
+        setHits(rows);
+        if (!assetId && !query && rows[0]) setAssetId(rows[0].id);
+      }).catch(() => setHits([]));
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [s.network, query]);
   useEffect(() => { if (s.route.asset) setAssetId(s.route.asset); }, [s.route.asset]);
   useEffect(() => { if (s.route.mode) setMode(s.route.mode as Mode); }, [s.route.mode]);
   useEffect(() => {
@@ -118,6 +122,7 @@ export function StablecoinPage() {
             <p className="muted">{t('清算是持有人发起的强制清算，只有智能币支持。', 'Settle is holder-initiated force settlement. Only smartcoins support it.')}</p>
           </div>
         </div>
+        <TextField label={t('搜索智能币', 'Search smartcoins')} value={query} onChange={setQuery} testid="smartcoin-search" placeholder="CNY / USD / 1.3.x" />
         <div className="picker" data-testid="smartcoin-asset">
           {hits.map((h) => (
             <button key={h.id} type="button" className={`pick-row ${assetId === h.id ? 'on' : ''}`} onClick={() => setAssetId(h.id)}>

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { MANAGE_SITE, manageUrl, openManage } from '../src/lib/manage-link';
 import { manageHash, parseManageLocation } from '../apps/manage/src/lib/router';
 import { namedOp } from '../apps/manage/src/lib/wallet';
+import { coreExchangeFromBtsPer, percentToMillionths, settlementPrice } from '../apps/manage/src/lib/feed';
 
 const home = readFileSync(join(__dirname, '../src/ui/home.tsx'), 'utf8');
 const defi = readFileSync(join(__dirname, '../src/ui/defi.tsx'), 'utf8');
@@ -45,6 +46,24 @@ describe('manage operations', () => {
   it('converts numeric operations to names for the wallet provider', () => {
     expect(namedOp([0, { from: '1.2.1' }])[0]).toBe('transfer');
   });
+
+  it('prices a feed with the backing asset precision and a separate core rate', () => {
+    const settlement = settlementPrice('1.3.113', 4, '1.3.0', 5, '0.5');
+    expect(settlement.base).toEqual({ amount: '10000', asset_id: '1.3.113' });
+    expect(settlement.quote).toEqual({ amount: '50000', asset_id: '1.3.0' });
+    const cny = settlementPrice('1.3.113', 4, '1.3.121', 4, '7.2');
+    expect(cny.quote).toEqual({ amount: '72000', asset_id: '1.3.121' });
+    const core = coreExchangeFromBtsPer('1.3.121', 4, 2);
+    expect(core.base.asset_id).toBe('1.3.121');
+    expect(core.quote.asset_id).toBe('1.3.0');
+    expect(core.quote.amount).toBe('200000');
+    expect(core).not.toEqual(cny);
+  });
+
+  it('converts a flash-loan fee percent into millionths', () => {
+    expect(percentToMillionths('1')).toBe(10000);
+    expect(percentToMillionths('0.01')).toBe(100);
+  });
 });
 
 describe('extension manage entries', () => {
@@ -64,6 +83,16 @@ describe('extension manage entries', () => {
     expect(asset).toContain("mode: 'settle'");
     expect(settings).toContain("section: 'permissions'");
     expect(settings).not.toContain("nav.go('settings', 'permissions')");
+  });
+
+  it('opens the in-wallet rekey screen without accepting secrets from the page', () => {
+    const bg = readFileSync(join(__dirname, '../src/background/index.ts'), 'utf8');
+    const page = readFileSync(join(__dirname, '../apps/manage/src/pages/Permissions.tsx'), 'utf8');
+    expect(bg).toContain("'bts_openAccountRekey'");
+    expect(bg).toContain("#/settings/rekey");
+    expect(page).toContain("bts_openAccountRekey");
+    expect(page).not.toContain('rekey-owner');
+    expect(page).not.toContain('ownerPub');
   });
 });
 

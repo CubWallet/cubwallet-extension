@@ -271,3 +271,13 @@ ECDH with an authorized account's memo private key. The private key and seed are
 | `openChatKey` | Open an order chat key | the peer's memo public key | `{ chatKey }` |
 
 If the site is not connected, the error is `未授权:请先调用 bts_requestAccounts`. An older wallet returns `不支持的方法: bts_memoCrypt`.
+
+## `bts_openAccountRekey` {#bts_openAccountRekey}
+
+Opens the extension screen for updating a phrase or private key. The page only asks the wallet to open that screen. It cannot send or receive a phrase, account password, or private key. Inside the extension the user can choose a mnemonic or brain key, an account password or 12-word phrase, or a WIF key. The new keys are stored in the wallet.
+
+**Parameters:** `{ account?: string }`. `account` may be an authorized `1.2.x` id or account name. If omitted, the current authorized account is used.
+
+**Result:** `{ opened: true }`. This only means the extension screen opened. It does not mean the keys were updated.
+
+If the site is not connected, the error is `未授权:请先调用 bts_requestAccounts`. If the wallet is locked, the error is `钱包已锁定`.

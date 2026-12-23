@@ -273,3 +273,13 @@ Beet 自己的 `signMessage` 会先把文字包进一个 JSON 数组（`from`、
 | `openChatKey` | 解开订单聊天密钥 | 对方备注公钥 | `{ chatKey }` |
 
 未连接本站时返回 `未授权:请先调用 bts_requestAccounts`。旧钱包没有这个方法时返回 `不支持的方法: bts_memoCrypt`。
+
+## `bts_openAccountRekey` {#bts_openAccountRekey}
+
+打开扩展里的「更新助记词或私钥」界面。网页只请求打开这个界面，不能传入或取回助记词、账户密码或私钥。用户在扩展里选择助记词 / 脑密钥、账户密码 / 12 词，或私钥 WIF。新密钥保存在钱包中。
+
+**参数：** `{ account?: string }`。`account` 可以是已授权账户的 `1.2.x` 或账户名。省略时使用当前已授权账户。
+
+**返回值：** `{ opened: true }`。这只表示扩展界面已经打开，不表示密钥已经更新。
+
+未连接本站时返回 `未授权:请先调用 bts_requestAccounts`。钱包锁定时返回 `钱包已锁定`。

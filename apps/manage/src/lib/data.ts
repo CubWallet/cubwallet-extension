@@ -88,6 +88,70 @@ export async function assetsById(ids: string[]): Promise<Record<string, AssetRef
   return out;
 }
 
+export async function accountsById(ids: string[]): Promise<Record<string, AccountRef>> {
+  const uniq = [...new Set(ids.filter((id) => /^1\.2\.\d+$/.test(id)))];
+  const out: Record<string, AccountRef> = {};
+  if (!uniq.length) return out;
+  const rows = await chain.db<Array<{ id?: string; name?: string } | null>>('get_accounts', uniq);
+  for (const a of rows || []) if (a?.id && a.name) out[a.id] = { id: a.id, name: a.name };
+  return out;
+}
+
+function asAsset(a: Record<string, unknown>): AssetRef {
+  return { id: String(a.id), symbol: String(a.symbol), precision: Number(a.precision) };
+}
+
+export async function searchAssets(query: string): Promise<AssetRef[]> {
+  const q = query.trim();
+  if (!q) {
+    const popular = ['BTS', 'CNY', 'USD', 'BTC', 'ETH', 'GOLD', 'SILVER', 'EUR'];
+    const rows = await chain.db<Array<Record<string, unknown> | null>>('lookup_asset_symbols', popular);
+    return (rows || []).filter((a) => a?.id).map((a) => asAsset(a!));
+  }
+  if (/^1\.3\.\d+$/.test(q)) {
+    const rows = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [q]);
+    return (rows || []).filter((a) => a?.id).map((a) => asAsset(a!));
+  }
+  const rows = await chain.db<Array<Record<string, unknown>>>('list_assets', q.toUpperCase(), 20);
+  const upper = q.toUpperCase();
+  return (rows || []).filter((a) => a?.id && String(a.symbol).startsWith(upper)).map(asAsset);
+}
+
+export async function listIssuedAssets(accountId: string): Promise<Array<AssetRef & { issuer: string; bitasset: boolean }>> {
+  const out: Array<AssetRef & { issuer: string; bitasset: boolean }> = [];
+  const seen = new Set<string>();
+  let start = '1.3.0';
+  for (let page = 0; page < 20; page++) {
+    const batch = await chain.db<Array<Record<string, unknown> | null>>('get_assets_by_issuer', accountId, start, 100);
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    let added = 0;
+    for (const asset of batch) {
+      if (!asset?.id) continue;
+      const id = String(asset.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ ...asAsset(asset), issuer: String(asset.issuer ?? accountId), bitasset: !!asset.bitasset_data_id });
+      added++;
+    }
+    if (added === 0 || batch.length < 100) break;
+    const last = String(batch[batch.length - 1]?.id ?? '');
+    if (!/^1\.3\.\d+$/.test(last)) break;
+    start = `1.3.${BigInt(last.split('.')[2]!) + 1n}`;
+  }
+  return out;
+}
+
+export async function assetManageTarget(assetId: string): Promise<{ section: 'stablecoin' | 'pools' | 'assets'; asset?: string; pool?: string }> {
+  const [asset] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [assetId]);
+  if (asset?.bitasset_data_id) return { section: 'stablecoin', asset: assetId };
+  try {
+    const pools = await chain.db<Array<Record<string, unknown> | null>>('get_liquidity_pools_by_share_asset', [assetId], false);
+    const pool = (pools || []).find((p) => p?.id);
+    if (pool?.id) return { section: 'pools', pool: String(pool.id) };
+  } catch { /* not a share asset */ }
+  return { section: 'assets', asset: assetId };
+}
+
 export async function loadFull(accountId: string): Promise<Record<string, unknown>> {
   const rows = await chain.db<unknown[]>('get_full_accounts', [accountId], false);
   return unwrapFull(rows?.[0]);
@@ -281,13 +345,41 @@ export async function loadPool(poolId: string, accountId: string) {
   };
 }
 
-export async function listSametFunds(): Promise<Array<{ id: string; owner: string; assetId: string; balance: string; feeRate: number; symbol?: string; precision?: number }>> {
-  const attempts: unknown[][] = [[100], [null, 100], ['1.20.0', 100]];
-  let raw: unknown = null;
-  for (const params of attempts) {
-    try { raw = await chain.db('list_samet_funds', ...params); break; } catch { /* try next */ }
+async function pageObjects(method: string, startId: string): Promise<Array<Record<string, unknown>>> {
+  const out: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  let start: string | null = null;
+  for (let page = 0; page < 40; page++) {
+    let batch: Array<Record<string, unknown>> = [];
+    const attempts: unknown[][] = start
+      ? [[100, start], [start, 100], [100]]
+      : [[100], [startId, 100], [null, 100]];
+    for (const params of attempts) {
+      try {
+        const raw = await chain.db<unknown>(method, ...params);
+        if (Array.isArray(raw)) { batch = raw as Array<Record<string, unknown>>; break; }
+      } catch { /* try the next argument shape */ }
+    }
+    if (!batch.length) break;
+    let added = 0;
+    for (const row of batch) {
+      if (!row?.id) continue;
+      const id = String(row.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(row);
+      added++;
+    }
+    if (added === 0 || batch.length < 100) break;
+    const last = String(batch[batch.length - 1]?.id ?? '');
+    if (!last || last === start) break;
+    start = last;
   }
-  const list = Array.isArray(raw) ? raw as Array<Record<string, unknown>> : [];
+  return out;
+}
+
+export async function listSametFunds(): Promise<Array<{ id: string; owner: string; assetId: string; balance: string; feeRate: number; symbol?: string; precision?: number }>> {
+  const list = await pageObjects('list_samet_funds', '1.20.0');
   const funds = list.filter((f) => f?.id).map((f) => ({
     id: String(f.id),
     owner: String(f.owner_account ?? ''),
@@ -325,13 +417,8 @@ export interface PoolChoice {
   share: AssetRef;
 }
 
-export async function listPools(limit = 80): Promise<PoolChoice[]> {
-  let raw: Array<Record<string, unknown>> = [];
-  try { raw = await chain.db<Array<Record<string, unknown>>>('list_liquidity_pools', limit); }
-  catch {
-    try { raw = await chain.db<Array<Record<string, unknown>>>('list_liquidity_pools', limit, '1.19.0'); }
-    catch { raw = []; }
-  }
+export async function listPools(): Promise<PoolChoice[]> {
+  const raw = await pageObjects('list_liquidity_pools', '1.19.0');
   const ids = raw.flatMap((p) => [String(p.asset_a ?? ''), String(p.asset_b ?? ''), String(p.share_asset ?? '')]);
   const assets = await assetsById(ids);
   return raw.filter((p) => p?.id).map((p) => ({

@@ -1,6 +1,6 @@
 /**
  * MAIN-world provider: window.bitshares.request({ method, params }).
- * Methods: bts_chainId, bts_accounts, bts_requestAccounts, bts_signTransaction, bts_signAndBroadcast, bts_signMessage, bts_memoCrypt.
+ * Methods: bts_chainId, bts_accounts, bts_requestAccounts, bts_signTransaction, bts_signAndBroadcast, bts_signMessage, bts_memoCrypt, bts_openAccountRekey.
  * Events: lock, unlock, chainChanged, accountsChanged (account list of this site changed; active account first).
  */
 (() => {

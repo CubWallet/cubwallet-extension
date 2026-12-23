@@ -4445,6 +4445,23 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       return openMessageApproval(origin, n, meta, params);
     case 'bts_memoCrypt':
       return openMemoApproval(origin, n, params);
+    case 'bts_openAccountRekey': {
+      // Opens the in-wallet rekey screen. The page never receives a phrase or private key.
+      const allowed = await permittedAccounts(origin, n);
+      if (!allowed.length) throw new Error('未授权:请先调用 bts_requestAccounts');
+      if (!(await isUnlocked())) throw new Error('钱包已锁定');
+      const want = typeof params?.account === 'string' ? params.account.trim() : '';
+      const hit = want ? allowed.find((a) => a.id === want || a.name === want) : allowed[0];
+      if (!hit) throw new Error('账户未授权给此站点');
+      const current = await store.getMeta();
+      if (current.selected[n] !== hit.id) {
+        current.selected[n] = hit.id;
+        await store.setMeta(current);
+        void pokeDapps();
+      }
+      await openHomeTab('#/settings/rekey');
+      return { opened: true };
+    }
     default:
       throw new Error(`不支持的方法: ${method}`);
   }

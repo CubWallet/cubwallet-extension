@@ -3,11 +3,11 @@ import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { compilePoolCreate, DEFAULT_TAKER_FEE_TEXT, DEFAULT_WITHDRAWAL_FEE_TEXT, defaultShareSupplyWhole, DEFAULT_SHARE_PRECISION } from '../../../../src/lib/pool-create';
 import { proportionalDeposit, quoteDeposit, quoteWithdraw } from '../../../../src/lib/swap';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
-import { listPools, loadAccountObject, loadOverview, loadPool, lookupAsset, nextIds, type PoolChoice, type PoolShareRow } from '../lib/data';
+import { listPools, loadAccountObject, loadOverview, loadPool, lookupAsset, nextIds, type AssetRef, type PoolChoice, type PoolShareRow } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { AmountField, AssetIcon, CapsuleTabs, TextField } from '../components/ui';
+import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, TextField } from '../components/ui';
 
 export function PoolsPage() {
   const t = useT();
@@ -20,8 +20,9 @@ export function PoolsPage() {
   const [shareStr, setShare] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [assetA, setAssetA] = useState('BTS');
-  const [assetB, setAssetB] = useState('CNY');
+  const [assetA, setAssetA] = useState<AssetRef | null>(null);
+  const [assetB, setAssetB] = useState<AssetRef | null>(null);
+  const [loadingPools, setLoadingPools] = useState(true);
   const [shareSym, setShareSym] = useState('');
   const [depA, setDepA] = useState('');
   const [depB, setDepB] = useState('');
@@ -31,7 +32,16 @@ export function PoolsPage() {
 
   useEffect(() => { if (s.route.pool) setPoolId(s.route.pool); }, [s.route.pool]);
   useEffect(() => { if (s.route.mode === 'create') setTab('create'); }, [s.route.mode]);
-  useEffect(() => { void listPools().then(setChoices).catch(() => setChoices([])); }, [s.network]);
+  useEffect(() => {
+    setLoadingPools(true);
+    void listPools().then(setChoices, () => setChoices([])).finally(() => setLoadingPools(false));
+  }, [s.network]);
+  useEffect(() => {
+    void Promise.all([lookupAsset('BTS'), lookupAsset('CNY')]).then(([a, b]) => {
+      if (a) setAssetA({ id: a.id, symbol: a.symbol, precision: a.precision });
+      if (b) setAssetB({ id: b.id, symbol: b.symbol, precision: b.precision });
+    }).catch(() => {});
+  }, [s.network]);
   useEffect(() => {
     if (!s.viewed) { setHeld([]); return; }
     void loadOverview(s.viewed).then((d) => {
@@ -93,9 +103,9 @@ export function PoolsPage() {
     if (!s.viewed) return;
     setBusy(true); setErr(null);
     try {
-      const a = await lookupAsset(assetA);
-      const b = await lookupAsset(assetB);
-      if (!a || !b) throw new Error(t('找不到资产', 'Asset not found'));
+      if (!assetA || !assetB) throw new Error(t('请选择资产', 'Choose both assets'));
+      const a = assetA;
+      const b = assetB;
       const acc = await loadAccountObject(s.viewed.id);
       const ids = await nextIds();
       const plan = compilePoolCreate({
@@ -134,6 +144,7 @@ export function PoolsPage() {
           <section className="card">
             <h3>{t('选择流动池', 'Choose a pool')}</h3>
             <TextField label={t('搜索交易对', 'Search pair')} value={query} onChange={setQuery} placeholder="BTS/CNY" />
+            <p className="small muted">{loadingPools ? t('正在加载全部流动池…', 'Loading every pool…') : t(`共 ${choices.length} 个流动池`, `${choices.length} pools`)}</p>
             <div className="picker" data-testid="pool-held">
               {shown.map((p) => (
                 <button key={p.id} type="button" className={`pick-row ${poolId === p.id ? 'on' : ''}`} onClick={() => setPoolId(p.id)}>
@@ -161,8 +172,8 @@ export function PoolsPage() {
       ) : (
         <section className="card">
           <div className="stack">
-            <TextField label={t('资产 A 符号或 ID', 'Asset A symbol or id')} value={assetA} onChange={setAssetA} testid="pool-create-a" />
-            <TextField label={t('资产 B 符号或 ID', 'Asset B symbol or id')} value={assetB} onChange={setAssetB} testid="pool-create-b" />
+            <AssetPickerField label={t('资产 A', 'Asset A')} value={assetA} onChange={setAssetA} testid="pool-create-a" exclude={assetB?.id} />
+            <AssetPickerField label={t('资产 B', 'Asset B')} value={assetB} onChange={setAssetB} testid="pool-create-b" exclude={assetA?.id} />
             <TextField label={t('份额资产符号', 'Share asset symbol')} value={shareSym} onChange={(v) => setShareSym(v.toUpperCase())} testid="pool-create-share" />
             <AmountField label={t('首次注资 A（可选）', 'Initial deposit A (optional)')} value={depA} onChange={setDepA} />
             <AmountField label={t('首次注资 B（可选）', 'Initial deposit B (optional)')} value={depB} onChange={setDepB} />

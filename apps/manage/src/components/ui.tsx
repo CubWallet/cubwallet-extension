@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { identiconCells, identiconColor } from '../../../../src/lib/identicon';
 import { PATHS } from '../../../../src/ui/icon-paths';
 import { assetLogoUrl, letterColor } from '../lib/icons';
+import { searchAssets, type AssetRef } from '../lib/data';
+import { useT } from '../lib/i18n';
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const d = PATHS[name] ?? PATHS.info;
@@ -80,5 +82,43 @@ export function TextField({ label, value, onChange, testid, placeholder }: { lab
         <input data-testid={testid} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} spellCheck={false} />
       </span>
     </label>
+  );
+}
+
+export function AssetPickerField({ label, value, onChange, testid, exclude }: {
+  label: string; value: AssetRef | null; onChange: (a: AssetRef) => void; testid?: string; exclude?: string | null;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [hits, setHits] = useState<AssetRef[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void searchAssets(q).then((rows) => { if (alive) setHits(rows.filter((a) => a.id !== exclude)); }).catch(() => { if (alive) setHits([]); });
+    }, 180);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [open, q, exclude]);
+  return (
+    <div className="amount-field">
+      <span className="amount-label">{label}</span>
+      <button type="button" className="asset-pick" data-testid={testid} onClick={() => setOpen((v) => !v)}>
+        {value ? <><AssetIcon symbol={value.symbol} size={28} /><b>{value.symbol}</b><span className="muted">{value.id}</span></> : <span className="muted">{t('选择资产', 'Choose an asset')}</span>}
+      </button>
+      {open ? (
+        <div className="asset-pick-panel">
+          <TextField label={t('搜索资产', 'Search assets')} value={q} onChange={setQ} placeholder="BTS / CNY / 1.3.x" />
+          <div className="picker">
+            {hits.map((a) => (
+              <button key={a.id} type="button" className={`pick-row ${value?.id === a.id ? 'on' : ''}`} onClick={() => { onChange(a); setOpen(false); setQ(''); }}>
+                <AssetIcon symbol={a.symbol} />
+                <div><div className="row-title">{a.symbol}</div><div className="row-sub">{a.id}</div></div>
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

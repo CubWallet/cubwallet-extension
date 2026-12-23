@@ -13,7 +13,7 @@ import type { Nav } from './nav';
 import { SecurityScreen } from './security';
 import { openManage } from '../lib/manage-link';
 
-export type SettingsPage = 'general' | 'security' | 'privacy' | 'advanced' | 'about' | 'permissions';
+export type SettingsPage = 'general' | 'security' | 'privacy' | 'advanced' | 'about' | 'permissions' | 'rekey';
 
 export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: Nav; page?: SettingsPage }) {
   const t = useT();
@@ -22,7 +22,7 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
   if (page === 'privacy') return <Privacy nav={nav} />;
   if (page === 'advanced') return <Advanced state={state} nav={nav} />;
   if (page === 'about') return <About nav={nav} />;
-  if (page === 'permissions' && state.selectedAccountId) return <SecurityScreen state={state} accountId={state.selectedAccountId} onBack={nav.back} />;
+  if ((page === 'permissions' || page === 'rekey') && state.selectedAccountId) return <SecurityScreen state={state} accountId={state.selectedAccountId} onBack={nav.back} openRekey={page === 'rekey'} />;
   return (
     <div className="screen" data-testid="settings">
       <PageHeader title={t('设置', 'Settings')} onBack={nav.back} />
