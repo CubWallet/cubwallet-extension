@@ -12,16 +12,23 @@ import { hundredthsToPercent } from '../lib/fees';
 import { buildPoolFeeUpdate } from '../lib/pool-update';
 import { clampPage, pageCount, pageSlice } from '../lib/list';
 import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { filterPoolsByAssets } from '../lib/pool-filter';
+import { PoolGridPanel } from './PoolGrid';
+import './pools.css';
 
-type Tab = 'held' | 'mine' | 'create';
+type Tab = 'list' | 'held' | 'mine' | 'create';
 type HeldMode = 'deposit' | 'withdraw';
+type RangeMode = 'full' | 'custom';
 
 export function PoolsPage() {
   const t = useT();
   const s = useSession();
   const submitText = useSubmitText();
-  const initialTab: Tab = s.route.mode === 'create' ? 'create' : s.route.mode === 'mine' || s.route.mode === 'update' || s.route.mode === 'delete' ? 'mine' : 'held';
+  const initialTab: Tab = s.route.mode === 'create' ? 'create' : s.route.mode === 'mine' || s.route.mode === 'update' || s.route.mode === 'delete' ? 'mine' : s.route.mode === 'held' || s.route.mode === 'deposit' || s.route.mode === 'withdraw' || s.route.pool ? 'held' : 'list';
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [range, setRange] = useState<RangeMode>(s.route.mode === 'custom' ? 'custom' : 'full');
+  const [filterA, setFilterA] = useState<AssetRef | null>(null);
+  const [filterB, setFilterB] = useState<AssetRef | null>(null);
   const [heldMode, setHeldMode] = useState<HeldMode>(s.route.mode === 'withdraw' ? 'withdraw' : 'deposit');
   const [takerFee, setTakerFee] = useState('');
   const [withdrawFee, setWithdrawFee] = useState('');
@@ -54,10 +61,13 @@ export function PoolsPage() {
 
   useEffect(() => { if (s.route.pool) setPoolId(s.route.pool); }, [s.route.pool]);
   useEffect(() => {
+    if (s.route.mode === 'custom') setRange('custom');
     if (s.route.mode === 'create') setTab('create');
     else if (s.route.mode === 'mine' || s.route.mode === 'update' || s.route.mode === 'delete') setTab('mine');
     else if (s.route.mode === 'withdraw') { setTab('held'); setHeldMode('withdraw'); }
     else if (s.route.mode === 'deposit' || s.route.pool) setTab('held');
+    else if (s.route.mode === 'held') setTab('held');
+    else if (s.route.mode === 'list' || !s.route.mode) setTab((cur) => (s.route.pool ? cur : 'list'));
   }, [s.route.mode, s.route.pool]);
   useEffect(() => {
     setLoadingPools(true);
@@ -119,13 +129,14 @@ export function PoolsPage() {
       const full = choices.find((c) => c.id === p.poolId);
       return full ?? { id: p.poolId, assetA: p.assetA, assetB: p.assetB, share: p.share, owner: '' };
     });
-    const merged: PoolChoice[] = tab === 'mine' ? mine : q ? [
+    const merged: PoolChoice[] = tab === 'mine' ? mine : tab === 'list' ? choices : q ? [
       ...heldChoices,
       ...choices.filter((p) => !heldIds.has(p.id)),
     ] : heldChoices;
-    if (!q) return merged;
-    return merged.filter((p) => `${p.assetA.symbol}/${p.assetB.symbol} ${p.share.symbol} ${p.id} ${p.ownerName ?? ''} ${p.owner}`.toUpperCase().includes(q));
-  }, [choices, held, query, tab, mine]);
+    const filtered = tab === 'list' ? filterPoolsByAssets(merged, filterA?.id, filterB?.id) : merged;
+    if (!q) return filtered;
+    return filtered.filter((p) => `${p.assetA.symbol}/${p.assetB.symbol} ${p.share.symbol} ${p.id} ${p.ownerName ?? ''} ${p.owner}`.toUpperCase().includes(q));
+  }, [choices, held, query, tab, mine, filterA?.id, filterB?.id]);
 
   const isOwner = !!(s.viewed && data && data.owner === s.viewed.id);
   const poolEmpty = !!(data && BigInt(data.pool.balance_a) === 0n && BigInt(data.pool.balance_b) === 0n);
@@ -241,22 +252,56 @@ export function PoolsPage() {
     <div className="stack" data-testid="page-pools">
       <section className="card">
         <div className="page-head"><h2>{t('流动池', 'Pools')}</h2></div>
-        <CapsuleTabs value={tab} onChange={switchTab} items={[['held', t('我参与的池子', 'Pools I joined')], ['mine', t('我创建的池子', 'Pools I created')], ['create', t('创建', 'Create')]]} testid="pool-tabs" />
+        <div className="pool-range" data-testid="pool-range">
+          <button type="button" className={range === 'full' ? 'on' : ''} data-testid="range-full" onClick={() => setRange('full')}>{t('全区间', 'Full range')}</button>
+          <button type="button" className={range === 'custom' ? 'on' : ''} data-testid="range-custom" onClick={() => setRange('custom')}>{t('自定义区间', 'Custom range')}</button>
+        </div>
+        <p className="muted" style={{ marginTop: 10 }}>{range === 'full' ? t('全区间就是链上常量乘积流动池，覆盖全部价格。', 'Full range is the native constant-product pool and covers every price.') : t('自定义区间用限价单网格覆盖你选定的价格范围。', 'Custom range covers the price band you choose with a limit-order grid.')}</p>
+        {range === 'full' ? <CapsuleTabs value={tab} onChange={switchTab} items={[['list', t('全部流动池', 'All pools')], ['held', t('我参与的池子', 'Pools I joined')], ['mine', t('我创建的池子', 'Pools I created')], ['create', t('创建', 'Create')]]} testid="pool-tabs" /> : null}
       </section>
-      {tab !== 'create' ? (
+      {range === 'custom' ? <PoolGridPanel /> : tab !== 'create' ? (
         <>
           <section className="card">
-            <h3>{tab === 'mine' ? t('我创建的池子', 'Pools I created') : t('选择流动池', 'Choose a pool')}</h3>
+            <h3>{tab === 'mine' ? t('我创建的池子', 'Pools I created') : tab === 'list' ? t('选择流动池', 'Choose a pool') : t('选择流动池', 'Choose a pool')}</h3>
             {tab === 'held' ? <p className="muted">{t('默认只列出当前账户持有份额的池子。搜索交易对可以浏览全部流动池并注资。', 'By default only pools where this account holds shares are listed. Search a pair to browse every pool and deposit.')}</p> : null}
+            {tab === 'list' ? (
+              <div className="pool-filters" data-testid="pool-filters">
+                <AssetPickerField label={t('资产 A', 'Asset A')} value={filterA} onChange={(a) => { setFilterA(a); setPage(0); }} testid="pool-filter-a" exclude={filterB?.id} />
+                <AssetPickerField label={t('资产 B', 'Asset B')} value={filterB} onChange={(a) => { setFilterB(a); setPage(0); }} testid="pool-filter-b" exclude={filterA?.id} />
+                <button type="button" className="ghost" data-testid="pool-filter-clear" onClick={() => { setFilterA(null); setFilterB(null); setPage(0); }}>{t('清除筛选', 'Clear filters')}</button>
+              </div>
+            ) : null}
             <TextField label={t('搜索交易对', 'Search pair')} value={query} onChange={(v) => { setQuery(v); setPage(0); setPickerOpen(true); }} placeholder="BTS/CNY" />
-            <p className="small muted">{loadingPools ? t('正在加载全部流动池…', 'Loading every pool…') : tab === 'mine' ? t(`当前账户创建的流动池 ${shown.length} 个`, `${shown.length} pools created by this account`) : query.trim() ? t(`搜索到 ${shown.length} 个流动池`, `${shown.length} pools matched`) : t(`当前账户参与的流动池 ${shown.length} 个`, `${shown.length} pools joined by this account`)}</p>
+            <p className="small muted">{loadingPools ? t('正在加载全部流动池…', 'Loading every pool…') : tab === 'mine' ? t(`当前账户创建的流动池 ${shown.length} 个`, `${shown.length} pools created by this account`) : tab === 'list' ? t(`筛选到 ${shown.length} 个流动池`, `${shown.length} pools matched`) : query.trim() ? t(`搜索到 ${shown.length} 个流动池`, `${shown.length} pools matched`) : t(`当前账户参与的流动池 ${shown.length} 个`, `${shown.length} pools joined by this account`)}</p>
             {tab === 'mine' && shown.length === 0 && !loadingPools ? (
               <EmptyState text={t('当前账户还没有创建流动池。', 'This account has not created a pool yet.')} action={t('去创建', 'Create one')} onAction={() => switchTab('create')} testid="pools-empty" />
             ) : null}
             {tab === 'held' && shown.length === 0 && !loadingPools && !query.trim() ? (
               <EmptyState text={t('当前账户还没有参与的流动池。可以搜索交易对来注资。', 'This account has not joined a pool yet. Search a pair to deposit.')} testid="pools-held-empty" />
             ) : null}
-            {(tab === 'mine' || pickerOpen || !poolId) && shown.length > 0 ? (
+            {tab === 'list' && shown.length > 0 ? (
+              <>
+                <div className="pool-table-wrap">
+                  <table className="pool-table" data-testid="pool-list">
+                    <thead><tr><th>{t('流动池', 'Pool')}</th><th>{t('类型', 'Type')}</th><th>{t('兑换手续费', 'Swap fee')}</th><th>{t('储备', 'Reserves')}</th><th>{t('创建者', 'Creator')}</th></tr></thead>
+                    <tbody>
+                      {pageSlice(shown, clampPage(page, shown.length)).map((p) => (
+                        <tr key={p.id} className={poolId === p.id ? 'on' : ''} data-testid="pool-list-row" onClick={() => { setPoolId(p.id); setHeldMode('deposit'); }}>
+                          <td><div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{p.id}</div><div className="row-sub pool-reserve-mobile">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol} · {formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</div></div></div></td>
+                          <td>V2</td>
+                          <td>{hundredthsToPercent(p.takerFeePercent ?? 0)}%</td>
+                          <td className="row-sub pool-reserve-desktop">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol}<br />{formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</td>
+                          <td className="row-sub">{p.ownerName || p.owner || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <Pager page={clampPage(page, shown.length)} pages={pageCount(shown.length)} onChange={setPage} />
+              </>
+            ) : null}
+            {tab === 'list' && shown.length === 0 && !loadingPools ? <EmptyState text={t('没有符合筛选条件的流动池。', 'No pools match these filters.')} testid="pool-list-empty" /> : null}
+            {tab !== 'list' && (tab === 'mine' || pickerOpen || !poolId) && shown.length > 0 ? (
               <>
                 <div className="picker" data-testid="pool-held">
                   {pageSlice(shown, clampPage(page, shown.length)).map((p) => {
@@ -292,9 +337,9 @@ export function PoolsPage() {
                 </div>
                 <Pager page={clampPage(page, shown.length)} pages={pageCount(shown.length)} onChange={setPage} />
               </>
-            ) : tab !== 'mine' && poolId ? <div className="actions"><button type="button" className="ghost" onClick={() => setPickerOpen(true)}>{t('更换流动池', 'Change pool')}</button></div> : null}
+            ) : tab === 'held' && poolId ? <div className="actions"><button type="button" className="ghost" onClick={() => setPickerOpen(true)}>{t('更换流动池', 'Change pool')}</button></div> : null}
           </section>
-          {tab === 'held' ? (
+          {tab === 'held' || (tab === 'list' && poolId) ? (
             <section className="card">
               {data ? <div className="hero-id" style={{ marginBottom: 14 }}><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}</h3><p className="muted">{t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol} · {t('创建者', 'Creator')} {ownerName || data.owner}</p></div></div> : <p className="muted">{t('请先选择一个流动池。', 'Choose a pool first.')}</p>}
               <CapsuleTabs value={heldMode} onChange={setHeldMode} items={[['deposit', t('注资', 'Deposit')], ['withdraw', t('撤资', 'Withdraw')]]} />
