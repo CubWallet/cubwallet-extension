@@ -1,14 +1,57 @@
 /** Minimal BitShares WebSocket JSON-RPC client with node fallback (read-only; the page never signs). */
+import { nodeWebSocketUrl, validateNodeUrl } from '../../../../src/lib/settings';
+
 export const MAINNET_CHAIN_ID = '4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8';
 /** Default node first: wss://api.bitshares.dev; the rest are fallbacks tried in order. */
 export const DEFAULT_NODE = 'wss://api.bitshares.dev';
+/** Built-in local witness node; last so a missing local node does not delay public RPC. */
+export const LOCAL_NODE = 'ws://127.0.0.1:8090';
 export const NODES = [
   DEFAULT_NODE,
   'wss://api.bts.mobi/ws',
   'wss://dex.iobanker.com/ws',
   'wss://node.xbts.io/ws',
   'wss://api.dex.trading/',
+  LOCAL_NODE,
 ];
+
+export const TRADE_NODE_KEY = 'bts-trade-node';
+
+/** Preferred custom node first, then the default list (public nodes, then local). */
+export function tradeNodeList(custom?: string | null): string[] {
+  const raw = String(custom ?? '').trim();
+  if (!raw) return [...NODES];
+  const url = validateNodeUrl(raw);
+  return [url, ...NODES.filter((n) => n !== url)];
+}
+
+export function readCustomTradeNode(): string {
+  try {
+    const raw = localStorage.getItem(TRADE_NODE_KEY);
+    return raw ? validateNodeUrl(raw) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function writeCustomTradeNode(url: string): string {
+  const trimmed = String(url ?? '').trim();
+  if (!trimmed) {
+    try { localStorage.removeItem(TRADE_NODE_KEY); } catch { /* ignore */ }
+    return '';
+  }
+  const next = validateNodeUrl(trimmed);
+  try { localStorage.setItem(TRADE_NODE_KEY, next); } catch { /* ignore */ }
+  return next;
+}
+
+function initialTradeNodes(): string[] {
+  try {
+    return tradeNodeList(readCustomTradeNode());
+  } catch {
+    return [...NODES];
+  }
+}
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 
@@ -23,6 +66,16 @@ export class Chain {
 
   constructor(private nodes: string[] = NODES) {}
 
+  /** Replace the node list and drop the current connection so the next call reconnects. */
+  setNodes(nodes: string[]) {
+    this.nodes = nodes.length ? [...nodes] : [...NODES];
+    this.nodeIdx = 0;
+    try { this.ws?.close(); } catch { /* ignore */ }
+    this.ws = null;
+    this.node = '';
+    this.onStatus({ node: '', connected: false });
+  }
+
   private open(): Promise<WebSocket> {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) return Promise.resolve(this.ws);
     if (this.opening) return this.opening;
@@ -32,11 +85,28 @@ export class Chain {
         const url = this.nodes[(this.nodeIdx + k) % this.nodes.length]!;
         try {
           const ws = await new Promise<WebSocket>((resolve, reject) => {
-            const s = new WebSocket(url);
+            const s = new WebSocket(nodeWebSocketUrl(url));
             const t = setTimeout(() => { s.close(); reject(new Error('timeout')); }, 6000);
             s.onopen = () => { clearTimeout(t); resolve(s); };
             s.onerror = () => { clearTimeout(t); reject(new Error(`cannot connect ${url}`)); };
           });
+          const chainId = await new Promise<string>((resolve, reject) => {
+            const t = setTimeout(() => { try { ws.close(); } catch { /* */ } reject(new Error('timeout')); }, 6000);
+            ws.onmessage = (ev) => {
+              let m: any;
+              try { m = JSON.parse(String(ev.data)); } catch { return; }
+              if (m.id !== 1) return;
+              clearTimeout(t);
+              if (m.error) reject(new Error(m.error.message ?? 'get_chain_id failed'));
+              else resolve(String(m.result ?? ''));
+            };
+            ws.send(JSON.stringify({ id: 1, method: 'call', params: ['database', 'get_chain_id', []] }));
+          });
+          if (chainId !== MAINNET_CHAIN_ID) {
+            try { ws.close(); } catch { /* */ }
+            throw new Error(`chain_id mismatch at ${url}`);
+          }
+          this.seq = Math.max(this.seq, 1);
           ws.onmessage = (ev) => this.onMessage(ev);
           ws.onclose = () => {
             if (this.ws === ws) { this.ws = null; this.onStatus({ node: this.node, connected: false }); }
@@ -87,4 +157,4 @@ export class Chain {
   history<T = any>(method: string, ...params: unknown[]) { return this.call<T>('history', method, params); }
 }
 
-export const chain = new Chain();
+export const chain = new Chain(typeof localStorage === 'undefined' ? NODES : initialTradeNodes());

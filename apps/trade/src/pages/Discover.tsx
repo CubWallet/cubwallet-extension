@@ -11,6 +11,30 @@ import { Icon, Panel, Pct, Skeleton, Tabs, TokenIcon, Verified } from '../compon
 import { TokenList, TokenTable, useSparkFor } from './Tokens';
 import { formatAmount } from '../../../../src/lib/amount';
 
+function NodeForm({ idPrefix = '' }: { idPrefix?: string }) {
+  const t = useT();
+  const m = useMarket();
+  const [draft, setDraft] = useState(m.customNode);
+  const [err, setErr] = useState('');
+  const inputId = `${idPrefix}trade-node`;
+  return (
+    <form className="node-form" data-testid={`${idPrefix}trade-node-form`} onSubmit={(e) => {
+      e.preventDefault();
+      try { m.setCustomNode(draft); setErr(''); setDraft(draft.trim()); }
+      catch (ex) { setErr((ex as Error).message); }
+    }}>
+      <label className="muted small" htmlFor={inputId}>{t('自定义 RPC(可填本机节点)', 'Custom RPC (local node allowed)')}</label>
+      <div className="node-form-row">
+        <input id={inputId} data-testid={inputId} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="ws://127.0.0.1:8090" spellCheck={false} />
+        <button type="submit" data-testid={`${idPrefix}trade-node-save`}>{t('使用', 'Use')}</button>
+        {m.customNode ? <button type="button" data-testid={`${idPrefix}trade-node-clear`} onClick={() => { m.setCustomNode(''); setDraft(''); setErr(''); }}>{t('默认', 'Default')}</button> : null}
+      </div>
+      <div className="muted small">{t('公共节点须为 wss://;本机可用 ws:// 或 http://。本地节点不可用时会改连公共节点。', 'Public nodes must be wss://; this machine may use ws:// or http://. If the local node is down, a public node is used.')}</div>
+      {err ? <div className="down small" data-testid={`${idPrefix}trade-node-error`}>{err}</div> : null}
+    </form>
+  );
+}
+
 export function AccountCard() {
   const t = useT();
   const w = useWallet();
@@ -75,6 +99,11 @@ export function DiscoverPage() {
         {mTab === 'hot' ? <TokenList tokens={trending} metric="vol" testid="m-hot-list" />
           : mTab === 'gainers' ? <TokenList tokens={gainers} metric="price" testid="m-gainers-list" />
           : <TokenList tokens={m.tokens} metric="price" testid="m-discover-tokens" />}
+        <Panel title={t('网络', 'Network')} className="net-card m-net-card">
+          <div className="mini-row small"><span className={`dot ${m.connected ? 'ok' : ''}`} /><span className="grow">BitShares {t('主网', 'mainnet')}</span></div>
+          <div className="muted small ellipsis" data-testid="m-node">{m.node || '—'}</div>
+          <NodeForm idPrefix="m-" />
+        </Panel>
       </div>
       <div className="discover-grid desk-only">
         <AccountCard />
@@ -120,6 +149,7 @@ export function DiscoverPage() {
             <div className="mini-row small"><span className={`dot ${m.connected ? 'ok' : ''}`} /><span className="grow">BitShares {t('主网', 'mainnet')}</span></div>
             <div className="muted small ellipsis" data-testid="node">{m.node || '—'}</div>
             <div className="muted small">{m.updatedAt ? `${t('更新于', 'Updated')} ${new Date(m.updatedAt).toLocaleTimeString()}` : ''}</div>
+            <NodeForm />
           </Panel>
         </div>
       </div>

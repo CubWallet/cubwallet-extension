@@ -3,7 +3,7 @@ import { tradeUrl, tradeAvailable, TRADE_SITE } from '../src/lib/trade-link';
 import { priceDecimals, amountDecimals, fmtFixed, fmtTradeTime, pickDenser } from '../apps/trade/src/lib/market';
 import { orient, toRow, assetIds, FILTER_OPS } from '../apps/trade/src/lib/activity';
 import { esQuery, fetchNodeHistory } from '../src/lib/history';
-import { DEFAULT_NODE, NODES } from '../apps/trade/src/lib/chain';
+import { DEFAULT_NODE, LOCAL_NODE, NODES, tradeNodeList } from '../apps/trade/src/lib/chain';
 import { DEFAULT_NODE as WALLET_DEFAULT_NODE } from '../src/lib/settings';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,7 +27,13 @@ describe('v0.16 defaults', () => {
   it('api.bitshares.dev is the default node (trade site + wallet)', () => {
     expect(DEFAULT_NODE).toBe('wss://api.bitshares.dev');
     expect(NODES[0]).toBe('wss://api.bitshares.dev');
+    expect(NODES.at(-1)).toBe(LOCAL_NODE);
+    expect(LOCAL_NODE).toBe('ws://127.0.0.1:8090');
     expect(WALLET_DEFAULT_NODE.mainnet).toBe('wss://api.bitshares.dev');
+    expect(tradeNodeList()[0]).toBe('wss://api.bitshares.dev');
+    expect(tradeNodeList('ws://127.0.0.1:8090')[0]).toBe('ws://127.0.0.1:8090');
+    expect(tradeNodeList('http://localhost:8090')[0]).toBe('http://localhost:8090');
+    expect(tradeNodeList('ws://localhost:8090')).toContain('wss://api.bitshares.dev');
   });
   it('default slippage 0.5% (trade site + wallet)', () => {
     const tp = readFileSync(join(__dirname, '../apps/trade/src/components/TradePanel.tsx'), 'utf8');

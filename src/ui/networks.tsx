@@ -11,7 +11,7 @@ import type { WalletState } from '../lib/messages';
 
 type ProbeState = Record<string, NodeProbe | 'testing'>;
 
-/** Node list of one network: active selection, latency test, custom wss nodes (add / edit / remove), reset. */
+/** Node list of one network: active selection, latency test, custom nodes (add / edit / remove), reset. */
 export function NodeList({ network, compact }: { network: NetworkId; compact?: boolean }) {
   const t = useT();
   const { settings, apply, reload, lang } = usePrefs();
@@ -90,10 +90,10 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
         <form className="field" onSubmit={(e) => { e.preventDefault(); void edit({ op: 'add', url: newUrl }).then((r) => { if (r) setNewUrl(''); }); }}>
           <span className="field-label">{t('添加自定义节点', 'Add a custom node')}</span>
           <div className="row">
-            <input data-testid="node-new" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="wss://example.com/ws" spellCheck={false} />
+            <input data-testid="node-new" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="wss://example.com/ws 或 ws://127.0.0.1:8090" spellCheck={false} />
             <button type="submit" className="primary" data-testid="node-add" disabled={!newUrl}>{t('添加', 'Add')}</button>
           </div>
-          <span className="hint">{t('只接受 wss://;连接时会校验 chain_id,不匹配的节点不会被使用。', 'wss:// only; the chain_id is verified, mismatching nodes are never used.')}</span>
+          <span className="hint">{t('公共节点须为 wss://;本机可用 ws:// 或 http://(localhost / 127.0.0.1)。连接时会校验 chain_id,不匹配的节点不会被使用。', 'Public nodes must be wss://; this machine may use ws:// or http:// (localhost / 127.0.0.1). The chain_id is verified, mismatching nodes are never used.')}</span>
         </form>
       )}
       <ErrorBox error={error} />
@@ -172,7 +172,7 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
           ))}
         </ul>
         <ErrorBox error={error} />
-        <p className="small muted">{t('BitShares 只有主网和测试网两条链;可为每条链添加自定义 wss 节点。', 'BitShares has a mainnet and a testnet; you can add custom wss nodes to each.')}</p>
+        <p className="small muted">{t('BitShares 只有主网和测试网两条链;可为每条链添加自定义节点,包括本机 RPC。', 'BitShares has a mainnet and a testnet; you can add custom nodes to each, including a local RPC.')}</p>
       </div>
     </div>
   );
