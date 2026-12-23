@@ -15,6 +15,7 @@ import {
   voteOrder, staticVariant, variantSet, voidT, unsignedInt, lazy, pair, utf8Order, hexOrder, addressOrder, boolOrder,
   intOrder, timeOrder, ProtocolKind,
 } from './serializer';
+import { canonicalAuthority, type Authority } from './authority';
 
 const id = (k: ProtocolKind) => protocolId(k);
 const ext = futureExtensions;
@@ -492,6 +493,37 @@ export function deserializeTransaction(bytes: Uint8Array, prefix = 'BTS'): Trans
   return tx;
 }
 
+function looksLikeAuthority(v: unknown): v is Partial<Authority> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const a = v as Partial<Authority>;
+  return Array.isArray(a.account_auths) || Array.isArray(a.key_auths) || Array.isArray(a.address_auths);
+}
+
+function sortAuthField(v: unknown): unknown {
+  return looksLikeAuthority(v) ? canonicalAuthority(v) : v;
+}
+
+/** Sort authority maps on operations that carry owner / active / custom auth JSON. */
+function canonicalizeOperationAuthorities(name: string, data: Record<string, unknown>): Record<string, unknown> {
+  if (name === 'account_create' || name === 'account_update') {
+    if (data.owner != null) data.owner = sortAuthField(data.owner);
+    if (data.active != null) data.active = sortAuthField(data.active);
+  } else if (name === 'custom_authority_create') {
+    if (data.auth != null) data.auth = sortAuthField(data.auth);
+  } else if (name === 'custom_authority_update') {
+    if (data.new_auth != null) data.new_auth = sortAuthField(data.new_auth);
+  } else if (name === 'transfer_to_blind' || name === 'blind_transfer' || name === 'transfer_from_blind') {
+    const sortBlind = (rows: unknown) => Array.isArray(rows)
+      ? rows.map((row) => (row && typeof row === 'object' && !Array.isArray(row) && 'owner' in (row as object)
+        ? { ...(row as Record<string, unknown>), owner: sortAuthField((row as { owner?: unknown }).owner) }
+        : row))
+      : rows;
+    if (data.inputs != null) data.inputs = sortBlind(data.inputs);
+    if (data.outputs != null) data.outputs = sortBlind(data.outputs);
+  }
+  return data;
+}
+
 export const MAX_PROPOSAL_DEPTH = 3;
 /** 钱包自身限制:单笔交易、以及 proposal_create.proposed_ops 每一层最多可包含的操作数(含)。 */
 export const MAX_OPS_PER_LEVEL = 2100;
@@ -510,7 +542,7 @@ export function normalizeOperations(ops: unknown, depth = 0): Operation[] {
     const def = typeof t === 'string' ? OPS_BY_NAME.get(t) : OPS_BY_ID.get(t as number);
     if (!def) throw new Error(`不支持的操作类型: ${String(t)}(未知操作一律拒绝)`);
     if (def.virtual) throw new Error(`${def.name} 是链上自动生成的虚拟操作,不能签名提交`);
-    const data = { ...(o[1] as Record<string, unknown>) };
+    const data = canonicalizeOperationAuthorities(def.name, { ...(o[1] as Record<string, unknown>) });
     if (def.name === 'proposal_create') {
       const inner = data.proposed_ops;
       if (!Array.isArray(inner) || inner.length === 0) throw new Error('proposal_create.proposed_ops 不能为空');

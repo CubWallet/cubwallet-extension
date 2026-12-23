@@ -4,7 +4,7 @@ import { useT, useExplorer, usePrefs } from './prefs';
 import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { parseAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
-import { cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, type Authority } from '../lib/authority';
+import { canonicalAuthority, cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, type Authority } from '../lib/authority';
 import type { AccountSecurityView, AssetRef, ProposalParams, ProposalView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
@@ -200,8 +200,8 @@ function ProposalCreate({ accountId, account, watchOnly, busy, onRun }: { accoun
       } else {
         if (!sec || !owner || !active) throw new Error(t('请先读取要修改的账户', 'Load the account first'));
         const op: Record<string, unknown> = { fee: FEE0, account: sec.accountId, extensions: [] };
-        if (!sameAuthority(owner, sec.owner)) op.owner = owner;
-        if (!sameAuthority(active, sec.active)) op.active = active;
+        if (!sameAuthority(owner, sec.owner)) op.owner = canonicalAuthority(owner);
+        if (!sameAuthority(active, sec.active)) op.active = canonicalAuthority(active);
         if (!op.owner && !op.active) throw new Error(t('权限没有任何修改', 'No authority changes'));
         inner = ['account_update', op];
         what = <div>{t('修改账户权限', 'Change permissions of')} <b>{sec.name}</b>{op.active ? ` · active ${t('阈值', 'threshold')} ${active.weight_threshold} / ${active.key_auths.length + active.account_auths.length} ${t('成员', 'members')}` : ''}{op.owner ? ` · owner ${t('阈值', 'threshold')} ${owner.weight_threshold} / ${owner.key_auths.length + owner.account_auths.length} ${t('成员', 'members')}` : ''}</div>;

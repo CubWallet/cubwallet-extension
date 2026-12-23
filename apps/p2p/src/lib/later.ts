@@ -5,6 +5,7 @@
 import type { OrderView } from './machine';
 import { ACCOUNT_RE, BTS_ASSET, CATALOG, COMMITTEE_ACCOUNT, CUSTOM_OP_ID, DEFAULT_LIMITS, TRX_RE, USD_ASSET, type ArbiterListRecord, type ArbRulesRecord, type ParamsRecord, type SplitLine } from './protocol';
 import { encodeEventData, encodeStorageData, encodeStorageRecord } from './storage';
+import { canonicalAuthority } from '../../../../src/lib/authority';
 import { ESCROW_CATALOG, chainStamp, handoffUpdate, proposalDeadline, type ExtraRefund, type FlowOp } from './flow';
 
 const DAY = 24 * 60 * 60;
@@ -313,7 +314,7 @@ export function poolRemoveOp(registrar: string, ids: readonly string[]): FlowOp 
 
 /** 登记账户签名创建托管账户。名字带数字。创建后 owner 和 active 只由登记账户持有，分配时再改成最终多签。 */
 export function escrowCreateOp(registrar: string, name: string, memoKey: string): FlowOp {
-  const auth = { weight_threshold: 1, account_auths: [[registrar, 1]] as [string, number][], key_auths: [] as [string, number][], address_auths: [] as [string, number][] };
+  const auth = canonicalAuthority({ weight_threshold: 1, account_auths: [[registrar, 1]], key_auths: [], address_auths: [] });
   return ['account_create', {
     registrar,
     referrer: registrar,
@@ -329,7 +330,7 @@ export function escrowCreateOp(registrar: string, name: string, memoKey: string)
 export function assignEscrowOp(escrow: string, buyer: string, seller: string, arbiter: string, backup?: string): FlowOp {
   const account_auths: [string, number][] = [[buyer, 2], [seller, 2], [arbiter, 1]];
   if (backup) account_auths.push([backup, 1]);
-  const auth = { weight_threshold: 3, account_auths, key_auths: [] as [string, number][], address_auths: [] as [string, number][] };
+  const auth = canonicalAuthority({ weight_threshold: 3, account_auths, key_auths: [], address_auths: [] });
   return ['account_update', { account: escrow, owner: auth, active: auth, extensions: [] }];
 }
 

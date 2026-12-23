@@ -3,6 +3,7 @@
  * the UI and tests. Pure functions only: no chain access, no key material.
  */
 import { parsePublicKey } from './keys';
+import { addressOrder, idInstance, pubOrder } from './serializer';
 
 export interface Authority {
   weight_threshold: number;
@@ -22,6 +23,41 @@ export function cloneAuthority(a: Partial<Authority> | null | undefined): Author
     key_auths: (a?.key_auths ?? []).map(([k, w]) => [String(k), Number(w)] as [string, number]),
     address_auths: (a?.address_auths ?? []).map(([k, w]) => [String(k), Number(w)] as [string, number]),
   };
+}
+
+function cmpBytes(a: Uint8Array, b: Uint8Array): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return (a[i] as number) - (b[i] as number);
+  return a.length - b.length;
+}
+
+function sortAuthPairs(rows: [string, number][], order: (key: string) => Uint8Array | number): [string, number][] {
+  return [...rows].sort((left, right) => {
+    const a = order(left[0]), b = order(right[0]);
+    if (a instanceof Uint8Array && b instanceof Uint8Array) return cmpBytes(a, b);
+    const x = Number(a), y = Number(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  });
+}
+
+/**
+ * Canonical Graphene / BitShares `flat_map` order used by `src/lib/serializer.ts`:
+ * account ids by numeric instance, public keys by ripemd160(sha512(pubkey)),
+ * addresses by the 20 raw address bytes. Returns a new object and leaves `a` unchanged
+ * so UI drafts can keep the user's editing order.
+ */
+export function sortAuthority(a: Authority): Authority {
+  return {
+    weight_threshold: Number(a.weight_threshold),
+    account_auths: sortAuthPairs(a.account_auths ?? [], idInstance),
+    key_auths: sortAuthPairs(a.key_auths ?? [], pubOrder),
+    address_auths: sortAuthPairs(a.address_auths ?? [], addressOrder),
+  };
+}
+
+/** Clone then sort: the authority JSON that should be placed on a transaction. */
+export function canonicalAuthority(a: Partial<Authority> | null | undefined): Authority {
+  return sortAuthority(cloneAuthority(a));
 }
 
 export function totalWeight(a: Authority): number {
