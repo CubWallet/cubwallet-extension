@@ -7,6 +7,7 @@ import { isSelfVoting, votingPowerFromStats, PROXY_TO_SELF } from '../lib/voting
 import { parseChainTime } from '../lib/credit';
 import { loadWorkers } from './extra-data';
 import { isLifetimeMember } from '../lib/defi-ops';
+import { takeProfitFromOnFill } from '../lib/limit-order';
 import { OPS_BY_ID, type Operation } from '../lib/ops';
 import { isWitnessOpName, witnessFromChain } from '../lib/witness-ops';
 import type { PoolObject } from '../lib/swap';
@@ -291,6 +292,7 @@ export async function loadOpenOrders(c: ChainClient, accountId: string): Promise
       priceBase: baseAmt.toString(),
       priceQuote: quoteAmt.toString(),
       expiration: String(o.expiration ?? ''),
+      takeProfit: takeProfitFromOnFill(o.on_fill),
     };
   }).filter((x): x is OpenOrderView => !!x);
 }

@@ -10,6 +10,7 @@ import type { Operation } from './ops';
 import { assertWitnessPayload, isWitnessOpName } from './witness-ops';
 import { ASSET_OP_NAMES, assertAssetOpShape } from './asset-ops';
 import { assertPoolCreateBundle, assertPoolCreateShape } from './pool-create';
+import { GRAPHENE_100_PERCENT, TAKE_PROFIT_EXPIRATION_MAX_SEC, takeProfitFromOnFill } from './limit-order';
 
 export const WALLET_DEFI_OPS = [
   'ticket_create', 'ticket_update',
@@ -243,6 +244,16 @@ function assertLimitCreateShape(d: Record<string, unknown>): void {
   assetIdOf(d.amount_to_sell, '卖出');
   assetIdOf(d.min_to_receive, '买入');
   if (!d.expiration) throw new Error('挂单须指定过期时间');
+  const ext = d.extensions;
+  const onFill = ext && !Array.isArray(ext) ? (ext as { on_fill?: unknown }).on_fill : undefined;
+  if (onFill == null) return;
+  if (!Array.isArray(onFill) || onFill.length !== 1) throw new Error('止盈动作须恰好一项');
+  const action = takeProfitFromOnFill(onFill);
+  if (!action) throw new Error('止盈动作无效');
+  if (!/^1\.3\.\d+$/.test(action.fee_asset_id)) throw new Error('止盈手续费资产无效');
+  if (!Number.isInteger(action.spread_percent) || action.spread_percent <= 0) throw new Error('止盈价差必须大于 0');
+  if (!Number.isInteger(action.size_percent) || action.size_percent <= 0 || action.size_percent > GRAPHENE_100_PERCENT) throw new Error('止盈数量须在 0% 到 100% 之间');
+  if (!Number.isInteger(action.expiration_seconds) || action.expiration_seconds <= 0 || action.expiration_seconds > TAKE_PROFIT_EXPIRATION_MAX_SEC) throw new Error('止盈有效期必须大于 0 秒');
 }
 
 function assertLimitCancelShape(d: Record<string, unknown>): void {

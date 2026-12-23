@@ -15,6 +15,7 @@ import { MyFills } from '../components/MyFills';
 import type { LimitOrder } from '../lib/wallet-ctx';
 import { formatAmount } from '../../../../src/lib/amount';
 import { deepestPool, poolSwaps, swapsToCandles } from '../lib/poolhist';
+import { isPermanentExpiration } from '../../../../src/lib/limit-order';
 import type { PoolObject } from '../../../../src/lib/swap';
 
 const QUOTES = ['BTS', 'HONEST.USD', 'CNY', 'USD'];
@@ -224,7 +225,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
                       const amt = op.side === 'sell' ? forSale : forSale / op.price;
                       return <tr key={o.id}>
                         <td className="check"><input type="checkbox" className="order-check" checked={checked.has(o.id)} onChange={() => toggleCheck(o.id)} aria-label={t('选择这笔挂单', 'Select this order')} data-testid="order-check" /></td>
-                        <td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td>
+                        <td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{isPermanentExpiration(o.expiration) ? t('永久', 'Never') : new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td>
                         <button type="button" className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="edit-order">{t('改单', 'Update')}</button>
                         <button type="button" className="small-btn" onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button>
                         {editing === o.id && w.account ? <EditOrder order={o} accountId={w.account.id} precision={(id) => (id === tid ? token.precision : quote.precision)} onSubmit={async (opn) => { const r = await w.sign([opn]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}

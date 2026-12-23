@@ -74,6 +74,7 @@ import bundledWhitelistJson from '../../assets/whitelist.json';
 import { lookalikeOf, MAX_LOGO_BYTES, MAX_WHITELIST_BYTES, mergeWhitelist, pngDataUrl, pngProblem, validateWhitelist, WHITELIST_REMOTE_BASE, WHITELIST_REMOTE_URL, WhitelistEntry, WhitelistFile } from '../lib/whitelist';
 import { AssetLiquidity, poolLiquidity, PoolLite } from '../lib/asset-rank';
 import { marketMid, MarketMid } from '../lib/market-mid';
+import { bucketToPairCandle, type MarketBucket, type MarketCandle } from '../lib/market-candles';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
 import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk, type SimulateCtx } from '../lib/simulate';
 import { accountUpdateIds, buildTxPreview, unavailablePreview, type PreviewCtx } from '../lib/tx-preview';
@@ -1615,6 +1616,25 @@ async function getMarketMid(sell: string, receive: string): Promise<MarketMid> {
     if (bs > 0n && br > 0n && bs > depth) { depth = bs; pool = (Number(br) / 10 ** pr) / (Number(bs) / 10 ** ps); }
   }
   return marketMid({ bid: ticker?.highest_bid, ask: ticker?.lowest_ask, last: ticker?.latest, pool });
+}
+
+/** One week of hourly candles for the limit-order chart. Price is receive per 1 sold. */
+async function getMarketCandles(sell: string, receive: string): Promise<MarketCandle[]> {
+  if (!/^1\.3\.\d+$/.test(sell) || !/^1\.3\.\d+$/.test(receive) || sell === receive) throw new Error('资产 ID 格式不正确');
+  const n = (await store.getMeta()).network;
+  const assets = await resolveAssets(n, [sell, receive]);
+  const precision = { [sell]: assets[sell]?.precision ?? 0, [receive]: assets[receive]?.precision ?? 0 };
+  const end = Date.now();
+  const start = end - 7 * 86400_000;
+  const toChain = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().slice(0, 19);
+  const rows = await client(n).call<MarketBucket[]>('history', 'get_market_history', [sell, receive, 3600, toChain(start), toChain(end)]).catch(() => [] as MarketBucket[]);
+  const out: MarketCandle[] = [];
+  for (const b of rows ?? []) {
+    const c = bucketToPairCandle(b, sell, receive, precision);
+    if (c && !out.some((x) => x.t === c.t)) out.push(c);
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out;
 }
 
 async function prepareSwap(_req: Extract<UiRequest, { type: 'prepareSwap' }>) {
@@ -3866,6 +3886,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return setCustomAsset(req.id, req.add);
     case 'getMarketMid':
       return getMarketMid(req.sell, req.receive);
+    case 'getMarketCandles':
+      return getMarketCandles(req.sell, req.receive);
     case 'swapPools':
       return swapPools(req.asset);
     case 'swapRoutes':

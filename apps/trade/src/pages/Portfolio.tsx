@@ -11,6 +11,7 @@ import { CancelOrdersDialog } from '../components/CancelOrdersDialog';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { formatAmount } from '../../../../src/lib/amount';
+import { isPermanentExpiration } from '../../../../src/lib/limit-order';
 import { ActivityPanel } from '../components/Activity';
 import { TransferDialog } from '../components/TransferDialog';
 import { ReceiveDialog } from '../components/ReceiveDialog';
@@ -123,7 +124,7 @@ export function PortfolioPage() {
                     <td className="muted">{o.id}</td>
                     <td>{prec(b.asset_id) == null ? '…' : formatAmount(o.for_sale, prec(b.asset_id)!)} {sym(b.asset_id)} → {sym(q.asset_id)}</td>
                     <td>{fmtPrice(price)} {sym(q.asset_id)}/{sym(b.asset_id)}</td>
-                    <td className="muted">{new Date(fromChainTime(o.expiration)).toLocaleString()}</td>
+                    <td className="muted">{isPermanentExpiration(o.expiration) ? t('永久', 'Never') : new Date(fromChainTime(o.expiration)).toLocaleString()}</td>
                     <td className="r">
                       <span className="row-actions">
                         <a className="small-btn" href={href({ page: 'token', symbol: sym(b.asset_id) === 'BTS' ? sym(q.asset_id) : sym(b.asset_id) })}>{t('市场', 'Market')}</a>

@@ -633,7 +633,7 @@ export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletSta
     <div className="swap-hub" data-testid="swap-hub">
       <div className="seg-tabs swap-hub-tabs" data-testid="swap-hub-tabs">
         <button type="button" className={`seg ${hub === 'swap' ? 'active' : ''}`} data-testid="swap-tab-swap" onClick={() => setHub('swap')}>{t('兑换', 'Swap')}</button>
-        <button type="button" className={`seg ${hub === 'orders' ? 'active' : ''}`} data-testid="swap-tab-orders" onClick={() => setHub('orders')}>{t('挂单', 'Orders')}</button>
+        <button type="button" className={`seg ${hub === 'orders' ? 'active' : ''}`} data-testid="swap-tab-orders" onClick={() => setHub('orders')}>{t('限价', 'Limit')}</button>
         <button type="button" className={`seg ${hub === 'pool' ? 'active' : ''}`} data-testid="swap-tab-pool" onClick={() => setHub('pool')}>{t('流动池', 'Pools')}</button>
       </div>
       {hub === 'orders' ? (

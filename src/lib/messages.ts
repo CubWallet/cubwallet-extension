@@ -190,6 +190,7 @@ export type UiRequest =
   | { type: 'getCustomAssets' }
   | { type: 'setCustomAsset'; id: string; add: boolean }
   | { type: 'getMarketMid'; sell: string; receive: string }
+  | { type: 'getMarketCandles'; sell: string; receive: string }
   | { type: 'swapPools'; asset: string }
   | { type: 'swapRoutes'; from: string; to?: string; amount?: string; slippageBps?: number }
   | { type: 'prepareSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
@@ -639,6 +640,14 @@ export interface OpenOrderView {
   /** On-chain sell_price.quote.amount (receive asset). */
   priceQuote: string;
   expiration: string;
+  takeProfit?: {
+    fee_asset_id: string;
+    spread_percent: number;
+    size_percent: number;
+    expiration_seconds: number;
+    repeat: boolean;
+    extensions: [];
+  } | null;
 }
 
 export interface HomeAlerts {

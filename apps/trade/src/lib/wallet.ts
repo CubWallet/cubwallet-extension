@@ -5,6 +5,7 @@
  */
 import { MAINNET_CHAIN_ID } from './chain';
 import { buildLimitOrderUpdate, humanPrice, previewLimitOrderUpdate, type LimitOrderUpdatePreview } from '../../../../src/lib/order-update';
+import { buildLimitOrderCreate } from '../../../../src/lib/limit-order';
 
 export interface Provider {
   isBtsWallet?: boolean;
@@ -48,10 +49,26 @@ export const swapOp = (account: string, pool: string, sell: { amount: bigint; as
   { account, pool, amount_to_sell: { amount: sell.amount.toString(), asset_id: sell.asset_id }, min_to_receive: { amount: minReceive.amount.toString(), asset_id: minReceive.asset_id }, extensions: [] },
 ];
 
-export const limitOrderOp = (seller: string, sell: { amount: bigint; asset_id: string }, receive: { amount: bigint; asset_id: string }, expiration: string): Operation => [
-  'limit_order_create',
-  { seller, amount_to_sell: { amount: sell.amount.toString(), asset_id: sell.asset_id }, min_to_receive: { amount: receive.amount.toString(), asset_id: receive.asset_id }, expiration, fill_or_kill: false, extensions: [] },
-];
+export const limitOrderOp = (
+  seller: string,
+  sell: { amount: bigint; asset_id: string },
+  receive: { amount: bigint; asset_id: string },
+  expiration: string,
+  takeProfit?: { mode: 'once' | 'loop'; spreadPercent: number; sizePercent: number; expirationSeconds: number } | null,
+): Operation => {
+  const [, data] = buildLimitOrderCreate({
+    seller,
+    sellAmount: sell.amount.toString(),
+    sellAssetId: sell.asset_id,
+    receiveAmount: receive.amount.toString(),
+    receiveAssetId: receive.asset_id,
+    expiration,
+    fillOrKill: false,
+    takeProfit: takeProfit ?? null,
+  });
+  const { fee: _fee, ...rest } = data;
+  return ['limit_order_create', rest];
+};
 
 export const cancelOrderOp = (account: string, order: string): Operation => ['limit_order_cancel', { fee_paying_account: account, order, extensions: [] }];
 

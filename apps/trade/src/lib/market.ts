@@ -163,8 +163,10 @@ export function limitOrderAmounts(side: 'buy' | 'sell', tokenRaw: bigint, price:
   return { sell: quoteCeil, receive: tokenRaw };
 }
 
-/** Chain expiration string `days` from now (UTC). */
-export const expirationIn = (days: number, now = Date.now()) => toChainTime(now + Math.max(1, Math.min(365, days)) * 86400_000);
+/** Chain expiration string `days` from now (UTC). Permanent orders use the chain maximum. */
+export const expirationIn = (days: number | 'forever', now = Date.now()) => (
+  days === 'forever' ? '2106-02-07T06:28:15' : toChainTime(now + Math.max(1, Math.min(365, days)) * 86400_000)
+);
 
 /** Price of a limit order as quote per token, given the order's sell_price and which side is token. */
 export function orderPrice(o: { sell_price: { base: { amount: string | number; asset_id: string }; quote: { amount: string | number; asset_id: string } } }, tokenId: string, precision: Record<string, number>): { side: 'buy' | 'sell'; price: number } {

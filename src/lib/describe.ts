@@ -6,6 +6,7 @@
 import { biError, formatAmount } from './amount';
 import { OPS_BY_ID, Operation, Risk, Transaction, requiredAuthorities, MAX_PROPOSAL_DEPTH } from './ops';
 import { confirmVisual, headlineOf } from './confirm-visual';
+import { isPermanentExpiration, takeProfitFromOnFill, takeProfitSummary } from './limit-order';
 
 export interface Resolved {
   accounts: Record<string, string>; // id -> name
@@ -89,6 +90,8 @@ export const FIELD_LABELS: Record<string, string> = {
   acceptable_collateral: '可接受抵押', acceptable_borrowers: '可接受借款人', offer_id: '报价', max_fee_rate: '最高费率',
   min_duration_seconds: '最短期限(秒)', deal_id: '借贷', credit_fee: '借贷费用', offer_owner: '报价人', unpaid_amount: '未还',
   auto_repay: '自动还款', new_price: '新价格', delta_amount_to_sell: '卖出变化量', new_expiration: '新过期时间', on_fill: '成交后动作',
+  spread_percent: '止盈价差(1/100 %)', size_percent: '止盈数量(1/100 %)', expiration_seconds: '止盈有效期(秒)',
+  repeat: '循环止盈', fee_asset_id: '手续费资产',
   extensions: '扩展',
 };
 
@@ -312,6 +315,11 @@ const FIELD_LABELS_EN: Record<string, string> = {
   delta_amount_to_sell: 'Delta Amount To Sell',
   new_expiration: 'New Expiration',
   on_fill: 'On Fill',
+  spread_percent: 'Take-profit spread (1/100 %)',
+  size_percent: 'Take-profit size (1/100 %)',
+  expiration_seconds: 'Take-profit expiration (seconds)',
+  repeat: 'Repeating take profit',
+  fee_asset_id: 'Fee asset',
   extensions: 'Extensions',
 };
 
@@ -383,6 +391,11 @@ export class Fmt {
     if (key === 'target_type') return pairAt(TICKET, v, this.en);
     if (key === 'auto_repay') return pairAt(AUTO_REPAY, v, this.en);
     if (key === 'operation_type') return this.opName(v);
+    if ((key === 'expiration' || key === 'new_expiration') && typeof v === 'string' && isPermanentExpiration(v)) return this.en ? 'never' : '永久';
+    if (key === 'on_fill') {
+      const tp = takeProfitFromOnFill(v);
+      if (tp) return takeProfitSummary(tp, this.en ? 'en' : 'zh');
+    }
     if (typeof v === 'boolean') return v ? (this.en ? 'yes' : '是') : (this.en ? 'no' : '否');
     if (typeof v === 'string') {
       if (/^1\.2\.\d+$/.test(v)) return this.acct(v);
@@ -426,7 +439,12 @@ type Ctx = { d: any; f: Fmt; path: string; warn: (zh: string, en: string) => voi
 /** One-line Chinese summary + op-specific warnings / risk escalation. */
 const SPECIFIC: Record<string, (c: Ctx) => string> = {
   transfer: ({ d, f }) => `${f.acct(d.from)} 向 ${f.acct(d.to)} 转账 ${f.amt(d.amount)}`,
-  limit_order_create: ({ d, f }) => `${f.acct(d.seller)} 挂单:卖出 ${f.amt(d.amount_to_sell)},至少买入 ${f.amt(d.min_to_receive)}${d.extensions?.on_fill?.length ? '(成交后自动挂止盈单)' : ''}`,
+  limit_order_create: ({ d, f }) => {
+    const tp = takeProfitFromOnFill(d.extensions?.on_fill);
+    const extra = tp ? `(${takeProfitSummary(tp, 'zh')})` : '';
+    const life = isPermanentExpiration(d.expiration) ? ',永久有效' : '';
+    return `${f.acct(d.seller)} 挂单:卖出 ${f.amt(d.amount_to_sell)},至少买入 ${f.amt(d.min_to_receive)}${life}${extra}`;
+  },
   limit_order_cancel: ({ d, f }) => `${f.acct(d.fee_paying_account)} 撤销订单 ${d.order}`,
   call_order_update: ({ d, f, warn, risk }) => {
     if (String(d.delta_collateral?.amount ?? '0').startsWith('-')) { warn('减少抵押品会提高爆仓(强制平仓)风险', 'Reducing collateral raises the risk of a margin call'); risk('high'); }
@@ -579,7 +597,12 @@ function englishOpSummary(name: string, d: any, f: Fmt): string | undefined {
   const m = (x: any) => f.amt(x);
   switch (name) {
     case 'transfer': return `${a(d.from)} transfers ${m(d.amount)} to ${a(d.to)}`;
-    case 'limit_order_create': return `${a(d.seller)} sells ${m(d.amount_to_sell)}, minimum receive ${m(d.min_to_receive)}${d.extensions?.on_fill?.length ? ' (take-profit after fill)' : ''}`;
+    case 'limit_order_create': {
+      const tp = takeProfitFromOnFill(d.extensions?.on_fill);
+      const extra = tp ? ` (${takeProfitSummary(tp, 'en')})` : '';
+      const life = isPermanentExpiration(d.expiration) ? ', never expires' : '';
+      return `${a(d.seller)} sells ${m(d.amount_to_sell)}, minimum receive ${m(d.min_to_receive)}${life}${extra}`;
+    }
     case 'limit_order_cancel': return `${a(d.fee_paying_account)} cancels order ${d.order}`;
     case 'limit_order_update': return `${a(d.seller)} updates order ${d.order}${d.new_price ? ', new price ' + f.price(d.new_price) : ''}${d.delta_amount_to_sell ? ', sell change ' + m(d.delta_amount_to_sell) : ''}`;
     case 'call_order_update': return `${a(d.funding_account)} adjusts debt: collateral ${m(d.delta_collateral)}, debt ${m(d.delta_debt)}`;
