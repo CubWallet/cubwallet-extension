@@ -185,6 +185,7 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
   const { busy, error, run } = useAsync();
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [wp, setWp] = useState(walletPassword ?? '');
+  const ownerPw = (walletPassword || wp).trim();
   useEffect(() => { void send({ type: 'previewKeys', name, phrase }).then(setPubs, () => {}); }, [name, phrase]);
   return (
     <div className="ob-step" data-testid="ob-register">
@@ -193,6 +194,7 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
         <label className="field">
           <span className="field-label">{t('钱包密码(用于单独加密 owner 私钥和备份短语,以后可在设置里再次查看短语)', 'Wallet password (encrypts the owner key and the backup phrase separately, so you can view the phrase again in Settings)')}</span>
           <input type="password" data-testid="reg-wallet-pw" value={wp} onChange={(e) => setWp(e.target.value)} autoComplete="current-password" />
+          <span className="hint">{t('必须填写。不保存 owner 私钥时,之后无法在本钱包执行销毁、放弃、转移权限或更新密钥。', 'Required. Without the stored owner key, this wallet cannot later destroy, abandon, transfer authority, or rotate keys.')}</span>
         </label>
       ) : null}
       <p className="muted">{t(
@@ -204,8 +206,8 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
           <p className="small muted">{t(
             `将把账户名和 3 个公钥(不含私钥)发送给第三方服务,由其支付费用并在 ${net.label} 上创建账户。账户名和公钥会公开在链上。`,
             `Sends the name and the 3 public keys (never private keys) to a third-party service, which pays the fee and creates the account on ${network}. Name and keys become public on chain.`)}</p>
-          <button className="primary big" data-testid="ob-register-faucet" disabled={busy || !pubs} onClick={() => void run(async () => {
-            await send({ type: 'registerAccount', name, phrase, walletPassword: walletPassword || wp || undefined });
+          <button className="primary big" data-testid="ob-register-faucet" disabled={busy || !pubs || !ownerPw} onClick={() => void run(async () => {
+            await send({ type: 'registerAccount', name, phrase, walletPassword: ownerPw });
             onDone({ imported: true, name });
           })}>{busy ? t('正在注册并等待上链…', 'Registering, waiting for the block…') : t(`注册 ${name}`, `Register ${name}`)}</button>
           <button className="link" data-testid="ob-register-manual" onClick={() => setManual(true)}>{t('改为请他人注册 / 稍后注册', 'Ask someone else / register later')}</button>
@@ -220,10 +222,10 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
           )) : null}
           <div className="kv"><span>{t('账户名', 'name')}</span><CopyChip text={name} /></div>
           <p className="small muted">{t('注册完成后,在钱包里选择「添加账户 → 账户名 + 密码」,输入账户名和 12 个单词即可导入。', 'After it is registered, use "Add account → account name + password" with the name and the 12 words.')}</p>
-          <button data-testid="ob-register-check" disabled={busy} onClick={() => void run(async () => {
+          <button data-testid="ob-register-check" disabled={busy || !ownerPw} onClick={() => void run(async () => {
             setCheckMsg(null);
             try {
-              await send({ type: 'importAccountPassword', name, password: phrase, walletPassword: walletPassword || wp || undefined });
+              await send({ type: 'importAccountPassword', name, password: phrase, walletPassword: ownerPw, requireOwnerKey: true });
               onDone({ imported: true, name });
             } catch (e) {
               setCheckMsg(shownError(e, t));

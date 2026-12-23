@@ -142,7 +142,7 @@ export function SecurityScreen({ state, accountId, onBack }: { state: WalletStat
           <button type="button" data-testid="security-reset" disabled={!changed} onClick={reset}>{t('还原', 'Reset')}</button>
           <button type="button" className="primary" data-testid="security-continue" disabled={watchOnly || !changed || previewRun.busy || !sat(owner) || !sat(active)} onClick={cont}>{previewRun.busy ? t('准备中…', 'Preparing…') : t('检查修改', 'Review changes')}</button>
         </div>
-        {view ? <AccountControlPanel state={state} accountId={accountId} accountName={view.name} watchOnly={watchOnly} hasOwnerKey={view.hasOwnerKey} onDone={() => { void reload(); }} /> : null}
+        {view ? <AccountControlPanel state={state} accountId={accountId} accountName={view.name} watchOnly={watchOnly} canControlOwner={view.canControlOwner} onDone={() => { void reload(); }} /> : null}
       </div>
     </div>
   );
