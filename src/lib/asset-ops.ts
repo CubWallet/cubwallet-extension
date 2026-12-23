@@ -54,6 +54,13 @@ export interface AssetOptionsInput {
   description: string;
   rewardPercent?: number;
   takerFeePercent?: number;
+  /** When omitted, create/update writes empty lists. Pass the current chain lists to keep them. */
+  whitelistAuthorities?: string[];
+  blacklistAuthorities?: string[];
+  whitelistMarkets?: string[];
+  blacklistMarkets?: string[];
+  /** Extra option extensions already on chain, kept unless reward/taker fees are set. */
+  extensions?: Record<string, unknown>;
 }
 
 export interface BitassetOptionsInput {
@@ -66,6 +73,9 @@ export interface BitassetOptionsInput {
   maintenanceCollateralRatio?: number;
   maximumShortSqueezeRatio?: number;
   initialCollateralRatio?: number;
+  marginCallFeeRatio?: number;
+  forceSettleFeePercent?: number;
+  blackSwanResponseMethod?: number;
 }
 
 const FEE = { amount: 0, asset_id: CORE_ASSET };
@@ -217,11 +227,26 @@ function op(name: string, data: Record<string, unknown>): Operation {
   return [id, data];
 }
 
+function idList(raw: string[] | undefined, kind: 'account' | 'asset'): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of raw ?? []) {
+    const v = String(id ?? '').trim();
+    if (!v) continue;
+    if (kind === 'account') idOk(v, '');
+    else assetOk(v, '');
+    if (seen.has(v)) continue;
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+}
+
 function optionsOf(o: AssetOptionsInput): Record<string, unknown> {
   validateMaxSupply(o.maxSupply);
   validateMarketFee(o.marketFeePercent, o.maxMarketFee);
   if (o.coreExchangeRate.base.amount === '0' || o.coreExchangeRate.quote.amount === '0') fail('手续费兑换率必须大于 0', 'Core exchange rate must be greater than 0');
-  const ext: Record<string, unknown> = {};
+  const ext: Record<string, unknown> = { ...(o.extensions && typeof o.extensions === 'object' && !Array.isArray(o.extensions) ? o.extensions : {}) };
   if (o.rewardPercent != null) ext.reward_percent = o.rewardPercent;
   if (o.takerFeePercent != null) ext.taker_fee_percent = o.takerFeePercent;
   return {
@@ -231,10 +256,10 @@ function optionsOf(o: AssetOptionsInput): Record<string, unknown> {
     issuer_permissions: o.issuerPermissions,
     flags: o.flags,
     core_exchange_rate: o.coreExchangeRate,
-    whitelist_authorities: [],
-    blacklist_authorities: [],
-    whitelist_markets: [],
-    blacklist_markets: [],
+    whitelist_authorities: idList(o.whitelistAuthorities, 'account'),
+    blacklist_authorities: idList(o.blacklistAuthorities, 'account'),
+    whitelist_markets: idList(o.whitelistMarkets, 'asset'),
+    blacklist_markets: idList(o.blacklistMarkets, 'asset'),
     description: o.description,
     extensions: ext,
   };
@@ -250,9 +275,18 @@ function bitassetOf(b: BitassetOptionsInput): Record<string, unknown> {
   if (b.maintenanceCollateralRatio != null) ext.maintenance_collateral_ratio = b.maintenanceCollateralRatio;
   if (b.maximumShortSqueezeRatio != null) ext.maximum_short_squeeze_ratio = b.maximumShortSqueezeRatio;
   if (b.initialCollateralRatio != null) ext.initial_collateral_ratio = b.initialCollateralRatio;
+  if (b.marginCallFeeRatio != null) ext.margin_call_fee_ratio = b.marginCallFeeRatio;
+  if (b.forceSettleFeePercent != null) ext.force_settle_fee_percent = b.forceSettleFeePercent;
+  if (b.blackSwanResponseMethod != null) ext.black_swan_response_method = b.blackSwanResponseMethod;
   for (const [k, n] of Object.entries(ext)) {
-    if (!Number.isInteger(n) || n < 1000 || n > 10000) fail('抵押率参数须在 100.0%–1000.0% 之间', 'Collateral ratio must be between 100.0% and 1000.0%');
-    void k;
+    if (k === 'black_swan_response_method') {
+      if (!Number.isInteger(n) || n < 0 || n > 2) fail('黑天鹅处理方式无效', 'Black swan response method is invalid');
+      continue;
+    }
+    if (!Number.isInteger(n) || n < 0 || n > 10000) fail('抵押率参数须在 0–10000 之间', 'Collateral ratio must be between 0 and 10000');
+    if ((k === 'maintenance_collateral_ratio' || k === 'maximum_short_squeeze_ratio' || k === 'initial_collateral_ratio') && (n < 1000 || n > 10000)) {
+      fail('抵押率参数须在 100.0%–1000.0% 之间', 'Collateral ratio must be between 100.0% and 1000.0%');
+    }
   }
   if (ext.maximum_short_squeeze_ratio != null && ext.maintenance_collateral_ratio != null && ext.maximum_short_squeeze_ratio > ext.maintenance_collateral_ratio) {
     fail('强制平仓比率不能高于维持抵押率', 'Short squeeze ratio cannot be above the maintenance ratio');

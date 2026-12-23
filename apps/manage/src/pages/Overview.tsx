@@ -4,6 +4,7 @@ import { assetManageTarget, loadOverview, type OverviewData } from '../lib/data'
 import { loadAccountTickets } from '../../../../src/background/extra-data';
 import { manageChain } from '../lib/chain-client';
 import { formatMoney, loadFiatPrices, type Fiat, type PricedBalance } from '../lib/valuation';
+import { applyTicketShare, type TicketSlice } from '../lib/holdings';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { AccountAvatar, AssetIcon, CapsuleTabs, Donut } from '../components/ui';
@@ -14,7 +15,7 @@ export function OverviewPage() {
   const t = useT();
   const s = useSession();
   const [data, setData] = useState<OverviewData | null>(null);
-  const [priced, setPriced] = useState<PricedBalance[]>([]);
+  const [priced, setPriced] = useState<Array<PricedBalance | TicketSlice>>([]);
   const [total, setTotal] = useState<number | null>(null);
   const [currency, setCurrency] = useState<Fiat>('CNY');
   const [tab, setTab] = useState<'assets' | 'positions'>('assets');
@@ -37,17 +38,17 @@ export function OverviewPage() {
       const rows = v?.rows ?? d.balances.map((b) => ({ ...b, units: Number(b.amount) / 10 ** b.precision, fiat: null, share: 0 }));
       const core = rows.find((b) => b.id === '1.3.0');
       const lockedUnits = Number(locked) / 1e5;
-      const extra = core?.fiat != null && core.units > 0 ? (core.fiat / core.units) * lockedUnits : null;
-      setPriced(rows);
-      setTicketFiat(extra);
-      setTotal(v?.total != null ? v.total + (extra ?? 0) : extra);
+      const ticketFiatNow = lockedUnits > 0 && core?.fiat != null && core.units > 0 ? (core.fiat / core.units) * lockedUnits : null;
+      const aligned = applyTicketShare(rows, ticketFiatNow, locked.toString(), t('锁仓票', 'Tickets'));
+      setPriced(aligned.rows);
+      setTicketFiat(ticketFiatNow);
+      setTotal(aligned.total);
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);
 
   const slices = useMemo(() => {
     const valued = priced.filter((r) => (r.fiat ?? 0) > 0);
-    if ((ticketFiat ?? 0) > 0) valued.push({ id: 'tickets', symbol: t('锁仓票', 'Tickets'), precision: 5, amount: lockedBts, units: Number(lockedBts) / 1e5, fiat: ticketFiat, share: 0 });
     valued.sort((a, b) => (b.fiat ?? 0) - (a.fiat ?? 0));
     const top = valued.slice(0, 5);
     const rest = valued.slice(5).reduce((s, r) => s + (r.fiat ?? 0), 0);
@@ -96,15 +97,16 @@ export function OverviewPage() {
           <div className="asset-list" data-testid="overview-balances">
             {priced.map((b) => (
               <button key={b.id} type="button" className="asset-row clickable" data-testid={`overview-asset-${b.symbol}`} onClick={() => {
+                if (b.id === 'tickets') { s.go('governance', { mode: 'tickets' }); return; }
                 void assetManageTarget(b.id, data.account.id).then((target) => {
                   if (target.section === 'overview') return;
                   if (target.section === 'pools') s.go('pools', { pool: target.pool });
                   else s.go(target.section, { asset: target.asset });
                 }).catch(() => {});
               }}>
-                <AssetIcon symbol={b.symbol} />
-                <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id}</div></div>
-                <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub">{b.share ? `${(b.share * 100).toFixed(1)}%` : '—'}</div></div>
+                <AssetIcon symbol={b.id === 'tickets' ? 'BTS' : b.symbol} />
+                <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id === 'tickets' ? t('锁仓票中的 BTS', 'BTS locked in tickets') : b.id}</div></div>
+                <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub" data-testid={`overview-share-${b.id}`}>{b.share ? `${(b.share * 100).toFixed(1)}%` : '—'}</div></div>
                 <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
               </button>
             ))}

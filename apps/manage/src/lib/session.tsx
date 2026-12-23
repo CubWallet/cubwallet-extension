@@ -5,6 +5,8 @@ import { lookupAccount, type AccountRef } from './data';
 import { manageHash, readRoute, writeRoute, type ManageRoute, type Section } from './router';
 import { chainInfo, connectedAccounts, requestAccounts, signAndBroadcast, waitForProvider, type Account, type NamedOp, type Provider } from './wallet';
 import type { Operation as ChainOp } from '../../../../src/lib/ops';
+import { EMPTY_PROPOSE, wrapAsProposal, type ProposeDraft } from './propose';
+import { loadProposalParams } from './proposal-data';
 
 interface Session {
   route: ManageRoute;
@@ -30,6 +32,8 @@ interface Session {
   sign: (ops: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]>) => Promise<string>;
   refreshKey: number;
   bump: () => void;
+  propose: ProposeDraft;
+  setPropose: (patch: Partial<ProposeDraft>) => void;
 }
 
 const Ctx = createContext<Session | null>(null);
@@ -51,6 +55,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [txNote, setTxNote] = useState<string | null>(null);
   const [txPending, setTxPending] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [propose, setProposeState] = useState<ProposeDraft>(EMPTY_PROPOSE);
+  const setPropose = useCallback((patch: Partial<ProposeDraft>) => setProposeState((cur) => ({ ...cur, ...patch })), []);
 
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
@@ -152,9 +158,26 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setTxNote(null);
     setTxPending(true);
     try {
+      let toSend: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]> = ops;
+      if (propose.on) {
+        const already = ops.every((op) => {
+          const head = op[0];
+          return head === 'proposal_create' || head === 22;
+        });
+        if (!already) {
+          const params = await loadProposalParams();
+          const payerRaw = (propose.payer || viewed.id).trim();
+          const payer = /^1\.2\.\d+$/.test(payerRaw) ? payerRaw : (await lookupAccount(payerRaw))?.id;
+          if (!payer) throw new Error('找不到提案手续费支付账户');
+          toSend = [wrapAsProposal({
+            operations: ops, feePayingAccount: payer, days: propose.days, review: propose.review,
+            maxLifetime: params.maxLifetime, headTime: params.headTime,
+          })];
+        }
+      }
       const before = await chain.db<Record<string, unknown>>('get_dynamic_global_properties').catch(() => null);
       const startHead = Number(before?.head_block_number ?? 0);
-      const r = await signAndBroadcast(provider, ops);
+      const r = await signAndBroadcast(provider, toSend);
       setTxNote(r.txid);
       const deadline = Date.now() + 24000;
       while (Date.now() < deadline) {
@@ -167,13 +190,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setTxPending(false);
     }
-  }, [provider, connected, viewed, walletNetwork, network]);
+  }, [provider, connected, viewed, walletNetwork, network, propose]);
 
   const value = useMemo<Session>(() => ({
     route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork,
     node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign,
-    refreshKey, bump: () => setRefreshKey((k) => k + 1),
-  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey]);
+    refreshKey, bump: () => setRefreshKey((k) => k + 1), propose, setPropose,
+  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey, propose, setPropose]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
