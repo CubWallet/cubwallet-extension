@@ -5,6 +5,11 @@
  * Immediate effects are what this transaction does to the signing account.
  * Operations nested in a proposal are reported separately and are not
  * applied to the immediate balance check.
+ *
+ * The insufficient-balance check walks operations in order. A pool exchange
+ * that succeeds credits at least min_to_receive, so a later operation in the
+ * same transaction can spend that minimum. A resting limit-order fill is not
+ * credited, because it may not happen inside this transaction.
  */
 import { formatAmount } from './amount';
 import { cloneAuthority, diffAuthority, totalWeight, walletControls, type Authority } from './authority';
@@ -174,8 +179,10 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
     } else list.push({ dir, amount, kind, tagZh, tagEn, ...(quote != null ? { quote } : {}) });
     book.set(assetId, list);
     if (deferred) return;
-    // A minimum or a limit-price full fill is not money you can spend in this transaction.
-    if (signed > 0n && (kind === 'max' || kind === 'floor' || kind === 'fill')) return;
+    // A pool min_to_receive is guaranteed if that operation succeeds, so later
+    // operations in this transaction may spend it. A limit-order fill may rest,
+    // and a pool-share receive is unknown, so those stay out of the spendable balance.
+    if (signed > 0n && (kind === 'max' || kind === 'fill')) return;
     steps.push({ assetId, delta: signed });
   };
 
