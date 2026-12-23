@@ -297,7 +297,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
             {showChart ? (
               <div className="limit-chart-panel" data-testid="order-chart-panel">
                 {chartBusy ? <div className="chart chart-empty muted">{t('加载图表…', 'Loading chart…')}</div> : (
-                  <PriceChart candles={priceInv ? candles.map(invertCandle) : candles} mode="line" span={7 * 86400} bucket={3600} lang={lang === 'en' ? 'en' : 'zh'} quote={priceInv ? (sellAst?.symbol ?? '') : (recvAst?.symbol ?? '')} />
+                  <PriceChart compact candles={priceInv ? candles.map(invertCandle) : candles} mode="line" span={7 * 86400} bucket={3600} lang={lang === 'en' ? 'en' : 'zh'} quote={priceInv ? (sellAst?.symbol ?? '') : (recvAst?.symbol ?? '')} />
                 )}
               </div>
             ) : null}

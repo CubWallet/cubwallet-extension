@@ -155,6 +155,10 @@ describe('limit order expiration and take profit', () => {
     expect(orders).not.toContain('当 1');
     expect(orders).toContain('order-chart-panel');
     expect(orders).toContain('PriceChart');
+    expect(orders).toContain('compact');
+    const chart = readFileSync(join(root, 'src/ui/price-chart.tsx'), 'utf8');
+    expect(chart).toContain('chart-ohlc');
+    expect(chart).toContain("compact || w < 420 ? [0.02, 0.5, 0.98]");
     expect(orders).toContain('priceInv && mid.mid ? 1 / mid.mid');
     const trade = readFileSync(join(root, 'apps/trade/src/components/TradePanel.tsx'), 'utf8');
     expect(trade).toContain('limit-pct-market');

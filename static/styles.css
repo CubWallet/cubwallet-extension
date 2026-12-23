@@ -429,13 +429,15 @@ body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px au
 .limit-cta { width: 100%; justify-content: center; padding: 16px; border-radius: 20px; font-size: 16px; font-weight: 700; margin-top: 4px; }
 .limit-hint { margin: 2px 8px 0; text-align: center; line-height: 1.4; }
 .limit-mid { margin-top: 2px; }
-.limit-chart-panel { background: var(--bg2); border-radius: 20px; padding: 8px; overflow: hidden; }
-.limit-chart-panel .chart { position: relative; height: 220px; overflow: hidden; }
+.limit-chart-panel { background: var(--bg2); border-radius: 20px; padding: 8px 8px 6px; }
+.limit-chart-panel .chart { position: relative; height: auto; }
+.limit-chart-panel .chart-plot { position: relative; height: 200px; }
 .limit-chart-panel .chart svg { display: block; }
-.limit-chart-panel .chart-empty { display: flex; height: 220px; align-items: center; justify-content: center; }
+.limit-chart-panel .chart-empty { display: flex; height: 200px; align-items: center; justify-content: center; }
 .limit-chart-panel .chart .grid { stroke: var(--line); stroke-dasharray: 2 4; }
-.limit-chart-panel .chart .axis { fill: var(--fg3); font-size: 11px; }
-.limit-chart-panel .ohlc { display: none; }
+.limit-chart-panel .chart .axis { fill: var(--fg3); font-size: 10px; }
+.limit-chart-panel .ohlc { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 2px 4px 8px; font-size: 12px; line-height: 1.4; }
+.limit-chart-panel .ohlc b { font-variant-numeric: tabular-nums; font-weight: 650; }
 .limit-chart-panel .up { color: var(--good); } .limit-chart-panel .down { color: var(--bad); }
 .limit-chart-panel .candle.up, .limit-chart-panel .vol.up, .limit-chart-panel .lastline.up { stroke: var(--good); fill: var(--good); }
 .limit-chart-panel .candle.down, .limit-chart-panel .vol.down, .limit-chart-panel .lastline.down { stroke: var(--bad); fill: var(--bad); }
