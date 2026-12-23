@@ -90,7 +90,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
             <li>{t('账户权限:查看和修改 active / owner 权限、多签阈值与备注密钥,支持在钱包内轮换密钥。', 'Account permissions: view and edit active / owner authorities, multi-sig thresholds and the memo key; rotate keys inside the wallet.')}</li>
             <li>{t('升级终身会员:支付一次性会费,成为终身会员。', 'Upgrade to lifetime member: pay the one-time fee to become a lifetime member.')}</li>
             <li>{t('闪电贷:创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。流动池、投票票和闪电贷资金池可以从列表里选,也可以手动填 ID。', 'Flash loan: create or manage a fund; a borrow always includes the matching repay in the same transaction. Pools, tickets and flash-loan funds can be picked from a list, or entered as an id.')}</li>
-            <li>{t('历史记录可以按类型、资产、方向和日期筛选,并导出当前筛选结果的 CSV 或 JSON。解锁后,有备注密钥时会在列表里显示解密后的备注,解密内容不会被保存。', 'History can be filtered by type, asset, direction and date, and the filtered rows exported as CSV or JSON. While unlocked, memos are decrypted in the list when the memo key is available; the plaintext is not stored.')}</li>
+            <li>{t('历史记录可以按类型、资产、方向和日期筛选。解锁后,有备注密钥时会在列表里显示解密后的备注,解密内容不会被保存。', 'History can be filtered by type, asset, direction and date. While unlocked, memos are decrypted in the list when the memo key is available; the plaintext is not stored.')}</li>
           </ul>
         </section>
       </div>

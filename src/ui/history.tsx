@@ -8,7 +8,7 @@ import type { WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import type { HistoryEntry, HistoryResult } from '../lib/messages';
 import { historyIcon } from '../lib/history-icons';
-import { filterHistory, HISTORY_GROUPS, historySummary, historyToCsv, historyToJson, type HistoryFilter } from '../lib/history-export';
+import { filterHistory, HISTORY_GROUPS, historySummary, type HistoryFilter } from '../lib/history-export';
 
 /** Round tinted badge with the operation's icon (shared by the list and the detail header). */
 export function TxIcon({ it, size = 16 }: { it: HistoryEntry; size?: number }) {
@@ -73,15 +73,6 @@ export function ActivityList({ accountId, network, focusId }: { accountId: strin
     void load(next, false).finally(() => { seeking.current = false; });
   }, [focusId, items, next, busy]);
   const shown = filterHistory(items, filter);
-  const download = (filename: string, mime: string, text: string) => {
-    const blob = new Blob([text], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
   return (
     <div className="activity" data-testid="history" data-source={meta?.source ?? ''} data-es-error={meta?.esError ?? ''}>
       <div className="history-filters" data-testid="history-filters">
@@ -102,10 +93,6 @@ export function ActivityList({ accountId, network, focusId }: { accountId: strin
           <input data-testid="history-filter-from" type="date" value={filter.from ?? ''} onChange={(e) => setFilter({ ...filter, from: e.target.value })} /></label>
         <label className="field"><span className="field-label">{t('到', 'To')}</span>
           <input data-testid="history-filter-to" type="date" value={filter.to ?? ''} onChange={(e) => setFilter({ ...filter, to: e.target.value })} /></label>
-      </div>
-      <div className="row wrap">
-        <button type="button" className="small-btn" data-testid="history-csv" disabled={!shown.length} onClick={() => download(`history-${accountId}.csv`, 'text/csv;charset=utf-8', historyToCsv(shown))}>{t('导出 CSV', 'Export CSV')}</button>
-        <button type="button" className="small-btn" data-testid="history-json" disabled={!shown.length} onClick={() => download(`history-${accountId}.json`, 'application/json', historyToJson(shown))}>{t('导出 JSON', 'Export JSON')}</button>
       </div>
       <ErrorBox error={error} />
       {!busy && meta && items.length === 0 ? <div className="empty">{t('暂无活动', 'No activity yet')}</div> : null}
