@@ -60,7 +60,7 @@ export const DEFAULT_NODE: Record<NetworkId, string> = {
   testnet: 'wss://testnet.dex.trading/',
 };
 /** Built-in RPCs removed from the shipped list; drop them from saved settings on load. */
-export const RETIRED_NODE_URLS = new Set(['wss://node.xbts.io/ws']);
+export const RETIRED_NODE_URLS = new Set(['wss://node.xbts.io/ws', 'wss://testnet.xbts.io/ws']);
 export const DEFAULT_ES: Record<NetworkId, string> = {
   mainnet: 'https://es.bitshares.dev',
   testnet: '', // no public testnet ES known

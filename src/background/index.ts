@@ -6,7 +6,7 @@ import '../lib/hardening';
  */
 import { errorEnOf, presentError } from '../lib/error-en';
 import { ChainClient, probeNode } from '../lib/chain';
-import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
+import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, RETIRED_NODE_URLS, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
 import { deriveAccountKeys, randomPrivateKey, parsePublicKey, parsePublicKeyAllowNull, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
@@ -105,10 +105,12 @@ async function ensureSettings(): Promise<Settings> {
       settingsCache = fresh;
     } else {
       settingsCache = await store.getSettings();
-      const storedMain = (raw.settings as Settings | undefined)?.networks?.mainnet;
+      const storedNets = (raw.settings as Settings | undefined)?.networks;
       const storedHasRetired = Boolean(
-        storedMain?.nodes?.some((n) => n.url === 'wss://node.xbts.io/ws')
-        || storedMain?.active === 'wss://node.xbts.io/ws',
+        storedNets && (Object.keys(storedNets) as NetworkId[]).some((id) => {
+          const ns = storedNets[id];
+          return ns?.nodes?.some((n) => RETIRED_NODE_URLS.has(n.url)) || (ns?.active != null && RETIRED_NODE_URLS.has(ns.active));
+        }),
       );
       if (storedHasRetired) await store.setSettings(settingsCache);
     }

@@ -11,6 +11,9 @@ describe('node settings', () => {
     expect(d.networks.mainnet.nodes.at(-1)!.url).toBe('ws://127.0.0.1:8090');
     expect(d.networks.mainnet.nodes.at(-1)!.builtin).toBe(true);
     expect(d.networks.testnet.nodes.at(-1)!.url).toBe('ws://127.0.0.1:8090');
+    expect(d.networks.testnet.nodes[0]!.url).toBe('wss://testnet.dex.trading/');
+    expect(d.networks.testnet.active).toBe('wss://testnet.dex.trading/');
+    expect(d.networks.testnet.nodes.map((n) => n.url)).not.toContain('wss://testnet.xbts.io/ws');
     expect(d.networks.mainnet.es).toBe('https://es.bitshares.dev');
     expect(d.networks.testnet.es).toBe('');
     expect(d.networks.testnet.nodes.length).toBeGreaterThan(0);
@@ -146,9 +149,35 @@ describe('node settings', () => {
     expect(urls).toContain('wss://api.bitshares.dev');
     expect(urls).toContain('wss://my-custom.example/ws');
     expect(s.networks.mainnet.active).toBe('wss://api.bitshares.dev');
-    expect(s.networks.testnet.nodes.map((n) => n.url)).toContain('wss://testnet.xbts.io/ws');
-    expect(s.networks.testnet.active).toBe('wss://testnet.xbts.io/ws');
+    expect(s.networks.testnet.nodes.map((n) => n.url)).not.toContain('wss://testnet.xbts.io/ws');
+    expect(s.networks.testnet.nodes.map((n) => n.url)).toContain('wss://testnet.dex.trading/');
+    expect(s.networks.testnet.nodes.map((n) => n.url)).toContain('ws://127.0.0.1:8090');
+    expect(s.networks.testnet.active).toBe('wss://testnet.dex.trading/');
     expect(defaultSettings().networks.mainnet.nodes.map((n) => n.url)).not.toContain('wss://node.xbts.io/ws');
+    expect(defaultSettings().networks.testnet.nodes.map((n) => n.url)).not.toContain('wss://testnet.xbts.io/ws');
+  });
+  it('drops retired wss://testnet.xbts.io/ws and keeps other custom testnet nodes', () => {
+    const stored = {
+      networks: {
+        testnet: {
+          nodes: [
+            { url: 'wss://testnet.dex.trading/', builtin: true },
+            { url: 'wss://testnet.xbts.io/ws', builtin: true },
+            { url: 'wss://my-testnet.example/ws' },
+            { url: 'ws://127.0.0.1:8090', builtin: true },
+          ],
+          active: 'wss://my-testnet.example/ws',
+          es: '',
+        },
+      },
+    };
+    const s = normalizeSettings(stored);
+    const urls = s.networks.testnet.nodes.map((n) => n.url);
+    expect(urls).not.toContain('wss://testnet.xbts.io/ws');
+    expect(urls).toContain('wss://testnet.dex.trading/');
+    expect(urls).toContain('wss://my-testnet.example/ws');
+    expect(urls).toContain('ws://127.0.0.1:8090');
+    expect(s.networks.testnet.active).toBe('wss://my-testnet.example/ws');
   });
   it('also drops wss://node.xbts.io/ws if it was saved without the builtin flag', () => {
     const stored = {

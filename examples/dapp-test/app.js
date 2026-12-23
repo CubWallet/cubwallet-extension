@@ -11,7 +11,7 @@ const NODES = {
   },
   '39f5e2ede1f8bc1a3a54a7914414e3779e33193f1f5693510e73cb7a87617447': {
     name: 'testnet', label: 'BitShares 测试网',
-    urls: ['wss://testnet.dex.trading/', 'wss://testnet.xbts.io/ws'],
+    urls: ['wss://testnet.dex.trading/'],
   },
 };
 
