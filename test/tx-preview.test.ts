@@ -10,6 +10,7 @@ import { ChangePreview } from '../src/ui/change-preview';
 
 const BTS = '1.3.0';
 const CNY = '1.3.113';
+const USD = '1.3.121';
 const MINE = 'BTS6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5GDW5CV';
 const OTHER = 'BTS8fjnhpyDZqrpQpmZQCHbNH7268o1xkAKLshBXcErzmvTwB9muZ';
 
@@ -22,6 +23,7 @@ function ctx(over: Partial<PreviewCtx> = {}): PreviewCtx {
     assets: {
       [BTS]: { symbol: 'BTS', precision: 5 },
       [CNY]: { symbol: 'CNY', precision: 4 },
+      [USD]: { symbol: 'USD', precision: 4 },
     },
     balances: { [BTS]: 1_000_000n, [CNY]: 50_000n },
     balancesLoaded: true,
@@ -186,6 +188,91 @@ describe('buildTxPreview balance changes', () => {
     ], ctx({ balances: { [BTS]: 100_000n } }));
     expect(laterOnly.insufficient).toEqual([]);
     expect(laterOnly.later[0]!.zh).toContain('减少 90');
+  });
+
+  it('does not flag a later hop that spends the previous pool minimum', () => {
+    const hop = (pool: string, sellAsset: string, sell: string, recvAsset: string, min: string) => op('liquidity_pool_exchange', {
+      fee: fee('1000'), account: '1.2.100', pool,
+      amount_to_sell: { amount: sell, asset_id: sellAsset },
+      min_to_receive: { amount: min, asset_id: recvAsset },
+    });
+    const funded = buildTxPreview([
+      hop('1.19.1', BTS, '10000000', CNY, '50000'),
+      hop('1.19.2', CNY, '50000', USD, '10000'),
+    ], ctx({ balances: { [BTS]: 20_000_000n, [CNY]: 0n, [USD]: 0n } }));
+    expect(funded.insufficient).toEqual([]);
+    expect(funded.immediate.map((l) => l.zh).join('\n')).toContain('至少增加 5 CNY');
+    expect(funded.immediate.map((l) => l.zh).join('\n')).toContain('兑换卖出 5 CNY');
+
+    const viaCore = buildTxPreview([
+      hop('1.19.3', CNY, '50000', BTS, '2000000'),
+      hop('1.19.4', BTS, '2000000', USD, '10000'),
+    ], ctx({ balances: { [BTS]: 5_000n, [CNY]: 50_000n, [USD]: 0n } }));
+    expect(viaCore.insufficient).toEqual([]);
+  });
+
+  it('still flags a later hop that spends more than the previous minimum plus the starting balance', () => {
+    const short = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('1000'), account: '1.2.100', pool: '1.19.1',
+        amount_to_sell: { amount: '10000000', asset_id: BTS },
+        min_to_receive: { amount: '50000', asset_id: CNY },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('1000'), account: '1.2.100', pool: '1.19.2',
+        amount_to_sell: { amount: '60000', asset_id: CNY },
+        min_to_receive: { amount: '10000', asset_id: USD },
+      }),
+    ], ctx({ balances: { [BTS]: 20_000_000n, [CNY]: 0n, [USD]: 0n } }));
+    expect(short.insufficient).toHaveLength(1);
+    expect(short.insufficient[0]!.zh).toContain('余额不足，交易会失败');
+    expect(short.insufficient[0]!.zh).toContain('CNY');
+    expect(short.insufficient[0]!.symbol).toBe('CNY');
+
+    const firstHopShort = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('1000'), account: '1.2.100', pool: '1.19.1',
+        amount_to_sell: { amount: '10000000', asset_id: BTS },
+        min_to_receive: { amount: '50000', asset_id: CNY },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('1000'), account: '1.2.100', pool: '1.19.2',
+        amount_to_sell: { amount: '50000', asset_id: CNY },
+        min_to_receive: { amount: '10000', asset_id: USD },
+      }),
+    ], ctx({ balances: { [BTS]: 1_000_000n, [CNY]: 0n, [USD]: 0n } }));
+    expect(firstHopShort.insufficient.some((row) => row.symbol === 'BTS' && row.zh.includes('余额不足，交易会失败'))).toBe(true);
+    expect(firstHopShort.insufficient.some((row) => row.symbol === 'CNY')).toBe(false);
+  });
+
+  it('lets a later transfer spend a pool minimum, but not an unfilled limit-order receive', () => {
+    const afterPool = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('1000'), account: '1.2.100', pool: '1.19.1',
+        amount_to_sell: { amount: '10000000', asset_id: BTS },
+        min_to_receive: { amount: '50000', asset_id: CNY },
+      }),
+      op('transfer', {
+        fee: fee('1000'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '50000', asset_id: CNY },
+      }),
+    ], ctx({ balances: { [BTS]: 20_000_000n, [CNY]: 0n } }));
+    expect(afterPool.insufficient).toEqual([]);
+
+    const afterOrder = buildTxPreview([
+      op('limit_order_create', {
+        fee: fee('1000'), seller: '1.2.100',
+        amount_to_sell: { amount: '10000000', asset_id: BTS },
+        min_to_receive: { amount: '50000', asset_id: CNY },
+      }),
+      op('transfer', {
+        fee: fee('1000'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '50000', asset_id: CNY },
+      }),
+    ], ctx({ balances: { [BTS]: 20_000_000n, [CNY]: 0n } }));
+    expect(afterOrder.insufficient).toHaveLength(1);
+    expect(afterOrder.insufficient[0]!.zh).toContain('余额不足，交易会失败');
+    expect(afterOrder.insufficient[0]!.symbol).toBe('CNY');
   });
 
   it('does not claim insufficient balance when the chain read failed', () => {
