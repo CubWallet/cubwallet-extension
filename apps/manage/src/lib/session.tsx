@@ -67,6 +67,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const raw = location.hash.replace(/^#\/?/, '');
+    const [pathPart, hashQuery] = raw.split('?');
+    const section = (pathPart ?? '').split('/').filter(Boolean)[0] ?? '';
+    const hq = new URLSearchParams(hashQuery ?? '');
+    const legacy = hq.get('mode') || hq.get('tab') || '';
+    if (section === 'governance' && legacy === 'vesting') {
+      writeRoute({ section: 'vesting', account: route.account, network: route.network ?? network }, true);
+    }
+  }, [route.section, route.mode, route.account, route.network, network]);
+
+  useEffect(() => {
     if (route.network && route.network !== network) setNetworkState(route.network);
   }, [route.network, network]);
 

@@ -128,6 +128,7 @@ describe('manage governance lists', () => {
     expect(gov).toContain("t('理事会', 'Committee')");
     expect(gov).toContain("t('预算项目', 'Workers')");
     expect(gov).toContain("t('锁仓票', 'Lock tickets')");
+    expect(gov).not.toContain("['vesting', t('锁仓余额', 'Vesting balances')]");
     expect(gov).toContain('witness-key-full');
     expect(gov).toContain('mono-secret');
     expect(gov).not.toContain('slice(0, 12)');

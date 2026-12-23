@@ -179,6 +179,12 @@ export function OverviewPage() {
               <div><div className="row-title">{t('提案 / 多签', 'Proposals')}</div><div className="row-sub">{proposalCount} {t('条待处理', 'open')}</div></div>
               <span className="ghost">{t('管理', 'Manage')}</span>
             </button>
+            <h3>{t('锁仓余额', 'Vesting balances')}</h3>
+            <button type="button" className="pos-row" data-testid="overview-vesting" onClick={() => s.go('vesting')}>
+              <AssetIcon symbol="BTS" />
+              <div><div className="row-title">{t('锁仓余额', 'Vesting balances')}</div><div className="row-sub">{t('查看并提取按锁仓期解锁的余额', 'View and claim balances that unlock over time')}</div></div>
+              <span className="ghost">{t('管理', 'Manage')}</span>
+            </button>
             <h3>{t('定期提款授权', 'Withdrawal permissions')}</h3>
             <button type="button" className="pos-row" data-testid="overview-withdraw" onClick={() => s.go('withdraw', { mode: 'given' })}>
               <AssetIcon symbol="BTS" />

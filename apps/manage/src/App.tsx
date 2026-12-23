@@ -12,6 +12,7 @@ import { CreditPage } from './pages/Credit';
 import { HtlcPage } from './pages/Htlc';
 import { ProposalsPage } from './pages/Proposals';
 import { GovernancePage } from './pages/Governance';
+import { VestingPage } from './pages/Vesting';
 import { PermissionsPage } from './pages/Permissions';
 import { WithdrawPage } from './pages/Withdraw';
 import { ProposeBar } from './components/propose';
@@ -26,6 +27,7 @@ const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfoli
   { id: 'htlc', zh: '哈希时间锁', en: 'Hash time lock', icon: 'hourglass', group: 'manage' },
   { id: 'proposals', zh: '提案 / 多签', en: 'Proposals', icon: 'contacts', group: 'manage' },
   { id: 'governance', zh: '治理', en: 'Governance', icon: 'ballot', group: 'manage' },
+  { id: 'vesting', zh: '锁仓余额', en: 'Vesting balances', icon: 'lock', group: 'manage' },
   { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'manage' },
   { id: 'withdraw', zh: '定期提款', en: 'Withdrawals', icon: 'history', group: 'manage' },
 ];
@@ -43,6 +45,7 @@ export function App() {
     : s.route.section === 'htlc' ? <HtlcPage />
     : s.route.section === 'proposals' ? <ProposalsPage />
     : s.route.section === 'governance' ? <GovernancePage />
+    : s.route.section === 'vesting' ? <VestingPage />
     : s.route.section === 'permissions' ? <PermissionsPage />
     : s.route.section === 'withdraw' ? <WithdrawPage />
     : <OverviewPage />;

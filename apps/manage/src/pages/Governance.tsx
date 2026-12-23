@@ -4,21 +4,20 @@ import { TICKET_TYPES } from '../../../../src/lib/defi-ops';
 import { diffVotes, isSelfVoting, type VoteKind } from '../../../../src/lib/voting';
 import { existingWorkerVotes } from '../../../../src/lib/workers';
 import { buildWitnessCreate, buildWitnessUpdate } from '../../../../src/lib/witness-ops';
-import { VESTING_KIND_LABEL } from '../../../../src/lib/vesting';
-import { loadAccountTickets, loadVestingBalances, type VestingRowView } from '../../../../src/background/extra-data';
+import { loadAccountTickets } from '../../../../src/background/extra-data';
 import { loadWitnessAccount } from '../../../../src/background/defi-data';
 import type { VoteCandidate, WitnessAccountView } from '../../../../src/lib/messages';
 import type { TicketChoice } from '../../../../src/lib/pickers';
-import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, CheckRow, DateTimeField, EmptyState, Icon, Pager, SubmitHint, TextField, useSubmitText } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, DateTimeField, EmptyState, Icon, Pager, SubmitHint, TextField, useSubmitText } from '../components/ui';
 import { manageChain } from '../lib/chain-client';
-import { loadCommitteeMember, loadOverview, lookupAccount, lookupAsset, type AssetRef } from '../lib/data';
+import { loadCommitteeMember, lookupAccount, lookupAsset, type AssetRef } from '../lib/data';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
-import { localInputToChainTime, localInputToChainTimeOrNow, nowLocalInput, plusDaysLocalInput } from '../lib/local-time';
+import { localInputToChainTime, nowLocalInput, plusDaysLocalInput } from '../lib/local-time';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { buildCommitteeMemberCreate, buildCommitteeMemberUpdate, buildVestingBalanceCreate, buildWorkerCreate, vestingPolicy, workerInitializer, type VestingPolicyKind, type WorkerInitKind } from '../lib/ops-build';
+import { buildCommitteeMemberCreate, buildCommitteeMemberUpdate, buildWorkerCreate, workerInitializer, type WorkerInitKind } from '../lib/ops-build';
 import { loadGovernanceBoard, type GovernanceBoard } from '../lib/governance-data';
 import {
   GOV_PAGE_SIZE, allocateWorkerBudget, buildVoteAccountUpdate, candidateSupported, defaultCandidateSort,
@@ -27,12 +26,12 @@ import {
   type CandidateSortKey, type SortDir, type WorkerPhaseFilter, type WorkerSortKey,
 } from '../lib/governance';
 
-type Tab = 'witnesses' | 'committee' | 'workers' | 'tickets' | 'vesting';
+type Tab = 'witnesses' | 'committee' | 'workers' | 'tickets';
 
 const TAB_ALIAS: Record<string, Tab> = {
   witnesses: 'witnesses', voting: 'witnesses', witness: 'witnesses',
   committee: 'committee', workers: 'workers', worker: 'workers',
-  tickets: 'tickets', vesting: 'vesting',
+  tickets: 'tickets',
 };
 
 function tabFromMode(mode: string): Tab {
@@ -53,7 +52,10 @@ export function GovernancePage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { setTab(tabFromMode(s.route.mode)); }, [s.route.mode]);
+  useEffect(() => {
+    if (s.route.mode === 'vesting') { s.go('vesting'); return; }
+    setTab(tabFromMode(s.route.mode));
+  }, [s.route.mode]);
 
   const reloadVotes = () => {
     if (!s.viewed) { setInfo(null); return; }
@@ -149,7 +151,6 @@ export function GovernancePage() {
             ['committee', t('理事会', 'Committee')],
             ['workers', t('预算项目', 'Workers')],
             ['tickets', t('锁仓票', 'Lock tickets')],
-            ['vesting', t('锁仓余额', 'Vesting balances')],
           ]}
           testid="gov-tabs"
         />
@@ -158,7 +159,6 @@ export function GovernancePage() {
       {tab === 'committee' ? <CommitteeTab info={info} votes={votes} onToggle={toggle} /> : null}
       {tab === 'workers' ? <WorkersTab info={info} votes={votes} onToggle={toggle} /> : null}
       {tab === 'tickets' ? <TicketsPanel startCreate={ticketCreate} onCreateConsumed={() => setTicketCreate(false)} /> : null}
-      {tab === 'vesting' ? <VestingPanel /> : null}
     </div>
   );
 }
@@ -637,140 +637,5 @@ function TicketsPanel({ startCreate, onCreateConsumed }: { startCreate?: boolean
       )}
       {err ? <div className="banner bad">{err}</div> : null}
     </section>
-  );
-}
-
-function VestingPanel() {
-  const t = useT();
-  const s = useSession();
-  const submitText = useSubmitText();
-  const [sub, setSub] = useState<'withdraw' | 'create'>('withdraw');
-  const [rows, setRows] = useState<VestingRowView[]>([]);
-  const [note, setNote] = useState<string | null>(null);
-  const [pick, setPick] = useState('');
-  const [amount, setAmount] = useState('');
-  const [query, setQuery] = useState('');
-  const [page, setPage] = useState(0);
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [showZero, setShowZero] = useState(false);
-  const reload = () => {
-    if (!s.viewed) { setRows([]); return; }
-    void loadVestingBalances(manageChain, s.viewed.id).then((book) => {
-      setRows(book.rows);
-      setNote(book.note.unsupported ? t('当前节点没有锁仓余额接口。', 'This node has no vesting-balance API.') : (book.note.error ?? null));
-    }, (e) => setErr((e as Error).message));
-  };
-  useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
-  const shown = rows.filter((r) => (showZero || BigInt(r.total) > 0n) && matchesQuery(query, r.id, r.symbol, r.kind, r.assetId));
-  const row = rows.find((r) => r.id === pick) ?? null;
-  const submit = async () => {
-    if (!s.viewed || !row) return;
-    setBusy(true); setErr(null);
-    try {
-      const raw = parseAmount(amount, row.precision);
-      if (raw > BigInt(row.withdrawable)) throw new Error(t('超过当前可提取数量', 'Above the amount withdrawable now'));
-      await s.sign([['vesting_balance_withdraw', { fee: FEE, vesting_balance: row.id, owner: s.viewed.id, amount: { amount: raw.toString(), asset_id: row.assetId } }]]);
-      reload();
-    } catch (e) { setErr((e as Error).message); }
-    finally { setBusy(false); }
-  };
-  return (
-    <section className="card stack" data-testid="gov-vesting">
-      <CapsuleTabs value={sub} onChange={setSub} items={[['withdraw', t('可提取', 'Withdrawable')], ['create', t('创建', 'Create')]]} testid="vesting-tabs" />
-      {sub === 'withdraw' ? (
-        <>
-          <p className="muted">{t('可提取数量按链上规则用当前时间计算。', 'Withdrawable amounts use chain time.')}</p>
-          {note ? <div className="banner">{note}</div> : null}
-          <TextField label={t('搜索锁仓余额', 'Search vesting balances')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} />
-          <CheckRow checked={showZero} onChange={() => setShowZero((v) => !v)} title={t('显示余额为 0 的记录', 'Show zero-balance records')} testid="vesting-show-zero" />
-          <div className="picker" data-testid="vesting-list" style={{ maxHeight: 'none' }}>
-            {pageSlice(shown, clampPage(page, shown.length)).length === 0 ? <EmptyState text={t('没有锁仓余额。', 'No vesting balances.')} action={t('去创建', 'Create one')} onAction={() => setSub('create')} testid="vesting-empty" /> : pageSlice(shown, clampPage(page, shown.length)).map((r) => {
-              const lab = VESTING_KIND_LABEL[r.kind];
-              return (
-                <button key={r.id} type="button" className={`pick-row ${pick === r.id ? 'on' : ''}`} data-testid="vesting-row" onClick={() => { setPick(r.id); setAmount(formatAmount(r.withdrawable, r.precision).replace(/,/g, '')); }}>
-                  <AssetIcon symbol={r.symbol} />
-                  <div>
-                    <div className="row-title">{lab ? t(lab.zh, lab.en) : r.kind} · {r.symbol}</div>
-                    <div className="row-sub">{r.id} · {t('总额', 'Total')} {formatAmount(r.total, r.precision)} · {t('现在可取', 'Withdrawable now')} {formatAmount(r.withdrawable, r.precision)}</div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-          <Pager page={clampPage(page, shown.length)} pages={pageCount(shown.length)} onChange={setPage} />
-          {row && BigInt(row.withdrawable) > 0n ? <AmountField label={t('提取数量', 'Amount to withdraw')} value={amount} onChange={setAmount} unit={row.symbol} icon={row.symbol} testid="vesting-amount" /> : null}
-          {err ? <div className="banner bad">{err}</div> : null}
-          <div className="actions"><button type="button" className="primary" data-testid="vesting-continue" disabled={!s.canSign || busy || !row || BigInt(row?.withdrawable ?? '0') <= 0n || !amount} onClick={() => void submit()}>{submitText}</button></div>
-        </>
-      ) : <VestingCreateForm />}
-    </section>
-  );
-}
-
-function VestingCreateForm() {
-  const t = useT();
-  const s = useSession();
-  const submitText = useSubmitText();
-  const [owner, setOwner] = useState('');
-  const [asset, setAsset] = useState<AssetRef | null>(null);
-  const [held, setHeld] = useState<AssetRef[]>([]);
-  const [amount, setAmount] = useState('');
-  const [kind, setKind] = useState<VestingPolicyKind>('cdd');
-  const [begin, setBegin] = useState(nowLocalInput());
-  const [cliffDays, setCliffDays] = useState('0');
-  const [durationDays, setDurationDays] = useState('30');
-  const [vestDays, setVestDays] = useState('180');
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { void lookupAsset('BTS').then((a) => { if (a) setAsset({ id: a.id, symbol: a.symbol, precision: a.precision }); }).catch(() => {}); }, [s.network]);
-  useEffect(() => { if (s.viewed && !owner) setOwner(s.viewed.name); }, [s.viewed?.name]);
-  useEffect(() => {
-    if (!s.viewed) { setHeld([]); return; }
-    void loadOverview(s.viewed).then((d) => setHeld(d.balances.map((b) => ({ id: b.id, symbol: b.symbol, precision: b.precision })))).catch(() => setHeld([]));
-  }, [s.viewed?.id, s.refreshKey]);
-  return (
-    <div className="stack" data-testid="vesting-create">
-      <h3>{t('创建锁仓余额', 'Create vesting balance')}</h3>
-      <p className="small muted">{t('线性释放按开始时间、悬崖期和总时长解锁。CDD 按币天累积，达到锁仓秒数后可领取。即时策略创建后即可提取。', 'Linear vesting unlocks after the start, cliff and duration. CDD vesting accrues coin-days until the vesting seconds are reached. Instant vesting can be withdrawn immediately.')}</p>
-      <TextField label={t('接收账户', 'Owner')} value={owner} onChange={setOwner} testid="vesting-owner" />
-      {held.length ? (
-        <div className="picker" data-testid="vesting-held-assets">
-          {held.map((a) => (
-            <button key={a.id} type="button" className={`pick-row ${asset?.id === a.id ? 'on' : ''}`} onClick={() => setAsset(a)}>
-              <AssetIcon symbol={a.symbol} />
-              <div><div className="row-title">{a.symbol}</div><div className="row-sub">{a.id}</div></div>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <AssetPickerField label={t('资产（可选择当前账户持有的任意资产）', 'Asset (any asset held by this account)')} value={asset} onChange={setAsset} testid="vesting-asset" />
-      <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="vesting-create-amount" />
-      <CapsuleTabs value={kind} onChange={setKind} items={[['cdd', t('CDD 币天', 'CDD')], ['linear', t('线性释放', 'Linear')], ['instant', t('即时', 'Instant')]]} />
-      {kind !== 'instant' ? <DateTimeField label={t('开始时间', 'Start')} value={begin} onChange={setBegin} testid="vesting-begin" /> : null}
-      {kind === 'linear' ? (
-        <div className="two-col">
-          <AmountField label={t('悬崖期（天）', 'Cliff (days)')} value={cliffDays} onChange={setCliffDays} />
-          <AmountField label={t('释放时长（天）', 'Duration (days)')} value={durationDays} onChange={setDurationDays} />
-        </div>
-      ) : null}
-      {kind === 'cdd' ? <AmountField label={t('锁仓天数', 'Vesting days')} value={vestDays} onChange={setVestDays} /> : null}
-      {err ? <div className="banner bad">{err}</div> : null}
-      <div className="actions"><button type="button" className="primary" data-testid="vesting-create-go" disabled={!s.canSign || busy || !amount} onClick={() => void (async () => {
-        if (!s.viewed || !asset) return;
-        setBusy(true); setErr(null);
-        try {
-          const acc = await lookupAccount(owner.trim() || s.viewed.name);
-          if (!acc) throw new Error(t('找不到接收账户', 'Owner not found'));
-          const start = localInputToChainTimeOrNow(begin);
-          const policy = vestingPolicy(kind, {
-            begin: start, cliffSec: Math.round(Number(cliffDays) * 86400), durationSec: Math.round(Number(durationDays) * 86400),
-            startClaim: start, vestingSec: Math.round(Number(vestDays) * 86400),
-          });
-          await s.sign([buildVestingBalanceCreate({ creator: s.viewed.id, owner: acc.id, assetId: asset.id, amount: parseAmount(amount, asset.precision), policy })]);
-        } catch (e) { setErr((e as Error).message); }
-        finally { setBusy(false); }
-      })()}>{submitText}</button></div>
-    </div>
   );
 }
