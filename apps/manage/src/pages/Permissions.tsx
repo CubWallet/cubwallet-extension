@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { cloneAuthority, type Authority } from '../../../../src/lib/authority';
 import { buildHolderAccountUpdate, holderForKind, NULL_ACCOUNT_ID, TEMP_ACCOUNT_ID } from '../../../../src/lib/account-control';
-import { isLifetimeMember } from '../../../../src/lib/defi-ops';
 import type { AccountOptions } from '../../../../src/lib/voting';
 import { accountsById, loadAccountObject, lookupAccount } from '../lib/data';
 import { useT } from '../lib/i18n';
@@ -39,8 +38,8 @@ export function PermissionsPage() {
   const t = useT();
   const s = useSession();
   const submitText = useSubmitText(t('保存更改', 'Save changes'));
-  const initialTab = s.route.mode === 'ltm' ? 'ltm' : s.route.mode === 'custom' ? 'custom' : s.route.mode === 'whitelist' ? 'whitelist' : 'active';
-  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'ltm' | 'risk' | 'custom' | 'whitelist'>(initialTab);
+  const initialTab = s.route.mode === 'custom' ? 'custom' : s.route.mode === 'whitelist' ? 'whitelist' : 'active';
+  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'risk' | 'custom' | 'whitelist'>(initialTab);
   const [customs, setCustoms] = useState<CustomAuthView[]>([]);
   const [customNote, setCustomNote] = useState<string | null>(null);
   const [caOp, setCaOp] = useState('0');
@@ -55,7 +54,6 @@ export function PermissionsPage() {
   const [editTo, setEditTo] = useState('');
   const [editWho, setEditWho] = useState('');
   const [loadedCa, setLoadedCa] = useState<{ enabled: boolean; from: string; to: string; who: string } | null>(null);
-  const [lifetime, setLifetime] = useState<boolean | null>(null);
   const [acc, setAcc] = useState<Record<string, unknown> | null>(null);
   const [owner, setOwner] = useState<Authority | null>(null);
   const [active, setActive] = useState<Authority | null>(null);
@@ -84,11 +82,10 @@ export function PermissionsPage() {
       setLoadedOwner(cloneAuthority(nextOwner));
       setLoadedActive(cloneAuthority(nextActive));
       setLoadedMemo(nextMemo);
-      setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));
     }).catch((e) => setErr((e as Error).message));
   }, [s.viewed?.id, s.refreshKey]);
   useEffect(() => {
-    if (s.route.mode === 'ltm') setTab('ltm');
+    if (s.route.mode === 'ltm') { s.go('overview', { mode: 'ltm' }); return; }
     if (s.route.mode === 'custom') setTab('custom');
     if (s.route.mode === 'whitelist') setTab('whitelist');
   }, [s.route.mode]);
@@ -188,7 +185,7 @@ export function PermissionsPage() {
           </div>
         </div>
         <div className="perm-tabbar">
-          <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('资金权限', 'Active')], ['owner', t('账户权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['whitelist', t('账户白名单管理', 'Account whitelist')], ['custom', t('自定义权限', 'Custom authority')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} testid="perm-tabs" />
+          <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('资金权限', 'Active')], ['owner', t('账户权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['whitelist', t('账户白名单管理', 'Account whitelist')], ['custom', t('自定义权限', 'Custom authority')], ['risk', t('高风险操作', 'High-risk actions')]]} testid="perm-tabs" />
           {editingAuth ? (
             <div className="perm-save-actions">
               <button type="button" className="ghost" data-testid="perm-reset" disabled={!dirty || busy} onClick={resetDraft}>{t('重置', 'Reset')}</button>
@@ -380,23 +377,6 @@ export function PermissionsPage() {
               } catch (e) { setErr((e as Error).message); }
               finally { setBusy(false); }
             })()}>{submitText}</button></div>
-          </div>
-        ) : null}
-        {tab === 'ltm' ? (
-          <div className="stack" data-testid="perm-ltm">
-            {lifetime ? <div className="banner ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div> : (
-              <>
-                <p>{t('升级为终身会员需要支付一次性会费，之后不必再缴年费。会费金额会在钱包确认页显示。', 'Upgrading to a lifetime member requires a one-time fee and no annual fee afterwards. The fee is shown on the wallet confirmation page.')}</p>
-                <div className="actions"><button type="button" className="primary" data-testid="ltm-continue" disabled={!s.canSign || busy || lifetime == null} onClick={() => void (async () => {
-                  if (!s.viewed) return;
-                  setBusy(true); setErr(null);
-                  try {
-                    await s.sign([['account_upgrade', { fee: FEE, account_to_upgrade: s.viewed.id, upgrade_to_lifetime_member: true, extensions: [] }]]);
-                  } catch (e) { setErr((e as Error).message); }
-                  finally { setBusy(false); }
-                })()}>{submitText}</button></div>
-              </>
-            )}
           </div>
         ) : null}
         {tab === 'risk' ? (

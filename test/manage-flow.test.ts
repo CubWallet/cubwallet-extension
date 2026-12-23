@@ -71,6 +71,8 @@ describe('manage flow pages', () => {
     expect(gov).toContain('DateTimeField');
     expect(gov).toContain('loadCommitteeMember');
     expect(gov).toContain("t('我创建的预算项目', 'Workers I created')");
+    expect(gov).toContain("s.go('overview', { mode: 'ltm' })");
+    expect(gov).not.toContain("s.go('permissions', { mode: 'ltm' })");
     const withdraw = read('../apps/manage/src/pages/Withdraw.tsx');
     expect(withdraw).toContain('DateTimeField');
     expect(withdraw).toContain("t('每天', 'Daily')");
@@ -85,6 +87,9 @@ describe('manage flow pages', () => {
     expect(perm).toContain('custom-enabled');
     expect(perm).toContain('perm-reset');
     expect(perm).not.toContain('shortKey');
+    expect(perm).not.toContain("t('终身会员', 'Lifetime member')");
+    expect(perm).not.toContain('perm-ltm');
+    expect(perm).toContain("s.go('overview', { mode: 'ltm' })");
     const auth = read('../apps/manage/src/components/auth.tsx');
     expect(auth).not.toContain('shortKey');
     expect(auth).toContain('perm-full-key');
@@ -94,6 +99,9 @@ describe('manage flow pages', () => {
     const overview = read('../apps/manage/src/pages/Overview.tsx');
     expect(overview).toContain("s.go('flash', { mode: 'mine' })");
     expect(overview).toContain("c.kind === 'offer' ? 'mine' : 'deals'");
+    expect(overview).toContain('overview-ltm');
+    expect(overview).toContain('account_upgrade');
+    expect(overview).toContain('ltm-continue');
     const propose = read('../apps/manage/src/components/propose.tsx');
     expect(propose).toContain('propose-active');
     const session = read('../apps/manage/src/lib/session.tsx');

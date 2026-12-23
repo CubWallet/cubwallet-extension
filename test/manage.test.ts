@@ -168,7 +168,8 @@ describe('extension manage entries', () => {
     expect(defi).toContain("section: 'governance'");
     expect(defi).toContain("mode: 'tickets'");
     expect(defi).toContain("mode: 'vesting'");
-    expect(defi).toContain("mode: 'ltm'");
+    expect(defi).toContain("section: 'overview', mode: 'ltm'");
+    expect(defi).not.toContain("section: 'permissions', mode: 'ltm'");
     expect(defi).not.toContain("onClick={() => open('credit')}");
     expect(defi).toContain('function LockForm');
     expect(defi).toContain('CreditScreen');

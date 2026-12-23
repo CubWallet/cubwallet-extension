@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
-import { assetManageTarget, loadOverview, type OverviewData } from '../lib/data';
+import { isLifetimeMember } from '../../../../src/lib/defi-ops';
+import { assetManageTarget, loadAccountObject, loadOverview, type OverviewData } from '../lib/data';
 import { loadAccountTickets, loadHtlcs } from '../../../../src/background/extra-data';
 import { manageChain } from '../lib/chain-client';
 import { listSametFunds } from '../lib/data';
@@ -10,13 +11,15 @@ import { formatMoney, loadFiatPrices, type Fiat, type PricedBalance } from '../l
 import { applyTicketShare, type TicketSlice } from '../lib/holdings';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
-import { AccountAvatar, AssetIcon, CapsuleTabs, Donut } from '../components/ui';
+import { FEE } from '../lib/wallet';
+import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, SubmitHint, useSubmitText } from '../components/ui';
 
 const COLORS = ['#3d6bff', '#12b886', '#f59f00', '#f06595', '#845ef7', '#15aabf', '#868e96'];
 
 export function OverviewPage() {
   const t = useT();
   const s = useSession();
+  const submitText = useSubmitText(t('升级终身会员', 'Upgrade to lifetime member'));
   const [data, setData] = useState<OverviewData | null>(null);
   const [priced, setPriced] = useState<Array<PricedBalance | TicketSlice>>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -29,10 +32,21 @@ export function OverviewPage() {
   const [htlcCount, setHtlcCount] = useState(0);
   const [proposalCount, setProposalCount] = useState(0);
   const [withdrawCount, setWithdrawCount] = useState(0);
+  const [lifetime, setLifetime] = useState<boolean | null>(null);
+  const [ltmBusy, setLtmBusy] = useState(false);
+  const [ltmErr, setLtmErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (s.route.mode !== 'ltm' || !data) return;
+    document.getElementById('overview-ltm')?.scrollIntoView({ block: 'start' });
+  }, [s.route.mode, data]);
   useEffect(() => {
     if (!s.viewed) return;
     let alive = true;
-    setData(null); setErr(null);
+    setData(null); setErr(null); setLifetime(null); setLtmErr(null);
+    void loadAccountObject(s.viewed.id).then((a) => {
+      if (!alive) return;
+      setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));
+    }).catch(() => { if (alive) setLifetime(null); });
     void loadOverview(s.viewed).then(async (d) => {
       if (!alive) return;
       setData(d);
@@ -105,6 +119,31 @@ export function OverviewPage() {
             ))}
           </div>
         </div>
+      </section>
+      <section className="card" data-testid="overview-ltm" id="overview-ltm">
+        <div className="page-head">
+          <div>
+            <h2>{t('终身会员', 'Lifetime member')}</h2>
+            <p className="muted">{t('查看当前账户的会员状态。升级后不必再缴年费。', 'See this account’s membership. After upgrading there is no annual fee.')}</p>
+          </div>
+        </div>
+        {lifetime == null ? <p className="muted">{t('正在读取会员状态…', 'Loading membership…')}</p> : lifetime ? (
+          <div className="banner ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div>
+        ) : (
+          <div className="stack">
+            <p>{t('升级为终身会员需要支付一次性会费，之后不必再缴年费。会费金额会在钱包确认页显示。', 'Upgrading to a lifetime member requires a one-time fee and no annual fee afterwards. The fee is shown on the wallet confirmation page.')}</p>
+            <div className="actions"><button type="button" className="primary" data-testid="ltm-continue" disabled={!s.canSign || ltmBusy} onClick={() => void (async () => {
+              if (!s.viewed) return;
+              setLtmBusy(true); setLtmErr(null);
+              try {
+                await s.sign([['account_upgrade', { fee: FEE, account_to_upgrade: s.viewed.id, upgrade_to_lifetime_member: true, extensions: [] }]]);
+              } catch (e) { setLtmErr((e as Error).message); }
+              finally { setLtmBusy(false); }
+            })()}>{submitText}</button></div>
+            <SubmitHint hint={!s.canSign ? s.signHint : null} />
+          </div>
+        )}
+        {ltmErr ? <div className="banner bad">{ltmErr}</div> : null}
       </section>
       <section className="card">
         <div className="page-head">

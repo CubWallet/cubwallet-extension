@@ -130,7 +130,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
             <span className="grow left"><b>{t('账户权限', 'Account permissions')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => openManage({ account: account.name, network: state.network, section: 'permissions', mode: 'ltm' })}>
+          <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => openManage({ account: account.name, network: state.network, section: 'overview', mode: 'ltm' })}>
             <span className="action-icon"><Icon name="shield" /></span>
             <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b></span>
             <Icon name="right" size={16} />
