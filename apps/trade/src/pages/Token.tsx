@@ -207,13 +207,16 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
               { id: 'about', label: t('关于', 'About') },
             ]} />
             {bottom === 'orders' ? (
-              !w.account ? <div className="empty-state small muted">{t('连接钱包后查看你在此市场的挂单', 'Connect your wallet to see your orders in this market')}</div> :
-              !myOrders.length ? <div className="empty-state small muted" data-testid="no-orders">{t('此市场没有挂单', 'No open orders in this market')}</div> : (
+              !w.account ? <div className="empty-state small muted">{t('连接钱包后查看你在此市场的挂单', 'Connect your wallet to see your orders in this market')}</div> : (
                 <>
-                  <div className="order-toolbar" data-testid="market-orders-toolbar">
-                    {checkedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(checkedOrders)} data-testid="cancel-selected">{t(`撤销所选 (${checkedOrders.length})`, `Cancel selected (${checkedOrders.length})`)}</button> : null}
-                    <button type="button" className="small-btn" onClick={() => setCancelOrders(myOrders)} data-testid="cancel-market">{t('撤销本市场全部挂单', 'Cancel all in this market')}</button>
-                  </div>
+                  {w.orders.length || myOrders.length ? (
+                    <div className="order-toolbar" data-testid="market-orders-toolbar">
+                      {checkedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(checkedOrders)} data-testid="cancel-selected">{t(`撤销所选 (${checkedOrders.length})`, `Cancel selected (${checkedOrders.length})`)}</button> : null}
+                      {myOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(myOrders)} data-testid="cancel-market">{t('撤销本市场全部挂单', 'Cancel all in this market')}</button> : null}
+                      {w.orders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(w.orders)} data-testid="cancel-all">{t('全撤', 'Cancel all')}</button> : null}
+                    </div>
+                  ) : null}
+                  {!myOrders.length ? <div className="empty-state small muted" data-testid="no-orders">{t('此市场没有挂单', 'No open orders in this market')}</div> : (
                   <div className="tbl-wrap"><table className="tbl" data-testid="open-orders">
                     <thead><tr>
                       <th className="check"><input ref={(el) => { if (el) el.indeterminate = checkedOrders.length > 0 && !allOn; }} type="checkbox" className="order-check" checked={allOn} onChange={() => setChecked(allOn ? new Set() : new Set(myOrders.map((o) => o.id)))} aria-label={t('全选挂单', 'Select all orders')} data-testid="market-check-all" /></th>
@@ -232,6 +235,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
                       </td></tr>;
                     })}</tbody>
                   </table></div>
+                  )}
                 </>
               )
             ) : bottom === 'pools' ? (

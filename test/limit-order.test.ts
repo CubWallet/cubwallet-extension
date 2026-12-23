@@ -144,6 +144,15 @@ describe('limit order expiration and take profit', () => {
     expect(orders).toContain('order-tp-once');
     expect(orders).toContain('order-tp-loop');
     expect(orders).toContain('order-days-forever');
+    expect(orders).toContain("useState('forever')");
+    expect(orders).toContain("DEFAULT_LIMIT_RECV_ID = '1.3.121'");
+    expect(orders).toContain("DEFAULT_LIMIT_RECV_SYMBOL = 'USD'");
+    expect(orders).toContain("useState(DEFAULT_LIMIT_RECV_SYMBOL)");
+    expect(orders).toContain('order-cancel-all');
+    expect(orders).toContain("t('全撤', 'Cancel all')");
+    expect(orders).not.toContain("useState('CNY')");
+    expect(orders).not.toContain("useState('28')");
+    expect(swap).toContain("useState<string | null>(() => (initialAsset && initialAsset !== '1.3.0' ? '1.3.0' : null))");
     expect(orders).toContain('order-pct-market');
     expect(orders).toContain('order-pct-${p}');
     expect(orders).toContain("t('市价', 'Market')");
@@ -166,6 +175,16 @@ describe('limit order expiration and take profit', () => {
     expect(trade).toContain("t('市价', 'Market')");
     expect(trade).toContain('markupLimitPrice');
     expect(trade).toContain("t('限价', 'Limit price')");
+    expect(trade).toContain('useState(true)');
+    expect(trade).toContain('limit-forever');
+    expect(trade).toContain('limit-tp-forever');
+    const token = readFileSync(join(root, 'apps/trade/src/pages/Token.tsx'), 'utf8');
+    expect(token).toContain('data-testid="cancel-all"');
+    expect(token).toContain("t('全撤', 'Cancel all')");
+    expect(token).toContain("const QUOTES = ['BTS', 'HONEST.USD', 'CNY', 'USD']");
+    expect(token).toContain("symbol === 'BTS' ? 'HONEST.USD'");
+    const portfolio = readFileSync(join(root, 'apps/trade/src/pages/Portfolio.tsx'), 'utf8');
+    expect(portfolio).toContain("t('全撤', 'Cancel all')");
   });
 
   it('converts market buckets into receive-per-sold candles and inverts them', async () => {

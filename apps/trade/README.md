@@ -22,21 +22,21 @@ The page **never handles private keys**:
   - Recent trades.
   - 24h change and volume, pool TVL, spread.
   - Quote selector: BTS, HONEST.USD, CNY, USD.
-  - Your open orders in that market, with cancel.
+  - Your open orders in that market, with cancel and cancel-all.
   - The pools that contain the token.
 - **Swap:**
   - Picks the best liquidity pool, with an exact quote using the wallet's `src/lib/swap.ts`.
   - Slippage 0.5 / 1 / 2 % or a custom value, minimum received, price impact warnings.
   - Signs `liquidity_pool_exchange`.
 - **Limit orders:**
-  - Defaults to the market mid price (bid/ask, else last trade, else pool price), with a 25–100 % balance shortcut and expiry in days.
+  - Defaults to the market mid price (bid/ask, else last trade, else pool price), with a 25–100 % balance shortcut. Limit and take-profit expiry default to never, and can be changed to a number of days.
   - Signs `limit_order_create`; cancelling signs `limit_order_cancel`.
 - **Portfolio** (`#/portfolio`):
   - Balances with USD values and 24h change.
   - Receive (收款): account name and ID with copy buttons, and a locally generated QR of the account name. Shown above Transfer, including on phones (Receive is display-only).
   - Transfer (转账) on desktop: send from holdings through the wallet confirmation.
   - Small and unpriced balances are folded away.
-  - Open orders with cancel, and a link to the account history in the block explorer.
+  - Open orders with cancel and cancel-all, and a link to the account history in the block explorer.
 - **Perps** (`#/perps`): a "Coming soon" page.
 - **UI language:** Chinese by default, with an English toggle (saved in `localStorage`).
 
