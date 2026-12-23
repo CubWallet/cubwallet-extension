@@ -64,6 +64,9 @@ export interface GridPlan {
   emptyIndex: number;
 }
 
+/** Compact on-chain adjustment: [unix seconds, 1=increase / 2=decrease, raw A, raw B]. */
+export type GridAdjustment = [number, 1 | 2, string, string];
+
 export interface GridConfig {
   v: 1;
   app: 'cubwallet';
@@ -79,6 +82,58 @@ export interface GridConfig {
   quote_per_grid: string;
   mark_base: number;
   created: number;
+  /** Position serial shown as #n. */
+  seq?: number;
+  /** Last update, unix seconds. */
+  upd?: number;
+  /** Cumulative deposited raw A / B. */
+  da?: string;
+  db?: string;
+  /** Cumulative withdrawn raw A / B. */
+  wa?: string;
+  wb?: string;
+  /** Initial deposit fallback used by older readers. */
+  aa?: string;
+  ab?: string;
+  /** Typical neighbor spread in bps (same units as on_fill.spread_percent). */
+  sb?: number;
+  adj?: GridAdjustment[];
+  depositedA?: string;
+  depositedB?: string;
+  withdrawnA?: string;
+  withdrawnB?: string;
+  amountA?: string;
+  amountB?: string;
+  spreadBps?: number;
+  updatedAt?: number;
+  createdAt?: number;
+  markerBase?: number;
+  gridCount?: number;
+  minPrice?: string;
+  maxPrice?: string;
+}
+
+export interface GridPosition {
+  id: string;
+  seq: number;
+  shortId: string;
+  pair: { assetA: string; assetB: string };
+  minPrice: string;
+  maxPrice: string;
+  gridCount: number;
+  spreadBps: number;
+  markerBase: number;
+  createdAt: number;
+  updatedAt: number;
+  depositedA: string;
+  depositedB: string;
+  withdrawnA: string;
+  withdrawnB: string;
+  amountA: string;
+  amountB: string;
+  adjustments: GridAdjustment[];
+  quotePerGrid: string;
+  config: GridConfig;
 }
 
 export interface LiveGridOrder {
@@ -165,6 +220,132 @@ export function newGridId(): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+export function shortGridId(id: string): string {
+  const hex = String(id ?? '').replace(/[^0-9a-f]/gi, '');
+  return (hex.slice(0, 6) || '000000').toLowerCase();
+}
+
+export function nextGridSeq(configs: Array<{ seq?: number }>): number {
+  let max = 0;
+  for (const row of configs) {
+    const n = Number(row.seq);
+    if (Number.isInteger(n) && n > max) max = n;
+  }
+  return max + 1;
+}
+
+function rawOr(value: unknown, fallback: string): string {
+  const text = value == null ? '' : String(value).trim();
+  return /^\d+$/.test(text) ? text : fallback;
+}
+
+function addRaw(a: string, b: string): string {
+  return (BigInt(rawOr(a, '0')) + BigInt(rawOr(b, '0'))).toString();
+}
+
+export function parseRawAllowZero(text: string, precision: number): bigint {
+  const t = String(text ?? '').trim();
+  if (!t) return 0n;
+  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('金额格式不正确');
+  const [i, f = ''] = t.split('.') as [string, string?];
+  if (f.length > precision) throw new Error(`该资产最多 ${precision} 位小数`);
+  return BigInt(i + f.padEnd(precision, '0'));
+}
+
+export function scaledPriceText(scaled: string): string {
+  try {
+    return formatPrice(BigInt(scaled));
+  } catch {
+    return scaled;
+  }
+}
+
+export function inPriceRange(currentPrice: string, minScaled: string, maxScaled: string): boolean {
+  try {
+    const current = parsePrice(currentPrice);
+    const min = BigInt(minScaled);
+    const max = BigInt(maxScaled);
+    return current >= min && current <= max;
+  } catch {
+    return false;
+  }
+}
+
+export function rangeRatio(currentPrice: string, minScaled: string, maxScaled: string): number {
+  try {
+    const current = Number(formatPrice(parsePrice(currentPrice)));
+    const min = Number(formatPrice(BigInt(minScaled)));
+    const max = Number(formatPrice(BigInt(maxScaled)));
+    if (!(max > min) || !Number.isFinite(current)) return 0;
+    return Math.min(1, Math.max(0, (current - min) / (max - min)));
+  } catch {
+    return 0;
+  }
+}
+
+export function averageSpreadBps(plan: GridPlan): number {
+  const spreads = plan.cells.filter((c) => c.side !== 'empty').map((c) => c.spreadPercent);
+  if (!spreads.length) return 1;
+  return Math.max(1, Math.round(spreads.reduce((s, n) => s + n, 0) / spreads.length));
+}
+
+export function normalizeGridConfig(raw: GridConfig, fallback?: { amountA?: string; amountB?: string; seq?: number }): GridPosition {
+  const amountA = rawOr(raw.aa ?? raw.amountA, rawOr(fallback?.amountA, '0'));
+  const amountB = rawOr(raw.ab ?? raw.amountB, rawOr(fallback?.amountB, '0'));
+  const depositedA = rawOr(raw.da ?? raw.depositedA, amountA);
+  const depositedB = rawOr(raw.db ?? raw.depositedB, amountB);
+  const withdrawnA = rawOr(raw.wa ?? raw.withdrawnA, '0');
+  const withdrawnB = rawOr(raw.wb ?? raw.withdrawnB, '0');
+  const seq = Number.isInteger(Number(raw.seq)) && Number(raw.seq) > 0 ? Number(raw.seq) : (fallback?.seq ?? 1);
+  const createdAt = Number(raw.createdAt ?? raw.created) || 0;
+  const updatedAt = Number(raw.upd ?? raw.updatedAt ?? createdAt) || createdAt;
+  const spreadBps = Number(raw.sb ?? raw.spreadBps);
+  const adjustments = Array.isArray(raw.adj) ? raw.adj.filter(isAdjustment).slice(-5) : [];
+  const config: GridConfig = {
+    ...raw,
+    seq,
+    upd: updatedAt,
+    da: depositedA,
+    db: depositedB,
+    wa: withdrawnA,
+    wb: withdrawnB,
+    aa: amountA,
+    ab: amountB,
+    sb: Number.isInteger(spreadBps) && spreadBps > 0 ? spreadBps : 1,
+    adj: adjustments,
+  };
+  return {
+    id: raw.id,
+    seq,
+    shortId: shortGridId(raw.id),
+    pair: { assetA: raw.base, assetB: raw.quote },
+    minPrice: scaledPriceText(raw.min_price),
+    maxPrice: scaledPriceText(raw.max_price),
+    gridCount: raw.grid_n,
+    spreadBps: config.sb ?? 1,
+    markerBase: raw.mark_base,
+    createdAt,
+    updatedAt,
+    depositedA,
+    depositedB,
+    withdrawnA,
+    withdrawnB,
+    amountA,
+    amountB,
+    adjustments,
+    quotePerGrid: raw.quote_per_grid,
+    config,
+  };
+}
+
+function isAdjustment(row: unknown): row is GridAdjustment {
+  return Array.isArray(row) && row.length >= 4 && Number.isInteger(Number(row[0])) && (row[1] === 1 || row[1] === 2) && /^\d+$/.test(String(row[2])) && /^\d+$/.test(String(row[3]));
+}
+
+function pushAdjustment(list: GridAdjustment[] | undefined, next: GridAdjustment): GridAdjustment[] {
+  return [...(list ?? []).filter(isAdjustment), next].slice(-5);
+}
+
 export function allocateMarkBase(used: Iterable<number>, gridN: number): number {
   const taken = new Set([...used].filter((n) => Number.isInteger(n)));
   for (let base = GRID_MARK_ORIGIN; base + gridN < GRID_MARK_LIMIT; base += gridN) {
@@ -247,8 +428,137 @@ export function planGrid(input: {
   };
 }
 
-export function buildGridConfig(plan: GridPlan, id: string, created = Math.floor(Date.now() / 1000)): GridConfig {
+function splitRaw(total: bigint, n: number): bigint[] {
+  if (n <= 0) return [];
+  const each = total / BigInt(n);
+  let rem = total % BigInt(n);
+  return Array.from({ length: n }, () => {
+    const extra = rem > 0n ? 1n : 0n;
+    if (rem > 0n) rem -= 1n;
+    return each + extra;
+  });
+}
+
+/** Place a grid from total deposited A (base) and B (quote), splitting each side evenly. */
+export function planGridFromDeposits(input: {
+  base: GridAsset;
+  quote: GridAsset;
+  minPrice: string;
+  maxPrice: string;
+  currentPrice: string;
+  gridN: number;
+  depositA: string;
+  depositB: string;
+  markBase: number;
+  raw?: boolean;
+}): GridPlan {
+  if (input.base.id === input.quote.id) throw new Error('请选择两个不同的资产');
+  const gridN = Math.floor(Number(input.gridN));
+  if (!Number.isInteger(gridN) || gridN < GRID_MIN_CELLS || gridN > GRID_MAX_CELLS) {
+    throw new Error(`格数须在 ${GRID_MIN_CELLS} 到 ${GRID_MAX_CELLS} 之间`);
+  }
+  const minScaled = parsePrice(input.minPrice);
+  const maxScaled = parsePrice(input.maxPrice);
+  const current = parsePrice(input.currentPrice);
+  if (maxScaled <= minScaled) throw new Error('最高价必须高于最低价');
+  const depositA = input.raw ? BigInt(rawOr(input.depositA, '0')) : parseRawAllowZero(input.depositA, input.base.precision);
+  const depositB = input.raw ? BigInt(rawOr(input.depositB, '0')) : parseRawAllowZero(input.depositB, input.quote.precision);
+  if (depositA <= 0n && depositB <= 0n) throw new Error('请至少投入一种资产');
+
+  const sides: Array<GridCell['side']> = [];
+  let emptyIndex = -1;
+  for (let i = 0; i < gridN; i++) {
+    const price = gridPrice(minScaled, maxScaled, gridN, i);
+    if (price > current) sides.push('sell');
+    else if (price < current) sides.push('buy');
+    else {
+      sides.push('empty');
+      if (emptyIndex < 0) emptyIndex = i;
+    }
+  }
+  const sellIdx = sides.map((s, i) => (s === 'sell' ? i : -1)).filter((i) => i >= 0);
+  const buyIdx = sides.map((s, i) => (s === 'buy' ? i : -1)).filter((i) => i >= 0);
+  if (sellIdx.length && depositA <= 0n) throw new Error(`当前区间需要投入 ${input.base.symbol}`);
+  if (buyIdx.length && depositB <= 0n) throw new Error(`当前区间需要投入 ${input.quote.symbol}`);
+  const sellShares = splitRaw(depositA, sellIdx.length);
+  const buyShares = splitRaw(depositB, buyIdx.length);
+  if (sellShares.some((n) => n <= 0n) || buyShares.some((n) => n <= 0n)) throw new Error('投入数量太小，无法均匀分到每一格');
+
+  const cells: GridCell[] = [];
+  let needBase = 0n;
+  let needQuote = 0n;
+  let quotePerGrid = 0n;
+  let sellCursor = 0;
+  let buyCursor = 0;
+  for (let i = 0; i < gridN; i++) {
+    const price = gridPrice(minScaled, maxScaled, gridN, i);
+    const side = sides[i]!;
+    const neighborIndex = side === 'sell' ? Math.max(0, i - 1) : side === 'buy' ? Math.min(gridN - 1, i + 1) : i;
+    const neighborPrice = gridPrice(minScaled, maxScaled, gridN, neighborIndex);
+    let sellAmount = 0n;
+    let receiveAmount = 0n;
+    let spread = 1;
+    if (side === 'sell') {
+      sellAmount = sellShares[sellCursor++]!;
+      receiveAmount = quoteForBase(sellAmount, price, input.base.precision, input.quote.precision);
+      let neighborBase = sellAmount;
+      try { neighborBase = neighborPrice === price ? sellAmount : baseForQuote(receiveAmount, neighborPrice, input.base.precision, input.quote.precision); } catch { neighborBase = sellAmount; }
+      spread = spreadForNeighbor(sellAmount, receiveAmount, neighborBase > 0n ? neighborBase : 1n);
+      needBase += sellAmount;
+    } else if (side === 'buy') {
+      sellAmount = buyShares[buyCursor++]!;
+      receiveAmount = baseForQuote(sellAmount, price, input.base.precision, input.quote.precision);
+      let neighborQuote = sellAmount;
+      try { neighborQuote = neighborPrice === price ? sellAmount : quoteForBase(receiveAmount, neighborPrice, input.base.precision, input.quote.precision); } catch { neighborQuote = sellAmount; }
+      spread = spreadForNeighbor(sellAmount, receiveAmount, neighborQuote > sellAmount ? neighborQuote : sellAmount + 1n);
+      needQuote += sellAmount;
+      if (quotePerGrid === 0n) quotePerGrid = sellAmount;
+    }
+    cells.push({
+      index: i,
+      price: formatPrice(price),
+      side,
+      sellAmount: sellAmount.toString(),
+      sellAsset: side === 'buy' ? input.quote.id : input.base.id,
+      receiveAmount: receiveAmount.toString(),
+      receiveAsset: side === 'buy' ? input.base.id : input.quote.id,
+      spreadPercent: spread,
+      mark: input.markBase + i,
+    });
+  }
+  if (!cells.some((c) => c.side !== 'empty')) throw new Error('当前价格下没有可挂的格子，请调整区间');
+  if (quotePerGrid <= 0n) {
+    const sell = cells.find((c) => c.side === 'sell');
+    quotePerGrid = sell ? BigInt(sell.receiveAmount) : 1n;
+  }
+  return {
+    base: input.base,
+    quote: input.quote,
+    minPrice: formatPrice(minScaled),
+    maxPrice: formatPrice(maxScaled),
+    currentPrice: formatPrice(current),
+    gridN,
+    quotePerGrid: quotePerGrid.toString(),
+    cells,
+    needBase: needBase.toString(),
+    needQuote: needQuote.toString(),
+    markBase: input.markBase,
+    emptyIndex,
+  };
+}
+
+export function buildGridConfig(plan: GridPlan, id: string, created = Math.floor(Date.now() / 1000), extra?: {
+  seq?: number;
+  depositedA?: string;
+  depositedB?: string;
+  withdrawnA?: string;
+  withdrawnB?: string;
+  updated?: number;
+  adjustments?: GridAdjustment[];
+}): GridConfig {
   if (!/^[0-9a-f]{32}$/.test(id)) throw new Error('网格编号无效');
+  const depositedA = extra?.depositedA ?? plan.needBase;
+  const depositedB = extra?.depositedB ?? plan.needQuote;
   return {
     v: 1,
     app: 'cubwallet',
@@ -264,6 +574,16 @@ export function buildGridConfig(plan: GridPlan, id: string, created = Math.floor
     quote_per_grid: plan.quotePerGrid,
     mark_base: plan.markBase,
     created,
+    seq: extra?.seq ?? 1,
+    upd: extra?.updated ?? created,
+    da: depositedA,
+    db: depositedB,
+    wa: extra?.withdrawnA ?? '0',
+    wb: extra?.withdrawnB ?? '0',
+    aa: plan.needBase,
+    ab: plan.needQuote,
+    sb: averageSpreadBps(plan),
+    adj: extra?.adjustments ?? [],
   };
 }
 
@@ -283,7 +603,9 @@ export function decodeGridStorage(hex: string): { catalog: string; remove: boole
     let config: GridConfig | null = null;
     if (entry.value) {
       const parsed = JSON.parse(entry.value) as GridConfig;
-      if (parsed?.kind === 'grid' && parsed.app === 'cubwallet' && parsed.id === entry.key) config = parsed;
+      if (parsed?.kind === 'grid' && parsed.app === 'cubwallet' && parsed.id === entry.key) {
+        config = normalizeGridConfig(parsed).config;
+      }
     }
     return { catalog: map.catalog, remove: map.remove, id: entry.key, config };
   } catch {
@@ -375,6 +697,223 @@ export function cancelGridOperations(accountId: string, orderIds: string[], conf
   }
   if (!ops.length) throw new Error('这个网格没有可撤的挂单');
   return ops;
+}
+
+export function lockedFromOrders(orders: LiveGridOrder[], assetA: string, assetB: string): { amountA: string; amountB: string } {
+  let amountA = 0n;
+  let amountB = 0n;
+  for (const order of orders) {
+    const sold = BigInt(rawOr(order.sellAmount, '0'));
+    if (order.sellAsset === assetA) amountA += sold;
+    else if (order.sellAsset === assetB) amountB += sold;
+  }
+  return { amountA: amountA.toString(), amountB: amountB.toString() };
+}
+
+export function rawToUnits(raw: string, precision: number): number {
+  return Number(BigInt(rawOr(raw, '0'))) / 10 ** precision;
+}
+
+export interface GridEarnings {
+  lockedA: string;
+  lockedB: string;
+  depositedA: string;
+  depositedB: string;
+  withdrawnA: string;
+  withdrawnB: string;
+  netA: string;
+  netB: string;
+  currentQuote: number;
+  withdrawnQuote: number;
+  totalQuote: number;
+  hodlQuote: number;
+  excessQuote: number;
+  excessPct: number | null;
+}
+
+export function computeGridEarnings(input: {
+  lockedA: string;
+  lockedB: string;
+  depositedA: string;
+  depositedB: string;
+  withdrawnA: string;
+  withdrawnB: string;
+  currentPrice: string;
+  precisionA: number;
+  precisionB: number;
+}): GridEarnings {
+  const price = Number(input.currentPrice);
+  if (!Number.isFinite(price) || price <= 0) throw new Error('当前价格无效');
+  const lockedA = rawOr(input.lockedA, '0');
+  const lockedB = rawOr(input.lockedB, '0');
+  const depositedA = rawOr(input.depositedA, '0');
+  const depositedB = rawOr(input.depositedB, '0');
+  const withdrawnA = rawOr(input.withdrawnA, '0');
+  const withdrawnB = rawOr(input.withdrawnB, '0');
+  const netA = (BigInt(lockedA) + BigInt(withdrawnA) - BigInt(depositedA)).toString();
+  const netB = (BigInt(lockedB) + BigInt(withdrawnB) - BigInt(depositedB)).toString();
+  const quoteOf = (a: string, b: string) => rawToUnits(a, input.precisionA) * price + rawToUnits(b, input.precisionB);
+  const currentQuote = quoteOf(lockedA, lockedB);
+  const withdrawnQuote = quoteOf(withdrawnA, withdrawnB);
+  const totalQuote = currentQuote + withdrawnQuote;
+  const hodlQuote = quoteOf(depositedA, depositedB);
+  const excessQuote = totalQuote - hodlQuote;
+  return {
+    lockedA, lockedB, depositedA, depositedB, withdrawnA, withdrawnB, netA, netB,
+    currentQuote, withdrawnQuote, totalQuote, hodlQuote, excessQuote,
+    excessPct: hodlQuote > 0 ? excessQuote / hodlQuote : null,
+  };
+}
+
+function cancelOps(accountId: string, orderIds: string[]): Array<[string, Record<string, unknown>]> {
+  return orderIds.map((id) => ['limit_order_cancel', {
+    fee: { amount: 0, asset_id: '1.3.0' },
+    fee_paying_account: accountId,
+    order: id,
+    extensions: [],
+  }]);
+}
+
+function customOp(accountId: string, config: GridConfig, remove = false): [string, Record<string, unknown>] {
+  return ['custom', {
+    fee: { amount: 0, asset_id: '1.3.0' },
+    payer: accountId,
+    required_auths: [],
+    id: 0,
+    data: encodeGridStorage(config, remove),
+  }];
+}
+
+function createOps(plan: GridPlan, accountId: string): Array<[string, Record<string, unknown>]> {
+  return buildGridOperations(plan, accountId, buildGridConfig(plan, '0'.repeat(32), 0)).filter((op) => op[0] === 'limit_order_create');
+}
+
+export function increaseGridOperations(input: {
+  accountId: string;
+  position: GridPosition;
+  orders: LiveGridOrder[];
+  plan: GridPlan;
+  addA: string;
+  addB: string;
+  now?: number;
+}): Array<[string, Record<string, unknown>]> {
+  if (!/^1\.2\.\d+$/.test(input.accountId)) throw new Error('挂单账户无效');
+  const addA = rawOr(input.addA, '0');
+  const addB = rawOr(input.addB, '0');
+  if (BigInt(addA) <= 0n && BigInt(addB) <= 0n) throw new Error('请填写要追加的资产数量');
+  const now = input.now ?? Math.floor(Date.now() / 1000);
+  const next = normalizeGridConfig({
+    ...input.position.config,
+    da: addRaw(input.position.depositedA, addA),
+    db: addRaw(input.position.depositedB, addB),
+    wa: input.position.withdrawnA,
+    wb: input.position.withdrawnB,
+    upd: now,
+    sb: averageSpreadBps(input.plan),
+    quote_per_grid: input.plan.quotePerGrid,
+    adj: pushAdjustment(input.position.adjustments, [now, 1, addA, addB]),
+  }).config;
+  const ops = [
+    ...cancelOps(input.accountId, input.orders.map((o) => o.id)),
+    ...createOps(input.plan, input.accountId),
+    customOp(input.accountId, next),
+  ];
+  if (ops.length < 2) throw new Error('增加资金后没有可挂的网格单');
+  return ops;
+}
+
+export function previewDecrease(lockedA: string, lockedB: string, percent: number): {
+  withdrawA: string; withdrawB: string; remainA: string; remainB: string;
+} {
+  if (!Number.isInteger(percent) || percent < 1 || percent > 99) throw new Error('提取比例须在 1% 到 99% 之间，全部退出请删除仓位');
+  const a = BigInt(rawOr(lockedA, '0'));
+  const b = BigInt(rawOr(lockedB, '0'));
+  const withdrawA = (a * BigInt(percent)) / 100n;
+  const withdrawB = (b * BigInt(percent)) / 100n;
+  return {
+    withdrawA: withdrawA.toString(),
+    withdrawB: withdrawB.toString(),
+    remainA: (a - withdrawA).toString(),
+    remainB: (b - withdrawB).toString(),
+  };
+}
+
+export function decreaseGridOperations(input: {
+  accountId: string;
+  position: GridPosition;
+  orders: LiveGridOrder[];
+  plan: GridPlan | null;
+  withdrawA: string;
+  withdrawB: string;
+  now?: number;
+}): Array<[string, Record<string, unknown>]> {
+  if (!/^1\.2\.\d+$/.test(input.accountId)) throw new Error('挂单账户无效');
+  if (!input.orders.length) throw new Error('当前没有可提取的挂单资产');
+  const now = input.now ?? Math.floor(Date.now() / 1000);
+  const next = normalizeGridConfig({
+    ...input.position.config,
+    da: input.position.depositedA,
+    db: input.position.depositedB,
+    wa: addRaw(input.position.withdrawnA, input.withdrawA),
+    wb: addRaw(input.position.withdrawnB, input.withdrawB),
+    upd: now,
+    sb: input.plan ? averageSpreadBps(input.plan) : input.position.spreadBps,
+    quote_per_grid: input.plan?.quotePerGrid ?? input.position.quotePerGrid,
+    adj: pushAdjustment(input.position.adjustments, [now, 2, rawOr(input.withdrawA, '0'), rawOr(input.withdrawB, '0')]),
+  }).config;
+  const creates = input.plan ? createOps(input.plan, input.accountId) : [];
+  return [
+    ...cancelOps(input.accountId, input.orders.map((o) => o.id)),
+    ...creates,
+    customOp(input.accountId, next),
+  ];
+}
+
+export function deleteGridOperations(accountId: string, orderIds: string[], config: GridConfig): Array<[string, Record<string, unknown>]> {
+  return cancelGridOperations(accountId, orderIds, config);
+}
+
+export function planRemainingGrid(input: {
+  base: GridAsset;
+  quote: GridAsset;
+  minPrice: string;
+  maxPrice: string;
+  currentPrice: string;
+  gridN: number;
+  remainA: string;
+  remainB: string;
+  markBase: number;
+}): GridPlan | null {
+  const remainA = BigInt(rawOr(input.remainA, '0'));
+  const remainB = BigInt(rawOr(input.remainB, '0'));
+  if (remainA <= 0n && remainB <= 0n) return null;
+  try {
+    return planGridFromDeposits({
+      ...input,
+      depositA: remainA.toString(),
+      depositB: remainB.toString(),
+      raw: true,
+    });
+  } catch {
+    const current = parsePrice(input.currentPrice);
+    const minScaled = parsePrice(input.minPrice);
+    const maxScaled = parsePrice(input.maxPrice);
+    let sells = 0;
+    let buys = 0;
+    for (let i = 0; i < input.gridN; i++) {
+      const price = gridPrice(minScaled, maxScaled, input.gridN, i);
+      if (price > current) sells += 1;
+      else if (price < current) buys += 1;
+    }
+    const useA = sells > 0 && remainA > 0n ? remainA.toString() : '0';
+    const useB = buys > 0 && remainB > 0n ? remainB.toString() : '0';
+    if (useA === '0' && useB === '0') return null;
+    try {
+      return planGridFromDeposits({ ...input, depositA: useA, depositB: useB, raw: true });
+    } catch {
+      return null;
+    }
+  }
 }
 
 function parseRaw(text: string, precision: number): bigint {

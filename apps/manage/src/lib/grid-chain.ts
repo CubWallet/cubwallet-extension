@@ -2,7 +2,7 @@
 import { chain } from './chain';
 import { assetsById, loadFull, type AssetRef } from './data';
 import {
-  GRID_CATALOG, decodeGridStorage, markOfOrder,
+  GRID_CATALOG, decodeGridStorage, markOfOrder, normalizeGridConfig,
   type GridConfig, type LiveGridOrder,
 } from './grid-v3';
 
@@ -139,7 +139,17 @@ function asConfig(value: unknown, key?: string): GridConfig | null {
   const c = parsed as GridConfig;
   if (c.app !== 'cubwallet' || c.kind !== 'grid' || !c.id) return null;
   if (key && c.id !== key) return null;
-  return c;
+  return normalizeGridConfig(c).config;
+}
+
+export async function loadAccountAssetBalances(accountId: string): Promise<Record<string, string>> {
+  const full = await loadFull(accountId);
+  const out: Record<string, string> = { '1.3.0': '0' };
+  for (const row of (full.balances as Array<{ asset_type?: string; balance?: string | number }>) ?? []) {
+    const id = String(row.asset_type ?? '');
+    if (/^1\.3\.\d+$/.test(id)) out[id] = String(row.balance ?? 0);
+  }
+  return out;
 }
 
 function trimPrice(n: number): string {

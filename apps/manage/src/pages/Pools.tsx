@@ -24,9 +24,10 @@ export function PoolsPage() {
   const t = useT();
   const s = useSession();
   const submitText = useSubmitText();
-  const initialTab: Tab = s.route.mode === 'create' ? 'create' : s.route.mode === 'mine' || s.route.mode === 'update' || s.route.mode === 'delete' ? 'mine' : s.route.mode === 'held' || s.route.mode === 'deposit' || s.route.mode === 'withdraw' || s.route.pool ? 'held' : 'list';
+  const initialTab: Tab = s.route.mode === 'create' ? 'create' : s.route.mode === 'mine' || s.route.mode === 'update' || s.route.mode === 'delete' ? 'mine' : s.route.mode === 'held' || s.route.mode === 'deposit' || s.route.mode === 'withdraw' || /^1\.19\.\d+$/.test(s.route.pool) ? 'held' : 'list';
   const [tab, setTab] = useState<Tab>(initialTab);
-  const [range, setRange] = useState<RangeMode>(s.route.mode === 'custom' ? 'custom' : 'full');
+  const customMode = s.route.mode === 'custom' || s.route.mode === 'custom-create' || /^[0-9a-f]{32}$/.test(s.route.pool);
+  const [range, setRange] = useState<RangeMode>(customMode ? 'custom' : 'full');
   const [filterA, setFilterA] = useState<AssetRef | null>(null);
   const [filterB, setFilterB] = useState<AssetRef | null>(null);
   const [heldMode, setHeldMode] = useState<HeldMode>(s.route.mode === 'withdraw' ? 'withdraw' : 'deposit');
@@ -59,13 +60,13 @@ export function PoolsPage() {
   const [editId, setEditId] = useState('');
   const [poolBals, setPoolBals] = useState<Record<string, { a: string; b: string; empty: boolean }>>({});
 
-  useEffect(() => { if (s.route.pool) setPoolId(s.route.pool); }, [s.route.pool]);
+  useEffect(() => { if (/^1\.19\.\d+$/.test(s.route.pool)) setPoolId(s.route.pool); }, [s.route.pool]);
   useEffect(() => {
-    if (s.route.mode === 'custom') setRange('custom');
+    if (s.route.mode === 'custom' || s.route.mode === 'custom-create' || /^[0-9a-f]{32}$/.test(s.route.pool)) setRange('custom');
     if (s.route.mode === 'create') setTab('create');
     else if (s.route.mode === 'mine' || s.route.mode === 'update' || s.route.mode === 'delete') setTab('mine');
     else if (s.route.mode === 'withdraw') { setTab('held'); setHeldMode('withdraw'); }
-    else if (s.route.mode === 'deposit' || s.route.pool) setTab('held');
+    else if (s.route.mode === 'deposit' || /^1\.19\.\d+$/.test(s.route.pool)) setTab('held');
     else if (s.route.mode === 'held') setTab('held');
     else if (s.route.mode === 'list' || !s.route.mode) setTab((cur) => (s.route.pool ? cur : 'list'));
   }, [s.route.mode, s.route.pool]);
@@ -254,9 +255,9 @@ export function PoolsPage() {
         <div className="page-head"><h2>{t('流动池', 'Pools')}</h2></div>
         <div className="pool-range" data-testid="pool-range">
           <button type="button" className={range === 'full' ? 'on' : ''} data-testid="range-full" onClick={() => setRange('full')}>{t('全区间', 'Full range')}</button>
-          <button type="button" className={range === 'custom' ? 'on' : ''} data-testid="range-custom" onClick={() => setRange('custom')}>{t('自定义区间', 'Custom range')}</button>
+          <button type="button" className={range === 'custom' ? 'on' : ''} data-testid="range-custom" onClick={() => { setRange('custom'); s.go('pools', { mode: 'custom', pool: '' }); }}>{t('自定义区间', 'Custom range')}</button>
         </div>
-        <p className="muted" style={{ marginTop: 10 }}>{range === 'full' ? t('全区间就是链上常量乘积流动池，覆盖全部价格。', 'Full range is the native constant-product pool and covers every price.') : t('自定义区间用限价单网格覆盖你选定的价格范围。', 'Custom range covers the price band you choose with a limit-order grid.')}</p>
+        <p className="muted" style={{ marginTop: 10 }}>{range === 'full' ? t('全区间就是链上常量乘积流动池，覆盖全部价格。', 'Full range is the native constant-product pool and covers every price.') : t('自定义区间把每个网格策略封装成仓位 NFT，用限价单网格覆盖你选定的价格范围。', 'Custom range wraps each grid strategy as a position NFT and covers the price band you choose with limit orders.')}</p>
         {range === 'full' ? <CapsuleTabs value={tab} onChange={switchTab} items={[['list', t('全部流动池', 'All pools')], ['held', t('我参与的池子', 'Pools I joined')], ['mine', t('我创建的池子', 'Pools I created')], ['create', t('创建', 'Create')]]} testid="pool-tabs" /> : null}
       </section>
       {range === 'custom' ? <PoolGridPanel /> : tab !== 'create' ? (

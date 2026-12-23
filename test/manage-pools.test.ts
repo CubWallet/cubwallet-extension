@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { filterPoolsByAssets } from '../apps/manage/src/lib/pool-filter';
 import {
   GRID_CATALOG, allocateMarkBase, buildGridConfig, buildGridOperations, cancelGridOperations,
-  decodeGridStorage, encodeGridStorage, groupOrdersByGrid, markOfOrder, planGrid, takeProfitReceive,
+  computeGridEarnings, decodeGridStorage, decreaseGridOperations, deleteGridOperations,
+  encodeGridStorage, groupOrdersByGrid, increaseGridOperations, lockedFromOrders, markOfOrder,
+  normalizeGridConfig, planGrid, planGridFromDeposits, previewDecrease, takeProfitReceive,
 } from '../apps/manage/src/lib/grid-v3';
+import { renderGridNftSvg } from '../apps/manage/src/lib/grid-nft';
+import { previewGridPositions } from '../apps/manage/src/lib/grid-preview';
 import { normalizeOperations, serializeTransaction, deserializeTransaction } from '../src/lib/ops';
 import { assertWalletDefiOps } from '../src/lib/defi-ops';
 import { quotePerBaseFromBook, quotePerBaseFromTicker } from '../apps/manage/src/lib/grid-chain';
@@ -133,5 +137,168 @@ describe('grid v3 simulation', () => {
 
   it('allocates a free marker range', () => {
     expect(allocateMarkBase([4200000000, 4200000001], 2)).toBe(4200000002);
+  });
+});
+
+describe('grid position NFT', () => {
+  const base = { id: '1.3.0', symbol: 'BTS', precision: 5 };
+  const quote = { id: '1.3.113', symbol: 'CNY', precision: 4 };
+
+  it('normalizes a new position and falls back for old cubwallet.grid.v1 records', () => {
+    const plan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 8, depositA: '12000', depositB: '180', markBase: 4200000000,
+    });
+    const config = buildGridConfig(plan, 'ab'.repeat(16), 1714568596, { seq: 3 });
+    const pos = normalizeGridConfig(config);
+    expect(pos.seq).toBe(3);
+    expect(pos.shortId).toBe('ababab');
+    expect(pos.pair).toEqual({ assetA: '1.3.0', assetB: '1.3.113' });
+    expect(pos.gridCount).toBe(8);
+    expect(pos.markerBase).toBe(4200000000);
+    expect(BigInt(pos.depositedA)).toBe(BigInt(plan.needBase));
+    expect(pos.withdrawnA).toBe('0');
+    expect(config.da).toBe(plan.needBase);
+    expect(JSON.stringify(config).length).toBeLessThan(1200);
+
+    const legacy = normalizeGridConfig({
+      v: 1, app: 'cubwallet', kind: 'grid', id: 'cd'.repeat(16),
+      base: '1.3.0', quote: '1.3.113', min_price: '31200000000', max_price: '46800000000',
+      price_precision: 12, price_unit: 'quote_per_base', grid_n: 4, quote_per_grid: '50000',
+      mark_base: 4200000100, created: 1714568596, amountA: '90000000', amountB: '250000',
+    });
+    expect(legacy.depositedA).toBe('90000000');
+    expect(legacy.depositedB).toBe('250000');
+    expect(legacy.withdrawnA).toBe('0');
+    expect(legacy.withdrawnB).toBe('0');
+    const bare = normalizeGridConfig({
+      v: 1, app: 'cubwallet', kind: 'grid', id: 'ef'.repeat(16),
+      base: '1.3.0', quote: '1.3.113', min_price: '31200000000', max_price: '46800000000',
+      price_precision: 12, price_unit: 'quote_per_base', grid_n: 4, quote_per_grid: '50000',
+      mark_base: 4200000200, created: 1714568596,
+    }, { amountA: '111', amountB: '222', seq: 2 });
+    expect(bare.depositedA).toBe('111');
+    expect(bare.depositedB).toBe('222');
+    expect(bare.withdrawnA).toBe('0');
+  });
+
+  it('renders Uniswap-style SVG card content for in-range and out-of-range positions', () => {
+    const inn = renderGridNftSvg({
+      seq: 1, shortId: 'a1b2c3', pair: 'BTS/CNY', minPrice: '0.0312', maxPrice: '0.0468',
+      gridCount: 8, spreadBps: 86, inRange: true,
+    });
+    expect(inn).toContain('BTS/CNY');
+    expect(inn).toContain('#1');
+    expect(inn).toContain('0.0312');
+    expect(inn).toContain('0.0468');
+    expect(inn).toContain('区间内');
+    expect(inn).toContain('8 格');
+    expect(inn).toContain('86 bps');
+    expect(inn).toContain('#1d4dff');
+    const out = renderGridNftSvg({
+      seq: 2, shortId: '90f8e7', pair: 'BTS/CNY', minPrice: '0.045', maxPrice: '0.06',
+      gridCount: 6, spreadBps: 72, inRange: false,
+    });
+    expect(out).toContain('#2');
+    expect(out).toContain('超出区间');
+    const preview = previewGridPositions();
+    expect(preview.positions).toHaveLength(2);
+    expect(preview.positions[0]?.seq).toBe(1);
+    expect(preview.positions[1]?.seq).toBe(2);
+  });
+
+  it('computes locked value, net change, HODL excess and principal after deposits and withdrawals', () => {
+    const earn = computeGridEarnings({
+      lockedA: '150000000', lockedB: '800000',
+      depositedA: '180000000', depositedB: '420000',
+      withdrawnA: '20000000', withdrawnB: '50000',
+      currentPrice: '0.04', precisionA: 5, precisionB: 4,
+    });
+    expect(earn.lockedA).toBe('150000000');
+    expect(earn.currentQuote).toBeCloseTo(1500 * 0.04 + 80, 8);
+    expect(earn.netA).toBe('-10000000');
+    expect(earn.netB).toBe('430000');
+    const hodl = 1800 * 0.04 + 42;
+    const total = (1500 + 200) * 0.04 + (80 + 5);
+    expect(earn.hodlQuote).toBeCloseTo(hodl, 8);
+    expect(earn.totalQuote).toBeCloseTo(total, 8);
+    expect(earn.excessQuote).toBeCloseTo(total - hodl, 8);
+    expect(earn.excessPct).toBeCloseTo((total - hodl) / hodl, 8);
+
+    const afterIncrease = computeGridEarnings({
+      lockedA: '160000000', lockedB: '900000',
+      depositedA: '190000000', depositedB: '520000',
+      withdrawnA: '20000000', withdrawnB: '50000',
+      currentPrice: '0.04', precisionA: 5, precisionB: 4,
+    });
+    expect(afterIncrease.depositedA).toBe('190000000');
+    expect(afterIncrease.depositedB).toBe('520000');
+    const afterDecrease = computeGridEarnings({
+      lockedA: '120000000', lockedB: '675000',
+      depositedA: '190000000', depositedB: '520000',
+      withdrawnA: '60000000', withdrawnB: '275000',
+      currentPrice: '0.04', precisionA: 5, precisionB: 4,
+    });
+    expect(afterDecrease.withdrawnA).toBe('60000000');
+    expect(afterDecrease.withdrawnB).toBe('275000');
+  });
+
+  it('builds atomic increase, decrease and delete operations with compact custom payloads', () => {
+    const plan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 4, depositA: '8000', depositB: '120', markBase: 4200000300,
+    });
+    const config = buildGridConfig(plan, '11'.repeat(16), 1714568596, { seq: 1 });
+    const position = normalizeGridConfig(config);
+    const live = plan.cells.filter((c) => c.side !== 'empty').map((c, i) => ({
+      id: `1.7.${i + 1}`,
+      mark: c.mark,
+      sellAsset: c.sellAsset,
+      sellAmount: c.sellAmount,
+      receiveAsset: c.receiveAsset,
+      receiveAmount: c.receiveAmount,
+    }));
+    const locked = lockedFromOrders(live, base.id, quote.id);
+    const addPlan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 4, depositA: (BigInt(locked.amountA) + 100000000n).toString(),
+      depositB: (BigInt(locked.amountB) + 200000n).toString(), markBase: 4200000300, raw: true,
+    });
+    const increased = increaseGridOperations({
+      accountId: '1.2.9', position, orders: live, plan: addPlan, addA: '100000000', addB: '200000', now: 1714568600,
+    });
+    expect(increased.filter((op) => op[0] === 'limit_order_cancel')).toHaveLength(live.length);
+    expect(increased.filter((op) => op[0] === 'limit_order_create').length).toBeGreaterThan(0);
+    expect(increased.at(-1)?.[0]).toBe('custom');
+    const incDecoded = decodeGridStorage(String((increased.at(-1)![1] as { data: string }).data));
+    expect(incDecoded?.remove).toBe(false);
+    expect(incDecoded?.config?.da).toBe((BigInt(position.depositedA) + 100000000n).toString());
+    expect(incDecoded?.config?.db).toBe((BigInt(position.depositedB) + 200000n).toString());
+    expect(incDecoded?.config?.mark_base).toBe(4200000300);
+    expect((incDecoded?.config?.adj ?? []).at(-1)?.[1]).toBe(1);
+
+    const cut = previewDecrease(locked.amountA, locked.amountB, 25);
+    expect(BigInt(cut.withdrawA) + BigInt(cut.remainA)).toBe(BigInt(locked.amountA));
+    const remainPlan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 4, depositA: cut.remainA, depositB: cut.remainB, markBase: 4200000300, raw: true,
+    });
+    const decreased = decreaseGridOperations({
+      accountId: '1.2.9', position, orders: live, plan: remainPlan,
+      withdrawA: cut.withdrawA, withdrawB: cut.withdrawB, now: 1714568700,
+    });
+    expect(decreased.filter((op) => op[0] === 'limit_order_cancel')).toHaveLength(live.length);
+    const decDecoded = decodeGridStorage(String((decreased.at(-1)![1] as { data: string }).data));
+    expect(decDecoded?.config?.wa).toBe(cut.withdrawA);
+    expect(decDecoded?.config?.wb).toBe(cut.withdrawB);
+    expect(() => previewDecrease(locked.amountA, locked.amountB, 100)).toThrow(/删除仓位/);
+
+    const removed = deleteGridOperations('1.2.9', live.map((o) => o.id), position.config);
+    expect(removed.filter((op) => op[0] === 'limit_order_cancel')).toHaveLength(live.length);
+    expect(decodeGridStorage(String((removed.at(-1)![1] as { data: string }).data))?.remove).toBe(true);
+
+    const normalized = normalizeOperations(increased.map(([name, data]) => [name, data]));
+    expect(normalized.some((op) => op[0] === 35)).toBe(true);
+    expect(() => assertWalletDefiOps(normalized.filter((op) => op[0] !== 35), '1.2.9')).not.toThrow();
   });
 });
