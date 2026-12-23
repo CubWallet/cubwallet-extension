@@ -98,20 +98,48 @@ describe('approval popup placement', () => {
 describe('explorer (BitSharesScan)', () => {
   it('defaults and routes', () => {
     const d = defaultSettings();
-    expect(d.networks.mainnet.explorer).toBe('https://bitsharescan.deed.page/');
-    expect(explorerLink(d.networks.mainnet.explorer, 'tx', 'a306bcfe')).toBe('https://bitsharescan.deed.page/#/tx/a306bcfe');
-    expect(explorerLink(d.networks.testnet.explorer, 'account', 'init0')).toBe('https://bitsharescan.deed.page/?network=testnet#/account/init0');
+    expect(d.networks.mainnet.explorer).toBe('https://bitsharescan.github.io/');
+    expect(d.networks.testnet.explorer).toBe('https://bitsharescan.github.io/?network=testnet');
+    expect(explorerLink(d.networks.mainnet.explorer, 'tx', 'a306bcfe')).toBe('https://bitsharescan.github.io/#/tx/a306bcfe');
+    expect(explorerLink(d.networks.testnet.explorer, 'account', 'init0')).toBe('https://bitsharescan.github.io/?network=testnet#/account/init0');
+    expect(explorerLink('https://bitsharescan.github.io/#/', 'tx', 'a306bcfe')).toBe('https://bitsharescan.github.io/#/tx/a306bcfe');
     expect(explorerLink('', 'tx', 'x')).toBeNull();
   });
   it('validation + setExplorer + normalize', () => {
-    expect(validateExplorerUrl('https://bitsharescan.deed.page/#/')).toBe('https://bitsharescan.deed.page/');
+    expect(validateExplorerUrl('https://bitsharescan.github.io/#/')).toBe('https://bitsharescan.github.io/');
     expect(() => validateExplorerUrl('http://x.io')).toThrow(/https/);
     expect(() => validateExplorerUrl('https://x.io/#/tx/1')).toThrow(/#/);
     expect(validateExplorerUrl('')).toBe('');
     const n = applyNodeEdit(defaultSettings().networks.mainnet, { op: 'setExplorer', url: 'https://my.scan/' }, 'mainnet');
     expect(n.explorer).toBe('https://my.scan/');
     const old = normalizeSettings({ version: 1, networks: { mainnet: { nodes: [], active: null, es: '' } } });
-    expect(old.networks.mainnet.explorer).toBe('https://bitsharescan.deed.page/');
-    expect(normalizeSettings({ version: 1, networks: { mainnet: { nodes: [], active: null, es: '', explorer: 'javascript:alert(1)' } } }).networks.mainnet.explorer).toBe('https://bitsharescan.deed.page/');
+    expect(old.networks.mainnet.explorer).toBe('https://bitsharescan.github.io/');
+    expect(normalizeSettings({ version: 1, networks: { mainnet: { nodes: [], active: null, es: '', explorer: 'javascript:alert(1)' } } }).networks.mainnet.explorer).toBe('https://bitsharescan.github.io/');
+  });
+  it('migrates previous BitSharesScan defaults and keeps a custom explorer', () => {
+    const migrated = normalizeSettings({
+      version: 1,
+      networks: {
+        mainnet: { nodes: [], active: null, es: '', explorer: 'https://bitsharescan.deed.page/' },
+        testnet: { nodes: [], active: null, es: '', explorer: 'https://bitsharescan.deed.page/?network=testnet' },
+      },
+    });
+    expect(migrated.networks.mainnet.explorer).toBe('https://bitsharescan.github.io/');
+    expect(migrated.networks.testnet.explorer).toBe('https://bitsharescan.github.io/?network=testnet');
+    expect(explorerLink(migrated.networks.mainnet.explorer, 'tx', 'abc')).toBe('https://bitsharescan.github.io/#/tx/abc');
+    const hashed = normalizeSettings({
+      version: 1,
+      networks: { mainnet: { nodes: [], active: null, es: '', explorer: 'https://bitsharescan.deed.page/#/' } },
+    });
+    expect(hashed.networks.mainnet.explorer).toBe('https://bitsharescan.github.io/');
+    const custom = normalizeSettings({
+      version: 1,
+      networks: {
+        mainnet: { nodes: [], active: null, es: '', explorer: 'https://my-explorer.example/' },
+        testnet: { nodes: [], active: null, es: '', explorer: '' },
+      },
+    });
+    expect(custom.networks.mainnet.explorer).toBe('https://my-explorer.example/');
+    expect(custom.networks.testnet.explorer).toBe('');
   });
 });

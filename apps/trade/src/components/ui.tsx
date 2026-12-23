@@ -106,6 +106,6 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export const EXPLORER = 'https://bitsharescan.deed.page/';
-export const explorer = (kind: 'tx' | 'account' | 'asset' | 'pool' | 'object', id: string) => `${EXPLORER}#/${kind}/${encodeURIComponent(id)}`;
+export const EXPLORER = 'https://bitsharescan.github.io/';
+export const explorer = (kind: 'tx' | 'account' | 'asset' | 'pool' | 'object', id: string) => `${EXPLORER.replace(/#\/?$/, '')}#/${kind}/${encodeURIComponent(id)}`;
 export const WALLET_URL = 'https://github.com/CubWallet/cubwallet-extension/releases';

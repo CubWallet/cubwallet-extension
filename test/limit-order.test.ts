@@ -167,7 +167,7 @@ describe('limit order expiration and take profit', () => {
     expect(orders).toContain('order-days-forever');
     expect(orders).toContain("useState('forever')");
     expect(orders).toContain("DEFAULT_LIMIT_RECV_SYMBOL = 'USD'");
-    expect(orders).toContain("useState(DEFAULT_LIMIT_RECV_SYMBOL)");
+    expect(orders).toContain("DEFAULT_LIMIT_SELL_SYMBOL = 'BTS'");
     expect(orders).toContain("lookupAssetSymbol");
     expect(orders).toContain('resolveDefaultReceive');
     expect(orders).not.toContain("DEFAULT_LIMIT_RECV_ID");
@@ -185,7 +185,18 @@ describe('limit order expiration and take profit', () => {
     expect(orders).toContain('+{p}%');
     expect(orders).toContain('allowCreate');
     expect(orders).toContain("t('限价', 'Limit price')");
-    expect(orders).not.toContain('当 1');
+    expect(orders).toContain("t('当 1', 'When 1')");
+    expect(orders).toContain("t('价值', 'is worth')");
+    expect(orders).toContain('order-price-label');
+    expect(orders).toContain('AssetPicker');
+    expect(orders).toContain('order-sell-asset');
+    expect(orders).toContain('order-recv-asset');
+    expect(orders).not.toContain('function AssetInput');
+    expect(orders).not.toContain('order-side-sell');
+    expect(orders).not.toContain('order-side-buy');
+    const picker = readFileSync(join(root, 'src/ui/asset-picker.tsx'), 'utf8');
+    expect(picker).toContain('export function AssetPicker');
+    expect(swap).toContain("from './asset-picker'");
     expect(orders).toContain('order-chart-panel');
     expect(orders).toContain('PriceChart');
     expect(orders).toContain('compact');

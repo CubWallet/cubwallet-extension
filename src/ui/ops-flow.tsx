@@ -13,7 +13,7 @@ import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatProposalExpiration, walletProposalView } from '../lib/proposal-wrap';
 
 export function ConfirmOps({
-  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details, headline, visual, operations,
+  title, preview, busy, error, txError, accountName, requiresOwner, onBack, onSubmit, details, headline, visual, operations, confirmExpected, confirmHint,
 }: {
   /** optional plain-language summary of what is being signed (shown above the risk wall / fee) */
   details?: React.ReactNode;
@@ -22,6 +22,9 @@ export function ConfirmOps({
   visual?: ConfirmVisual;
   /** Raw operations being confirmed. A proposal_create wrapper replaces the form headline. */
   operations?: unknown[] | null;
+  /** When set, confirmation asks for this string (for example an asset symbol) instead of the account name. */
+  confirmExpected?: string;
+  confirmHint?: string;
   title: string;
   preview: WalletOpsPreview;
   busy: boolean;
@@ -36,8 +39,8 @@ export function ConfirmOps({
   const { lang } = usePrefs();
   const pw = useOwnerPassword();
   const sim = preview.simulation;
-  const high = !!(sim?.highRisk || requiresOwner);
-  const expectedName = preview.confirmName || accountName;
+  const high = !!(sim?.highRisk || requiresOwner || confirmExpected);
+  const expectedName = confirmExpected || preview.confirmName || accountName;
   const [typed, setTyped] = useState('');
   const gate = assessRiskAck({
     high,
@@ -91,6 +94,7 @@ export function ConfirmOps({
             {cardVisual ? <div className="summary" data-testid="headline">{lang === 'en' ? cardVisual.headlineEn : cardVisual.headlineZh}</div> : null}
             {proposalNode}
             {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
+            {confirmHint ? <p className="risk-type-hint" data-testid="confirm-hint">{confirmHint}</p> : null}
             {requiresOwner ? <p className="risk-type-hint" data-testid="owner-needed">{t('此交易需要 owner 私钥。请输入账户名并重新输入钱包密码。', 'This transaction needs the owner key. Type the account name and re-enter the wallet password.')}</p> : null}
             <ul className="risk-reasons">{(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}</ul>
             <input className="risk-name" data-testid="ack" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={expectedName} />

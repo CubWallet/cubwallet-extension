@@ -191,10 +191,10 @@ async def main():
         await popup.wait_for_selector('[data-testid=tx-detail]')
         dt = await popup.inner_text('[data-testid=tx-detail]')
         href = await popup.get_attribute('[data-testid=tx-explorer]', 'href') if await popup.locator('[data-testid=tx-explorer]').count() else ''
-        ok('history: tx detail shows ids + explorer link', '1.11.' in dt and (href or '').startswith('https://bitsharescan.deed.page/#/tx/'), href)
+        ok('history: tx detail shows ids + explorer link', '1.11.' in dt and (href or '').startswith('https://bitsharescan.github.io/#/tx/'), href)
         oph = await popup.get_attribute('[data-testid=tx-op-link]', 'href') if await popup.locator('[data-testid=tx-op-link]').count() else ''
         bh = await popup.get_attribute('[data-testid=tx-block-link]', 'href') if await popup.locator('[data-testid=tx-block-link]').count() else ''
-        ok('history: op + block links use BitSharesScan routes', (oph or '').startswith('https://bitsharescan.deed.page/#/op/1.11.') and (bh or '').startswith('https://bitsharescan.deed.page/#/block/'), f'{oph} {bh}')
+        ok('history: op + block links use BitSharesScan routes', (oph or '').startswith('https://bitsharescan.github.io/#/op/1.11.') and (bh or '').startswith('https://bitsharescan.github.io/#/block/'), f'{oph} {bh}')
         await popup.click('[data-testid=modal-close]')
         await popup.evaluate("chrome.runtime.sendMessage({type:'editNodes', network:'mainnet', edit:{op:'setEs', url:'https://es-does-not-exist.invalid'}})")
         h = await popup.evaluate("chrome.runtime.sendMessage({type:'getHistory', accountId:'1.2.0', limit:5})")
@@ -444,7 +444,7 @@ async def main():
           if (!screen) return;
           screen.setAttribute('data-testid', 'send-success-page');
           screen.className = 'screen tx-success-page';
-          screen.innerHTML = '<div class="page-header"><span class="icon-btn-space"></span><h1>发送成功</h1><span class="icon-btn-space"></span></div><div class="screen-body tx-success-body"><div class="tx-success-card" data-testid="send-success"><div class="tx-success-icon">✓</div><div class="tx-success-msg">转账已提交。可以点击下面的链接,在区块浏览器查看交易。</div><span class="tx-status status-pending" data-testid="tx-status" data-status="pending">处理中</span><a href="https://bitsharescan.deed.page/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="send-txid">0123456789abcdef0123456789abcdef01234567</a><div class="row"><button type="button" class="primary" data-testid="send-done">完成</button></div></div></div>';
+          screen.innerHTML = '<div class="page-header"><span class="icon-btn-space"></span><h1>发送成功</h1><span class="icon-btn-space"></span></div><div class="screen-body tx-success-body"><div class="tx-success-card" data-testid="send-success"><div class="tx-success-icon">✓</div><div class="tx-success-msg">转账已提交。可以点击下面的链接,在区块浏览器查看交易。</div><span class="tx-status status-pending" data-testid="tx-status" data-status="pending">处理中</span><a href="https://bitsharescan.github.io/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="send-txid">0123456789abcdef0123456789abcdef01234567</a><div class="row"><button type="button" class="primary" data-testid="send-done">完成</button></div></div></div>';
         }""")
         await popup.screenshot(path=f'{SHOTS}/71-send-success.png', full_page=True)
         await popup.screenshot(path=f'{SHOTS}/85-send-success.png', full_page=True)
@@ -614,7 +614,7 @@ async def main():
           if (!screen) return;
           screen.setAttribute('data-testid', 'swap-success-page');
           screen.className = 'screen tx-success-page';
-          screen.innerHTML = '<div class="page-header"><span class="icon-btn-space"></span><h1>兑换成功</h1><span class="icon-btn-space"></span></div><div class="screen-body tx-success-body"><div class="tx-success-card" data-testid="swap-success"><div class="tx-success-icon">✓</div><div class="tx-success-msg">兑换已提交。可以点击下面的链接,在区块浏览器查看交易。</div><span class="tx-status status-pending" data-testid="tx-status" data-status="pending">处理中</span><a href="https://bitsharescan.deed.page/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="swap-txid">0123456789abcdef0123456789abcdef01234567</a><div class="row"><button type="button" class="primary" data-testid="swap-done">完成</button></div></div></div>';
+          screen.innerHTML = '<div class="page-header"><span class="icon-btn-space"></span><h1>兑换成功</h1><span class="icon-btn-space"></span></div><div class="screen-body tx-success-body"><div class="tx-success-card" data-testid="swap-success"><div class="tx-success-icon">✓</div><div class="tx-success-msg">兑换已提交。可以点击下面的链接,在区块浏览器查看交易。</div><span class="tx-status status-pending" data-testid="tx-status" data-status="pending">处理中</span><a href="https://bitsharescan.github.io/#/tx/0123456789abcdef0123456789abcdef01234567" target="_blank" rel="noreferrer noopener" data-testid="swap-txid">0123456789abcdef0123456789abcdef01234567</a><div class="row"><button type="button" class="primary" data-testid="swap-done">完成</button></div></div></div>';
         }""")
         await popup.screenshot(path=f'{SHOTS}/51-swap-success.png', full_page=True)
         ok('swap confirmed only in the UI mock (not broadcast)', await popup.locator('[data-testid=swap-success]').count() == 1)

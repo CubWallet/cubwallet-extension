@@ -67,8 +67,18 @@ export const DEFAULT_ES: Record<NetworkId, string> = {
 };
 /** BitSharesScan: hash router, network chosen by ?network= (before the hash) */
 export const DEFAULT_EXPLORER: Record<NetworkId, string> = {
-  mainnet: 'https://bitsharescan.deed.page/',
-  testnet: 'https://bitsharescan.deed.page/?network=testnet',
+  mainnet: 'https://bitsharescan.github.io/',
+  testnet: 'https://bitsharescan.github.io/?network=testnet',
+};
+/** Previous shipped defaults; still-saved copies are migrated, custom URLs are kept. */
+const PREVIOUS_DEFAULT_EXPLORER: Record<NetworkId, readonly string[]> = {
+  mainnet: ['https://bitsharescan.deed.page/', 'https://bitsharescan.deed.page', 'https://bitsharescan.deed.page/#/', 'https://bitsharescan.deed.page#'],
+  testnet: [
+    'https://bitsharescan.deed.page/?network=testnet',
+    'https://bitsharescan.deed.page?network=testnet',
+    'https://bitsharescan.deed.page/?network=testnet#/',
+    'https://bitsharescan.deed.page/?network=testnet#',
+  ],
 };
 export const DEFAULT_CALL_WARN_EXTRA = 300;
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -168,7 +178,16 @@ export type ExplorerKind = 'tx' | 'account' | 'block' | 'asset' | 'op' | 'pool' 
 /** BitSharesScan-style hash route: <base>#/<kind>/<id> */
 export function explorerLink(base: string, kind: ExplorerKind, id: string | number): string | null {
   if (!base) return null;
-  return `${base}#/${kind}/${encodeURIComponent(String(id))}`;
+  const root = base.replace(/#\/?$/, '');
+  return `${root}#/${kind}/${encodeURIComponent(String(id))}`;
+}
+
+function migrateExplorerUrl(url: string, network: NetworkId): string {
+  const trimmed = String(url ?? '').trim();
+  if (PREVIOUS_DEFAULT_EXPLORER[network].includes(trimmed)) return DEFAULT_EXPLORER[network];
+  const validated = validateExplorerUrl(trimmed);
+  if (PREVIOUS_DEFAULT_EXPLORER[network].includes(validated)) return DEFAULT_EXPLORER[network];
+  return validated;
 }
 
 /** Merge stored (possibly old/partial) settings over defaults; built-in nodes added in new versions appear. */
@@ -203,7 +222,7 @@ export function normalizeSettings(stored: unknown): Settings {
       /* keep default */
     }
     try {
-      d.networks[id].explorer = st.explorer === undefined ? d.networks[id].explorer : validateExplorerUrl(st.explorer);
+      d.networks[id].explorer = st.explorer === undefined ? d.networks[id].explorer : migrateExplorerUrl(st.explorer, id);
     } catch {
       /* keep default */
     }

@@ -7,8 +7,9 @@ import { applyDeltas, asBig, collateralRatioX1000, formatRatioPct, percentToRati
 import type { AssetRef, CallPositionView, SmartcoinState, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import { usePropose } from './propose';
+import { SettleForm } from './asset-settle';
 
-type Mode = 'borrow' | 'repay' | 'add' | 'remove' | 'bid';
+type Mode = 'borrow' | 'repay' | 'add' | 'remove' | 'bid' | 'settle';
 
 export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void }) {
   const t = useT();
@@ -40,8 +41,8 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
   const market = data?.market;
   const position = data?.positions.find((p) => p.debtAsset.id === assetId) ?? null;
   useEffect(() => {
-    if (market?.globallySettled) setMode('bid');
-    else if (mode === 'bid') setMode('borrow');
+    if (market?.globallySettled && mode !== 'settle') setMode('bid');
+    else if (!market?.globallySettled && mode === 'bid') setMode('borrow');
   }, [market?.globallySettled]);
   const setModeAndReset = (m: Mode) => {
     setMode(m);
@@ -157,56 +158,59 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
             </dl>
             {market.feedExpired ? <div className="error" data-testid="smartcoin-feed-expired">{t('喂价可能已过期,请谨慎操作。', 'The price feed may be expired. Proceed with caution.')}</div> : null}
             {market.globallySettled ? (
-              <div className="warn" data-testid="smartcoin-settled">{t('该资产已全局清算,不能再开新仓,只能竞价抵押(bid_collateral)领取剩余结算。', 'This asset is globally settled. New loans are closed; you can only bid collateral.')}</div>
+              <div className="warn" data-testid="smartcoin-settled">{t('该资产已全局清算,不能再开新仓。持有人仍可清算剩余智能币,空头可竞价抵押。', 'This asset is globally settled. New loans are closed. Holders can still settle remaining smartcoins, and shorts can bid collateral.')}</div>
             ) : null}
 
             <div className="seg-tabs nowrap" data-testid="smartcoin-mode">
               {market.globallySettled
-                ? <button type="button" className="seg active" data-testid="smartcoin-tab-bid">{t('竞价抵押', 'Bid collateral')}</button>
-                : ([['borrow', t('借款', 'Borrow')], ['repay', t('还款', 'Repay')], ['add', t('增加抵押', 'Add collateral')], ['remove', t('减少抵押', 'Remove collateral')]] as const).map(([k, lab]) => (
+                ? ([['bid', t('竞价抵押', 'Bid collateral')], ['settle', t('清算', 'Settle')]] as const).map(([k, lab]) => (
+                  <button type="button" key={k} className={`seg ${mode === k ? 'active' : ''}`} data-testid={`smartcoin-tab-${k}`} onClick={() => setModeAndReset(k)}>{lab}</button>
+                ))
+                : ([['borrow', t('借款', 'Borrow')], ['repay', t('还款', 'Repay')], ['add', t('增加抵押', 'Add collateral')], ['remove', t('减少抵押', 'Remove collateral')], ['settle', t('清算', 'Settle')]] as const).map(([k, lab]) => (
                   <button type="button" key={k} className={`seg ${mode === k ? 'active' : ''}`} data-testid={`smartcoin-tab-${k}`} onClick={() => setModeAndReset(k)}>{lab}</button>
                 ))}
             </div>
+            {mode === 'settle' ? <SettleForm state={state} accountId={accountId} watchOnly={watchOnly} assetId={assetId} embedded onBack={onBack} /> : null}
 
-            {showCol ? (
+            {mode !== 'settle' && showCol ? (
               <label className="field"><span className="field-label">{colLabel}</span>
                 <input data-testid="smartcoin-collateral" value={colStr} onChange={(e) => setColStr(e.target.value)} inputMode="decimal" placeholder="0" />
                 <span className="hint">{t('可用', 'Available')} {formatAmount(bal(market.backing.id)?.amount ?? '0', market.backing.precision)} {market.backing.symbol}</span>
               </label>
             ) : null}
-            {showDebt ? (
+            {mode !== 'settle' && showDebt ? (
               <label className="field"><span className="field-label">{debtLabel}</span>
                 <input data-testid="smartcoin-debt" value={debtStr} onChange={(e) => setDebtStr(e.target.value)} inputMode="decimal" placeholder="0" />
                 {mode === 'repay' ? <span className="hint">{t('当前债务', 'Current debt')} {formatAmount(position?.debt ?? '0', market.asset.precision)} {market.asset.symbol}</span> : null}
               </label>
             ) : null}
-            {showTcr ? (
+            {mode !== 'settle' && showTcr ? (
               <label className="field"><span className="field-label">{t('目标抵押率 % (可选)', 'Target collateral ratio % (optional)')}</span>
                 <input data-testid="smartcoin-tcr" value={tcrStr} onChange={(e) => setTcrStr(e.target.value)} inputMode="decimal" placeholder={String(market.mcr / 10 + 20)} />
                 <span className="hint">{t('写入 target_collateral_ratio,单位为百分比。留空表示不修改。', 'Stored as target_collateral_ratio. Leave blank to leave it unchanged.')}</span>
               </label>
             ) : null}
 
-            {preview && 'error' in preview ? <div className="error">{preview.error}</div> : null}
-            {mode !== 'bid' && preview && !('error' in preview) && preview.cr != null ? (
+            {mode !== 'settle' && preview && 'error' in preview ? <div className="error">{preview.error}</div> : null}
+            {mode !== 'settle' && mode !== 'bid' && preview && !('error' in preview) && preview.cr != null ? (
               <p className={`small ratio ${preview.warn?.level ?? 'ok'}`} data-testid="smartcoin-next-cr">
                 {t('操作后抵押率', 'Resulting ratio')} {formatRatioPct(preview.cr)}
                 {preview.warn ? ` — ${t(preview.warn.zh, preview.warn.en)}` : ''}
               </p>
             ) : null}
-            {position && mode !== 'bid' ? <p className="small muted" data-testid="smartcoin-current-cr">{t('当前抵押率', 'Current ratio')} {position.crText}</p> : null}
+            {mode !== 'settle' && position && mode !== 'bid' ? <p className="small muted" data-testid="smartcoin-current-cr">{t('当前抵押率', 'Current ratio')} {position.crText}</p> : null}
 
-            {market.globallySettled && data?.bids && data.bids.length > 0 ? (
+            {mode !== 'settle' && market.globallySettled && data?.bids && data.bids.length > 0 ? (
               <div className="defi-section">
                 <h3 className="defi-sub">{t('现有竞价', 'Existing bids')}</h3>
                 <ul className="list compact">{data.bids.map((b, i) => <li key={b.id ?? i}>{b.bidderName ?? b.bidder}: {b.additionalCollateral} / {b.debtCovered}</li>)}</ul>
               </div>
             ) : null}
 
-            {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
-            <ErrorBox error={flow.previewRun.error} />
-            {propose.bar}
-            <button className="primary big" data-testid="smartcoin-continue" disabled={watchOnly || flow.previewRun.busy || !preview || 'error' in preview} onClick={() => void submit()}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
+            {mode !== 'settle' && watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
+            {mode !== 'settle' ? <ErrorBox error={flow.previewRun.error} /> : null}
+            {mode !== 'settle' ? propose.bar : null}
+            {mode !== 'settle' ? <button className="primary big" data-testid="smartcoin-continue" disabled={watchOnly || flow.previewRun.busy || !preview || 'error' in preview} onClick={() => void submit()}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button> : null}
           </>
         ) : load.busy ? <p className="small muted">{t('正在读取智能币数据…', 'Loading smartcoin data…')}</p> : null}
       </div>
