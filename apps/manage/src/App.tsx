@@ -19,7 +19,7 @@ import { ProposeBar } from './components/propose';
 
 const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfolio' | 'manage' }[] = [
   { id: 'overview', zh: '总览', en: 'Overview', icon: 'home', group: 'portfolio' },
-  { id: 'stablecoin', zh: '稳定币', en: 'Stablecoins', icon: 'shield', group: 'manage' },
+  { id: 'stablecoin', zh: '智能币', en: 'Smartcoins', icon: 'shield', group: 'manage' },
   { id: 'pools', zh: '流动池', en: 'Pools', icon: 'swap', group: 'manage' },
   { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'manage' },
   { id: 'flash', zh: '闪电贷', en: 'Flash loans', icon: 'loop', group: 'manage' },
