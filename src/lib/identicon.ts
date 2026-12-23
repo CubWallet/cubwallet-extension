@@ -1,5 +1,5 @@
 /**
- * BitSharesScan account identicon (https://bitsharescan.deed.page account page).
+ * BitSharesScan account identicon (https://bitsharescan.github.io account page).
  * Custom 5×5 grid: djb2-style hash of the account name, not jdenticon.
  * Source: xiao93/bitsharescan `Identicon` in src/pages/Account.tsx.
  */
