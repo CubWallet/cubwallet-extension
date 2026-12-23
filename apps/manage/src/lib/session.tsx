@@ -7,6 +7,7 @@ import { chainInfo, connectedAccounts, requestAccounts, signAndBroadcast, waitFo
 import type { Operation as ChainOp } from '../../../../src/lib/ops';
 import { EMPTY_PROPOSE, wrapAsProposal, type ProposeDraft } from './propose';
 import { loadProposalParams } from './proposal-data';
+import { persistCurrency, readStoredCurrency, type Fiat } from './valuation';
 
 interface Session {
   route: ManageRoute;
@@ -34,6 +35,8 @@ interface Session {
   bump: () => void;
   propose: ProposeDraft;
   setPropose: (patch: Partial<ProposeDraft>) => void;
+  currency: Fiat;
+  setCurrency: (c: Fiat) => void;
 }
 
 const Ctx = createContext<Session | null>(null);
@@ -57,6 +60,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [propose, setProposeState] = useState<ProposeDraft>(EMPTY_PROPOSE);
   const setPropose = useCallback((patch: Partial<ProposeDraft>) => setProposeState((cur) => ({ ...cur, ...patch })), []);
+  const [currency, setCurrencyState] = useState<Fiat>(() => readStoredCurrency());
+  const setCurrency = useCallback((c: Fiat) => {
+    const next = c === 'CNY' ? 'CNY' : 'USD';
+    setCurrencyState(next);
+    persistCurrency(next);
+  }, []);
 
   useEffect(() => {
     const onHash = () => setRoute(readRoute());
@@ -211,8 +220,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<Session>(() => ({
     route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork,
     node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign,
-    refreshKey, bump: () => setRefreshKey((k) => k + 1), propose, setPropose,
-  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey, propose, setPropose]);
+    refreshKey, bump: () => setRefreshKey((k) => k + 1), propose, setPropose, currency, setCurrency,
+  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey, propose, setPropose, currency, setCurrency]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

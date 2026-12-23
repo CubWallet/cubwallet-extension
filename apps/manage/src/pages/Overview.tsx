@@ -7,12 +7,12 @@ import { manageChain } from '../lib/chain-client';
 import { listSametFunds } from '../lib/data';
 import { loadWithdrawPermissions } from '../lib/account-lists';
 import { loadProposals } from '../lib/proposal-data';
-import { formatMoney, loadFiatPrices, type Fiat, type PricedBalance } from '../lib/valuation';
+import { formatMoney, loadFiatPrices, type PricedBalance } from '../lib/valuation';
 import { applyTicketShare, type TicketSlice } from '../lib/holdings';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, SubmitHint, useSubmitText } from '../components/ui';
+import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, useSubmitText } from '../components/ui';
 
 const COLORS = ['#3d6bff', '#12b886', '#f59f00', '#f06595', '#845ef7', '#15aabf', '#868e96'];
 
@@ -23,7 +23,7 @@ export function OverviewPage() {
   const [data, setData] = useState<OverviewData | null>(null);
   const [priced, setPriced] = useState<Array<PricedBalance | TicketSlice>>([]);
   const [total, setTotal] = useState<number | null>(null);
-  const [currency, setCurrency] = useState<Fiat>('CNY');
+  const currency = s.currency;
   const [tab, setTab] = useState<'assets' | 'positions'>('assets');
   const [err, setErr] = useState<string | null>(null);
   const [lockedBts, setLockedBts] = useState('0');
@@ -99,17 +99,39 @@ export function OverviewPage() {
           <div className="hero-id">
             <AccountAvatar name={data.account.name} />
             <div>
-              <h1>{data.account.name}</h1>
+              <div className="hero-name-row">
+                <h1>{data.account.name}</h1>
+                <div className="hero-ltm" data-testid="overview-ltm" id="overview-ltm">
+                  {lifetime == null ? null : lifetime ? (
+                    <span className="ltm-badge ok" data-testid="ltm-already" title={t('该账户已经是终身会员。', 'This account is already a lifetime member.')}>{t('终身会员', 'Lifetime member')}</span>
+                  ) : (
+                    <>
+                      <span className="ltm-badge">{t('普通会员', 'Basic member')}</span>
+                      <button
+                        type="button"
+                        className="ltm-upgrade"
+                        data-testid="ltm-continue"
+                        title={!s.canSign && s.signHint ? s.signHint : t('升级为终身会员需支付一次性会费，之后不必再缴年费。', 'Upgrading requires a one-time fee and no annual fee afterwards.')}
+                        disabled={!s.canSign || ltmBusy}
+                        onClick={() => void (async () => {
+                          if (!s.viewed) return;
+                          setLtmBusy(true); setLtmErr(null);
+                          try {
+                            await s.sign([['account_upgrade', { fee: FEE, account_to_upgrade: s.viewed.id, upgrade_to_lifetime_member: true, extensions: [] }]]);
+                          } catch (e) { setLtmErr((e as Error).message); }
+                          finally { setLtmBusy(false); }
+                        })()}
+                      >{submitText}</button>
+                    </>
+                  )}
+                </div>
+              </div>
               <div className="muted">{data.account.id}</div>
+              {ltmErr ? <div className="small bad" data-testid="ltm-error">{ltmErr}</div> : null}
             </div>
           </div>
           <div className="hero-value" data-testid="overview-total">{formatMoney(total, currency)}</div>
-          <div className="muted" data-testid="overview-core">{core ? `${formatAmount(core.amount, core.precision)} ${core.symbol}` : '0'}{BigInt(lockedBts) > 0n ? ` · ${t('锁仓票', 'Tickets')} ${formatAmount(lockedBts, 5)} BTS` : ''}</div>
-          {BigInt(lockedBts) > 0n ? <div className="small muted">{t('总估值包含锁仓票中的 BTS。', 'The total includes BTS locked in tickets.')}</div> : null}
-          <div className="capsule-tabs" style={{ marginTop: 12 }}>
-            <button type="button" className={currency === 'CNY' ? 'on' : ''} onClick={() => setCurrency('CNY')}>CNY</button>
-            <button type="button" className={currency === 'USD' ? 'on' : ''} onClick={() => setCurrency('USD')}>USD</button>
-          </div>
+          <div className="muted" data-testid="overview-core">{core ? `${formatAmount(core.amount, core.precision)} ${core.symbol}` : '0'}</div>
         </div>
         <div className="alloc">
           <Donut slices={slices} />
@@ -119,31 +141,6 @@ export function OverviewPage() {
             ))}
           </div>
         </div>
-      </section>
-      <section className="card" data-testid="overview-ltm" id="overview-ltm">
-        <div className="page-head">
-          <div>
-            <h2>{t('终身会员', 'Lifetime member')}</h2>
-            <p className="muted">{t('查看当前账户的会员状态。升级后不必再缴年费。', 'See this account’s membership. After upgrading there is no annual fee.')}</p>
-          </div>
-        </div>
-        {lifetime == null ? <p className="muted">{t('正在读取会员状态…', 'Loading membership…')}</p> : lifetime ? (
-          <div className="banner ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div>
-        ) : (
-          <div className="stack">
-            <p>{t('升级为终身会员需要支付一次性会费，之后不必再缴年费。会费金额会在钱包确认页显示。', 'Upgrading to a lifetime member requires a one-time fee and no annual fee afterwards. The fee is shown on the wallet confirmation page.')}</p>
-            <div className="actions"><button type="button" className="primary" data-testid="ltm-continue" disabled={!s.canSign || ltmBusy} onClick={() => void (async () => {
-              if (!s.viewed) return;
-              setLtmBusy(true); setLtmErr(null);
-              try {
-                await s.sign([['account_upgrade', { fee: FEE, account_to_upgrade: s.viewed.id, upgrade_to_lifetime_member: true, extensions: [] }]]);
-              } catch (e) { setLtmErr((e as Error).message); }
-              finally { setLtmBusy(false); }
-            })()}>{submitText}</button></div>
-            <SubmitHint hint={!s.canSign ? s.signHint : null} />
-          </div>
-        )}
-        {ltmErr ? <div className="banner bad">{ltmErr}</div> : null}
       </section>
       <section className="card">
         <div className="page-head">

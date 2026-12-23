@@ -82,6 +82,12 @@ export function App() {
                 <option value="testnet">{networkLabel('testnet', lang !== 'en')}</option>
               </select>
             </label>
+            <label className="capsule currency-capsule">
+              <select data-testid="currency-select" aria-label={t('估值货币', 'Valuation currency')} value={s.currency} onChange={(e) => s.setCurrency(e.target.value === 'CNY' ? 'CNY' : 'USD')}>
+                <option value="USD">USD</option>
+                <option value="CNY">CNY</option>
+              </select>
+            </label>
             <button type="button" className="icon-btn" data-testid="lang-toggle" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{lang === 'zh' ? 'EN' : '中'}</button>
             {s.connected ? <span className="capsule" data-testid="connected-account">{s.connected.name}</span> : (
               <button type="button" className="connect" data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>

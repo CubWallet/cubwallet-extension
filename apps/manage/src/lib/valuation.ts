@@ -4,6 +4,20 @@ import { fiatValue, formatFiatFixed, pickBtsFiat, tickerMid, type TickerQuote } 
 
 export type Fiat = 'CNY' | 'USD';
 
+export const MANAGE_CURRENCY_KEY = 'bts-manage-currency';
+
+export function readStoredCurrency(): Fiat {
+  try {
+    return localStorage.getItem(MANAGE_CURRENCY_KEY) === 'CNY' ? 'CNY' : 'USD';
+  } catch {
+    return 'USD';
+  }
+}
+
+export function persistCurrency(currency: Fiat) {
+  try { localStorage.setItem(MANAGE_CURRENCY_KEY, currency); } catch { /* ignore quota / private mode */ }
+}
+
 export interface PricedBalance extends BalanceRow {
   units: number;
   fiat: number | null;
