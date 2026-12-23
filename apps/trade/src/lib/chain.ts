@@ -10,10 +10,12 @@ export const NODES = [
   DEFAULT_NODE,
   'wss://api.bts.mobi/ws',
   'wss://dex.iobanker.com/ws',
-  'wss://node.xbts.io/ws',
   'wss://api.dex.trading/',
   LOCAL_NODE,
 ];
+
+/** Retired mainnet RPC; ignore if a previous visit saved it as the custom trade node. */
+export const RETIRED_TRADE_NODE = 'wss://node.xbts.io/ws';
 
 export const TRADE_NODE_KEY = 'bts-trade-node';
 
@@ -22,13 +24,20 @@ export function tradeNodeList(custom?: string | null): string[] {
   const raw = String(custom ?? '').trim();
   if (!raw) return [...NODES];
   const url = validateNodeUrl(raw);
+  if (url === RETIRED_TRADE_NODE) return [...NODES];
   return [url, ...NODES.filter((n) => n !== url)];
 }
 
 export function readCustomTradeNode(): string {
   try {
     const raw = localStorage.getItem(TRADE_NODE_KEY);
-    return raw ? validateNodeUrl(raw) : '';
+    if (!raw) return '';
+    const url = validateNodeUrl(raw);
+    if (url === RETIRED_TRADE_NODE) {
+      try { localStorage.removeItem(TRADE_NODE_KEY); } catch { /* ignore */ }
+      return '';
+    }
+    return url;
   } catch {
     return '';
   }

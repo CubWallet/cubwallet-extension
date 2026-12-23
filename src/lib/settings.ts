@@ -59,6 +59,8 @@ export const DEFAULT_NODE: Record<NetworkId, string> = {
   mainnet: 'wss://api.bitshares.dev',
   testnet: 'wss://testnet.dex.trading/',
 };
+/** Built-in RPCs removed from the shipped list; drop them from saved settings on load. */
+export const RETIRED_NODE_URLS = new Set(['wss://node.xbts.io/ws', 'wss://testnet.xbts.io/ws']);
 export const DEFAULT_ES: Record<NetworkId, string> = {
   mainnet: 'https://es.bitshares.dev',
   testnet: '', // no public testnet ES known
@@ -195,7 +197,7 @@ export function normalizeSettings(stored: unknown): Settings {
   for (const id of Object.keys(d.networks) as NetworkId[]) {
     const st = s.networks?.[id];
     if (!st) continue;
-    const custom = (st.nodes ?? []).filter((n) => !n.builtin).flatMap((n) => {
+    const custom = (st.nodes ?? []).filter((n) => !n.builtin && !RETIRED_NODE_URLS.has(n.url)).flatMap((n) => {
       try {
         return [{ url: validateNodeUrl(n.url), label: typeof n.label === 'string' ? n.label.slice(0, 40) : undefined }];
       } catch {
@@ -206,12 +208,14 @@ export function normalizeSettings(stored: unknown): Settings {
     const builtinUrls = new Set(d.networks[id].nodes.map((n) => n.url));
     const ordered: NodeEntry[] = [];
     for (const n of st.nodes ?? []) {
+      if (RETIRED_NODE_URLS.has(n.url)) continue;
       if (builtinUrls.has(n.url) && !ordered.some((x) => x.url === n.url)) ordered.push({ url: n.url, builtin: true });
       else { const c = custom.find((x) => x.url === n.url); if (c && !ordered.some((x) => x.url === c.url)) ordered.push(c); }
     }
     for (const n of d.networks[id].nodes) if (!ordered.some((x) => x.url === n.url)) ordered.push(n);
     d.networks[id].nodes = ordered.slice(0, MAX_NODES);
-    d.networks[id].active = st.active && ordered.some((x) => x.url === st.active) ? st.active : st.active === null ? null : d.networks[id].active;
+    const storedActive = st.active && RETIRED_NODE_URLS.has(st.active) ? DEFAULT_NODE[id] : st.active;
+    d.networks[id].active = storedActive && ordered.some((x) => x.url === storedActive) ? storedActive : storedActive === null ? null : d.networks[id].active;
     try {
       d.networks[id].es = st.es === undefined ? d.networks[id].es : validateEsUrl(st.es);
     } catch {

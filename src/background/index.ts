@@ -6,7 +6,7 @@ import '../lib/hardening';
  */
 import { errorEnOf, presentError } from '../lib/error-en';
 import { ChainClient, probeNode } from '../lib/chain';
-import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
+import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, RETIRED_NODE_URLS, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
 import { deriveAccountKeys, randomPrivateKey, parsePublicKey, parsePublicKeyAllowNull, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
@@ -106,12 +106,19 @@ async function ensureSettings(): Promise<Settings> {
       settingsCache = fresh;
     } else {
       settingsCache = await store.getSettings();
+      const storedNets = (raw.settings as Settings | undefined)?.networks;
+      const storedHasRetired = Boolean(
+        storedNets && (Object.keys(storedNets) as NetworkId[]).some((id) => {
+          const ns = storedNets[id];
+          return ns?.nodes?.some((n) => RETIRED_NODE_URLS.has(n.url)) || (ns?.active != null && RETIRED_NODE_URLS.has(ns.active));
+        }),
+      );
       const stored = raw.settings as { networks?: Partial<Record<NetworkId, { explorer?: string }>> };
       const explorerMigrated = (Object.keys(settingsCache.networks) as NetworkId[]).some((id) => {
         const prev = stored.networks?.[id]?.explorer;
         return prev !== undefined && prev !== settingsCache!.networks[id].explorer;
       });
-      if (explorerMigrated) await store.setSettings(settingsCache);
+      if (storedHasRetired || explorerMigrated) await store.setSettings(settingsCache);
     }
     for (const n of Object.keys(clients) as NetworkId[]) clients[n]!.setNodes(nodeOrder(settingsCache.networks[n]));
   }
