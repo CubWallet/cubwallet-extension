@@ -9,7 +9,7 @@ import { ChainClient, probeNode } from '../lib/chain';
 import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
-import { deriveAccountKeys, randomPrivateKey, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
+import { deriveAccountKeys, randomPrivateKey, parsePublicKey, parsePublicKeyAllowNull, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
 import { deriveBrainKeySet } from '../lib/brain-key';
 import { accountNameError, isCheapName } from '../lib/account-name';
 import { phrasePublicKeys } from '../lib/backup';
@@ -31,7 +31,7 @@ import {
   type DappLang, type MessageKeyCheck, type SignedMessage,
 } from '../lib/sign-message';
 import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultAccount } from '../lib/vault';
-import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn } from '../lib/phrase-vault';
+import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn, removePhraseFromData } from '../lib/phrase-vault';
 import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
@@ -40,6 +40,11 @@ import { walletCanStillApprove } from '../lib/proposal-need';
 import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
 import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/full-site';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
+import {
+  assertSpecialAccount, buildHolderAccountUpdate, buildRekeyAccountUpdate, controlBroadcastBrief,
+  holderForKind, isGenesisAccountId, type AccountControlKind,
+} from '../lib/account-control';
+import { deriveReplacementKeys, replacementPubs, wipeReplacementKeys, type ReplacementKeys } from '../lib/account-rekey';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMaterial, resolveKeyMaterial, type VaultKeyMaterial } from '../lib/sign-auth';
 import {
@@ -2872,7 +2877,7 @@ async function buildSecurityUpdate(req: SecurityUpdateRequest) {
   const newMemo = String(req.memoKey ?? '').trim();
   if (newMemo && newMemo !== acc.options.memo_key) {
     let p: { prefix: string };
-    try { p = parsePublicKey(newMemo); } catch { throw new Error('备注公钥格式无效'); }
+    try { p = parsePublicKeyAllowNull(newMemo); } catch { throw new Error('备注公钥格式无效'); }
     if (p.prefix !== prefix) throw new Error(`备注公钥前缀应为 ${prefix}`);
     const opts = buildVotingOptions(acc.options, { votingAccount: acc.options.voting_account, votes: [...(acc.options.votes ?? [])] });
     d.new_options = { ...opts, memo_key: newMemo };
@@ -2953,6 +2958,249 @@ async function executeSecurityUpdate(req: Extract<UiRequest, { type: 'executeSec
   const { signed, txid } = await signBytes(b.n, b.bytes, needOwner ? req.ownerPassword : undefined);
   await broadcastAndTrack(b.n, b.acct.id, '修改账户权限', signed, txid);
   return { txid };
+}
+
+// ---------------- destroy / abandon / transfer / rekey ----------------
+type ControlPreview = SecurityPreview;
+
+function extraControlWarnings(kind: AccountControlKind, holder?: { id: string; name: string }): { zh: string; en: string }[] {
+  if (kind === 'destroy') {
+    return [
+      { zh: '销毁后 owner 和 active 交给 null-account (1.2.3)。该账户阈值无法被任何人满足,账户将被永久锁死。', en: 'After destruction, owner and active go to null-account (1.2.3). Nobody can meet that authority, so the account is locked permanently.' },
+      { zh: '备注公钥也会改成 null-account 的备注公钥。账户内剩余资产、挂单和仓位将无法再转出。', en: 'The memo key also becomes null-account\'s memo key. Remaining balances, orders and positions can no longer be moved.' },
+    ];
+  }
+  if (kind === 'abandon') {
+    return [
+      { zh: '放弃后 owner 和 active 交给 temp-account (1.2.4)。temp-account 的权限阈值是 0,任何人都可以再利用这个账户。', en: 'After abandonment, owner and active go to temp-account (1.2.4). temp-account has threshold 0, so anyone can take the account over.' },
+      { zh: '备注公钥也会改成 temp-account 的备注公钥。接手的人可以转走账户内剩余资产。请先转出需要保留的资金。', en: 'The memo key also becomes temp-account\'s memo key. Whoever takes over can move remaining funds. Transfer out anything you want to keep first.' },
+    ];
+  }
+  if (kind === 'transfer') {
+    const who = holder ? `${holder.name} (${holder.id})` : '';
+    return [
+      { zh: `转移后 owner 和 active 交给账户 ${who}。对方将能完全控制这个账户和其中的资产。`, en: `After the transfer, owner and active go to ${who}. That account will fully control this account and its funds.` },
+      { zh: '备注公钥也会改成目标账户当前的备注公钥。本钱包若不能控制目标账户,将无法再操作这个账户。', en: 'The memo key also becomes the target account\'s current memo key. If this wallet cannot control the target, it can no longer operate this account.' },
+    ];
+  }
+  return [
+    { zh: '更新后 owner、active 和备注公钥都会换成新助记词或新私钥对应的密钥。旧密钥和旧备份短语将无法再控制这个账户。', en: 'After the update, owner, active and the memo key all become the keys from the new phrase or private key. Old keys and the old backup phrase will no longer control this account.' },
+    { zh: '请先确认已抄写下新助记词或私钥。丢失后无法恢复。钱包会在交易成功后改存新密钥。', en: 'Confirm you have written down the new phrase or private key. It cannot be recovered if lost. The wallet stores the new keys after the transaction succeeds.' },
+  ];
+}
+
+async function resolveHolderAccount(n: NetworkId, kind: 'destroy' | 'abandon' | 'transfer', accountId: string, target?: string) {
+  if (kind === 'destroy' || kind === 'abandon') {
+    const want = holderForKind(kind);
+    const [acc] = await client(n).getObjects([want.id]);
+    assertSpecialAccount(acc, want.id, want.name);
+    const memoKey = String(acc.options?.memo_key ?? '');
+    if (!memoKey) throw new Error('目标账户缺少备注公钥');
+    return { id: want.id, name: want.name, memoKey, options: acc.options };
+  }
+  const raw = String(target ?? '').trim();
+  if (!raw) throw new Error('请选择要接收权限的账户');
+  let acc: any;
+  if (/^1\.2\.\d+$/.test(raw)) acc = (await client(n).getObjects([raw]))[0];
+  else acc = await client(n).getAccountByName(raw.toLowerCase());
+  if (!acc?.id) throw new Error('链上不存在该账户');
+  if (String(acc.id) === accountId) throw new Error('不能把账户权限转给自己');
+  const memoKey = String(acc.options?.memo_key ?? '');
+  if (!memoKey) throw new Error('目标账户缺少备注公钥');
+  return { id: String(acc.id), name: String(acc.name), memoKey, options: acc.options };
+}
+
+async function loadControlAccount(accountId: string) {
+  const meta = await store.getMeta();
+  await syncDerivedPubs(meta);
+  const n = meta.network;
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  if (!acct.hasOwnerKey) throw new Error('本钱包没有该账户的 owner 私钥,无法完成此操作');
+  if (isGenesisAccountId(acct.id)) throw new Error('不能修改创世特殊账户的权限');
+  const [acc] = await client(n).getObjects([acct.id]);
+  if (!acc?.owner || !acc?.active || !acc?.options) throw new Error('无法读取链上账户权限');
+  return { meta, n, acct, acc };
+}
+
+async function previewFromSecurity(req: SecurityUpdateRequest, extra: {
+  kind: AccountControlKind;
+  holder?: { id: string; name: string };
+  newPubs?: { owner: string; active: string; memo: string };
+  forceLose?: boolean;
+}): Promise<ControlPreview> {
+  const preview = await previewSecurityUpdate(req);
+  const warnings = [...extraControlWarnings(extra.kind, extra.holder), ...preview.warnings];
+  return {
+    ...preview,
+    warnings,
+    loseOwner: extra.forceLose ? true : preview.loseOwner,
+    loseActive: extra.forceLose ? true : preview.loseActive,
+    action: extra.kind,
+    holder: extra.holder,
+    newPubs: extra.newPubs,
+  };
+}
+
+async function previewAccountControl(req: Extract<UiRequest, { type: 'previewAccountControl' }>): Promise<ControlPreview> {
+  const { n, acct, acc } = await loadControlAccount(req.accountId);
+  const holder = await resolveHolderAccount(n, req.kind, acct.id, req.target);
+  const built = buildHolderAccountUpdate({ accountId: acct.id, holderId: holder.id, memoKey: holder.memoKey, currentOptions: acc.options });
+  return previewFromSecurity({
+    accountId: acct.id,
+    owner: built.owner as SecurityUpdateRequest['owner'],
+    active: built.active as SecurityUpdateRequest['active'],
+    memoKey: holder.memoKey,
+  }, { kind: req.kind, holder: { id: holder.id, name: holder.name }, forceLose: true });
+}
+
+async function executeSignedSecurity(
+  req: { accountId: string; confirmName?: string; ownerPassword?: string; losePhrase?: string },
+  update: SecurityUpdateRequest,
+  brief: string,
+): Promise<{ txid: string; n: NetworkId; acct: AccountMeta }> {
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  const b = await buildSecurityUpdate(update);
+  if (!req.confirmName || req.confirmName.trim().toLowerCase() !== b.acct.name.trim().toLowerCase()) throw new Error('请输入账户名以确认修改权限');
+  // These operations always change owner, so the lose-control phrase is required.
+  if (String(req.losePhrase ?? '').trim() !== LOSE_CONTROL_PHRASE) {
+    throw new Error(`修改后本钱包将失去对账户的控制。请输入 ${LOSE_CONTROL_PHRASE} 确认`);
+  }
+  const decoded = deserializeTransaction(b.bytes, NETWORKS[b.n].prefix);
+  const auth = txAuthorities(decoded.operations);
+  const assessed = await signingAssessment(b.n, b.meta, auth);
+  if (assessed.refuseBroadcast && !assessed.needsOwner) throw biError(assessed.noteZh || assessed.refuseBroadcast, assessed.noteEn || assessed.refuseBroadcast);
+  if (!req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
+  const { signed, txid } = await signBytes(b.n, b.bytes, req.ownerPassword);
+  await broadcastAndTrack(b.n, b.acct.id, brief, signed, txid);
+  return { txid, n: b.n, acct: b.acct };
+}
+
+async function executeAccountControl(req: Extract<UiRequest, { type: 'executeAccountControl' }>): Promise<{ txid: string }> {
+  const { n, acct, acc } = await loadControlAccount(req.accountId);
+  const holder = await resolveHolderAccount(n, req.kind, acct.id, req.target);
+  const built = buildHolderAccountUpdate({ accountId: acct.id, holderId: holder.id, memoKey: holder.memoKey, currentOptions: acc.options });
+  const r = await executeSignedSecurity(req, {
+    accountId: acct.id,
+    owner: built.owner as SecurityUpdateRequest['owner'],
+    active: built.active as SecurityUpdateRequest['active'],
+    memoKey: holder.memoKey,
+  }, controlBroadcastBrief(req.kind));
+  return { txid: r.txid };
+}
+
+async function previewAccountRekey(req: Extract<UiRequest, { type: 'previewAccountRekey' }>): Promise<ControlPreview> {
+  const { n, acct, acc } = await loadControlAccount(req.accountId);
+  const keys = await deriveReplacementKeys({ mode: req.mode, secret: req.secret, accountName: acct.name, prefix: NETWORKS[n].prefix });
+  try {
+    const pubs = replacementPubs(keys);
+    const built = buildRekeyAccountUpdate({ accountId: acct.id, ownerPub: pubs.owner, activePub: pubs.active, memoPub: pubs.memo, currentOptions: acc.options });
+    return previewFromSecurity({
+      accountId: acct.id,
+      owner: built.owner as SecurityUpdateRequest['owner'],
+      active: built.active as SecurityUpdateRequest['active'],
+      memoKey: pubs.memo,
+    }, { kind: 'rekey', newPubs: pubs, forceLose: true });
+  } finally {
+    wipeReplacementKeys(keys);
+  }
+}
+
+async function storeReplacementKeys(accountId: string, keys: ReplacementKeys, walletPassword: string, n: NetworkId) {
+  const meta = await store.getMeta();
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (!acct) throw new Error('账户不在本钱包中');
+  const net = NETWORKS[n];
+  await persistOwnerKeys(walletPassword, {
+    accounts: [{
+      id: acct.id, name: acct.name, chainId: net.chainId,
+      keys: [{ role: 'owner', priv: bytesToHex(keys.owner.priv), pub: keys.owner.pub }],
+    }],
+  });
+  await withVault(async (data) => {
+    let acc = data.accounts.find((a) => a.id === acct.id && a.chainId === net.chainId);
+    if (!acc) {
+      acc = { id: acct.id, name: acct.name, chainId: net.chainId, keys: [] };
+      data.accounts.push(acc);
+    }
+    for (const k of [keys.active, keys.memo]) {
+      if (!acc.keys.some((x) => x.pub === k.pub && x.role === k.role)) {
+        acc.keys.push({ role: k.role, priv: bytesToHex(k.priv), pub: k.pub });
+      }
+    }
+    await saveVault(data);
+  });
+}
+
+async function pruneAccountKeys(accountId: string, keep: { owner: string; active: string; memo: string }, walletPassword: string, n: NetworkId) {
+  const meta = await store.getMeta();
+  const net = NETWORKS[n];
+  const rec = await store.getOwnerVault();
+  if (rec) {
+    const od = await unlockOwnerRecord(walletPassword, rec);
+    const accounts = od.data.accounts.map((a) => {
+      if (a.id !== accountId || a.chainId !== net.chainId) return a;
+      return { ...a, keys: a.keys.filter((k) => k.role === 'owner' && k.pub === keep.owner) };
+    }).filter((a) => a.keys.length > 0);
+    const next = await writeOwnerRecord(walletPassword, rec, { accounts });
+    await store.setOwnerVault(next.index.length ? next : null);
+  }
+  await withVault(async (data) => {
+    const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
+    if (acc) acc.keys = acc.keys.filter((k) => (k.role === 'active' && k.pub === keep.active) || (k.role === 'memo' && k.pub === keep.memo));
+    await saveVault(data);
+  });
+  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+  if (acct) {
+    acct.pubs = [
+      { role: 'owner', pub: keep.owner },
+      { role: 'active', pub: keep.active },
+      { role: 'memo', pub: keep.memo },
+    ];
+    await store.setMeta(meta);
+  }
+  await syncHasOwnerKey();
+}
+
+async function updateBackupPhraseAfterRekey(account: { id: string; name: string }, chainId: string, walletPassword: string, phrase: string | null) {
+  if (phrase) {
+    await persistBackupPhrase(walletPassword, account, chainId, phrase, true);
+    return;
+  }
+  const { rec, data } = await readPhraseData(walletPassword);
+  if (!rec || !hasPhraseIn(rec.index, account.id, chainId)) return;
+  const next = removePhraseFromData(data, account.id, chainId);
+  await store.setPhraseVault(await writePhraseRecord(walletPassword, rec, next));
+  await syncHasBackupPhrase();
+}
+
+async function executeAccountRekey(req: Extract<UiRequest, { type: 'executeAccountRekey' }>): Promise<{ txid: string }> {
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  if (!req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
+  await verifyWalletPassword(req.ownerPassword);
+  const { n, acct, acc } = await loadControlAccount(req.accountId);
+  if (!req.confirmName || req.confirmName.trim().toLowerCase() !== acct.name.trim().toLowerCase()) throw new Error('请输入账户名以确认修改权限');
+  if (String(req.losePhrase ?? '').trim() !== LOSE_CONTROL_PHRASE) {
+    throw new Error(`修改后本钱包将失去对账户的控制。请输入 ${LOSE_CONTROL_PHRASE} 确认`);
+  }
+  const keys = await deriveReplacementKeys({ mode: req.mode, secret: req.secret, accountName: acct.name, prefix: NETWORKS[n].prefix });
+  try {
+    const pubs = replacementPubs(keys);
+    const built = buildRekeyAccountUpdate({ accountId: acct.id, ownerPub: pubs.owner, activePub: pubs.active, memoPub: pubs.memo, currentOptions: acc.options });
+    // Store the new keys before broadcast so a successful chain update cannot leave the wallet without them.
+    await storeReplacementKeys(acct.id, keys, req.ownerPassword, n);
+    const r = await executeSignedSecurity(req, {
+      accountId: acct.id,
+      owner: built.owner as SecurityUpdateRequest['owner'],
+      active: built.active as SecurityUpdateRequest['active'],
+      memoKey: pubs.memo,
+    }, controlBroadcastBrief('rekey'));
+    await pruneAccountKeys(acct.id, pubs, req.ownerPassword, n);
+    await updateBackupPhraseAfterRekey(acct, NETWORKS[n].chainId, req.ownerPassword, keys.backupPhrase);
+    return { txid: r.txid };
+  } finally {
+    wipeReplacementKeys(keys);
+  }
 }
 
 // ---------------- proposals ----------------
@@ -3389,6 +3637,14 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return previewSecurityUpdate(req);
     case 'executeSecurityUpdate':
       return executeSecurityUpdate(req);
+    case 'previewAccountControl':
+      return previewAccountControl(req);
+    case 'executeAccountControl':
+      return executeAccountControl(req);
+    case 'previewAccountRekey':
+      return previewAccountRekey(req);
+    case 'executeAccountRekey':
+      return executeAccountRekey(req);
     case 'getProposals':
       return getProposals(req.accountId);
     case 'getProposalParams':
