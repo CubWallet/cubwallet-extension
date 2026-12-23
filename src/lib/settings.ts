@@ -93,7 +93,17 @@ export function defaultSettings(): Settings {
 
 const MAX_NODES = 30;
 
-/** wss:// only, no credentials, no fragments, sane length. Returns normalized url. */
+/** Loopback hosts that may use unencrypted local RPC (ws:// or http://). */
+export function isLocalRpcHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
+/**
+ * Public nodes: wss:// only.
+ * Local nodes (localhost / 127.0.0.1 / ::1): also ws:// and http://.
+ * No credentials, no fragments, sane length. Returns the trimmed url.
+ */
 export function validateNodeUrl(input: string): string {
   const s = String(input ?? '').trim();
   if (s.length > 200) throw new Error('节点地址过长');
@@ -103,9 +113,19 @@ export function validateNodeUrl(input: string): string {
   } catch {
     throw new Error(`节点地址格式不正确:${s}`);
   }
-  if (u.protocol !== 'wss:') throw new Error('节点地址必须以 wss:// 开头(只允许加密连接)');
+  const local = isLocalRpcHost(u.hostname);
+  const allowed = u.protocol === 'wss:' || (local && (u.protocol === 'ws:' || u.protocol === 'http:'));
+  if (!allowed) throw new Error('节点地址须为 wss://,或本机的 ws:// / http://(localhost 或 127.0.0.1)');
   if (u.username || u.password) throw new Error('节点地址不能包含用户名或密码');
   if (u.hash) throw new Error('节点地址不能包含 #');
+  return s;
+}
+
+/** BitShares RPC speaks WebSocket; map a stored http(s) URL onto ws(s) for the client. */
+export function nodeWebSocketUrl(url: string): string {
+  const s = String(url ?? '').trim();
+  if (s.startsWith('https://')) return `wss://${s.slice('https://'.length)}`;
+  if (s.startsWith('http://')) return `ws://${s.slice('http://'.length)}`;
   return s;
 }
 /** https:// only, no credentials/query/fragment. Returns url without trailing slash. '' allowed (disabled). */

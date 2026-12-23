@@ -25,7 +25,7 @@ export function App() {
         {r.page === 'discover' ? <DiscoverPage /> : r.page === 'tokens' ? <TokensPage /> : r.page === 'token' ? <TokenPage key={r.symbol + (r.quote ?? '')} symbol={r.symbol} quoteSym={r.quote} /> : r.page === 'portfolio' ? <PortfolioPage /> : <PerpsPage />}
       </main>
       <footer className="foot">
-        <span className="muted small"><span className={`dot ${m.connected ? 'ok' : ''}`} /> BitShares {t('主网', 'mainnet')} · {m.node.replace('wss://', '') || '—'}</span>
+        <span className="muted small"><span className={`dot ${m.connected ? 'ok' : ''}`} /> BitShares {t('主网', 'mainnet')} · {m.node.replace(/^(wss|ws|https|http):\/\//, '') || '—'}</span>
         <span className="grow" />
         <a className="small" href={WALLET_URL} target="_blank" rel="noreferrer"><Icon name="wallet" size={13} /> CubWallet</a>
         <a className="small" href="https://github.com/CubWallet/cubwallet-extension" target="_blank" rel="noreferrer">GitHub</a>

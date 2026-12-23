@@ -30,6 +30,7 @@ export const NETWORKS: Record<NetworkId, Network> = {
       'wss://dex.iobanker.com/ws',
       'wss://node.xbts.io/ws',
       'wss://api.dex.trading/',
+      'ws://127.0.0.1:8090',
     ],
     faucet: 'http://34.182.28.26/api/v1/accounts',
   },
@@ -39,7 +40,7 @@ export const NETWORKS: Record<NetworkId, Network> = {
     chainId: '39f5e2ede1f8bc1a3a54a7914414e3779e33193f1f5693510e73cb7a87617447',
     prefix: 'TEST',
     coreSymbol: 'TEST',
-    nodes: ['wss://testnet.dex.trading/', 'wss://testnet.xbts.io/ws'],
+    nodes: ['wss://testnet.dex.trading/', 'wss://testnet.xbts.io/ws', 'ws://127.0.0.1:8090'],
     faucet: '',
   },
 };

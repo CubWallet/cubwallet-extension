@@ -113,6 +113,11 @@ main { min-height: calc(100vh - 60px - 44px); }
 .trend-card .r { display: flex; flex-direction: column; align-items: flex-end; font-size: 13px; }
 .tc-stats { margin-top: 3px; }
 .mini-row { display: flex; align-items: center; gap: 8px; padding: 7px 2px; color: var(--fg); }
+.node-form { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.m-net-card { margin-top: 12px; }
+.node-form-row { display: flex; gap: 6px; }
+.node-form-row input { flex: 1; min-width: 0; }
+.node-form-row button { flex: none; padding: 6px 10px; }
 a.mini-row:hover { background: var(--bg2); border-radius: 8px; text-decoration: none; }
 .perps-teaser { display: block; position: relative; overflow: hidden; color: var(--fg); background: radial-gradient(120% 120% at 100% 0%, rgba(108,140,255,.28), transparent 60%), var(--bg1); }
 .perps-teaser:hover { text-decoration: none; border-color: var(--line2); }

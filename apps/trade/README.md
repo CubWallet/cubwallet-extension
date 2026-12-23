@@ -53,7 +53,7 @@ The extension injects its provider on `https://` pages and on `http://localhost`
 The org site repo [CubWallet/cubwallet.github.io](https://github.com/CubWallet/cubwallet.github.io) builds this app from `main` and publishes it at `https://cubwallet.github.io/trade/` (the dApp test page is at `/test-dapp/`).
 
 ## Data and limits
-- Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, node.xbts.io, api.dex.trading.
+- Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, node.xbts.io, api.dex.trading, then the local node `ws://127.0.0.1:8090`. The Discover page can save a custom RPC, including local `ws://` or `http://` on localhost / 127.0.0.1. If that node is unreachable, the default public nodes are tried next.
 - USD values use BTS/HONEST.USD, falling back to bitUSD (USD). Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
 - 24h change comes from the order-book ticker. For tokens with no order-book trades it comes from the deepest BTS pool's swaps.
 - Pool TVL is the token's own balance across pools, valued in BTS, which is the same method as the whitelist ranking.

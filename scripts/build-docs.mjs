@@ -52,7 +52,7 @@ function loadNetworks() {
       if (!x) throw new Error(`${id}.${k} missing`);
       return x[1];
     };
-    const nodes = [...b.matchAll(/'(wss:[^']+)'/g)].map((x) => x[1]);
+    const nodes = [...b.matchAll(/'(wss?:[^']+)'/g)].map((x) => x[1]);
     return { id, label: str('label'), chainId: str('chainId'), prefix: str('prefix'), coreSymbol: str('coreSymbol'), nodes };
   }
   return [block('mainnet'), block('testnet')];

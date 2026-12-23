@@ -3,6 +3,7 @@
  * Designed for MV3 service workers: connects lazily, reconnects on demand.
  */
 import { Network } from './networks';
+import { nodeWebSocketUrl } from './settings';
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 
@@ -58,7 +59,7 @@ export class ChainClient {
     return new Promise((resolve, reject) => {
       let ws: WebSocket;
       try {
-        ws = new WebSocket(url);
+        ws = new WebSocket(nodeWebSocketUrl(url));
       } catch (e) {
         return reject(e as Error);
       }
@@ -250,7 +251,7 @@ export function probeNode(url: string, expectedChainId: string, timeoutMs = 8000
     };
     const timer = setTimeout(() => finish({ url, ok: false, error: '超时' }), timeoutMs);
     try {
-      ws = new WebSocket(url);
+      ws = new WebSocket(nodeWebSocketUrl(url));
     } catch (e) {
       clearTimeout(timer);
       return resolve({ url, ok: false, error: (e as Error).message });

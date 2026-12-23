@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import whitelist from '../../../../assets/whitelist.json';
-import { chain } from './chain';
+import { chain, readCustomTradeNode, tradeNodeList, writeCustomTradeNode } from './chain';
 import { poolLiquidity, type PoolLite } from '../../../../src/lib/asset-rank';
 import type { PoolObject, SwapAsset } from '../../../../src/lib/swap';
 import { firstPositive } from './market';
@@ -27,8 +27,10 @@ interface MarketState {
   assets: Map<string, ChainAsset>; pools: PoolObject[];
   liquidity: Map<string, { price_bts: number | null; tvl_bts: number; volume_24h_bts: number; pools: number }>;
   node: string; connected: boolean;
+  customNode: string;
   loadAssets: (idsOrSymbols: string[]) => Promise<ChainAsset[]>;
   refresh: () => void;
+  setCustomNode: (url: string) => void;
 }
 const Ctx = createContext<MarketState | null>(null);
 export const useMarket = () => useContext(Ctx)!;
@@ -36,8 +38,8 @@ export const useMarket = () => useContext(Ctx)!;
 const tickerNum = (t: any, k: string) => { const v = Number(t?.[k]); return Number.isFinite(v) ? v : 0; };
 
 export function MarketProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<Omit<MarketState, 'loadAssets' | 'refresh'>>({
-    ready: false, error: null, updatedAt: 0, tokens: [], btsUsd: null, assets: new Map(), pools: [], liquidity: new Map(), node: '', connected: false,
+  const [state, setState] = useState<Omit<MarketState, 'loadAssets' | 'refresh' | 'setCustomNode'>>({
+    ready: false, error: null, updatedAt: 0, tokens: [], btsUsd: null, assets: new Map(), pools: [], liquidity: new Map(), node: '', connected: false, customNode: readCustomTradeNode(),
   });
   const assetsRef = useRef(new Map<string, ChainAsset>());
   useEffect(() => { chain.onStatus = (s) => setState((x) => ({ ...x, node: s.node, connected: s.connected })); }, []);
@@ -112,7 +114,13 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
   }, [loadAssets]);
 
   useEffect(() => { void load(); const t = setInterval(() => void load(), 60_000); return () => clearInterval(t); }, [load]);
-  const value = useMemo(() => ({ ...state, loadAssets, refresh: () => void load() }), [state, loadAssets, load]);
+  const setCustomNode = useCallback((url: string) => {
+    const next = writeCustomTradeNode(url);
+    chain.setNodes(tradeNodeList(next));
+    setState((x) => ({ ...x, customNode: next, ready: false, error: null, connected: false, node: '' }));
+    void load();
+  }, [load]);
+  const value = useMemo(() => ({ ...state, loadAssets, refresh: () => void load(), setCustomNode }), [state, loadAssets, load, setCustomNode]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

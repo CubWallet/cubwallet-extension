@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, normalizeTransferAlertMin, DEFAULT_PREFERENCES,
+  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, nodeWebSocketUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, normalizeTransferAlertMin, DEFAULT_PREFERENCES,
 } from '../src/lib/settings';
 
 describe('node settings', () => {
@@ -8,17 +8,30 @@ describe('node settings', () => {
     const d = defaultSettings();
     expect(d.networks.mainnet.nodes[0]!.url).toBe('wss://api.bitshares.dev');
     expect(d.networks.mainnet.active).toBe('wss://api.bitshares.dev');
+    expect(d.networks.mainnet.nodes.at(-1)!.url).toBe('ws://127.0.0.1:8090');
+    expect(d.networks.mainnet.nodes.at(-1)!.builtin).toBe(true);
+    expect(d.networks.testnet.nodes.at(-1)!.url).toBe('ws://127.0.0.1:8090');
     expect(d.networks.mainnet.es).toBe('https://es.bitshares.dev');
     expect(d.networks.testnet.es).toBe('');
     expect(d.networks.testnet.nodes.length).toBeGreaterThan(0);
     expect(new Set(d.networks.mainnet.nodes.map((n) => n.url)).size).toBe(d.networks.mainnet.nodes.length);
+    expect(nodeOrder(d.networks.mainnet)[0]).toBe('wss://api.bitshares.dev');
   });
   it('url validation', () => {
     expect(validateNodeUrl(' wss://node.example.com/ws ')).toBe('wss://node.example.com/ws');
     expect(() => validateNodeUrl('ws://node.example.com')).toThrow(/wss/);
     expect(() => validateNodeUrl('https://node.example.com')).toThrow(/wss/);
+    expect(() => validateNodeUrl('http://node.example.com')).toThrow(/wss/);
     expect(() => validateNodeUrl('wss://u:p@node.example.com')).toThrow(/用户名/);
     expect(() => validateNodeUrl('not a url')).toThrow();
+    expect(validateNodeUrl('ws://127.0.0.1:8090')).toBe('ws://127.0.0.1:8090');
+    expect(validateNodeUrl('ws://localhost:8090')).toBe('ws://localhost:8090');
+    expect(validateNodeUrl('http://127.0.0.1:8090')).toBe('http://127.0.0.1:8090');
+    expect(validateNodeUrl('http://localhost:8090')).toBe('http://localhost:8090');
+    expect(validateNodeUrl('wss://localhost:8090')).toBe('wss://localhost:8090');
+    expect(nodeWebSocketUrl('http://127.0.0.1:8090')).toBe('ws://127.0.0.1:8090');
+    expect(nodeWebSocketUrl('http://localhost:8090')).toBe('ws://localhost:8090');
+    expect(nodeWebSocketUrl('ws://127.0.0.1:8090')).toBe('ws://127.0.0.1:8090');
     expect(validateEsUrl('https://es.example.com/')).toBe('https://es.example.com');
     expect(validateEsUrl('')).toBe('');
     expect(() => validateEsUrl('http://es.example.com')).toThrow(/https/);
@@ -29,6 +42,15 @@ describe('node settings', () => {
     let n = defaultSettings().networks.mainnet;
     n = applyNodeEdit(n, { op: 'add', url: 'wss://my.node/ws', label: '我的节点' }, 'mainnet');
     expect(n.nodes.at(-1)).toEqual({ url: 'wss://my.node/ws', label: '我的节点' });
+    expect(() => applyNodeEdit(n, { op: 'add', url: 'ws://127.0.0.1:8090' }, 'mainnet')).toThrow(/已在/);
+    n = applyNodeEdit(n, { op: 'add', url: 'ws://localhost:8090' }, 'mainnet');
+    expect(n.nodes.at(-1)).toEqual({ url: 'ws://localhost:8090', label: undefined });
+    n = applyNodeEdit(n, { op: 'add', url: 'http://localhost:8090', label: '本机 HTTP' }, 'mainnet');
+    expect(n.nodes.at(-1)).toEqual({ url: 'http://localhost:8090', label: '本机 HTTP' });
+    n = applyNodeEdit(n, { op: 'setActive', url: 'ws://127.0.0.1:8090' }, 'mainnet');
+    expect(nodeOrder(n)[0]).toBe('ws://127.0.0.1:8090');
+    expect(nodeOrder(n)).toContain('wss://api.bitshares.dev');
+    expect(() => applyNodeEdit(n, { op: 'remove', url: 'ws://127.0.0.1:8090' }, 'mainnet')).toThrow(/内置/);
     expect(() => applyNodeEdit(n, { op: 'add', url: 'wss://my.node/ws' }, 'mainnet')).toThrow(/已在/);
     n = applyNodeEdit(n, { op: 'setActive', url: 'wss://my.node/ws' }, 'mainnet');
     expect(nodeOrder(n)[0]).toBe('wss://my.node/ws');
@@ -50,13 +72,15 @@ describe('node settings', () => {
   it('normalizeSettings keeps custom nodes, drops invalid ones, adds new built-ins', () => {
     const stored = {
       networks: {
-        mainnet: { nodes: [{ url: 'wss://custom.node' }, { url: 'http://bad' }, { url: 'wss://api.bts.mobi/ws', builtin: true }], active: 'wss://custom.node', es: 'https://es2.example' },
+        mainnet: { nodes: [{ url: 'wss://custom.node' }, { url: 'http://bad' }, { url: 'ws://127.0.0.1:8090' }, { url: 'http://localhost:8090' }, { url: 'wss://api.bts.mobi/ws', builtin: true }], active: 'wss://custom.node', es: 'https://es2.example' },
       },
       preferences: { theme: 'dark', language: 'xx' },
     };
     const s = normalizeSettings(stored);
     expect(s.networks.mainnet.nodes[0]!.url).toBe('wss://custom.node');
     expect(s.networks.mainnet.nodes.some((n) => n.url === 'http://bad')).toBe(false);
+    expect(s.networks.mainnet.nodes.some((n) => n.url === 'ws://127.0.0.1:8090')).toBe(true);
+    expect(s.networks.mainnet.nodes.some((n) => n.url === 'http://localhost:8090')).toBe(true);
     expect(s.networks.mainnet.nodes.some((n) => n.url === 'wss://api.bitshares.dev')).toBe(true);
     expect(s.networks.mainnet.active).toBe('wss://custom.node');
     expect(s.networks.mainnet.es).toBe('https://es2.example');
