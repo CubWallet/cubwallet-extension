@@ -54,7 +54,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
           <ul>
             <li>{t('首页或底栏点「兑换」:选择卖出和买入的资产,钱包通过链上流动池兑换,并显示预估数量。', 'Tap Swap on the home screen or tab bar: pick what to sell and what to buy; the wallet swaps through on-chain liquidity pools and shows an estimate.')}</li>
             <li>{t('注意「最低接收」和滑点;与已验证资产名字相近的资产会有提示。', 'Check "Minimum received" and the slippage; assets that look like a verified one are flagged.')}</li>
-            <li>{t('「挂单」可创建限价单,有效期可选天数或永久,并可选择不设止盈、一次性止盈或循环止盈。成交后可在“我的挂单”里改单或撤单。', 'Orders can place a limit order that expires after a chosen number of days or never, with no take profit, a one-time take profit, or a repeating take profit. Open orders can be updated or cancelled from My open orders.')}</li>
+            <li>{t('「限价」可创建限价单,快捷选项有市价、+1%、+5%、+10%。有效期可选天数或永久,并可选择不设止盈、一次性止盈或循环止盈。成交后可在“我的挂单”里改单或撤单。', 'Limit can place a limit order. Shortcuts are Market, +1%, +5% and +10%. Expiry can be a chosen number of days or never, with no take profit, a one-time take profit, or a repeating take profit. Open orders can be updated or cancelled from My open orders.')}</li>
           </ul>
         </section>
 
@@ -80,7 +80,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
             <li>{t('日常的发送、兑换和收款在首页;更多链上功能在底栏「去中心化金融」,每一步都会先显示确认页。', 'Everyday send, swap and receive are on the home screen; more on-chain features are in the DeFi tab, and every action shows a confirmation first.')}</li>
             <li>{t('智能币:用 BTS 抵押借入 CNY/USD 等智能币,还款、调整抵押,或在全局清算后竞价。', 'Smartcoins: borrow MPAs such as CNY/USD against BTS, repay, adjust collateral, or bid after a global settlement.')}</li>
             <li>{t('流动池注资 / 撤资:向流动池注入或赎回份额,显示池内储备和预估数量。', 'Pool deposit / withdraw: deposit into or withdraw from a liquidity pool; reserves and estimated amounts are shown.')}</li>
-            <li>{t('限价挂单请到「兑换 → 挂单」。成交通知仍可打开已有挂单,进行查看、改单或撤单。', 'Place limit orders from Swap → Orders. Fill notifications can still open an existing order so you can review, update or cancel it.')}</li>
+            <li>{t('限价挂单请到「兑换 → 限价」。成交通知仍可打开已有挂单,进行查看、改单或撤单。', 'Place limit orders from Swap → Limit. Fill notifications can still open an existing order so you can review, update or cancel it.')}</li>
             <li>{t('锁仓 (投票票):将资产锁定为投票票,可选 180/360/720 天或永久,锁得越久投票权重越高。', 'Lock (voting ticket): lock assets as a voting ticket for 180/360/720 days or forever; longer locks carry more voting weight.')}</li>
             <li>{t('投票:设置投票代理,或为见证人、理事会和预算项目投票。已有的预算项目票会列出来。只需 active 密钥,保留其它账户选项。', 'Voting: set a voting proxy, or vote for witnesses, committee and workers. Existing worker votes are listed. Only the active key is needed; other account options are preserved.')}</li>
             <li>{t('借贷:浏览报价、创建或修改自己的报价、选择抵押借入,以及还款和自动还款。节点若没有对应接口,页面会提示而不是报错中断。', 'Credit: browse offers, create or edit your own, borrow against a collateral the offer accepts, and repay or set auto-repay. If the node lacks the API, the page says so instead of failing.')}</li>

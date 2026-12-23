@@ -144,6 +144,12 @@ describe('limit order expiration and take profit', () => {
     expect(orders).toContain('order-tp-once');
     expect(orders).toContain('order-tp-loop');
     expect(orders).toContain('order-days-forever');
+    expect(orders).toContain('order-pct-market');
+    expect(orders).toContain('order-pct-${p}');
+    expect(orders).toContain("t('市价', 'Market')");
+    expect(orders).toContain('PCT_CHIPS');
+    expect(orders).toContain('markupLimitPrice');
+    expect(orders).toContain('+{p}%');
     expect(orders).toContain('allowCreate');
   });
 });

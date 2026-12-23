@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { entryProblems, lookalikeOf, mergeWhitelist, pngProblem, validateWhitelist, type WhitelistEntry } from '../src/lib/whitelist';
-import { displayPrice, formatOrderPrice, marketMid } from '../src/lib/market-mid';
+import { displayPrice, formatOrderPrice, markupLimitPrice, marketMid } from '../src/lib/market-mid';
 import { amountFromPrice } from '../src/lib/amount';
 import { poolLiquidity } from '../src/lib/asset-rank';
 import { simulateOperations, type Operation } from '../src/lib/simulate';
@@ -98,6 +98,11 @@ describe('limit order mid price', () => {
     expect(formatOrderPrice(0.00001234567, 4)).toBe('0.0000123457');
     expect(formatOrderPrice(null, 4)).toBe('');
     expect(displayPrice(0.065)).toBe('0.065');
+  });
+  it('marks the limit price up from the market mid', () => {
+    expect(markupLimitPrice(0.04, 1)).toBeCloseTo(0.0404, 10);
+    expect(markupLimitPrice(0.04, 5)).toBeCloseTo(0.042, 10);
+    expect(markupLimitPrice(0.04, 10)).toBeCloseTo(0.044, 10);
   });
   it('amountFromPrice accepts prices finer than the receive precision', () => {
     // sell 1000 BTS (precision 5) at 0.0000123457 X per BTS, X precision 4 → 0.0123 X

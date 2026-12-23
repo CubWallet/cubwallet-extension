@@ -26,6 +26,11 @@ export function formatOrderPrice(v: number | null, receivePrecision: number): st
   return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s;
 }
 
+/** Limit price marked up from the current market mid by `pct` percent. */
+export function markupLimitPrice(mid: number, pct: number): number {
+  return mid * (1 + pct / 100);
+}
+
 /** Short display (6 significant digits, no exponent). */
 export function displayPrice(v: number | null): string {
   if (v == null || !Number.isFinite(v) || v <= 0) return '—';
