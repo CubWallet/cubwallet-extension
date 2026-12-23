@@ -153,6 +153,11 @@ export interface CubWalletProvider {
   request(args: { method: 'bts_memoCrypt'; params: CubMemoCryptParams }): Promise<{
     from?: string; to?: string; from_key?: string; to_key?: string; nonce?: string; cipher?: string; text?: string; chatKey?: string;
   }>;
+  /**
+   * Opens the in-wallet screen for updating a phrase or private key.
+   * The page cannot send or receive secrets. `{ opened: true }` only means the screen opened.
+   */
+  request(args: { method: 'bts_openAccountRekey'; params?: { account?: string } }): Promise<{ opened: true }>;
   request(args: { method: string; params?: unknown }): Promise<unknown>;
 
   /** `lock` and `unlock` are fired with no payload. */

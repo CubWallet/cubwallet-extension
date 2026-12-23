@@ -1,0 +1,125 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { formatAmount } from '../../../../src/lib/amount';
+import { assetManageTarget, loadOverview, type OverviewData } from '../lib/data';
+import { formatMoney, loadFiatPrices, type Fiat, type PricedBalance } from '../lib/valuation';
+import { useT } from '../lib/i18n';
+import { useSession } from '../lib/session';
+import { AccountAvatar, AssetIcon, CapsuleTabs, Donut } from '../components/ui';
+
+const COLORS = ['#3d6bff', '#12b886', '#f59f00', '#f06595', '#845ef7', '#15aabf', '#868e96'];
+
+export function OverviewPage() {
+  const t = useT();
+  const s = useSession();
+  const [data, setData] = useState<OverviewData | null>(null);
+  const [priced, setPriced] = useState<PricedBalance[]>([]);
+  const [total, setTotal] = useState<number | null>(null);
+  const [currency, setCurrency] = useState<Fiat>('CNY');
+  const [tab, setTab] = useState<'assets' | 'positions'>('assets');
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!s.viewed) return;
+    let alive = true;
+    setData(null); setErr(null);
+    void loadOverview(s.viewed).then(async (d) => {
+      if (!alive) return;
+      setData(d);
+      const v = await loadFiatPrices(d.balances, currency).catch(() => null);
+      if (!alive) return;
+      setPriced(v?.rows ?? d.balances.map((b) => ({ ...b, units: Number(b.amount) / 10 ** b.precision, fiat: null, share: 0 })));
+      setTotal(v?.total ?? null);
+    }, (e) => { if (alive) setErr((e as Error).message); });
+    return () => { alive = false; };
+  }, [s.viewed?.id, s.network, s.refreshKey, currency]);
+
+  const slices = useMemo(() => {
+    const top = priced.filter((r) => (r.fiat ?? 0) > 0).slice(0, 5);
+    const rest = priced.slice(5).reduce((s, r) => s + (r.fiat ?? 0), 0);
+    const rows = top.map((r, i) => ({ label: r.symbol, value: r.fiat ?? 0, color: COLORS[i]! }));
+    if (rest > 0) rows.push({ label: t('其他', 'Others'), value: rest, color: COLORS[6]! });
+    return rows;
+  }, [priced, t]);
+
+  if (err) return <div className="banner bad">{err}</div>;
+  if (!data) return <div className="card muted">{t('正在读取总览…', 'Loading overview…')}</div>;
+  const core = data.balances.find((b) => b.id === '1.3.0');
+  return (
+    <div className="stack" data-testid="page-overview">
+      <section className="card hero">
+        <div>
+          <div className="hero-id">
+            <AccountAvatar name={data.account.name} />
+            <div>
+              <h1>{data.account.name}</h1>
+              <div className="muted">{data.account.id}</div>
+            </div>
+          </div>
+          <div className="hero-value" data-testid="overview-total">{formatMoney(total, currency)}</div>
+          <div className="muted" data-testid="overview-core">{core ? `${formatAmount(core.amount, core.precision)} ${core.symbol}` : '0'}</div>
+          <div className="capsule-tabs" style={{ marginTop: 12 }}>
+            <button type="button" className={currency === 'CNY' ? 'on' : ''} onClick={() => setCurrency('CNY')}>CNY</button>
+            <button type="button" className={currency === 'USD' ? 'on' : ''} onClick={() => setCurrency('USD')}>USD</button>
+          </div>
+        </div>
+        <div className="alloc">
+          <Donut slices={slices} />
+          <div className="legend">
+            {slices.length === 0 ? <span className="muted">{t('暂无估值', 'No valuation yet')}</span> : slices.map((s) => (
+              <div key={s.label} className="legend-row"><span className="dot" style={{ background: s.color }} /><span>{s.label}</span><b style={{ marginLeft: 'auto' }}>{total ? `${((s.value / total) * 100).toFixed(1)}%` : '—'}</b></div>
+            ))}
+          </div>
+        </div>
+      </section>
+      <section className="card">
+        <div className="page-head">
+          <h2>{t('持仓', 'Holdings')}</h2>
+          <CapsuleTabs value={tab} onChange={setTab} items={[['assets', t('资产', 'Assets')], ['positions', t('仓位', 'Positions')]]} />
+        </div>
+        {tab === 'assets' ? (
+          <div className="asset-list" data-testid="overview-balances">
+            {priced.map((b) => (
+              <button key={b.id} type="button" className="asset-row clickable" data-testid={`overview-asset-${b.symbol}`} onClick={() => {
+                void assetManageTarget(b.id).then((target) => {
+                  if (target.section === 'pools') s.go('pools', { pool: target.pool });
+                  else s.go(target.section, { asset: target.asset });
+                }).catch(() => s.go('assets', { asset: b.id }));
+              }}>
+                <AssetIcon symbol={b.symbol} />
+                <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id}</div></div>
+                <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub">{b.share ? `${(b.share * 100).toFixed(1)}%` : '—'}</div></div>
+                <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="pos-list">
+            <h3>{t('智能币', 'Smartcoins')}</h3>
+            {data.calls.length === 0 ? <p className="muted">{t('没有债仓', 'No debt positions')}</p> : data.calls.map((c) => (
+              <button key={c.debt.id} type="button" className="pos-row" onClick={() => s.go('stablecoin', { asset: c.debt.id })}>
+                <AssetIcon symbol={c.debt.symbol} />
+                <div><div className="row-title">{c.debt.symbol}</div><div className="row-sub">{t('抵押率', 'Ratio')} {c.crText}</div></div>
+                <span className="ghost">{t('管理', 'Manage')}</span>
+              </button>
+            ))}
+            <h3>{t('流动池', 'Pools')}</h3>
+            {data.pools.length === 0 ? <p className="muted">{t('没有流动池份额', 'No pool shares')}</p> : data.pools.map((p) => (
+              <button key={p.poolId} type="button" className="pos-row" onClick={() => s.go('pools', { pool: p.poolId })}>
+                <AssetIcon symbol={p.assetA.symbol} />
+                <div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol}</div></div>
+                <span className="ghost">{t('管理', 'Manage')}</span>
+              </button>
+            ))}
+            <h3>{t('借贷', 'Credit')}</h3>
+            {data.credit.length === 0 ? <p className="muted">{t('没有借贷仓位。借贷操作将在第二期提供。', 'No credit positions. Credit actions come in a later version.')}</p> : data.credit.map((c) => (
+              <div key={c.id} className="pos-row"><AssetIcon symbol="BTS" /><div><div className="row-title">{c.kind}</div><div className="row-sub">{c.id}</div></div></div>
+            ))}
+            <h3>{t('挂单', 'Open orders')}</h3>
+            {data.orders.length === 0 ? <p className="muted">{t('没有挂单', 'No open orders')}</p> : data.orders.map((o) => (
+              <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{o.id}</div></div></div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -23,7 +23,7 @@ const TITLES: Record<Panel, [string, string]> = {
 };
 
 export function AccountControlPanel({
-  state, accountId, accountName, watchOnly, canControlOwner, onDone,
+  state, accountId, accountName, watchOnly, canControlOwner, onDone, initialPanel,
 }: {
   state: WalletState;
   accountId: string;
@@ -31,9 +31,10 @@ export function AccountControlPanel({
   watchOnly: boolean;
   canControlOwner: boolean;
   onDone: () => void;
+  initialPanel?: Panel | null;
 }) {
   const t = useT();
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(initialPanel ?? null);
   const [ownerSecret, setOwnerSecret] = useState('');
   const [saveOwnerSecret, setSaveOwnerSecret] = useState(false);
   if (watchOnly) return null;

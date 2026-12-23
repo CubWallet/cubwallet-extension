@@ -13,6 +13,7 @@ import type { RatioLevel } from '../lib/smartcoin';
 import type { Nav } from './nav';
 import { SiteConnectPanel, WithConnDot, useSite } from './site-status';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
+import { openManage } from '../lib/manage-link';
 import { openToolSite } from '../lib/tool-link';
 import { activityEventLine, type ActivityEvent } from '../lib/activity-alerts';
 import { connectedSiteLine, disconnectedSiteLine, headerAccountLayout, headerPrimaryName, watchOnlyNote } from './product-copy';
@@ -241,6 +242,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         <ActionButton icon="swap" label={t('兑换', 'Swap')} testid="act-swap" disabled={account.watchOnly} onClick={() => nav.tab('swap')} />
         <ActionButton icon="send" label={t('发送', 'Send')} testid="act-send" disabled={account.watchOnly} onClick={() => nav.go('send')} />
         <ActionButton icon="receive" label={t('接收', 'Receive')} testid="act-receive" onClick={() => nav.go('receive')} />
+        <ActionButton icon="external" label={t('管理', 'Manage')} testid="act-manage" onClick={() => openManage({ account: account.name, network: state.network, section: 'overview' })} />
       </div>
       {alerts?.proposalAlerts && !account.watchOnly && alerts.proposals.some((p) => p.accountId === account.id) ? (
         <button type="button" className="home-alert" data-testid="proposal-banner" onClick={() => nav.go('defi', 'proposals')}>
@@ -263,10 +265,10 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
             currency={currency}
             prices={prices?.assets ?? null}
             onRetry={() => { setDefiError(null); setDefiLoading(true); refreshDefi(); }}
-            onPool={(id) => nav.go('defi', `pool/${id}`)}
+            onPool={(id) => openManage({ account: account.name, network: state.network, section: 'pools', pool: id })}
             onCredit={() => nav.go('defi', 'credit')}
-            onSmartcoin={() => nav.go('defi', 'smartcoin')}
-            onCreatePool={() => nav.go('defi', 'pool-create')}
+            onSmartcoin={() => openManage({ account: account.name, network: state.network, section: 'stablecoin' })}
+            onCreatePool={() => openManage({ account: account.name, network: state.network, section: 'pools', mode: 'create' })}
           />
         ) : (
           <>

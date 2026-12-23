@@ -1,0 +1,161 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { NETWORKS, type NetworkId } from '../../../../src/lib/networks';
+import { chain } from './chain';
+import { lookupAccount, type AccountRef } from './data';
+import { manageHash, readRoute, writeRoute, type ManageRoute, type Section } from './router';
+import { chainInfo, connectedAccounts, requestAccounts, signAndBroadcast, waitForProvider, type Account, type NamedOp, type Provider } from './wallet';
+import type { Operation as ChainOp } from '../../../../src/lib/ops';
+
+interface Session {
+  route: ManageRoute;
+  network: NetworkId;
+  viewed: AccountRef | null;
+  lookupError: string | null;
+  provider: Provider | null;
+  walletStatus: 'detecting' | 'none' | 'ready';
+  connected: Account | null;
+  connecting: boolean;
+  canSign: boolean;
+  node: string;
+  chainReady: boolean;
+  chainError: string | null;
+  txNote: string | null;
+  go: (section: Section, extra?: Partial<ManageRoute>) => void;
+  setAccountQuery: (q: string) => Promise<void>;
+  setNetwork: (n: NetworkId) => void;
+  connect: () => Promise<void>;
+  sign: (ops: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]>) => Promise<string>;
+  refreshKey: number;
+  bump: () => void;
+}
+
+const Ctx = createContext<Session | null>(null);
+export const useSession = () => useContext(Ctx)!;
+
+export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const [route, setRoute] = useState<ManageRoute>(() => readRoute());
+  const [network, setNetworkState] = useState<NetworkId>(() => readRoute().network ?? 'mainnet');
+  const [viewed, setViewed] = useState<AccountRef | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [provider, setProvider] = useState<Provider | null>(null);
+  const [walletStatus, setWalletStatus] = useState<Session['walletStatus']>('detecting');
+  const [connected, setConnected] = useState<Account | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [walletNetwork, setWalletNetwork] = useState<NetworkId | null>(null);
+  const [node, setNode] = useState('');
+  const [chainReady, setChainReady] = useState(false);
+  const [chainError, setChainError] = useState<string | null>(null);
+  const [txNote, setTxNote] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const onHash = () => setRoute(readRoute());
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    if (!location.hash) writeRoute({ section: 'overview', account: route.account, network }, true);
+    return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('popstate', onHash); };
+  }, []);
+
+  useEffect(() => {
+    chain.onStatus = (s) => { setNode(s.node); setChainReady(s.connected); };
+    chain.setNetwork(network);
+    setChainError(null);
+    void chain.db('get_dynamic_global_properties').then(() => { setChainReady(true); setChainError(null); }, (e) => setChainError((e as Error).message));
+  }, [network]);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const p = await waitForProvider();
+      if (!alive) return;
+      setProvider(p);
+      setWalletStatus(p ? 'ready' : 'none');
+      if (!p) return;
+      const info = await chainInfo(p).catch(() => null);
+      if (info && alive) {
+        setWalletNetwork(info.network);
+        setNetworkState(info.network);
+      }
+      const accs = await connectedAccounts(p).catch(() => [] as Account[]);
+      if (alive && accs[0]) setConnected(accs[0]);
+      p.on('chainChanged', () => void chainInfo(p).then((i) => { setWalletNetwork(i.network); setNetworkState(i.network); }).catch(() => {}));
+      p.on('accountsChanged', (d) => {
+        const list = Array.isArray(d) ? d as Account[] : [];
+        setConnected(list[0] ?? null);
+      });
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    const q = route.account || connected?.name || connected?.id || '';
+    if (!q) { setViewed(null); setLookupError(null); return; }
+    let alive = true;
+    void lookupAccount(q).then((a) => {
+      if (!alive) return;
+      setViewed(a);
+      setLookupError(a ? null : '找不到该账户');
+    }, (e) => { if (alive) { setViewed(null); setLookupError((e as Error).message); } });
+    return () => { alive = false; };
+  }, [route.account, connected?.id, network, refreshKey]);
+
+  const go = useCallback((section: Section, extra?: Partial<ManageRoute>) => {
+    const account = extra?.account ?? viewed?.name ?? viewed?.id ?? route.account;
+    writeRoute({ section, account, network, asset: extra?.asset, pool: extra?.pool, mode: extra?.mode });
+  }, [viewed, route.account, network]);
+
+  const setAccountQuery = useCallback(async (q: string) => {
+    const a = await lookupAccount(q);
+    if (!a) { setLookupError('找不到该账户'); return; }
+    setViewed(a);
+    setLookupError(null);
+    writeRoute({ ...route, account: a.name, network });
+  }, [route, network]);
+
+  const setNetwork = useCallback((n: NetworkId) => {
+    if (walletNetwork && walletNetwork !== n) return;
+    setNetworkState(n);
+    writeRoute({ ...route, account: viewed?.name ?? route.account, network: n }, true);
+  }, [walletNetwork, route, viewed]);
+
+  const connect = useCallback(async () => {
+    if (!provider) return;
+    setConnecting(true);
+    try {
+      const accs = await requestAccounts(provider);
+      setConnected(accs[0] ?? null);
+      const info = await chainInfo(provider);
+      setWalletNetwork(info.network);
+      setNetworkState(info.network);
+      if (accs[0] && !route.account) writeRoute({ ...route, account: accs[0].name, network: info.network }, true);
+    } finally { setConnecting(false); }
+  }, [provider, route]);
+
+  const canSign = !!(provider && connected && viewed && connected.id === viewed.id);
+
+  const sign = useCallback(async (ops: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]>) => {
+    if (!provider) throw new Error('未检测到小熊钱包。请安装扩展后刷新本页。页面不会要求你粘贴私钥。');
+    if (!connected) throw new Error('请先连接钱包。');
+    if (!viewed || connected.id !== viewed.id) throw new Error('当前查看的账户与已连接账户不一致，只能只读查看。');
+    setTxNote(null);
+    const r = await signAndBroadcast(provider, ops);
+    setTxNote(r.txid);
+    setRefreshKey((k) => k + 1);
+    return r.txid;
+  }, [provider, connected, viewed]);
+
+  const value = useMemo<Session>(() => ({
+    route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign,
+    node, chainReady, chainError, txNote, go, setAccountQuery, setNetwork, connect, sign,
+    refreshKey, bump: () => setRefreshKey((k) => k + 1),
+  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, node, chainReady, chainError, txNote, go, setAccountQuery, setNetwork, connect, sign, refreshKey]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function networkLabel(network: NetworkId, zh: boolean) {
+  if (zh) return network === 'testnet' ? '测试网' : '主网';
+  return network === 'testnet' ? 'Testnet' : 'Mainnet';
+}
+
+export { NETWORKS, manageHash };

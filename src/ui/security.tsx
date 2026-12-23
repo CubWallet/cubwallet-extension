@@ -16,7 +16,7 @@ import { AccountControlPanel } from './account-control';
 
 type Tab = 'active' | 'owner' | 'memo';
 
-export function SecurityScreen({ state, accountId, onBack }: { state: WalletState; accountId: string; onBack: () => void }) {
+export function SecurityScreen({ state, accountId, onBack, openRekey }: { state: WalletState; accountId: string; onBack: () => void; openRekey?: boolean }) {
   const t = useT();
   const explorer = useExplorer(state.network);
   const account = state.accounts.find((a) => a.id === accountId);
@@ -142,7 +142,7 @@ export function SecurityScreen({ state, accountId, onBack }: { state: WalletStat
           <button type="button" data-testid="security-reset" disabled={!changed} onClick={reset}>{t('还原', 'Reset')}</button>
           <button type="button" className="primary" data-testid="security-continue" disabled={watchOnly || !changed || previewRun.busy || !sat(owner) || !sat(active)} onClick={cont}>{previewRun.busy ? t('准备中…', 'Preparing…') : t('检查修改', 'Review changes')}</button>
         </div>
-        {view ? <AccountControlPanel state={state} accountId={accountId} accountName={view.name} watchOnly={watchOnly} canControlOwner={view.canControlOwner} onDone={() => { void reload(); }} /> : null}
+        {view ? <AccountControlPanel state={state} accountId={accountId} accountName={view.name} watchOnly={watchOnly} canControlOwner={view.canControlOwner} initialPanel={openRekey ? 'rekey' : null} onDone={() => { void reload(); }} /> : null}
       </div>
     </div>
   );
