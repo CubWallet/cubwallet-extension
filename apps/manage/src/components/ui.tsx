@@ -50,6 +50,27 @@ export function Donut({ slices, size = 148 }: { slices: { label: string; value: 
   );
 }
 
+export function Pager({ page, pages, onChange }: { page: number; pages: number; onChange: (n: number) => void }) {
+  const t = useT();
+  if (pages <= 1) return null;
+  return (
+    <div className="pager" data-testid="pager">
+      <button type="button" className="ghost" disabled={page <= 0} onClick={() => onChange(page - 1)}>{t('上一页', 'Previous')}</button>
+      <span className="muted">{page + 1} / {pages}</span>
+      <button type="button" className="ghost" disabled={page >= pages - 1} onClick={() => onChange(page + 1)}>{t('下一页', 'Next')}</button>
+    </div>
+  );
+}
+
+export function CheckRow({ checked, onChange, title, sub, testid, tag }: { checked: boolean; onChange: () => void; title: string; sub?: string; testid?: string; tag?: string }) {
+  return (
+    <button type="button" className={`pick-row check-row ${checked ? 'on' : ''}`} data-testid={testid} onClick={onChange}>
+      <span className={`check-dot ${checked ? 'on' : ''}`}>{checked ? '✓' : ''}</span>
+      <div><div className="row-title">{title}{tag ? <span className="weight-pill" style={{ marginLeft: 8 }}>{tag}</span> : null}</div>{sub ? <div className="row-sub">{sub}</div> : null}</div>
+    </button>
+  );
+}
+
 export function CapsuleTabs<T extends string>({ value, onChange, items, testid }: { value: T; onChange: (v: T) => void; items: Array<[T, string]>; testid?: string }) {
   return (
     <div className="capsule-tabs" data-testid={testid}>

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { parseAmount, plainAmount } from '../../../../src/lib/amount';
 import {
   NEW_ASSET_PLACEHOLDER, UIA_PERMISSION_MASK,
-  buildAssetClaimPool, buildAssetCreate, buildAssetFundFeePool, buildAssetIssue, buildAssetPublishFeed,
+  buildAssetClaimFees, buildAssetClaimPool, buildAssetCreate, buildAssetFundFeePool, buildAssetIssue, buildAssetPublishFeed,
   buildAssetReserve, buildAssetUpdate, buildAssetUpdateFeedProducers, buildAssetUpdateIssuer, wholeToSat,
   type AssetOptionsInput, type BitassetOptionsInput, type Price,
 } from '../../../../src/lib/asset-ops';
@@ -39,6 +39,8 @@ export function AssetsPage() {
   const [loadedRawDesc, setLoadedRawDesc] = useState('');
   const [loadedSupply, setLoadedSupply] = useState('');
   const [amount, setAmount] = useState('');
+  const [claimFees, setClaimFees] = useState('');
+  const [accumFees, setAccumFees] = useState('0');
   const [to, setTo] = useState('');
   const [feedPx, setFeedPx] = useState('');
   const [mcr, setMcr] = useState('');
@@ -76,6 +78,11 @@ export function AssetsPage() {
       setInfo(row);
       const opts = (row.options ?? {}) as Record<string, unknown>;
       const prec = Number(row.precision);
+      const dynId = row.dynamic_asset_data_id ? String(row.dynamic_asset_data_id) : '';
+      if (dynId) {
+        const [dyn] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [dynId]);
+        setAccumFees(plainAmount(String(dyn?.accumulated_fees ?? 0), prec));
+      } else setAccumFees('0');
       const maxWhole = plainAmount(String(opts.max_supply ?? 0), prec);
       const description = String(opts.description ?? '');
       const readable = readableDescription(description);
@@ -267,6 +274,14 @@ export function AssetsPage() {
             ) : null}
             {tab === 'fees' ? (
               <>
+                <p className="muted">{t('可提取的市场手续费', 'Claimable market fees')} {accumFees} {info ? String(info.symbol) : ''}</p>
+                <AmountField label={t('提取市场手续费', 'Claim market fees')} value={claimFees} onChange={setClaimFees} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} testid="asset-claim-fees-amount" />
+                <div className="actions">
+                  <button type="button" className="primary" data-testid="asset-claim-fees-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
+                    const a = needAsset();
+                    await s.sign([buildAssetClaimFees(String(a.issuer), String(a.id), parseAmount(claimFees, Number(a.precision)))]);
+                  })}>{t('提取市场手续费', 'Claim market fees')}</button>
+                </div>
                 <AmountField label={t('向手续费池注入核心资产', 'Fund the fee pool with core asset')} value={amount} onChange={setAmount} unit="BTS" icon="BTS" />
                 <div className="actions">
                   <button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {

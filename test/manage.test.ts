@@ -3,10 +3,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MANAGE_SITE, manageUrl, openManage } from '../src/lib/manage-link';
 import { manageHash, parseManageLocation } from '../apps/manage/src/lib/router';
-import { namedOp } from '../apps/manage/src/lib/wallet';
+import { FEE, namedOp } from '../apps/manage/src/lib/wallet';
 import { coreExchangeFromBtsPer, percentToMillionths, settlementPrice } from '../apps/manage/src/lib/feed';
+import { hundredthsToPercent, percentToHundredths } from '../apps/manage/src/lib/fees';
+import { pageCount, pageSlice } from '../apps/manage/src/lib/list';
+import { findSavedPreimage, savePreimage } from '../apps/manage/src/lib/htlc-store';
 import { assetLabel } from '../apps/manage/src/lib/data';
 import { descriptionForSubmit, readableDescription } from '../apps/manage/src/lib/description';
+import { creditFee } from '../src/lib/credit';
+import { prepareHtlcHash } from '../src/lib/htlc';
 
 const home = readFileSync(join(__dirname, '../src/ui/home.tsx'), 'utf8');
 const defi = readFileSync(join(__dirname, '../src/ui/defi.tsx'), 'utf8');
@@ -40,7 +45,10 @@ describe('manage router', () => {
   it('reads account, network and section from the hash', () => {
     expect(parseManageLocation('#/overview/alice', '?network=testnet')).toMatchObject({ section: 'overview', account: 'alice', network: 'testnet' });
     expect(parseManageLocation('#/stablecoin/1.2.9?asset=1.3.15&mode=settle', '')).toMatchObject({ section: 'stablecoin', account: '1.2.9', asset: '1.3.15', mode: 'settle' });
+    expect(parseManageLocation('#/credit/alice?network=mainnet', '')).toMatchObject({ section: 'credit', account: 'alice' });
+    expect(parseManageLocation('#/governance/alice?mode=vesting', '')).toMatchObject({ section: 'governance', account: 'alice', mode: 'vesting' });
     expect(manageHash({ section: 'assets', account: 'alice', network: 'mainnet', mode: 'create' })).toBe('#/assets/alice?network=mainnet&mode=create');
+    expect(manageHash({ section: 'htlc', account: 'alice', network: 'testnet' })).toBe('#/htlc/alice?network=testnet');
   });
 });
 
@@ -67,6 +75,44 @@ describe('manage operations', () => {
     expect(percentToMillionths('0.01')).toBe(100);
   });
 
+  it('converts a credit fee percent into millionths and computes the one-time fee', () => {
+    expect(percentToMillionths('1')).toBe(10000);
+    expect(creditFee(1_000_000n, percentToMillionths('1'))).toBe(10_000n);
+    expect(namedOp(['credit_offer_create', { fee_rate: percentToMillionths('0.5') }])[1].fee_rate).toBe(5000);
+  });
+
+  it('converts pool fee percents into hundredths of a percent', () => {
+    expect(percentToHundredths('0.2')).toBe(20);
+    expect(percentToHundredths('1')).toBe(100);
+    expect(hundredthsToPercent(20)).toBe('0.2');
+  });
+
+  it('builds claim-fee, pool-update and vesting-withdraw operations', () => {
+    expect(namedOp(['asset_claim_fees', { issuer: '1.2.1', amount_to_claim: { amount: '100', asset_id: '1.3.9' }, extensions: [] }])[0]).toBe('asset_claim_fees');
+    expect(namedOp(['liquidity_pool_update', { account: '1.2.1', pool: '1.19.1', taker_fee_percent: 20, withdrawal_fee_percent: 10, extensions: [] }])[0]).toBe('liquidity_pool_update');
+    expect(namedOp(['liquidity_pool_delete', { account: '1.2.1', pool: '1.19.1', extensions: [] }])[0]).toBe('liquidity_pool_delete');
+    expect(namedOp(['vesting_balance_withdraw', { vesting_balance: '1.13.1', owner: '1.2.1', amount: { amount: '1', asset_id: '1.3.0' } }])[0]).toBe('vesting_balance_withdraw');
+    expect(namedOp(['account_upgrade', { fee: FEE, account_to_upgrade: '1.2.1', upgrade_to_lifetime_member: true, extensions: [] }])[0]).toBe('account_upgrade');
+  });
+
+  it('pages long lists and keeps HTLC preimages in local storage only', () => {
+    expect(pageCount(17)).toBe(3);
+    expect(pageSlice(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], 1)).toEqual(['i']);
+    const store = new Map<string, string>();
+    (globalThis as { localStorage?: Storage }).localStorage = {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => { store.set(k, v); },
+      removeItem: (k) => { store.delete(k); },
+      clear: () => store.clear(),
+      key: () => null,
+      length: 0,
+    };
+    const parts = prepareHtlcHash({ algo: 'sha256', preimage: new Uint8Array(32).fill(7) });
+    savePreimage('mainnet', '1.2.9', { hash: parts.preimageHash[1], preimage: parts.preimageHex!, algo: 'sha256', size: 32, savedAt: 'now' });
+    expect(findSavedPreimage('mainnet', '1.2.9', parts.preimageHash[1])?.preimage).toBe(parts.preimageHex);
+    expect([...store.keys()][0]).toContain('cubwallet-manage-htlc:mainnet:1.2.9');
+  });
+
   it('shows the asset id when a symbol is missing', () => {
     expect(assetLabel('SEK', '1.3.111')).toBe('SEK');
     expect(assetLabel('', '1.3.111')).toBe('1.3.111');
@@ -90,13 +136,22 @@ describe('extension manage entries', () => {
     expect(home).toContain("openManage({ account: account.name, network: state.network, section: 'overview' })");
   });
 
-  it('sends first-version DeFi entries and permission settings to the manage site', () => {
+  it('sends remaining DeFi entries and permission settings to the manage site', () => {
     expect(defi).toContain('data-testid="defi-open-manage"');
     expect(defi).toContain("section: 'stablecoin'");
     expect(defi).toContain("section: 'pools'");
     expect(defi).toContain("section: 'flash'");
     expect(defi).toContain("section: 'permissions'");
-    expect(defi).toContain("onClick={() => open('credit')}");
+    expect(defi).toContain("section: 'credit'");
+    expect(defi).toContain("section: 'htlc'");
+    expect(defi).toContain("section: 'proposals'");
+    expect(defi).toContain("section: 'governance'");
+    expect(defi).toContain("mode: 'tickets'");
+    expect(defi).toContain("mode: 'vesting'");
+    expect(defi).toContain("mode: 'ltm'");
+    expect(defi).not.toContain("onClick={() => open('credit')}");
+    expect(defi).toContain('function LockForm');
+    expect(defi).toContain('CreditScreen');
     expect(asset).toContain("section: 'assets'");
     expect(asset).toContain("mode: 'settle'");
     expect(settings).toContain("section: 'permissions'");

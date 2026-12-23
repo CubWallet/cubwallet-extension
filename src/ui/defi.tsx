@@ -89,12 +89,12 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
             <span className="grow left"><b>{t('创建资产', 'Create asset')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-credit" onClick={() => open('credit')}>
+          <button type="button" className="defi-card" data-testid="defi-credit" onClick={() => openManage({ account: account.name, network: state.network, section: 'credit' })}>
             <span className="action-icon"><Icon name="handshake" /></span>
             <span className="grow left"><b>{t('借贷', 'Credit')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-htlc" onClick={() => open('htlc')}>
+          <button type="button" className="defi-card" data-testid="defi-htlc" onClick={() => openManage({ account: account.name, network: state.network, section: 'htlc' })}>
             <span className="action-icon"><Icon name="hourglass" /></span>
             <span className="grow left"><b>{t('哈希时间锁', 'Hash time lock')}</b></span>
             <Icon name="right" size={16} />
@@ -102,22 +102,22 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
         </section>
         <section className="defi-group" data-testid="defi-group-gov">
           <h3 className="defi-group-title">{t('治理', 'Governance')}</h3>
-          <button type="button" className="defi-card" data-testid="defi-lock" onClick={() => open('lock')}>
+          <button type="button" className="defi-card" data-testid="defi-lock" onClick={() => openManage({ account: account.name, network: state.network, section: 'governance', mode: 'tickets' })}>
             <span className="action-icon"><Icon name="lock" /></span>
             <span className="grow left"><b>{t('锁仓 (投票票)', 'Lock (voting ticket)')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-voting" onClick={() => open('voting')}>
+          <button type="button" className="defi-card" data-testid="defi-voting" onClick={() => openManage({ account: account.name, network: state.network, section: 'governance', mode: 'voting' })}>
             <span className="action-icon"><Icon name="check" /></span>
             <span className="grow left"><b>{t('投票', 'Voting')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-witness" onClick={() => open('witness')}>
+          <button type="button" className="defi-card" data-testid="defi-witness" onClick={() => openManage({ account: account.name, network: state.network, section: 'governance', mode: 'witness' })}>
             <span className="action-icon"><Icon name="badge" /></span>
             <span className="grow left"><b>{t('见证人', 'Witness')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-proposals" onClick={() => open('proposals')}>
+          <button type="button" className="defi-card" data-testid="defi-proposals" onClick={() => openManage({ account: account.name, network: state.network, section: 'proposals' })}>
             <span className="action-icon"><Icon name="contacts" /></span>
             <span className="grow left"><b>{t('提案 / 多签', 'Proposals / multi-sig')}</b></span>
             <Icon name="right" size={16} />
@@ -130,12 +130,12 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
             <span className="grow left"><b>{t('账户权限', 'Account permissions')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => open('ltm')}>
+          <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => openManage({ account: account.name, network: state.network, section: 'permissions', mode: 'ltm' })}>
             <span className="action-icon"><Icon name="shield" /></span>
             <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-vesting" onClick={() => open('vesting')}>
+          <button type="button" className="defi-card" data-testid="defi-vesting" onClick={() => openManage({ account: account.name, network: state.network, section: 'governance', mode: 'vesting' })}>
             <span className="action-icon"><Icon name="hourglass" /></span>
             <span className="grow left"><b>{t('锁仓余额', 'Vesting balances')}</b></span>
             <Icon name="right" size={16} />

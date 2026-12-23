@@ -350,6 +350,7 @@ export async function loadPool(poolId: string, accountId: string) {
     userShares: amt(pool.share_asset),
     balanceA: amt(pool.asset_a),
     balanceB: amt(pool.asset_b),
+    owner: String(shareObj?.issuer ?? ''),
   };
 }
 

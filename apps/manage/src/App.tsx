@@ -8,6 +8,10 @@ import { StablecoinPage } from './pages/Stablecoin';
 import { PoolsPage } from './pages/Pools';
 import { AssetsPage } from './pages/Assets';
 import { FlashPage } from './pages/Flash';
+import { CreditPage } from './pages/Credit';
+import { HtlcPage } from './pages/Htlc';
+import { ProposalsPage } from './pages/Proposals';
+import { GovernancePage } from './pages/Governance';
 import { PermissionsPage } from './pages/Permissions';
 
 const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfolio' | 'manage' }[] = [
@@ -16,6 +20,10 @@ const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfoli
   { id: 'pools', zh: '流动池', en: 'Pools', icon: 'swap', group: 'manage' },
   { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'manage' },
   { id: 'flash', zh: '闪电贷', en: 'Flash loans', icon: 'loop', group: 'manage' },
+  { id: 'credit', zh: '借贷', en: 'Credit', icon: 'handshake', group: 'manage' },
+  { id: 'htlc', zh: '哈希时间锁', en: 'Hash time lock', icon: 'hourglass', group: 'manage' },
+  { id: 'proposals', zh: '提案 / 多签', en: 'Proposals', icon: 'contacts', group: 'manage' },
+  { id: 'governance', zh: '治理', en: 'Governance', icon: 'ballot', group: 'manage' },
   { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'manage' },
 ];
 
@@ -28,6 +36,10 @@ export function App() {
     : s.route.section === 'pools' ? <PoolsPage />
     : s.route.section === 'assets' ? <AssetsPage />
     : s.route.section === 'flash' ? <FlashPage />
+    : s.route.section === 'credit' ? <CreditPage />
+    : s.route.section === 'htlc' ? <HtlcPage />
+    : s.route.section === 'proposals' ? <ProposalsPage />
+    : s.route.section === 'governance' ? <GovernancePage />
     : s.route.section === 'permissions' ? <PermissionsPage />
     : <OverviewPage />;
 
@@ -42,7 +54,7 @@ export function App() {
       <aside className="side" data-testid="manage-side">
         <div className="brand-card">
           <div className="brand"><img src="./logo.png" alt="" /><b>{t('小熊钱包', 'CubWallet')}</b></div>
-          <p>{t('在宽屏上管理智能币、流动池、资产发行和账户权限。', 'Manage smartcoins, pools, issuance and permissions on a wide screen.')}</p>
+          <p>{t('在宽屏上管理智能币、流动池、借贷、治理和账户权限。', 'Manage smartcoins, pools, credit, governance and permissions on a wide screen.')}</p>
         </div>
         <div className="nav-group"><div className="nav-label">{t('投资组合', 'Portfolio')}</div>{nav('portfolio')}</div>
         <div className="nav-group"><div className="nav-label">{t('管理', 'Manage')}</div>{nav('manage')}</div>
