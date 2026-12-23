@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { bytesToHex, wipe } from '../src/lib/bytes';
 import {
-  deriveOwnerSecretKeys, ownerAuthorityCovered, ownerSecretMaterial, pubsOfOwnerSecret, wipeOwnerSecretKeys,
+  deriveOwnerSecretKeys, matchOwnerControlSaveKeys, ownerAuthorityCovered, ownerSecretMaterial,
+  pubsOfOwnerSecret, selectOwnerControlPrivs, wipeOwnerSecretKeys,
 } from '../src/lib/account-owner-auth';
 import { deriveAccountKeys, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import { hdBitsharesKeys } from '../src/lib/brain-key';
-import { assessDappSigning, dappPrivsToSign } from '../src/lib/multisig-sign';
 import type { Authority } from '../src/lib/authority';
 import type { ChainAccountAuth, VaultKeyMaterial } from '../src/lib/sign-auth';
 
@@ -42,38 +42,31 @@ describe('recursive owner authority', () => {
     wipe(yipOwner);
   });
 
-  it('does not treat the nested account active-only shortfall as covered when owner keys differ', () => {
+  it('covers parent owner when the nested member owner and active differ and the active key is held', () => {
     const owner = randomPrivateKey();
     const active = randomPrivateKey();
     const chain = chainMap({
-      [CLONE]: { active: auth(1, [[pubOf(active), 1]]), owner: auth(1, [], [[YIP, 1]]) },
+      [CLONE]: { active: auth(1, [[pubOf(randomPrivateKey()), 1]]), owner: auth(1, [], [[YIP, 1]]) },
       [YIP]: { active: auth(1, [[pubOf(active), 1]]), owner: auth(1, [[pubOf(owner), 1]]) },
     });
-    expect(ownerAuthorityCovered(CLONE, new Set([pubOf(active)]), chain)).toBe(false);
+    expect(ownerAuthorityCovered(CLONE, new Set([pubOf(active)]), chain)).toBe(true);
     expect(ownerAuthorityCovered(CLONE, new Set([pubOf(owner)]), chain)).toBe(true);
+    expect(ownerAuthorityCovered(CLONE, new Set(), chain)).toBe(false);
+    expect(matchOwnerControlSaveKeys(chain, [pubOf(active)])).toEqual([{ id: YIP, role: 'active', pub: pubOf(active) }]);
     wipe(owner); wipe(active);
   });
 
-  it('signs the nested owner key for an account_update that needs the child owner authority', () => {
-    const yipOwner = randomPrivateKey();
-    const yipPub = pubOf(yipOwner);
+  it('signs the nested active key when parent owner is the nested account', () => {
+    const active = randomPrivateKey();
+    const owner = randomPrivateKey();
+    const activePub = pubOf(active);
     const chain = chainMap({
       [CLONE]: { active: auth(1, [[pubOf(randomPrivateKey()), 1]]), owner: auth(1, [], [[YIP, 1]]) },
-      [YIP]: { active: auth(1, [[yipPub, 1]]), owner: auth(1, [[yipPub, 1]]) },
+      [YIP]: { active: auth(1, [[activePub, 1]]), owner: auth(1, [[pubOf(owner), 1]]) },
     });
-    const plan = assessDappSigning({
-      activeIds: [],
-      ownerIds: [CLONE],
-      chain,
-      prefix: PREFIX,
-      existingPubs: [],
-      signerAccountIds: [CLONE, YIP],
-      ownerUnlocked: true,
-      keys: [key(yipOwner, YIP)],
-    });
-    expect(plan.weightSatisfied).toBe(true);
-    expect(dappPrivsToSign(plan, true).map((k) => k.derivedPub)).toEqual([yipPub]);
-    wipe(yipOwner);
+    const picked = selectOwnerControlPrivs(CLONE, [key(active, YIP, 'active', 'main'), key(owner, YIP)], PREFIX, chain);
+    expect(picked.map((k) => k.derivedPub)).toEqual([activePub]);
+    wipe(active); wipe(owner);
   });
 });
 

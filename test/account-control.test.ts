@@ -257,7 +257,10 @@ describe('wallet entry points', () => {
     expect(bg).toContain('buildHolderAccountUpdate');
     expect(bg).toContain('buildRekeyAccountUpdate');
     expect(bg).toContain('ownerAuthorityCovered');
+    expect(bg).toContain('selectOwnerControlPrivs');
+    expect(bg).toContain('matchOwnerControlSaveKeys');
     expect(bg).toContain('signControlBytes');
+    expect(read('src/lib/account-owner-auth.ts')).toContain('memberApproved');
     expect(bg).not.toContain("if (!acct.hasOwnerKey) throw new Error('本钱包没有该账户的 owner 私钥,无法完成此操作')");
     const create = read('src/ui/create-account.tsx');
     expect(create).toContain('disabled={busy || !pubs || !ownerPw}');

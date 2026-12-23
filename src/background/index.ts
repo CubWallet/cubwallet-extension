@@ -46,8 +46,8 @@ import {
 } from '../lib/account-control';
 import { deriveReplacementKeys, replacementPubs, wipeReplacementKeys, type ReplacementKeys } from '../lib/account-rekey';
 import {
-  deriveOwnerSecretKeys, ownerAuthorityCovered, ownerSecretMaterial, pubsOfOwnerSecret,
-  wipeOwnerSecretKeys, type OwnerSecretKey,
+  deriveOwnerSecretKeys, matchOwnerControlSaveKeys, ownerAuthorityCovered, ownerSecretMaterial,
+  pubsOfOwnerSecret, selectOwnerControlPrivs, wipeOwnerSecretKeys, type OwnerSecretKey,
 } from '../lib/account-owner-auth';
 import { checkReviewPeriod, cloneAuthority, DEFAULT_MAX_MEMBERSHIP, diffAuthority, LOSE_CONTROL_PHRASE, sameAuthority, validateAuthority, walletControls } from '../lib/authority';
 import { assessSigning, OWNER_PASSWORD_MESSAGE, privsToSign, pubsHeldFromMaterial, resolveKeyMaterial, type VaultKeyMaterial } from '../lib/sign-auth';
@@ -3154,44 +3154,24 @@ async function previewAccountControl(req: Extract<UiRequest, { type: 'previewAcc
 
 async function persistSavedOwnerSecret(n: NetworkId, chain: ChainAuthMap, keys: OwnerSecretKey[], walletPassword: string) {
   if (!keys.length) return;
-  const net = NETWORKS[n];
-  const pubs = new Set(pubsOfOwnerSecret(keys));
-  const add: { id: string; name: string; chainId: string; keys: { role: 'owner'; priv: string; pub: string }[] }[] = [];
-  for (const [id, row] of chain) {
-    if (!row) continue;
-    const listed = (row.owner.key_auths ?? []).some(([pub]) => pubs.has(String(pub)));
-    if (!listed) continue;
-    const matched = keys.filter((k) => (row.owner.key_auths ?? []).some(([pub]) => String(pub) === k.pub));
-    if (!matched.length) continue;
-    const [acc] = await client(n).getObjects([id]);
-    add.push({
-      id,
-      name: String(acc?.name ?? id),
-      chainId: net.chainId,
-      keys: matched.map((k) => ({ role: 'owner' as const, priv: bytesToHex(k.priv), pub: k.pub })),
-    });
+  const matches = matchOwnerControlSaveKeys(chain, pubsOfOwnerSecret(keys));
+  if (!matches.length) throw new Error('临时输入的密钥无法满足该账户的 owner 权限');
+  const byId = new Map<string, { role: KeyRole; priv: Uint8Array }[]>();
+  for (const match of matches) {
+    const key = keys.find((k) => k.pub === match.pub);
+    if (!key) continue;
+    const list = byId.get(match.id) ?? [];
+    if (!list.some((k) => k.role === match.role)) list.push({ role: match.role, priv: Uint8Array.from(key.priv) });
+    byId.set(match.id, list);
   }
-  if (!add.length) throw new Error('临时输入的密钥无法满足该账户的 owner 权限');
-  await persistOwnerKeys(walletPassword, { accounts: add });
-  for (const row of add) {
-    const meta = await store.getMeta();
-    const existing = meta.accounts.find((a) => a.id === row.id && a.network === n);
-    if (existing) {
-      for (const k of row.keys) {
-        if (!existing.pubs.some((p) => p.role === 'owner' && p.pub === k.pub)) existing.pubs.push({ role: 'owner', pub: k.pub });
-      }
-      existing.hasOwnerKey = true;
-      await store.setMeta(meta);
-      continue;
-    }
-    const [acc] = await client(n).getObjects([row.id]);
-    if (!acc?.id) continue;
-    const privs = row.keys.map((k) => ({ role: 'owner' as const, priv: hexToBytes(k.priv) }));
-    try {
+  try {
+    for (const [id, privs] of byId) {
+      const [acc] = await client(n).getObjects([id]);
+      if (!acc?.id) continue;
       await addAccountToWallet(n, acc, privs, false, walletPassword);
-    } finally {
-      for (const k of privs) wipe(k.priv);
     }
+  } finally {
+    for (const privs of byId.values()) for (const k of privs) wipe(k.priv);
   }
 }
 
@@ -3207,31 +3187,32 @@ async function signControlBytes(
   assertSignable(decoded.operations);
   await assertTxGuards(n, decoded);
   const req = txAuthorities(decoded.operations);
-  const meta = await store.getMeta();
   const chain = await loadChainAuthTree(n, [...req.owner, ...req.active, accountId]);
-  const signerIds = new Set(meta.accounts.filter((a) => a.network === n && !a.watchOnly).map((a) => a.id));
-  signerIds.add(accountId);
-  for (const k of tempMaterial) signerIds.add(k.accountId);
   return withVault(async (data) => {
     const main = vaultMaterial(data, net.chainId, 'main');
     const rec = await store.getOwnerVault();
     const unlocked = rec ? vaultMaterial((await unlockOwnerRecord(ownerPassword, rec)).data, net.chainId, 'owner') : [];
     if (!rec) await verifyWalletPassword(ownerPassword);
     const keys = [...main, ...unlocked, ...tempMaterial];
-    const plan = assessDappSigning({
-      activeIds: req.active,
-      ownerIds: req.owner,
-      chain,
-      prefix: net.prefix,
-      existingPubs: [],
-      signerAccountIds: [...signerIds],
-      ownerUnlocked: true,
-      keys,
-    });
-    if (!plan.weightSatisfied) throw new Error(plan.noteZh || '本钱包没有能满足该账户 owner 权限的密钥。可在本页临时输入 owner 私钥或助记词。');
+    const ownerIds = req.owner.length ? req.owner : [accountId];
+    const privs: { privHex: string; derivedPub: string }[] = [];
+    const seen = new Set<string>();
+    for (const id of ownerIds) {
+      if (id === TEMP_ACCOUNT) continue;
+      const picked = selectOwnerControlPrivs(id, keys, net.prefix, chain);
+      if (!picked.length && !ownerAuthorityCovered(id, new Set(), chain)) {
+        throw new Error('本钱包没有能满足该账户 owner 权限的密钥。可在本页临时输入 owner 私钥或助记词。');
+      }
+      for (const k of picked) {
+        if (seen.has(k.derivedPub)) continue;
+        seen.add(k.derivedPub);
+        privs.push(k);
+      }
+    }
+    if (!privs.length) throw new Error('没有可用于签名的密钥');
     const privBytes: Uint8Array[] = [];
     try {
-      for (const k of dappPrivsToSign(plan, true)) privBytes.push(hexToBytes(k.privHex));
+      for (const k of privs) privBytes.push(hexToBytes(k.privHex));
       const signatures = signTransactionBytes(net.chainId, bytes, privBytes);
       return { signed: { ...decoded, signatures }, txid: transactionId(bytes) };
     } finally {

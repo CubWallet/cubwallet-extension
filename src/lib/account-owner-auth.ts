@@ -1,23 +1,240 @@
 /**
  * Recursive owner-authority coverage for high-risk account operations.
- * Nested account_auths are walked with the same owner role the chain uses.
+ *
+ * Matches bitshares-core `sign_state::check_authority`: an `account_auths`
+ * member is approved when that member's active authority is satisfied.
+ * Active itself may be satisfied by the same account's owner authority.
  * Temporary secrets stay in memory: callers wipe the returned private keys.
  */
 import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
+import type { Authority } from './authority';
 import { bytesToHex, wipe } from './bytes';
 import { deriveBrainKeySet } from './brain-key';
 import { deriveAccountKeys, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey } from './keys';
-import { authoritySatisfied, type ChainAuthMap } from './multisig-sign';
-import type { VaultKeyMaterial } from './sign-auth';
+import { MAX_AUTHORITY_DEPTH, type ChainAuthMap } from './multisig-sign';
+import { resolveKeyMaterial, type VaultKeyMaterial } from './sign-auth';
+
+const TEMP_ACCOUNT = '1.2.4';
 
 export interface OwnerSecretKey {
   priv: Uint8Array;
   pub: string;
 }
 
+function thresholdOf(auth: Authority | null | undefined): number {
+  return Math.max(0, Number(auth?.weight_threshold ?? 0));
+}
+
+function authOf(chain: ChainAuthMap, accountId: string, role: 'owner' | 'active'): Authority | null {
+  const row = chain.get(accountId);
+  if (!row) return null;
+  return role === 'owner' ? row.owner : row.active;
+}
+
+function visitKey(accountId: string, role: 'owner' | 'active'): string {
+  return `${accountId}:${role}`;
+}
+
+/** Nested members are approved by the member's active authority, including via that member's owner. */
+function memberApproved(
+  accountId: string,
+  pubs: ReadonlySet<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): boolean {
+  return activeSatisfied(accountId, pubs, chain, depth, visiting);
+}
+
+function authorityObjectWeight(
+  auth: Authority,
+  pubs: ReadonlySet<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): number {
+  let weight = 0;
+  for (const [pub, w] of auth.key_auths ?? []) {
+    const n = Number(w);
+    if (n > 0 && pubs.has(String(pub))) weight += n;
+  }
+  for (const [member, w] of auth.account_auths ?? []) {
+    const n = Number(w);
+    if (n <= 0) continue;
+    if (memberApproved(String(member), pubs, chain, depth + 1, visiting)) weight += n;
+  }
+  return weight;
+}
+
+function authorityObjectSatisfied(
+  auth: Authority | null,
+  pubs: ReadonlySet<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): boolean {
+  if (!auth) return false;
+  const th = thresholdOf(auth);
+  if (th === 0) return true;
+  return authorityObjectWeight(auth, pubs, chain, depth, visiting) >= th;
+}
+
+function ownerSatisfied(
+  accountId: string,
+  pubs: ReadonlySet<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): boolean {
+  if (accountId === TEMP_ACCOUNT) return true;
+  if (depth > MAX_AUTHORITY_DEPTH) return false;
+  const mark = visitKey(accountId, 'owner');
+  if (visiting.has(mark)) return false;
+  visiting.add(mark);
+  const ok = authorityObjectSatisfied(authOf(chain, accountId, 'owner'), pubs, chain, depth, visiting);
+  visiting.delete(mark);
+  return ok;
+}
+
+function activeSatisfied(
+  accountId: string,
+  pubs: ReadonlySet<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): boolean {
+  if (accountId === TEMP_ACCOUNT) return true;
+  if (depth > MAX_AUTHORITY_DEPTH) return false;
+  const mark = visitKey(accountId, 'active');
+  if (visiting.has(mark)) return false;
+  visiting.add(mark);
+  const activeOk = authorityObjectSatisfied(authOf(chain, accountId, 'active'), pubs, chain, depth, visiting);
+  const ok = activeOk || ownerSatisfied(accountId, pubs, chain, depth, visiting);
+  visiting.delete(mark);
+  return ok;
+}
+
 export function ownerAuthorityCovered(accountId: string, pubs: ReadonlySet<string>, chain: ChainAuthMap): boolean {
-  return authoritySatisfied(accountId, 'owner', pubs, chain);
+  return ownerSatisfied(accountId, pubs, chain, 0, new Set());
+}
+
+function ownerAuthorityWeight(accountId: string, pubs: ReadonlySet<string>, chain: ChainAuthMap): number {
+  const auth = authOf(chain, accountId, 'owner');
+  if (!auth) return 0;
+  return authorityObjectWeight(auth, pubs, chain, 0, new Set([visitKey(accountId, 'owner')]));
+}
+
+function collectAuthPubs(
+  auth: Authority | null,
+  pubs: Set<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): void {
+  if (!auth || depth > MAX_AUTHORITY_DEPTH) return;
+  for (const [pub] of auth.key_auths ?? []) pubs.add(String(pub));
+  for (const [member] of auth.account_auths ?? []) {
+    collectActiveControlPubs(String(member), pubs, chain, depth + 1, visiting);
+  }
+}
+
+function collectActiveControlPubs(
+  accountId: string,
+  pubs: Set<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): void {
+  if (!accountId || accountId === TEMP_ACCOUNT || depth > MAX_AUTHORITY_DEPTH) return;
+  const mark = visitKey(accountId, 'active');
+  if (visiting.has(mark)) return;
+  visiting.add(mark);
+  collectAuthPubs(authOf(chain, accountId, 'active'), pubs, chain, depth, visiting);
+  collectOwnerControlPubs(accountId, pubs, chain, depth, visiting);
+  visiting.delete(mark);
+}
+
+function collectOwnerControlPubs(
+  accountId: string,
+  pubs: Set<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): void {
+  if (!accountId || accountId === TEMP_ACCOUNT || depth > MAX_AUTHORITY_DEPTH) return;
+  const mark = visitKey(accountId, 'owner');
+  if (visiting.has(mark)) return;
+  visiting.add(mark);
+  collectAuthPubs(authOf(chain, accountId, 'owner'), pubs, chain, depth, visiting);
+  visiting.delete(mark);
+}
+
+/** Public keys that can contribute to the parent owner authority under the chain rule. */
+export function pubsForOwnerControl(accountId: string, chain: ChainAuthMap): Set<string> {
+  const pubs = new Set<string>();
+  collectOwnerControlPubs(accountId, pubs, chain, 0, new Set());
+  return pubs;
+}
+
+export function selectOwnerControlPrivs(
+  accountId: string,
+  keys: VaultKeyMaterial[],
+  prefix: string,
+  chain: ChainAuthMap,
+): { privHex: string; derivedPub: string }[] {
+  const tree = pubsForOwnerControl(accountId, chain);
+  const resolved = resolveKeyMaterial(keys, prefix);
+  const candidates: { privHex: string; derivedPub: string }[] = [];
+  const seen = new Set<string>();
+  for (const k of resolved) {
+    if (!tree.has(k.derivedPub) || seen.has(k.derivedPub)) continue;
+    seen.add(k.derivedPub);
+    candidates.push({ privHex: k.privHex, derivedPub: k.derivedPub });
+  }
+  const selected: { privHex: string; derivedPub: string }[] = [];
+  const have = new Set<string>();
+  if (ownerAuthorityCovered(accountId, have, chain)) return [];
+  let progressed = true;
+  while (progressed && !ownerAuthorityCovered(accountId, have, chain)) {
+    progressed = false;
+    const before = ownerAuthorityWeight(accountId, have, chain);
+    for (let i = 0; i < candidates.length; i++) {
+      const k = candidates[i]!;
+      have.add(k.derivedPub);
+      const after = ownerAuthorityWeight(accountId, have, chain);
+      if (after > before || ownerAuthorityCovered(accountId, have, chain)) {
+        selected.push(k);
+        candidates.splice(i, 1);
+        progressed = true;
+        break;
+      }
+      have.delete(k.derivedPub);
+    }
+  }
+  return ownerAuthorityCovered(accountId, have, chain) ? selected : [];
+}
+
+export interface OwnerControlSaveMatch {
+  id: string;
+  role: 'owner' | 'active';
+  pub: string;
+}
+
+/** Keys that actually sit in an authority used by the chain owner check. */
+export function matchOwnerControlSaveKeys(chain: ChainAuthMap, pubs: Iterable<string>): OwnerControlSaveMatch[] {
+  const want = new Set(pubs);
+  const out: OwnerControlSaveMatch[] = [];
+  for (const [id, row] of chain) {
+    if (!row) continue;
+    for (const role of ['owner', 'active'] as const) {
+      const auth = role === 'owner' ? row.owner : row.active;
+      for (const [pub] of auth.key_auths ?? []) {
+        if (want.has(String(pub))) out.push({ id, role, pub: String(pub) });
+      }
+    }
+  }
+  return out;
 }
 
 function looksLikeWif(secret: string): boolean {
