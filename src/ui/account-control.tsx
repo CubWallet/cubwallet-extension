@@ -23,34 +23,50 @@ const TITLES: Record<Panel, [string, string]> = {
 };
 
 export function AccountControlPanel({
-  state, accountId, accountName, watchOnly, hasOwnerKey, onDone,
+  state, accountId, accountName, watchOnly, canControlOwner, onDone,
 }: {
   state: WalletState;
   accountId: string;
   accountName: string;
   watchOnly: boolean;
-  hasOwnerKey: boolean;
+  canControlOwner: boolean;
   onDone: () => void;
 }) {
   const t = useT();
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [ownerSecret, setOwnerSecret] = useState('');
+  const [saveOwnerSecret, setSaveOwnerSecret] = useState(false);
   if (watchOnly) return null;
+  const secret = canControlOwner ? '' : ownerSecret.trim();
   return (
     <div className="account-control" data-testid="account-control">
       <h2>{t('高风险账户操作', 'High-risk account actions')}</h2>
       <p className="small muted">{t('这些操作都会同时修改 owner、active 和备注公钥,需要 owner 私钥。确认页会要求输入账户名和 I UNDERSTAND。', 'Each action changes owner, active and the memo key together, and needs the owner key. The confirmation asks for the account name and I UNDERSTAND.')}</p>
-      {!hasOwnerKey ? <div className="warn small" data-testid="control-owner-missing">{t('本钱包没有该账户的 owner 私钥,无法执行这些操作。', 'This wallet does not hold the owner key, so these actions are unavailable.')}</div> : null}
+      {!canControlOwner ? (
+        <div className="warn small" data-testid="control-owner-missing">
+          {t('本钱包目前没有能满足该账户链上 owner 权限的密钥。若 owner 由其他账户成员控制,需要本钱包持有那些账户的密钥。也可以在下面临时输入 owner 私钥或助记词,仅用于本次操作。', 'This wallet does not currently hold keys that satisfy the on-chain owner authority. If owner is another account, this wallet needs that account\'s keys. You can also enter an owner private key or phrase below for this operation only.')}
+          <label className="field">
+            <span className="field-label">{t('临时 owner 私钥或助记词', 'Temporary owner private key or phrase')}</span>
+            <textarea data-testid="control-owner-secret" value={ownerSecret} onChange={(e) => setOwnerSecret(e.target.value)} rows={3} autoComplete="off" spellCheck={false} />
+            <span className="hint">{t('可填 WIF 私钥、助记词 / 脑密钥,或账户名 + 密码 / 12 词。默认不会写入钱包。', 'WIF, mnemonic / brain key, or account name + password / 12 words. It is not stored unless you choose to save it.')}</span>
+          </label>
+          <label className="check">
+            <input type="checkbox" data-testid="control-owner-save" checked={saveOwnerSecret} onChange={(e) => setSaveOwnerSecret(e.target.checked)} />
+            <span>{t('将匹配的 owner 私钥保存到钱包(需钱包密码;默认不保存)', 'Save the matching owner key in this wallet (needs the wallet password; off by default)')}</span>
+          </label>
+        </div>
+      ) : null}
       <div className="col-form">
-        <button type="button" className="danger" data-testid="control-destroy" disabled={!hasOwnerKey} onClick={() => setPanel('destroy')}>{t('销毁账户', 'Destroy account')}</button>
-        <button type="button" className="danger" data-testid="control-abandon" disabled={!hasOwnerKey} onClick={() => setPanel('abandon')}>{t('放弃账户', 'Abandon account')}</button>
-        <button type="button" className="danger" data-testid="control-transfer" disabled={!hasOwnerKey} onClick={() => setPanel('transfer')}>{t('转移账户权限', 'Transfer account authority')}</button>
-        <button type="button" className="danger" data-testid="control-rekey" disabled={!hasOwnerKey} onClick={() => setPanel('rekey')}>{t('更新助记词或私钥', 'Update phrase or private key')}</button>
+        <button type="button" className="danger" data-testid="control-destroy" onClick={() => setPanel('destroy')}>{t('销毁账户', 'Destroy account')}</button>
+        <button type="button" className="danger" data-testid="control-abandon" onClick={() => setPanel('abandon')}>{t('放弃账户', 'Abandon account')}</button>
+        <button type="button" className="danger" data-testid="control-transfer" onClick={() => setPanel('transfer')}>{t('转移账户权限', 'Transfer account authority')}</button>
+        <button type="button" className="danger" data-testid="control-rekey" onClick={() => setPanel('rekey')}>{t('更新助记词或私钥', 'Update phrase or private key')}</button>
       </div>
       {panel && panel !== 'rekey' ? (
-        <ControlFlow state={state} accountId={accountId} accountName={accountName} kind={panel} onBack={() => setPanel(null)} onDone={() => { setPanel(null); onDone(); }} />
+        <ControlFlow state={state} accountId={accountId} accountName={accountName} kind={panel} ownerSecret={secret} saveOwnerSecret={!canControlOwner && saveOwnerSecret} onBack={() => setPanel(null)} onDone={() => { setPanel(null); setOwnerSecret(''); onDone(); }} />
       ) : null}
       {panel === 'rekey' ? (
-        <RekeyFlow state={state} accountId={accountId} accountName={accountName} onBack={() => setPanel(null)} onDone={() => { setPanel(null); onDone(); }} />
+        <RekeyFlow state={state} accountId={accountId} accountName={accountName} ownerSecret={secret} saveOwnerSecret={!canControlOwner && saveOwnerSecret} onBack={() => setPanel(null)} onDone={() => { setPanel(null); setOwnerSecret(''); onDone(); }} />
       ) : null}
     </div>
   );
@@ -82,8 +98,8 @@ function consequences(kind: Panel, t: (zh: string, en: string) => string, holder
   ];
 }
 
-function ControlFlow({ state, accountId, accountName, kind, onBack, onDone }: {
-  state: WalletState; accountId: string; accountName: string; kind: ControlKind; onBack: () => void; onDone: () => void;
+function ControlFlow({ state, accountId, accountName, kind, ownerSecret, saveOwnerSecret, onBack, onDone }: {
+  state: WalletState; accountId: string; accountName: string; kind: ControlKind; ownerSecret: string; saveOwnerSecret: boolean; onBack: () => void; onDone: () => void;
 }) {
   const t = useT();
   const explorer = useExplorer(state.network);
@@ -100,7 +116,7 @@ function ControlFlow({ state, accountId, accountName, kind, onBack, onDone }: {
   if (preview) {
     return <ControlConfirm preview={preview} accountName={accountName} kind={kind} busy={submit.busy} error={submit.error} onBack={() => { setPreview(null); submit.setError(null); }}
       onSubmit={(confirmName, ownerPassword, losePhrase) => void submit.run(async () => {
-        const r = await send<{ txid: string }>({ type: 'executeAccountControl', accountId, kind, target: kind === 'transfer' ? target.trim() : undefined, confirmName, ownerPassword, losePhrase });
+        const r = await send<{ txid: string }>({ type: 'executeAccountControl', accountId, kind, target: kind === 'transfer' ? target.trim() : undefined, confirmName, ownerPassword, losePhrase, ownerSecret: ownerSecret || undefined, saveOwnerSecret: saveOwnerSecret || undefined });
         setTxid(r.txid);
       })} />;
   }
@@ -117,7 +133,7 @@ function ControlFlow({ state, accountId, accountName, kind, onBack, onDone }: {
       <div className="row">
         <button type="button" onClick={onBack}>{t('取消', 'Cancel')}</button>
         <button type="button" className="danger" data-testid={`control-review-${kind}`} disabled={previewRun.busy || (kind === 'transfer' && !target.trim())} onClick={() => void previewRun.run(async () => {
-          const p = await send<SecurityPreview>({ type: 'previewAccountControl', accountId, kind, target: kind === 'transfer' ? target.trim() : undefined });
+          const p = await send<SecurityPreview>({ type: 'previewAccountControl', accountId, kind, target: kind === 'transfer' ? target.trim() : undefined, ownerSecret: ownerSecret || undefined });
           setPreview(p);
         })}>{previewRun.busy ? t('准备中…', 'Preparing…') : t('检查并确认', 'Review and confirm')}</button>
       </div>
@@ -125,8 +141,8 @@ function ControlFlow({ state, accountId, accountName, kind, onBack, onDone }: {
   );
 }
 
-function RekeyFlow({ state, accountId, accountName, onBack, onDone }: {
-  state: WalletState; accountId: string; accountName: string; onBack: () => void; onDone: () => void;
+function RekeyFlow({ state, accountId, accountName, ownerSecret, saveOwnerSecret, onBack, onDone }: {
+  state: WalletState; accountId: string; accountName: string; ownerSecret: string; saveOwnerSecret: boolean; onBack: () => void; onDone: () => void;
 }) {
   const t = useT();
   const explorer = useExplorer(state.network);
@@ -148,7 +164,7 @@ function RekeyFlow({ state, accountId, accountName, onBack, onDone }: {
   if (preview) {
     return <ControlConfirm preview={preview} accountName={accountName} kind="rekey" busy={submit.busy} error={submit.error} onBack={() => { setPreview(null); submit.setError(null); }}
       onSubmit={(confirmName, ownerPassword, losePhrase) => void submit.run(async () => {
-        const r = await send<{ txid: string }>({ type: 'executeAccountRekey', accountId, mode, secret, confirmName, ownerPassword, losePhrase });
+        const r = await send<{ txid: string }>({ type: 'executeAccountRekey', accountId, mode, secret, confirmName, ownerPassword, losePhrase, ownerSecret: ownerSecret || undefined, saveOwnerSecret: saveOwnerSecret || undefined });
         setSecret('');
         setTxid(r.txid);
       })} />;
@@ -178,7 +194,7 @@ function RekeyFlow({ state, accountId, accountName, onBack, onDone }: {
       <div className="row">
         <button type="button" onClick={() => { setSecret(''); onBack(); }}>{t('取消', 'Cancel')}</button>
         <button type="button" className="danger" data-testid="control-review-rekey" disabled={previewRun.busy || !secret.trim()} onClick={() => void previewRun.run(async () => {
-          const p = await send<SecurityPreview>({ type: 'previewAccountRekey', accountId, mode, secret });
+          const p = await send<SecurityPreview>({ type: 'previewAccountRekey', accountId, mode, secret, ownerSecret: ownerSecret || undefined });
           setPreview(p);
         })}>{previewRun.busy ? t('准备中…', 'Preparing…') : t('检查并确认', 'Review and confirm')}</button>
       </div>

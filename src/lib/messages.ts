@@ -157,7 +157,7 @@ export type UiRequest =
   | { type: 'setNetwork'; network: NetworkId }
   | { type: 'setAutoLock'; minutes: number }
   | { type: 'selectAccount'; id: string }
-  | { type: 'importAccountPassword'; name: string; password: string; walletPassword?: string }
+  | { type: 'importAccountPassword'; name: string; password: string; walletPassword?: string; requireOwnerKey?: boolean }
   | { type: 'importWif'; wif: string; walletPassword?: string }
   | { type: 'lookupBrainKey'; phrase: string }
   | { type: 'importBrainKey'; phrase: string; accountId: string; walletPassword?: string }
@@ -234,10 +234,10 @@ export type UiRequest =
   | { type: 'generateAccountKey'; accountId: string; role: 'owner' | 'active' | 'memo'; walletPassword?: string }
   | ({ type: 'previewSecurityUpdate' } & SecurityUpdateRequest)
   | ({ type: 'executeSecurityUpdate'; confirmName?: string; ownerPassword?: string; losePhrase?: string } & SecurityUpdateRequest)
-  | { type: 'previewAccountControl'; accountId: string; kind: 'destroy' | 'abandon' | 'transfer'; target?: string }
-  | { type: 'executeAccountControl'; accountId: string; kind: 'destroy' | 'abandon' | 'transfer'; target?: string; confirmName?: string; ownerPassword?: string; losePhrase?: string }
-  | { type: 'previewAccountRekey'; accountId: string; mode: 'password' | 'brain' | 'wif'; secret: string }
-  | { type: 'executeAccountRekey'; accountId: string; mode: 'password' | 'brain' | 'wif'; secret: string; confirmName?: string; ownerPassword?: string; losePhrase?: string }
+  | { type: 'previewAccountControl'; accountId: string; kind: 'destroy' | 'abandon' | 'transfer'; target?: string; ownerSecret?: string }
+  | { type: 'executeAccountControl'; accountId: string; kind: 'destroy' | 'abandon' | 'transfer'; target?: string; confirmName?: string; ownerPassword?: string; losePhrase?: string; ownerSecret?: string; saveOwnerSecret?: boolean }
+  | { type: 'previewAccountRekey'; accountId: string; mode: 'password' | 'brain' | 'wif'; secret: string; ownerSecret?: string }
+  | { type: 'executeAccountRekey'; accountId: string; mode: 'password' | 'brain' | 'wif'; secret: string; confirmName?: string; ownerPassword?: string; losePhrase?: string; ownerSecret?: string; saveOwnerSecret?: boolean }
   | { type: 'getProposals'; accountId: string }
   | { type: 'getProposalParams' }
   | { type: 'getHomeAlerts' }
@@ -258,6 +258,8 @@ export interface AccountSecurityView {
   /** public keys this wallet holds for the account (owner keys stay in the separate owner vault) */
   walletPubs: { role: 'owner' | 'active' | 'memo'; pub: string }[];
   hasOwnerKey: boolean;
+  /** Wallet keys can satisfy the on-chain owner authority, including nested account_auths. */
+  canControlOwner: boolean;
   maxMembership: number;
 }
 
