@@ -64,6 +64,8 @@ export interface AssetDetails {
   permissionSummaryZh: string;
   permissionSummaryEn: string;
   balance?: string;
+  /** True when the asset has bitasset data (smartcoin / MPA). UIAs and BTS are false. */
+  isBitasset?: boolean;
 }
 
 
@@ -231,6 +233,7 @@ export type UiRequest =
   | { type: 'verifyPassword'; password: string }
   | { type: 'resolveAccount'; name: string }
   | { type: 'getAssetDetails'; assetId: string; accountId?: string }
+  | { type: 'getAssetSettleState'; assetId: string; accountId: string }
   | { type: 'removeOwnerKey'; accountId: string; password: string }
   | { type: 'getAccountSecurity'; accountId: string; target?: string }
   | { type: 'generateAccountKey'; accountId: string; role: 'owner' | 'active' | 'memo'; walletPassword?: string }
@@ -588,6 +591,35 @@ export interface SmartcoinState {
   positions: CallPositionView[];
   market?: BitassetMarketView;
   bids?: CollateralBidView[];
+}
+
+export interface PendingSettleView {
+  id: string;
+  amount: string;
+  settlementDate: string;
+}
+
+export interface AssetSettleState {
+  asset: AssetRef;
+  backing: AssetRef;
+  balance: string;
+  currentSupply: string;
+  isBitasset: boolean;
+  flags: number;
+  globallySettled: boolean;
+  individuallySettled: boolean;
+  predictionMarket: boolean;
+  feedNull: boolean;
+  feedText: string;
+  feed?: { base: { amount: string; asset_id: string }; quote: { amount: string; asset_id: string } };
+  settlementPrice?: { base: { amount: string; asset_id: string }; quote: { amount: string; asset_id: string } };
+  settlementFund?: string;
+  forceSettlementDelaySec: number;
+  forceSettlementOffsetPercent: number;
+  maximumForceSettlementVolume: number;
+  forceSettleFeePercent?: number;
+  pending: PendingSettleView[];
+  blockReason?: { zh: string; en: string };
 }
 
 export interface PoolCreateContext {

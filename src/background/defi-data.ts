@@ -13,8 +13,9 @@ import { isWitnessOpName, witnessFromChain } from '../lib/witness-ops';
 import type { PoolObject } from '../lib/swap';
 import type {
   AssetRef, BitassetMarketView, CallPositionView, CollateralBidView, OpenOrderView,
-  PoolLiquidityView, SmartcoinState, VoteCandidate, VotingInfo, WitnessAccountView,
+  AssetSettleState, PendingSettleView, PoolLiquidityView, SmartcoinState, VoteCandidate, VotingInfo, WitnessAccountView,
 } from '../lib/messages';
+import { pendingSettleAmount, pendingSettleAssetId, settleBlockReason } from '../lib/holder-ops';
 
 const poolView = (p: any): PoolObject => ({
   id: p.id, asset_a: p.asset_a, asset_b: p.asset_b,
@@ -178,6 +179,93 @@ export async function loadSmartcoinState(c: ChainClient, accountId: string, asse
     }
   }
   return out;
+}
+
+function priceFields(p: any): { base: { amount: string; asset_id: string }; quote: { amount: string; asset_id: string } } | undefined {
+  if (!p?.base?.amount || !p?.quote?.amount) return undefined;
+  if (asBig(p.base.amount) <= 0n || asBig(p.quote.amount) <= 0n) return undefined;
+  return {
+    base: { amount: String(p.base.amount), asset_id: String(p.base.asset_id) },
+    quote: { amount: String(p.quote.amount), asset_id: String(p.quote.asset_id) },
+  };
+}
+
+/** Holder force-settlement view: feed, delay, offset, pending orders, and chain-side blocks. */
+export async function loadAssetSettleState(c: ChainClient, accountId: string, assetId: string): Promise<AssetSettleState> {
+  if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('账户 ID 格式不正确');
+  if (!/^1\.3\.\d+$/.test(assetId)) throw new Error('资产 ID 格式不正确');
+  const [asset] = await c.call<any[]>('database', 'get_assets', [[assetId]]);
+  if (!asset) throw new Error('链上没有该资产');
+  const bals = await c.getAccountBalances(accountId);
+  const balance = String(bals.find((b) => b.asset_id === assetId)?.amount ?? 0);
+  const flags = Number(asset.options?.flags ?? 0);
+  const isBitasset = !!asset.bitasset_data_id;
+  let backing: AssetRef = { id: '1.3.0', symbol: 'BTS', precision: 5 };
+  let ba: any = null;
+  if (isBitasset) {
+    const [row] = await c.getObjects([asset.bitasset_data_id]);
+    ba = row;
+    if (!ba) throw new Error('找不到智能币数据');
+    const backingId = String(ba.options?.short_backing_asset ?? '1.3.0');
+    const backingMap = await assetsById(c, [backingId]);
+    backing = backingMap[backingId] ?? { id: backingId, symbol: backingId, precision: 5 };
+  }
+  const [dyn] = asset.dynamic_asset_data_id ? await c.getObjects([asset.dynamic_asset_data_id]) : [null];
+  const feed = priceFields(ba?.current_feed?.settlement_price);
+  const settlementPrice = priceFields(ba?.settlement_price);
+  const globallySettled = ba ? isGloballySettled(ba) : false;
+  const individuallySettled = asBig(ba?.individual_settlement_debt ?? 0) > 0n;
+  const delay = Number(ba?.options?.force_settlement_delay_sec ?? 0);
+  const offset = Number(ba?.options?.force_settlement_offset_percent ?? 0);
+  const maxVol = Number(ba?.options?.maximum_force_settlement_volume ?? 0);
+  const ext = ba?.options?.extensions;
+  const extObj = ext && !Array.isArray(ext) ? ext : {};
+  const feePct = extObj.force_settle_fee_percent != null ? Number(extObj.force_settle_fee_percent) : undefined;
+  const pending: PendingSettleView[] = [];
+  try {
+    const fullRows = await c.call<any[]>('database', 'get_full_accounts', [[accountId], false]);
+    const full = unwrapFull(fullRows?.[0]) ?? {};
+    for (const row of full.settle_orders ?? []) {
+      if (pendingSettleAssetId(row) !== assetId) continue;
+      pending.push({
+        id: String(row.id ?? ''),
+        amount: pendingSettleAmount(row),
+        settlementDate: String(row.settlement_date ?? ''),
+      });
+    }
+  } catch { /* pending list is optional if the node omits settle_orders */ }
+  const block = settleBlockReason({
+    isBitasset,
+    flags,
+    globallySettled,
+    individuallySettled,
+    predictionMarket: !!ba?.is_prediction_market,
+    feedNull: !feed,
+    offsetPercent: offset,
+    maxVolumePercent: maxVol,
+  });
+  return {
+    asset: { id: asset.id, symbol: asset.symbol, precision: asset.precision },
+    backing,
+    balance,
+    currentSupply: String(dyn?.current_supply ?? '0'),
+    isBitasset,
+    flags,
+    globallySettled,
+    individuallySettled,
+    predictionMarket: !!ba?.is_prediction_market,
+    feedNull: !feed,
+    feedText: feed ? formatQuotePerBase(feed, asset.symbol, backing.symbol, asset.precision, backing.precision) : '—',
+    feed,
+    settlementPrice,
+    settlementFund: ba?.settlement_fund != null ? String(ba.settlement_fund) : undefined,
+    forceSettlementDelaySec: delay,
+    forceSettlementOffsetPercent: offset,
+    maximumForceSettlementVolume: maxVol,
+    forceSettleFeePercent: Number.isFinite(feePct) ? feePct : undefined,
+    pending,
+    blockReason: block ?? undefined,
+  };
 }
 
 /** One get_full_accounts plus shared asset/bitasset lookups for every wallet account. */

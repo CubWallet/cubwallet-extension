@@ -691,6 +691,10 @@ button.position-card.level-nofeed { background: var(--bg3); border-color: var(--
 .ratio.nofeed, .warn-inline.nofeed { color: var(--fg3); font-weight: 600; }
 .asset-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .asset-actions > button, .asset-actions > .btn { flex: 1 1 calc(50% - 8px); min-width: 0; }
+.asset-secondary { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.asset-secondary h3 { margin: 0 0 6px; font-size: 13px; color: var(--fg2); font-weight: 600; }
+.asset-secondary-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.asset-secondary-actions > button { flex: 1 1 calc(50% - 8px); min-width: 0; }
 .seg-pills.scroll { overflow-x: auto; border-radius: 12px; }
 .seg-pills.scroll .pill { flex: 0 0 auto; }
 .perm-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--line); }
@@ -709,8 +713,8 @@ button.position-card.level-nofeed { background: var(--bg3); border-color: var(--
 .check-row { display: flex; gap: 8px; align-items: flex-start; width: 100%; }
 
 .seg-tabs.nowrap { flex-wrap: nowrap; }
-[data-testid="smartcoin-mode"] { flex-wrap: nowrap; gap: 0; }
-[data-testid="smartcoin-mode"] .seg { white-space: nowrap; padding: 10px 4px; font-size: 13px; }
+[data-testid="smartcoin-mode"] { flex-wrap: wrap; gap: 0; }
+[data-testid="smartcoin-mode"] .seg { white-space: nowrap; padding: 10px 4px; font-size: 12px; flex: 1 1 auto; }
 .brand-logo-unlock { margin: 8px auto 4px; }
 /* ---------- v0.13: swap-hub segments (orders) share the swap card system ---------- */
 .swap-box.stack { gap: 8px; }

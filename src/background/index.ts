@@ -36,6 +36,7 @@ import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
+import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
 import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
 import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
@@ -62,7 +63,7 @@ import {
 } from '../lib/multisig-sign';
 import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
 import { humanPrice } from '../lib/order-update';
-import { assertWitnessOnChain, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
+import { assertWitnessOnChain, loadAssetSettleState, loadOpenOrders, loadPoolLiquidity, loadSmartcoinState, loadVotingInfo, loadWitnessAccount, lookupWitnessOrCommittee, searchBitassets } from './defi-data';
 import { loadCreatedPool, loadPoolCreateContext, loadPoolShare } from './pool-create-data';
 import { loadAccountTickets, loadCreditDeals, loadCreditOffers, loadHtlcs, loadPoolChoices, loadSametFunds, loadUnpaidOnOffer, loadVestingBalances, loadWorkers } from './extra-data';
 import { parseChainTime } from '../lib/credit';
@@ -1186,6 +1187,7 @@ async function getAssetDetails(assetId: string, accountId?: string): Promise<Ass
     permissionSummaryZh: formatFlagSummary(perms, 'zh'),
     permissionSummaryEn: formatFlagSummary(perms, 'en'),
     balance,
+    isBitasset: !!asset.bitasset_data_id,
   };
 }
 
@@ -2119,7 +2121,8 @@ async function buildInternalWalletOps(accountId: string, operations: unknown[]) 
   const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
   if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
   const ops = normalizeOperations(operations as any);
-  assertWalletDefiOps(ops, acct.id, NETWORKS[n].prefix);
+  if (isWalletHolderOps(ops)) assertWalletHolderOps(ops, acct.id);
+  else assertWalletDefiOps(ops, acct.id, NETWORKS[n].prefix);
   await assertWitnessOnChain(client(n), acct.id, ops);
   const { tx, bytes } = await buildTransaction(n, ops);
   return { meta, n, acct, ops: tx.operations, tx, bytes };
@@ -3877,6 +3880,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return resolveAccountExact(req.name);
     case 'getAssetDetails':
       return getAssetDetails(req.assetId, req.accountId);
+    case 'getAssetSettleState':
+      return loadAssetSettleState(client((await store.getMeta()).network), req.accountId, req.assetId);
     case 'checkAccountName':
       return checkAccountName(req.name);
     case 'previewKeys': {

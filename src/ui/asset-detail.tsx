@@ -79,6 +79,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
           {tradeAvailable(state.network) ? <button type="button" data-testid="asset-trade" title={t('在 CubWallet Trade 打开该币的行情和交易页(新标签页)', 'Open this token on CubWallet Trade (new tab)')} onClick={() => openTrade(info.symbol)}><Icon name="candles" size={14} /> {t('交易', 'Trade')}</button> : null}
           {account && info.issuer === account.id ? <button type="button" data-testid="asset-manage" onClick={() => nav.go('asset-tools', info.id)}>{t('管理资产', 'Manage asset')}</button> : null}
           <button type="button" data-testid="asset-create" onClick={() => nav.go('asset-tools', 'create')}>{t('创建资产', 'Create asset')}</button>
+          {info.isBitasset ? <button type="button" data-testid="asset-settle" disabled={!account} onClick={() => nav.go('asset-settle', info.id)}>{t('清算', 'Settle')}</button> : null}
         </div>
         <dl className="kv-list" data-testid="asset-meta">
           <dt>{t('资产 ID', 'Asset ID')}</dt><dd className="mono">{info.id}</dd>
@@ -92,6 +93,14 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
           {priceLine ? <><dt>{t('价格', 'Price')}</dt><dd data-testid="asset-price">{priceLine}</dd></> : null}
         </dl>
         {url ? <a className="btn" href={url} target="_blank" rel="noreferrer noopener" data-testid="asset-explorer"><Icon name="external" size={14} /> {t('在区块浏览器查看', 'View in explorer')}</a> : null}
+        <div className="asset-secondary" data-testid="asset-secondary">
+          <h3>{t('其他操作', 'Other actions')}</h3>
+          <p className="small muted">{t('销毁和转入黑洞是分开的操作,都不可恢复。', 'Burn and send-to-black-hole are separate actions. Neither can be undone.')}</p>
+          <div className="asset-secondary-actions">
+            <button type="button" data-testid="asset-burn" disabled={!account} onClick={() => nav.go('asset-burn', info.id)}>{t('销毁', 'Burn')}</button>
+            <button type="button" data-testid="asset-blackhole" disabled={!account} onClick={() => nav.go('asset-blackhole', info.id)}>{t('转入黑洞', 'Send to black hole')}</button>
+          </div>
+        </div>
         <ErrorBox error={error} />
       </div>
     </div>

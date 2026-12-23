@@ -12,6 +12,8 @@ import { Header, Home } from './home';
 import { AccountsScreen, AddAccountScreen, RevealScreen } from './accounts';
 import { SendScreen, ReceiveScreen, ContactsScreen, PermissionsScreen } from './screens';
 import { AssetDetailScreen } from './asset-detail';
+import { AssetSettleScreen } from './asset-settle';
+import { AssetHolderScreen } from './asset-holder';
 import { NetworksScreen } from './networks';
 import { SettingsScreen, SettingsPage } from './settings';
 import { HelpScreen } from './help';
@@ -167,6 +169,9 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
     case 'receive': body = <ReceiveScreen state={state} nav={nav} assetId={route.arg} />; break;
     case 'swap': body = account ? <SwapScreen state={state} nav={nav} assetId={route.arg} embedded={swapEmbedded} /> : <Home state={state} nav={nav} />; break;
     case 'asset': body = <AssetDetailScreen state={state} nav={nav} assetId={route.arg ?? ''} />; break;
+    case 'asset-settle': body = <AssetSettleScreen state={state} nav={nav} assetId={route.arg ?? ''} />; break;
+    case 'asset-burn': body = <AssetHolderScreen state={state} nav={nav} assetId={route.arg ?? ''} kind="burn" />; break;
+    case 'asset-blackhole': body = <AssetHolderScreen state={state} nav={nav} assetId={route.arg ?? ''} kind="blackhole" />; break;
     case 'contacts': body = <ContactsScreen nav={nav} />; break;
     case 'permissions': body = <PermissionsScreen nav={nav} state={state} />; break;
     case 'networks': body = <NetworksScreen state={state} onState={setState} onBack={nav.back} initialManage={route.arg === 'manage'} />; break;
