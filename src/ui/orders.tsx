@@ -10,7 +10,7 @@ import type { ConfirmVisual } from '../lib/confirm-visual';
 import { displayPrice, formatOrderPrice, markupLimitPrice, MarketMid } from '../lib/market-mid';
 import { buildLimitOrderUpdate, humanPrice, knownAssetPrecision, previewLimitOrderUpdate } from '../lib/order-update';
 import {
-  buildLimitOrderCreate, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
+  assetWithExactSymbol, buildLimitOrderCreate, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
   takeProfitExpirationSeconds, takeProfitFromOnFill, takeProfitSummary, type TakeProfitMode,
 } from '../lib/limit-order';
 import { usePropose } from './propose';
@@ -19,8 +19,7 @@ import { invertCandle, type MarketCandle } from '../lib/market-candles';
 
 const DAY_CHIPS = ['1', '7', '28'] as const;
 const PCT_CHIPS = [1, 5, 10] as const;
-/** BitShares mainnet USD (bitUSD). Default receive asset for Swap → Limit. */
-const DEFAULT_LIMIT_RECV_ID = '1.3.121';
+/** Default receive asset for Swap → Limit: the current network asset whose symbol is exactly USD. */
 const DEFAULT_LIMIT_RECV_SYMBOL = 'USD';
 const DEFAULT_LIMIT_SELL_SYMBOL = 'BTS';
 
@@ -123,11 +122,17 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     setRecvQ(DEFAULT_LIMIT_RECV_SYMBOL);
     void reload();
     void resolve(DEFAULT_LIMIT_SELL_SYMBOL, setSellAst);
-    void resolve(DEFAULT_LIMIT_RECV_ID, setRecvAst);
-  }, [accountId]);
+    void resolveDefaultReceive();
+  }, [accountId, state.network]);
   const resolve = async (q: string, set: (a: AssetRef | null) => void) => {
-    const rows = await send<AssetRef[]>({ type: 'searchAssets', query: q });
-    set(rows[0] ?? null);
+    const query = q.trim();
+    const rows = await send<AssetRef[]>({ type: 'searchAssets', query });
+    const exact = assetWithExactSymbol(rows, query) ?? rows.find((a) => a.id === query) ?? null;
+    set(exact ?? rows[0] ?? null);
+  };
+  const resolveDefaultReceive = async () => {
+    const ast = await send<AssetRef | null>({ type: 'lookupAssetSymbol', symbol: DEFAULT_LIMIT_RECV_SYMBOL });
+    setRecvAst(ast && ast.symbol === DEFAULT_LIMIT_RECV_SYMBOL ? ast : null);
   };
 
   const expirationLabel = (expiration: string) => (

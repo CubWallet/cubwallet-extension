@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   LIMIT_ORDER_EXPIRATION_MAX, TAKE_PROFIT_EXPIRATION_MAX_SEC, buildLimitOrderCreate, buildTakeProfitAction,
-  formatGraphenePercent, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
+  assetWithExactSymbol, formatGraphenePercent, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
   takeProfitExpirationSeconds, takeProfitFromOnFill, takeProfitSummary,
 } from '../src/lib/limit-order';
 import { assertWalletDefiOps } from '../src/lib/defi-ops';
@@ -26,6 +26,23 @@ const r: Resolved = {
 };
 
 describe('limit order expiration and take profit', () => {
+  it('picks the asset whose symbol is exactly USD, not a prefix neighbour', () => {
+    const mainnet = [
+      { id: '1.3.121', symbol: 'USD', precision: 4 },
+      { id: '1.3.5794', symbol: 'USD1', precision: 4 },
+    ];
+    const testnet = [
+      { id: '1.3.15', symbol: 'USD', precision: 4 },
+      { id: '1.3.121', symbol: 'TESTIN', precision: 4 },
+      { id: '1.3.1593', symbol: 'USD1', precision: 4 },
+    ];
+    expect(assetWithExactSymbol(mainnet, 'USD')?.id).toBe('1.3.121');
+    expect(assetWithExactSymbol(testnet, 'usd')?.id).toBe('1.3.15');
+    expect(assetWithExactSymbol(testnet, 'USD')?.symbol).toBe('USD');
+    expect(assetWithExactSymbol([{ id: '1.3.121', symbol: 'TESTIN', precision: 4 }], 'USD')).toBeNull();
+    expect(assetWithExactSymbol([{ id: '1.3.5794', symbol: 'USD1', precision: 4 }], 'USD')).toBeNull();
+  });
+
   it('uses the chain maximum timestamp for a permanent order', () => {
     expect(LIMIT_ORDER_EXPIRATION_MAX).toBe('2106-02-07T06:28:15');
     expect(limitOrderExpiration('forever')).toBe(LIMIT_ORDER_EXPIRATION_MAX);
@@ -145,9 +162,12 @@ describe('limit order expiration and take profit', () => {
     expect(orders).toContain('order-tp-loop');
     expect(orders).toContain('order-days-forever');
     expect(orders).toContain("useState('forever')");
-    expect(orders).toContain("DEFAULT_LIMIT_RECV_ID = '1.3.121'");
     expect(orders).toContain("DEFAULT_LIMIT_RECV_SYMBOL = 'USD'");
     expect(orders).toContain("useState(DEFAULT_LIMIT_RECV_SYMBOL)");
+    expect(orders).toContain("lookupAssetSymbol");
+    expect(orders).toContain('resolveDefaultReceive');
+    expect(orders).not.toContain("DEFAULT_LIMIT_RECV_ID");
+    expect(orders).not.toContain("'1.3.121'");
     expect(orders).toContain('order-cancel-all');
     expect(orders).toContain("t('全撤', 'Cancel all')");
     expect(orders).not.toContain("useState('CNY')");
