@@ -1,12 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { compilePoolCreate, DEFAULT_TAKER_FEE_TEXT, DEFAULT_WITHDRAWAL_FEE_TEXT, defaultShareSupplyWhole, DEFAULT_SHARE_PRECISION } from '../../../../src/lib/pool-create';
 import { proportionalDeposit, quoteDeposit, quoteWithdraw } from '../../../../src/lib/swap';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
-import { loadAccountObject, loadOverview, loadPool, lookupAsset, nextIds, type PoolShareRow } from '../lib/data';
+import { listPools, loadAccountObject, loadOverview, loadPool, lookupAsset, nextIds, type PoolChoice, type PoolShareRow } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
+import { AmountField, AssetIcon, CapsuleTabs, TextField } from '../components/ui';
 
 export function PoolsPage() {
   const t = useT();
@@ -25,9 +26,12 @@ export function PoolsPage() {
   const [depA, setDepA] = useState('');
   const [depB, setDepB] = useState('');
   const [held, setHeld] = useState<PoolShareRow[]>([]);
+  const [choices, setChoices] = useState<PoolChoice[]>([]);
+  const [query, setQuery] = useState('');
 
   useEffect(() => { if (s.route.pool) setPoolId(s.route.pool); }, [s.route.pool]);
   useEffect(() => { if (s.route.mode === 'create') setTab('create'); }, [s.route.mode]);
+  useEffect(() => { void listPools().then(setChoices).catch(() => setChoices([])); }, [s.network]);
   useEffect(() => {
     if (!s.viewed) { setHeld([]); return; }
     void loadOverview(s.viewed).then((d) => {
@@ -39,6 +43,17 @@ export function PoolsPage() {
     if (!poolId || !/^1\.19\.\d+$/.test(poolId) || !s.viewed) { setData(null); return; }
     void loadPool(poolId, s.viewed.id).then(setData, (e) => setErr((e as Error).message));
   }, [poolId, s.viewed?.id, s.refreshKey]);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toUpperCase();
+    const heldIds = new Set(held.map((p) => p.poolId));
+    const merged: PoolChoice[] = [
+      ...held.map((p) => ({ id: p.poolId, assetA: p.assetA, assetB: p.assetB, share: p.share })),
+      ...choices.filter((p) => !heldIds.has(p.id)),
+    ];
+    if (!q) return merged;
+    return merged.filter((p) => `${p.assetA.symbol}/${p.assetB.symbol} ${p.id}`.toUpperCase().includes(q));
+  }, [choices, held, query]);
 
   const onA = (v: string) => {
     setA(v);
@@ -109,39 +124,53 @@ export function PoolsPage() {
   };
 
   return (
-    <div className="panel" data-testid="page-pools">
-      <h2>{t('流动池', 'Pools')}</h2>
-      <div className="tabs">
-        <button type="button" className={tab === 'deposit' ? 'on' : ''} data-testid="pool-deposit" onClick={() => setTab('deposit')}>{t('注资', 'Deposit')}</button>
-        <button type="button" className={tab === 'withdraw' ? 'on' : ''} data-testid="pool-withdraw" onClick={() => setTab('withdraw')}>{t('撤资', 'Withdraw')}</button>
-        <button type="button" className={tab === 'create' ? 'on' : ''} data-testid="pool-create" onClick={() => setTab('create')}>{t('创建流动池', 'Create pool')}</button>
-      </div>
+    <div className="stack" data-testid="page-pools">
+      <section className="card">
+        <div className="page-head"><h2>{t('流动池', 'Pools')}</h2></div>
+        <CapsuleTabs value={tab} onChange={setTab} items={[['deposit', t('注资', 'Deposit')], ['withdraw', t('撤资', 'Withdraw')], ['create', t('创建流动池', 'Create pool')]]} />
+      </section>
       {tab !== 'create' ? (
         <>
-          {held.length ? <div className="row" data-testid="pool-held">{held.map((p) => <button key={p.poolId} type="button" className={poolId === p.poolId ? 'on' : ''} onClick={() => setPoolId(p.poolId)}>{p.assetA.symbol}/{p.assetB.symbol}</button>)}</div> : null}
-          <label className="field"><span>{t('流动池 ID', 'Pool id')}</span><input data-testid="pool-id" value={poolId} onChange={(e) => setPoolId(e.target.value.trim())} placeholder="1.19.x" /></label>
-          {data ? <p className="muted">{data.assetA.symbol}/{data.assetB.symbol} · {t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol}</p> : null}
-          {tab === 'deposit' ? (
-            <>
-              <label className="field"><span>{data?.assetA.symbol ?? 'A'}</span><input data-testid="pool-amount-a" value={aStr} onChange={(e) => onA(e.target.value.trim())} /></label>
-              <label className="field"><span>{data?.assetB.symbol ?? 'B'}</span><input data-testid="pool-amount-b" value={bStr} onChange={(e) => setB(e.target.value.trim())} /></label>
-            </>
-          ) : (
-            <label className="field"><span>{t('撤出份额', 'Shares to withdraw')}</span><input data-testid="pool-shares" value={shareStr} onChange={(e) => setShare(e.target.value.trim())} /></label>
-          )}
-          <button type="button" className="primary" data-testid="pool-submit" disabled={!s.canSign || busy || !data} onClick={() => void submitLp()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button>
+          <section className="card">
+            <h3>{t('选择流动池', 'Choose a pool')}</h3>
+            <TextField label={t('搜索交易对', 'Search pair')} value={query} onChange={setQuery} placeholder="BTS/CNY" />
+            <div className="picker" data-testid="pool-held">
+              {shown.map((p) => (
+                <button key={p.id} type="button" className={`pick-row ${poolId === p.id ? 'on' : ''}`} onClick={() => setPoolId(p.id)}>
+                  <AssetIcon symbol={p.assetA.symbol} />
+                  <div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{p.id}</div></div>
+                  <AssetIcon symbol={p.assetB.symbol} size={28} />
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="card">
+            {data ? <div className="hero-id" style={{ marginBottom: 14 }}><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}</h3><p className="muted">{t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol}</p></div></div> : <p className="muted">{t('请先选择一个流动池。', 'Choose a pool first.')}</p>}
+            {tab === 'deposit' ? (
+              <div className="stack">
+                <AmountField label={data?.assetA.symbol ?? 'A'} value={aStr} onChange={onA} unit={data?.assetA.symbol} icon={data?.assetA.symbol} testid="pool-amount-a" />
+                <AmountField label={data?.assetB.symbol ?? 'B'} value={bStr} onChange={setB} unit={data?.assetB.symbol} icon={data?.assetB.symbol} testid="pool-amount-b" />
+              </div>
+            ) : (
+              <AmountField label={t('撤出份额', 'Shares to withdraw')} value={shareStr} onChange={setShare} unit={data?.share.symbol} icon={data?.share.symbol} testid="pool-shares" />
+            )}
+            {err ? <div className="banner bad">{err}</div> : null}
+            <div className="actions"><button type="button" className="primary" data-testid="pool-submit" disabled={!s.canSign || busy || !data} onClick={() => void submitLp()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+          </section>
         </>
       ) : (
-        <>
-          <label className="field"><span>{t('资产 A 符号或 ID', 'Asset A symbol or id')}</span><input data-testid="pool-create-a" value={assetA} onChange={(e) => setAssetA(e.target.value)} /></label>
-          <label className="field"><span>{t('资产 B 符号或 ID', 'Asset B symbol or id')}</span><input data-testid="pool-create-b" value={assetB} onChange={(e) => setAssetB(e.target.value)} /></label>
-          <label className="field"><span>{t('份额资产符号', 'Share asset symbol')}</span><input data-testid="pool-create-share" value={shareSym} onChange={(e) => setShareSym(e.target.value.toUpperCase())} /></label>
-          <label className="field"><span>{t('首次注资 A（可选）', 'Initial deposit A (optional)')}</span><input value={depA} onChange={(e) => setDepA(e.target.value.trim())} /></label>
-          <label className="field"><span>{t('首次注资 B（可选）', 'Initial deposit B (optional)')}</span><input value={depB} onChange={(e) => setDepB(e.target.value.trim())} /></label>
-          <button type="button" className="primary" data-testid="pool-create-submit" disabled={!s.canSign || busy} onClick={() => void submitCreate()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button>
-        </>
+        <section className="card">
+          <div className="stack">
+            <TextField label={t('资产 A 符号或 ID', 'Asset A symbol or id')} value={assetA} onChange={setAssetA} testid="pool-create-a" />
+            <TextField label={t('资产 B 符号或 ID', 'Asset B symbol or id')} value={assetB} onChange={setAssetB} testid="pool-create-b" />
+            <TextField label={t('份额资产符号', 'Share asset symbol')} value={shareSym} onChange={(v) => setShareSym(v.toUpperCase())} testid="pool-create-share" />
+            <AmountField label={t('首次注资 A（可选）', 'Initial deposit A (optional)')} value={depA} onChange={setDepA} />
+            <AmountField label={t('首次注资 B（可选）', 'Initial deposit B (optional)')} value={depB} onChange={setDepB} />
+            {err ? <div className="banner bad">{err}</div> : null}
+            <div className="actions"><button type="button" className="primary" data-testid="pool-create-submit" disabled={!s.canSign || busy} onClick={() => void submitCreate()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+          </div>
+        </section>
       )}
-      {err ? <div className="banner bad">{err}</div> : null}
     </div>
   );
 }

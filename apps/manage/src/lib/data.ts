@@ -318,6 +318,30 @@ export async function nextIds(): Promise<{ nextAssetId: string | null; nextPoolI
   }
 }
 
+export interface PoolChoice {
+  id: string;
+  assetA: AssetRef;
+  assetB: AssetRef;
+  share: AssetRef;
+}
+
+export async function listPools(limit = 80): Promise<PoolChoice[]> {
+  let raw: Array<Record<string, unknown>> = [];
+  try { raw = await chain.db<Array<Record<string, unknown>>>('list_liquidity_pools', limit); }
+  catch {
+    try { raw = await chain.db<Array<Record<string, unknown>>>('list_liquidity_pools', limit, '1.19.0'); }
+    catch { raw = []; }
+  }
+  const ids = raw.flatMap((p) => [String(p.asset_a ?? ''), String(p.asset_b ?? ''), String(p.share_asset ?? '')]);
+  const assets = await assetsById(ids);
+  return raw.filter((p) => p?.id).map((p) => ({
+    id: String(p.id),
+    assetA: assets[String(p.asset_a)] ?? { id: String(p.asset_a), symbol: String(p.asset_a), precision: 5 },
+    assetB: assets[String(p.asset_b)] ?? { id: String(p.asset_b), symbol: String(p.asset_b), precision: 5 },
+    share: assets[String(p.share_asset)] ?? { id: String(p.share_asset), symbol: String(p.share_asset), precision: 8 },
+  }));
+}
+
 export async function loadAccountObject(accountId: string) {
   const [acc] = await chain.db<Array<Record<string, unknown> | null>>('get_accounts', [accountId]);
   if (!acc) throw new Error('找不到账户');

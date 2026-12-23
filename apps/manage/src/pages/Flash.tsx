@@ -5,6 +5,7 @@ import { listSametFunds, lookupAsset } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
+import { AmountField, AssetIcon, CapsuleTabs, TextField } from '../components/ui';
 
 type Kind = 'borrow' | 'create' | 'update' | 'delete';
 
@@ -59,29 +60,33 @@ export function FlashPage() {
   } catch { feePreview = null; }
 
   return (
-    <div className="panel" data-testid="page-flash">
-      <h2>{t('闪电贷', 'Flash loans')}</h2>
-      <div className="tabs">
-        {([['borrow', '借款并还款', 'Borrow and repay'], ['create', '创建资金池', 'Create fund'], ['update', '修改资金池', 'Update fund'], ['delete', '删除资金池', 'Delete fund']] as const).map(([k, zh, en]) => (
-          <button key={k} type="button" className={kind === k ? 'on' : ''} data-testid={`flash-${k}`} onClick={() => setKind(k)}>{t(zh, en)}</button>
-        ))}
-      </div>
-      {kind === 'borrow' ? <p className="muted">{t('借款和还款会放在同一笔交易里。', 'Borrow and repay are placed in the same transaction.')}</p> : null}
-      {kind !== 'create' ? (
-        <label className="field"><span>{t('资金池', 'Fund')}</span>
-          <select data-testid="flash-fund" value={fundId} onChange={(e) => setFundId(e.target.value)}>
-            <option value="">{t('选择资金池', 'Choose a fund')}</option>
-            {funds.map((f) => <option key={f.id} value={f.id}>{f.id} · {f.symbol ?? f.assetId} · {formatAmount(f.balance, f.precision ?? 0)} · {feeRatePercent(f.feeRate)}</option>)}
-          </select>
-        </label>
-      ) : (
-        <label className="field"><span>{t('资产符号或 ID', 'Asset symbol or id')}</span><input data-testid="flash-asset" value={assetQ} onChange={(e) => setAssetQ(e.target.value)} /></label>
-      )}
-      {kind !== 'delete' ? <label className="field"><span>{kind === 'update' ? t('数量变化（可选）', 'Delta amount (optional)') : t('数量', 'Amount')}</span><input data-testid="flash-amount" value={amount} onChange={(e) => setAmount(e.target.value.trim())} /></label> : null}
-      {kind === 'create' || kind === 'update' ? <label className="field"><span>{t('费率（百万分比）', 'Fee rate (millionths)')}</span><input data-testid="flash-fee" value={feeRate} onChange={(e) => setFeeRate(e.target.value.trim())} /></label> : null}
-      {feePreview ? <p className="small">{t('预计资金池费用', 'Estimated fund fee')} {feePreview} {fund?.symbol}</p> : null}
-      {err ? <div className="banner bad">{err}</div> : null}
-      <button type="button" className="primary" data-testid="flash-submit" disabled={!s.canSign || busy} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button>
+    <div className="stack" data-testid="page-flash">
+      <section className="card">
+        <div className="page-head"><h2>{t('闪电贷', 'Flash loans')}</h2></div>
+        <CapsuleTabs value={kind} onChange={setKind} items={[['borrow', t('借款并还款', 'Borrow and repay')], ['create', t('创建资金池', 'Create fund')], ['update', t('修改资金池', 'Update fund')], ['delete', t('删除资金池', 'Delete fund')]]} />
+        {kind === 'borrow' ? <p className="muted">{t('借款和还款会放在同一笔交易里。', 'Borrow and repay are placed in the same transaction.')}</p> : null}
+      </section>
+      <section className="card">
+        {kind !== 'create' ? (
+          <div className="picker" data-testid="flash-fund">
+            {funds.map((f) => (
+              <button key={f.id} type="button" className={`pick-row ${fundId === f.id ? 'on' : ''}`} onClick={() => setFundId(f.id)}>
+                <AssetIcon symbol={f.symbol ?? 'BTS'} />
+                <div><div className="row-title">{f.symbol ?? f.assetId}</div><div className="row-sub">{f.id} · {formatAmount(f.balance, f.precision ?? 0)} · {feeRatePercent(f.feeRate)}</div></div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <TextField label={t('资产符号或 ID', 'Asset symbol or id')} value={assetQ} onChange={setAssetQ} testid="flash-asset" />
+        )}
+        <div className="stack" style={{ marginTop: 14 }}>
+          {kind !== 'delete' ? <AmountField label={kind === 'update' ? t('数量变化（可选）', 'Delta amount (optional)') : t('数量', 'Amount')} value={amount} onChange={setAmount} unit={fund?.symbol} icon={fund?.symbol} testid="flash-amount" /> : null}
+          {kind === 'create' || kind === 'update' ? <AmountField label={t('费率（百万分比）', 'Fee rate (millionths)')} value={feeRate} onChange={setFeeRate} testid="flash-fee" /> : null}
+          {feePreview ? <p className="small">{t('预计资金池费用', 'Estimated fund fee')} {feePreview} {fund?.symbol}</p> : null}
+          {err ? <div className="banner bad">{err}</div> : null}
+          <div className="actions"><button type="button" className="primary" data-testid="flash-submit" disabled={!s.canSign || busy} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+        </div>
+      </section>
     </div>
   );
 }

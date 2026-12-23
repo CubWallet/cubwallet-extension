@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useLang, useT } from './lib/i18n';
 import { networkLabel, useSession } from './lib/session';
 import type { Section } from './lib/router';
+import { Icon } from './components/ui';
 import { OverviewPage } from './pages/Overview';
 import { StablecoinPage } from './pages/Stablecoin';
 import { PoolsPage } from './pages/Pools';
@@ -9,13 +10,13 @@ import { AssetsPage } from './pages/Assets';
 import { FlashPage } from './pages/Flash';
 import { PermissionsPage } from './pages/Permissions';
 
-const NAV: { id: Section; zh: string; en: string }[] = [
-  { id: 'overview', zh: '总览', en: 'Overview' },
-  { id: 'stablecoin', zh: '稳定币', en: 'Stablecoins' },
-  { id: 'pools', zh: '流动池', en: 'Pools' },
-  { id: 'assets', zh: '资产发行', en: 'Asset issuance' },
-  { id: 'flash', zh: '闪电贷', en: 'Flash loans' },
-  { id: 'permissions', zh: '账户权限', en: 'Permissions' },
+const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfolio' | 'manage' }[] = [
+  { id: 'overview', zh: '总览', en: 'Overview', icon: 'home', group: 'portfolio' },
+  { id: 'stablecoin', zh: '稳定币', en: 'Stablecoins', icon: 'shield', group: 'manage' },
+  { id: 'pools', zh: '流动池', en: 'Pools', icon: 'swap', group: 'manage' },
+  { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'manage' },
+  { id: 'flash', zh: '闪电贷', en: 'Flash loans', icon: 'loop', group: 'manage' },
+  { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'manage' },
 ];
 
 export function App() {
@@ -30,30 +31,41 @@ export function App() {
     : s.route.section === 'permissions' ? <PermissionsPage />
     : <OverviewPage />;
 
+  const nav = (group: 'portfolio' | 'manage') => NAV.filter((item) => item.group === group).map((item) => (
+    <button key={item.id} type="button" className={`nav-btn ${s.route.section === item.id ? 'on' : ''}`} data-testid={`nav-${item.id}`} onClick={() => s.go(item.id)}>
+      <Icon name={item.icon} />{t(item.zh, item.en)}
+    </button>
+  ));
+
   return (
     <div className="shell" data-testid="manage-app">
       <aside className="side" data-testid="manage-side">
-        <div className="brand"><img src="./logo.png" alt="" /><b>{t('小熊钱包管理', 'CubWallet Manage')}</b></div>
-        {NAV.map((item) => (
-          <button key={item.id} type="button" className={`nav-btn ${s.route.section === item.id ? 'on' : ''}`} data-testid={`nav-${item.id}`} onClick={() => s.go(item.id)}>
-            {t(item.zh, item.en)}
-          </button>
-        ))}
+        <div className="brand-card">
+          <div className="brand"><img src="./logo.png" alt="" /><b>{t('小熊钱包', 'CubWallet')}</b></div>
+          <p>{t('在宽屏上管理智能币、流动池、资产发行和账户权限。', 'Manage smartcoins, pools, issuance and permissions on a wide screen.')}</p>
+        </div>
+        <div className="nav-group"><div className="nav-label">{t('投资组合', 'Portfolio')}</div>{nav('portfolio')}</div>
+        <div className="nav-group"><div className="nav-label">{t('管理', 'Manage')}</div>{nav('manage')}</div>
         <div className="side-foot">{t('页面不接触私钥。每笔交易都在扩展里确认。', 'This page never sees private keys. Every transaction is confirmed in the extension.')}</div>
       </aside>
       <div className="main">
         <header className="top">
+          <div />
           <form className="search" onSubmit={(e) => { e.preventDefault(); void s.setAccountQuery(q); }}>
+            <Icon name="search" size={16} />
             <input data-testid="account-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('搜索账户名或 1.2.x', 'Search account name or 1.2.x')} />
           </form>
           <div className="top-right">
-            <select data-testid="network-select" value={s.network} disabled={!!s.connected} onChange={(e) => s.setNetwork(e.target.value === 'testnet' ? 'testnet' : 'mainnet')}>
-              <option value="mainnet">{networkLabel('mainnet', lang !== 'en')}</option>
-              <option value="testnet">{networkLabel('testnet', lang !== 'en')}</option>
-            </select>
-            <button type="button" data-testid="lang-toggle" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{lang === 'zh' ? 'EN' : '中文'}</button>
-            {s.connected ? <span data-testid="connected-account">{s.connected.name}</span> : (
-              <button type="button" className="primary" data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>
+            <label className="capsule">
+              <Icon name="globe" size={15} />
+              <select data-testid="network-select" value={s.network} disabled={!!s.connected} onChange={(e) => s.setNetwork(e.target.value === 'testnet' ? 'testnet' : 'mainnet')}>
+                <option value="mainnet">{networkLabel('mainnet', lang !== 'en')}</option>
+                <option value="testnet">{networkLabel('testnet', lang !== 'en')}</option>
+              </select>
+            </label>
+            <button type="button" className="icon-btn" data-testid="lang-toggle" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{lang === 'zh' ? 'EN' : '中'}</button>
+            {s.connected ? <span className="capsule" data-testid="connected-account">{s.connected.name}</span> : (
+              <button type="button" className="connect" data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>
                 {s.walletStatus === 'none' ? t('未安装扩展', 'Wallet not installed') : t('连接钱包', 'Connect wallet')}
               </button>
             )}
@@ -65,7 +77,7 @@ export function App() {
           {s.chainError ? <div className="banner bad">{s.chainError}</div> : null}
           {s.lookupError ? <div className="banner bad">{s.lookupError}</div> : null}
           {s.txNote ? <div className="banner ok" data-testid="tx-note">{t('交易已提交', 'Transaction submitted')} {s.txNote}</div> : null}
-          {!s.viewed ? <div className="panel"><p>{t('请在上方搜索账户，或从钱包打开本页。', 'Search for an account above, or open this page from the wallet.')}</p></div> : page}
+          {!s.viewed ? <div className="card"><p>{t('请在上方搜索账户，或从钱包打开本页。', 'Search for an account above, or open this page from the wallet.')}</p></div> : page}
         </div>
       </div>
     </div>
