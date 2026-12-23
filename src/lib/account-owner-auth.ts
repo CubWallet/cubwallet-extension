@@ -6,13 +6,17 @@
  * Active itself may be satisfied by the same account's owner authority.
  * Temporary secrets stay in memory: callers wipe the returned private keys.
  */
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { ripemd160 } from '@noble/hashes/legacy.js';
+import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import type { Authority } from './authority';
-import { bytesToHex, wipe } from './bytes';
+import { bytesToHex, equalBytes, wipe } from './bytes';
 import { deriveBrainKeySet } from './brain-key';
-import { deriveAccountKeys, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey } from './keys';
+import { deriveAccountKeys, parsePublicKey, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey } from './keys';
 import { MAX_AUTHORITY_DEPTH, type ChainAuthMap } from './multisig-sign';
+import { base58 } from '@scure/base';
 import { resolveKeyMaterial, type VaultKeyMaterial } from './sign-auth';
 
 const TEMP_ACCOUNT = '1.2.4';
@@ -34,6 +38,55 @@ function authOf(chain: ChainAuthMap, accountId: string, role: 'owner' | 'active'
 
 function visitKey(accountId: string, role: 'owner' | 'active'): string {
   return `${accountId}:${role}`;
+}
+
+/**
+ * Graphene `sign_state::signed_by(address)` accepts:
+ * address(pubkey), and pts_address(pubkey, compressed|uncompressed, 56|0).
+ * Version only changes the base58 prefix; the 20-byte payload is hash160.
+ */
+function addressPayloadsForPub(pub: string): Uint8Array[] {
+  try {
+    const { bytes } = parsePublicKey(pub);
+    const uncompressed = secp256k1.Point.fromBytes(bytes).toBytes(false);
+    return [
+      ripemd160(sha512(bytes)),
+      ripemd160(sha256(bytes)),
+      ripemd160(sha256(uncompressed)),
+    ];
+  } catch {
+    return [];
+  }
+}
+
+/** Decode a Graphene address without treating leading base58 letters as part of the prefix. */
+function addressPayload(address: string): Uint8Array | null {
+  const text = String(address ?? '');
+  for (let i = 2; i <= 8 && i < text.length; i++) {
+    const prefix = text.slice(0, i);
+    if (!/^[A-Z]+$/.test(prefix)) break;
+    try {
+      const raw = base58.decode(text.slice(i));
+      if (raw.length !== 24) continue;
+      const payload = raw.slice(0, 20);
+      if (!equalBytes(ripemd160(payload).slice(0, 4), raw.slice(20))) continue;
+      return payload;
+    } catch {
+      /* try a longer prefix */
+    }
+  }
+  return null;
+}
+
+function pubMatchesAddress(pub: string, address: string): boolean {
+  const want = addressPayload(address);
+  if (!want) return false;
+  return addressPayloadsForPub(pub).some((got) => equalBytes(got, want));
+}
+
+function addressSatisfied(address: string, pubs: ReadonlySet<string>): boolean {
+  for (const pub of pubs) if (pubMatchesAddress(pub, address)) return true;
+  return false;
 }
 
 /** Nested members are approved by the member's active authority, including via that member's owner. */
@@ -58,6 +111,10 @@ function authorityObjectWeight(
   for (const [pub, w] of auth.key_auths ?? []) {
     const n = Number(w);
     if (n > 0 && pubs.has(String(pub))) weight += n;
+  }
+  for (const [addr, w] of auth.address_auths ?? []) {
+    const n = Number(w);
+    if (n > 0 && addressSatisfied(String(addr), pubs)) weight += n;
   }
   for (const [member, w] of auth.account_auths ?? []) {
     const n = Number(w);
@@ -119,12 +176,6 @@ export function ownerAuthorityCovered(accountId: string, pubs: ReadonlySet<strin
   return ownerSatisfied(accountId, pubs, chain, 0, new Set());
 }
 
-function ownerAuthorityWeight(accountId: string, pubs: ReadonlySet<string>, chain: ChainAuthMap): number {
-  const auth = authOf(chain, accountId, 'owner');
-  if (!auth) return 0;
-  return authorityObjectWeight(auth, pubs, chain, 0, new Set([visitKey(accountId, 'owner')]));
-}
-
 function collectAuthPubs(
   auth: Authority | null,
   pubs: Set<string>,
@@ -137,6 +188,63 @@ function collectAuthPubs(
   for (const [member] of auth.account_auths ?? []) {
     collectActiveControlPubs(String(member), pubs, chain, depth + 1, visiting);
   }
+}
+
+function collectAuthAddresses(
+  auth: Authority | null,
+  addresses: Set<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): void {
+  if (!auth || depth > MAX_AUTHORITY_DEPTH) return;
+  for (const [addr] of auth.address_auths ?? []) addresses.add(String(addr));
+  for (const [member] of auth.account_auths ?? []) {
+    collectActiveControlAddresses(String(member), addresses, chain, depth + 1, visiting);
+  }
+}
+
+function collectActiveControlAddresses(
+  accountId: string,
+  addresses: Set<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): void {
+  if (!accountId || accountId === TEMP_ACCOUNT || depth > MAX_AUTHORITY_DEPTH) return;
+  const mark = visitKey(accountId, 'active');
+  if (visiting.has(mark)) return;
+  visiting.add(mark);
+  collectAuthAddresses(authOf(chain, accountId, 'active'), addresses, chain, depth, visiting);
+  collectOwnerControlAddresses(accountId, addresses, chain, depth, visiting);
+  visiting.delete(mark);
+}
+
+function collectOwnerControlAddresses(
+  accountId: string,
+  addresses: Set<string>,
+  chain: ChainAuthMap,
+  depth: number,
+  visiting: Set<string>,
+): void {
+  if (!accountId || accountId === TEMP_ACCOUNT || depth > MAX_AUTHORITY_DEPTH) return;
+  const mark = visitKey(accountId, 'owner');
+  if (visiting.has(mark)) return;
+  visiting.add(mark);
+  collectAuthAddresses(authOf(chain, accountId, 'owner'), addresses, chain, depth, visiting);
+  visiting.delete(mark);
+}
+
+export function addressesForOwnerControl(accountId: string, chain: ChainAuthMap): Set<string> {
+  const addresses = new Set<string>();
+  collectOwnerControlAddresses(accountId, addresses, chain, 0, new Set());
+  return addresses;
+}
+
+function keyContributesToOwnerControl(pub: string, treePubs: Set<string>, treeAddrs: Set<string>): boolean {
+  if (treePubs.has(pub)) return true;
+  for (const addr of treeAddrs) if (pubMatchesAddress(pub, addr)) return true;
+  return false;
 }
 
 function collectActiveControlPubs(
@@ -184,35 +292,25 @@ export function selectOwnerControlPrivs(
   chain: ChainAuthMap,
 ): { privHex: string; derivedPub: string }[] {
   const tree = pubsForOwnerControl(accountId, chain);
+  const treeAddrs = addressesForOwnerControl(accountId, chain);
   const resolved = resolveKeyMaterial(keys, prefix);
   const candidates: { privHex: string; derivedPub: string }[] = [];
   const seen = new Set<string>();
   for (const k of resolved) {
-    if (!tree.has(k.derivedPub) || seen.has(k.derivedPub)) continue;
+    if (seen.has(k.derivedPub) || !keyContributesToOwnerControl(k.derivedPub, tree, treeAddrs)) continue;
     seen.add(k.derivedPub);
     candidates.push({ privHex: k.privHex, derivedPub: k.derivedPub });
   }
-  const selected: { privHex: string; derivedPub: string }[] = [];
-  const have = new Set<string>();
-  if (ownerAuthorityCovered(accountId, have, chain)) return [];
-  let progressed = true;
-  while (progressed && !ownerAuthorityCovered(accountId, have, chain)) {
-    progressed = false;
-    const before = ownerAuthorityWeight(accountId, have, chain);
-    for (let i = 0; i < candidates.length; i++) {
-      const k = candidates[i]!;
-      have.add(k.derivedPub);
-      const after = ownerAuthorityWeight(accountId, have, chain);
-      if (after > before || ownerAuthorityCovered(accountId, have, chain)) {
-        selected.push(k);
-        candidates.splice(i, 1);
-        progressed = true;
-        break;
-      }
-      have.delete(k.derivedPub);
+  const allPubs = new Set(candidates.map((k) => k.derivedPub));
+  if (!ownerAuthorityCovered(accountId, allPubs, chain)) return [];
+  const selected = [...candidates];
+  for (let i = selected.length - 1; i >= 0; i--) {
+    const trial = selected.filter((_, j) => j !== i);
+    if (ownerAuthorityCovered(accountId, new Set(trial.map((k) => k.derivedPub)), chain)) {
+      selected.splice(i, 1);
     }
   }
-  return ownerAuthorityCovered(accountId, have, chain) ? selected : [];
+  return selected;
 }
 
 export interface OwnerControlSaveMatch {
@@ -231,6 +329,13 @@ export function matchOwnerControlSaveKeys(chain: ChainAuthMap, pubs: Iterable<st
       const auth = role === 'owner' ? row.owner : row.active;
       for (const [pub] of auth.key_auths ?? []) {
         if (want.has(String(pub))) out.push({ id, role, pub: String(pub) });
+      }
+      for (const [addr] of auth.address_auths ?? []) {
+        for (const pub of want) {
+          if (pubMatchesAddress(pub, String(addr)) && !out.some((x) => x.id === id && x.role === role && x.pub === pub)) {
+            out.push({ id, role, pub });
+          }
+        }
       }
     }
   }

@@ -263,10 +263,13 @@ describe('wallet entry points', () => {
     expect(read('src/lib/account-owner-auth.ts')).toContain('memberApproved');
     expect(bg).not.toContain("if (!acct.hasOwnerKey) throw new Error('本钱包没有该账户的 owner 私钥,无法完成此操作')");
     const create = read('src/ui/create-account.tsx');
-    expect(create).toContain('disabled={busy || !pubs || !ownerPw}');
+    expect(create).toContain('disabled={busy || !pubs || !ownerPwReady}');
     expect(create).toContain('walletPassword: ownerPw');
     expect(create).toContain('requireOwnerKey: true');
-    expect(create).toContain('disabled={busy || !ownerPw}');
+    expect(create).toContain('disabled={busy || !ownerPwReady}');
+    expect(create).toContain('const ownerPwReady = ownerPw.trim().length > 0');
+    expect(create).not.toContain('(walletPassword || wp).trim()');
+    expect(create).toContain('必须填写钱包密码以保存 owner 私钥。');
     expect(bg).toContain("if (!walletPassword) throw new Error('创建账户需要输入钱包密码以保存 owner 私钥')");
     expect(bg).toContain("if (requireOwnerKey && !entry.hasOwnerKey) throw new Error('创建账户后未能保存 owner 私钥')");
     expect(bg).toContain('importAccountPassword(name, phrase, walletPassword, true)');

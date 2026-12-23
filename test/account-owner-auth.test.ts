@@ -4,7 +4,11 @@ import {
   deriveOwnerSecretKeys, matchOwnerControlSaveKeys, ownerAuthorityCovered, ownerSecretMaterial,
   pubsOfOwnerSecret, selectOwnerControlPrivs, wipeOwnerSecretKeys,
 } from '../src/lib/account-owner-auth';
-import { deriveAccountKeys, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
+import { ripemd160 } from '@noble/hashes/legacy.js';
+import { sha512 } from '@noble/hashes/sha2.js';
+import { base58 } from '@scure/base';
+import { deriveAccountKeys, parsePublicKey, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
+import { concatBytes } from '../src/lib/bytes';
 import { hdBitsharesKeys } from '../src/lib/brain-key';
 import type { Authority } from '../src/lib/authority';
 import type { ChainAccountAuth, VaultKeyMaterial } from '../src/lib/sign-auth';
@@ -17,8 +21,13 @@ function pubOf(priv: Uint8Array): string {
   return publicKeyToString(publicKeyFromPrivate(priv), PREFIX);
 }
 
-function auth(threshold: number, keys: [string, number][] = [], accounts: [string, number][] = []): Authority {
-  return { weight_threshold: threshold, key_auths: keys, account_auths: accounts, address_auths: [] };
+function auth(threshold: number, keys: [string, number][] = [], accounts: [string, number][] = [], addresses: [string, number][] = []): Authority {
+  return { weight_threshold: threshold, key_auths: keys, account_auths: accounts, address_auths: addresses };
+}
+
+function grapheneAddress(pub: string): string {
+  const payload = ripemd160(sha512(parsePublicKey(pub).bytes));
+  return PREFIX + base58.encode(concatBytes(payload, ripemd160(payload).slice(0, 4)));
 }
 
 function chainMap(rows: Record<string, { active: Authority; owner?: Authority }>): Map<string, ChainAccountAuth> {
@@ -67,6 +76,39 @@ describe('recursive owner authority', () => {
     const picked = selectOwnerControlPrivs(CLONE, [key(active, YIP, 'active', 'main'), key(owner, YIP)], PREFIX, chain);
     expect(picked.map((k) => k.derivedPub)).toEqual([activePub]);
     wipe(active); wipe(owner);
+  });
+
+  it('selects both nested active keys when the member active authority is 2-of-2', () => {
+    const a = randomPrivateKey();
+    const b = randomPrivateKey();
+    const extra = randomPrivateKey();
+    const chain = chainMap({
+      [CLONE]: { active: auth(1, [[pubOf(extra), 1]]), owner: auth(1, [], [[YIP, 1]]) },
+      [YIP]: { active: auth(2, [[pubOf(a), 1], [pubOf(b), 1]]), owner: auth(1, [[pubOf(extra), 1]]) },
+    });
+    expect(selectOwnerControlPrivs(CLONE, [key(a, YIP, 'active', 'main')], PREFIX, chain)).toEqual([]);
+    const picked = selectOwnerControlPrivs(
+      CLONE,
+      [key(a, YIP, 'active', 'main'), key(b, YIP, 'active', 'main'), key(extra, YIP)],
+      PREFIX,
+      chain,
+    );
+    expect(picked.map((k) => k.derivedPub).sort()).toEqual([pubOf(a), pubOf(b)].sort());
+    wipe(a); wipe(b); wipe(extra);
+  });
+
+  it('counts address_auths when deciding coverage and selecting signing keys', () => {
+    const priv = randomPrivateKey();
+    const pub = pubOf(priv);
+    const addr = grapheneAddress(pub);
+    const chain = chainMap({
+      [CLONE]: { active: auth(1, [[pubOf(randomPrivateKey()), 1]]), owner: auth(1, [], [], [[addr, 1]]) },
+    });
+    expect(ownerAuthorityCovered(CLONE, new Set([pub]), chain)).toBe(true);
+    expect(ownerAuthorityCovered(CLONE, new Set(), chain)).toBe(false);
+    expect(selectOwnerControlPrivs(CLONE, [key(priv, CLONE, 'owner', 'owner')], PREFIX, chain).map((k) => k.derivedPub)).toEqual([pub]);
+    expect(matchOwnerControlSaveKeys(chain, [pub])).toEqual([{ id: CLONE, role: 'owner', pub }]);
+    wipe(priv);
   });
 });
 
