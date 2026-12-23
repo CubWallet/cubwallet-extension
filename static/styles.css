@@ -405,10 +405,10 @@ body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px au
 .order-tp-fields { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
 .order-tp-fields .field { margin: 0; }
 .limit-form { display: flex; flex-direction: column; gap: 8px; }
-.limit-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; }
-.limit-sides { display: flex; gap: 4px; }
-.limit-pill { border: 0; background: transparent; color: var(--fg2); border-radius: 12px; padding: 7px 12px; font-weight: 600; }
-.limit-pill.on { background: var(--bg2); color: var(--fg); }
+.limit-price-label { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.limit-price-actions { display: inline-flex; align-items: center; gap: 2px; }
+.limit-price-base { display: inline-flex; align-items: center; gap: 4px; color: var(--fg); font-weight: 650; }
+.limit-price-base b { font-weight: 650; }
 .limit-chart { color: var(--fg2); }
 .limit-chart.on { background: var(--bg2); color: var(--fg); }
 .limit-card { background: var(--bg2); border: 0; border-radius: 20px; padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; }
@@ -419,7 +419,7 @@ body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px au
 .limit-hero:focus { outline: none; }
 .limit-hero.out { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .limit-hero::placeholder { color: var(--fg3); }
-.limit-card .unit-pill, .limit-card .asset-input { background: var(--bg); border: 0; box-shadow: none; }
+.limit-card .unit-pill, .limit-card .asset-input, .limit-card .asset-pick { background: var(--bg); border: 0; box-shadow: none; }
 .limit-pcts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .limit-chip { border: 0; background: var(--bg); color: var(--fg2); border-radius: 12px; padding: 6px 10px; font-size: 13px; font-weight: 600; }
 .limit-chip.on { background: var(--bg3); color: var(--fg); }
@@ -715,10 +715,6 @@ button.position-card.level-nofeed { background: var(--bg3); border-color: var(--
 /* ---------- v0.13: swap-hub segments (orders) share the swap card system ---------- */
 .swap-box.stack { gap: 8px; }
 .unit-pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 12px; font-weight: 600; white-space: nowrap; background: var(--bg); border: 1px solid var(--line); max-width: 55%; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
-.asset-input { padding: 4px 10px; gap: 6px; background: var(--bg); cursor: text; }
-.asset-input input { border: 0; background: transparent; padding: 2px 0; width: 64px; font-weight: 600; font-size: 14px; text-transform: uppercase; }
-.asset-input input:focus { outline: none; }
-.asset-input:focus-within { border-color: var(--accent); }
 .check-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg2); }
 .check-line input { margin: 0; }
 .section-head { display: flex; align-items: baseline; justify-content: space-between; margin-top: 4px; }
