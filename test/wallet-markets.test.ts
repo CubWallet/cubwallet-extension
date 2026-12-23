@@ -138,6 +138,7 @@ describe('vesting withdrawable', () => {
     expect(classifyVesting([1, { vesting_seconds: 2592000 }], 2592000)).toBe('cashback');
     expect(classifyVesting([1, { vesting_seconds: 86400 }], 2592000)).toBe('witness');
     expect(classifyVesting([2, {}])).toBe('other');
+    expect(classifyVesting([2, {}], undefined, 'market_fee_sharing')).toBe('market_fee_sharing');
     expect(classifyVesting([1, { vesting_seconds: 10 }], 2592000)).toBe('other');
   });
 
@@ -200,8 +201,9 @@ describe('picker mapping', () => {
     expect(pools[0]!.label).toBe('BTS / USD');
     expect(filterPoolChoices(pools, 'cny').map((p) => p.id)).toEqual(['1.19.2']);
     expect(mapTickets([{ id: '1.18.4', account: acct, target_type: 1, current_type: 1, amount: '500000' }])).toEqual([
-      { id: '1.18.4', account: acct, targetType: 1, currentType: 1, amount: '500000', assetId: '1.3.0' },
+      { id: '1.18.4', account: acct, targetType: 1, currentType: 1, amount: '500000', assetId: '1.3.0', status: undefined, nextAutoUpdateTime: undefined, nextTypeDowngradeTime: undefined },
     ]);
+    expect(mapTickets([{ id: '1.18.134', account: acct, target_type: 'lock_forever', current_type: 'lock_forever', amount: { amount: '100000', asset_id: '1.3.0' } }])[0]).toMatchObject({ currentType: 4, targetType: 4 });
     expect(mapSametFunds([{ id: '1.20.3', owner_account: acct, asset_type: '1.3.0', balance: '9', fee_rate: 100 }])).toEqual([
       { id: '1.20.3', owner: acct, assetId: '1.3.0', balance: '9', feeRate: 100 },
     ]);

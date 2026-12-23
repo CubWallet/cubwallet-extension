@@ -4,7 +4,7 @@
  * from the policy the chain uses when it creates the balance.
  */
 
-export type VestingKind = 'cashback' | 'worker' | 'witness' | 'other';
+export type VestingKind = 'cashback' | 'worker' | 'witness' | 'market_fee_sharing' | 'other';
 
 /** Witness pay is a coin-days balance with a one-day vest. */
 export const WITNESS_PAY_VESTING_SECONDS = 86400;
@@ -61,7 +61,9 @@ export function parseVestingPolicy(policy: unknown): Policy {
   return { kind: 'unknown' };
 }
 
-export function classifyVesting(policy: unknown, cashbackSeconds?: number): VestingKind {
+export function classifyVesting(policy: unknown, cashbackSeconds?: number, balanceType?: unknown): VestingKind {
+  const named = String(balanceType ?? '').trim();
+  if (named === 'cashback' || named === 'worker' || named === 'witness' || named === 'market_fee_sharing') return named;
   const p = parseVestingPolicy(policy);
   if (p.kind === 'linear') return 'worker';
   if (p.kind === 'cdd') {
@@ -134,5 +136,6 @@ export const VESTING_KIND_LABEL: Record<VestingKind, { zh: string; en: string }>
   cashback: { zh: '手续费返还', en: 'Cashback' },
   worker: { zh: '预算项目', en: 'Worker' },
   witness: { zh: '见证人报酬', en: 'Witness pay' },
+  market_fee_sharing: { zh: '市场手续费分成', en: 'Market fee sharing' },
   other: { zh: '其他', en: 'Other' },
 };

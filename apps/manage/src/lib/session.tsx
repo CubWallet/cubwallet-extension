@@ -16,10 +16,13 @@ interface Session {
   connected: Account | null;
   connecting: boolean;
   canSign: boolean;
+  signHint: string | null;
+  walletNetwork: NetworkId | null;
   node: string;
   chainReady: boolean;
   chainError: string | null;
   txNote: string | null;
+  txPending: boolean;
   go: (section: Section, extra?: Partial<ManageRoute>) => void;
   setAccountQuery: (q: string) => Promise<void>;
   setNetwork: (n: NetworkId) => void;
@@ -46,6 +49,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [chainReady, setChainReady] = useState(false);
   const [chainError, setChainError] = useState<string | null>(null);
   const [txNote, setTxNote] = useState<string | null>(null);
+  const [txPending, setTxPending] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -55,6 +59,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!location.hash) writeRoute({ section: 'overview', account: route.account, network }, true);
     return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('popstate', onHash); };
   }, []);
+
+  useEffect(() => {
+    if (route.network && route.network !== network) setNetworkState(route.network);
+  }, [route.network, network]);
 
   useEffect(() => {
     chain.onStatus = (s) => { setNode(s.node); setChainReady(s.connected); };
@@ -72,13 +80,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setWalletStatus(p ? 'ready' : 'none');
       if (!p) return;
       const info = await chainInfo(p).catch(() => null);
-      if (info && alive) {
-        setWalletNetwork(info.network);
-        setNetworkState(info.network);
-      }
+      if (info && alive) setWalletNetwork(info.network);
       const accs = await connectedAccounts(p).catch(() => [] as Account[]);
       if (alive && accs[0]) setConnected(accs[0]);
-      p.on('chainChanged', () => void chainInfo(p).then((i) => { setWalletNetwork(i.network); setNetworkState(i.network); }).catch(() => {}));
+      p.on('chainChanged', () => void chainInfo(p).then((i) => { setWalletNetwork(i.network); }).catch(() => {}));
       p.on('accountsChanged', (d) => {
         const list = Array.isArray(d) ? d as Account[] : [];
         setConnected(list[0] ?? null);
@@ -113,10 +118,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [route, network]);
 
   const setNetwork = useCallback((n: NetworkId) => {
-    if (walletNetwork && walletNetwork !== n) return;
     setNetworkState(n);
     writeRoute({ ...route, account: viewed?.name ?? route.account, network: n }, true);
-  }, [walletNetwork, route, viewed]);
+  }, [route, viewed]);
 
   const connect = useCallback(async () => {
     if (!provider) return;
@@ -126,29 +130,50 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setConnected(accs[0] ?? null);
       const info = await chainInfo(provider);
       setWalletNetwork(info.network);
-      setNetworkState(info.network);
-      if (accs[0] && !route.account) writeRoute({ ...route, account: accs[0].name, network: info.network }, true);
+      const keepNetwork = route.network ?? network;
+      if (accs[0] && !route.account) writeRoute({ ...route, account: accs[0].name, network: keepNetwork }, true);
     } finally { setConnecting(false); }
-  }, [provider, route]);
+  }, [provider, route, network]);
 
-  const canSign = !!(provider && connected && viewed && connected.id === viewed.id);
+  const networkMismatch = !!(walletNetwork && walletNetwork !== network);
+  const canSign = !!(provider && connected && viewed && connected.id === viewed.id && !networkMismatch);
+  const signHint = !provider ? '未检测到小熊钱包，当前只能只读查看。'
+    : !connected ? '请先连接钱包。'
+    : !viewed ? '请先选择账户。'
+    : connected.id !== viewed.id ? '正在查看其他账户，当前为只读。'
+    : networkMismatch ? '钱包当前网络与本页不一致，请先在钱包中切换网络。'
+    : null;
 
   const sign = useCallback(async (ops: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]>) => {
     if (!provider) throw new Error('未检测到小熊钱包。请安装扩展后刷新本页。页面不会要求你粘贴私钥。');
     if (!connected) throw new Error('请先连接钱包。');
     if (!viewed || connected.id !== viewed.id) throw new Error('当前查看的账户与已连接账户不一致，只能只读查看。');
+    if (walletNetwork && walletNetwork !== network) throw new Error('钱包当前网络与本页不一致，请先在钱包中切换网络。');
     setTxNote(null);
-    const r = await signAndBroadcast(provider, ops);
-    setTxNote(r.txid);
-    setRefreshKey((k) => k + 1);
-    return r.txid;
-  }, [provider, connected, viewed]);
+    setTxPending(true);
+    try {
+      const before = await chain.db<Record<string, unknown>>('get_dynamic_global_properties').catch(() => null);
+      const startHead = Number(before?.head_block_number ?? 0);
+      const r = await signAndBroadcast(provider, ops);
+      setTxNote(r.txid);
+      const deadline = Date.now() + 24000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const now = await chain.db<Record<string, unknown>>('get_dynamic_global_properties').catch(() => null);
+        if (Number(now?.head_block_number ?? 0) > startHead) break;
+      }
+      setRefreshKey((k) => k + 1);
+      return r.txid;
+    } finally {
+      setTxPending(false);
+    }
+  }, [provider, connected, viewed, walletNetwork, network]);
 
   const value = useMemo<Session>(() => ({
-    route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign,
-    node, chainReady, chainError, txNote, go, setAccountQuery, setNetwork, connect, sign,
+    route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork,
+    node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign,
     refreshKey, bump: () => setRefreshKey((k) => k + 1),
-  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, node, chainReady, chainError, txNote, go, setAccountQuery, setNetwork, connect, sign, refreshKey]);
+  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

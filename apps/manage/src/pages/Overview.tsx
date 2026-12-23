@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
 import { assetManageTarget, loadOverview, type OverviewData } from '../lib/data';
+import { loadAccountTickets } from '../../../../src/background/extra-data';
+import { manageChain } from '../lib/chain-client';
 import { formatMoney, loadFiatPrices, type Fiat, type PricedBalance } from '../lib/valuation';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -17,6 +19,8 @@ export function OverviewPage() {
   const [currency, setCurrency] = useState<Fiat>('CNY');
   const [tab, setTab] = useState<'assets' | 'positions'>('assets');
   const [err, setErr] = useState<string | null>(null);
+  const [lockedBts, setLockedBts] = useState('0');
+  const [ticketFiat, setTicketFiat] = useState<number | null>(null);
   useEffect(() => {
     if (!s.viewed) return;
     let alive = true;
@@ -24,21 +28,33 @@ export function OverviewPage() {
     void loadOverview(s.viewed).then(async (d) => {
       if (!alive) return;
       setData(d);
+      const tickets = await loadAccountTickets(manageChain, s.viewed!.id).catch(() => ({ tickets: [] as Array<{ amount: string }> }));
+      const locked = tickets.tickets.reduce((sum, tk) => sum + BigInt(tk.amount || '0'), 0n);
+      if (!alive) return;
+      setLockedBts(locked.toString());
       const v = await loadFiatPrices(d.balances, currency).catch(() => null);
       if (!alive) return;
-      setPriced(v?.rows ?? d.balances.map((b) => ({ ...b, units: Number(b.amount) / 10 ** b.precision, fiat: null, share: 0 })));
-      setTotal(v?.total ?? null);
+      const rows = v?.rows ?? d.balances.map((b) => ({ ...b, units: Number(b.amount) / 10 ** b.precision, fiat: null, share: 0 }));
+      const core = rows.find((b) => b.id === '1.3.0');
+      const lockedUnits = Number(locked) / 1e5;
+      const extra = core?.fiat != null && core.units > 0 ? (core.fiat / core.units) * lockedUnits : null;
+      setPriced(rows);
+      setTicketFiat(extra);
+      setTotal(v?.total != null ? v.total + (extra ?? 0) : extra);
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);
 
   const slices = useMemo(() => {
-    const top = priced.filter((r) => (r.fiat ?? 0) > 0).slice(0, 5);
-    const rest = priced.slice(5).reduce((s, r) => s + (r.fiat ?? 0), 0);
+    const valued = priced.filter((r) => (r.fiat ?? 0) > 0);
+    if ((ticketFiat ?? 0) > 0) valued.push({ id: 'tickets', symbol: t('锁仓票', 'Tickets'), precision: 5, amount: lockedBts, units: Number(lockedBts) / 1e5, fiat: ticketFiat, share: 0 });
+    valued.sort((a, b) => (b.fiat ?? 0) - (a.fiat ?? 0));
+    const top = valued.slice(0, 5);
+    const rest = valued.slice(5).reduce((s, r) => s + (r.fiat ?? 0), 0);
     const rows = top.map((r, i) => ({ label: r.symbol, value: r.fiat ?? 0, color: COLORS[i]! }));
     if (rest > 0) rows.push({ label: t('其他', 'Others'), value: rest, color: COLORS[6]! });
     return rows;
-  }, [priced, t]);
+  }, [priced, t, ticketFiat, lockedBts]);
 
   if (err) return <div className="banner bad">{err}</div>;
   if (!data) return <div className="card muted">{t('正在读取总览…', 'Loading overview…')}</div>;
@@ -55,7 +71,8 @@ export function OverviewPage() {
             </div>
           </div>
           <div className="hero-value" data-testid="overview-total">{formatMoney(total, currency)}</div>
-          <div className="muted" data-testid="overview-core">{core ? `${formatAmount(core.amount, core.precision)} ${core.symbol}` : '0'}</div>
+          <div className="muted" data-testid="overview-core">{core ? `${formatAmount(core.amount, core.precision)} ${core.symbol}` : '0'}{BigInt(lockedBts) > 0n ? ` · ${t('锁仓票', 'Tickets')} ${formatAmount(lockedBts, 5)} BTS` : ''}</div>
+          {BigInt(lockedBts) > 0n ? <div className="small muted">{t('总估值包含锁仓票中的 BTS。', 'The total includes BTS locked in tickets.')}</div> : null}
           <div className="capsule-tabs" style={{ marginTop: 12 }}>
             <button type="button" className={currency === 'CNY' ? 'on' : ''} onClick={() => setCurrency('CNY')}>CNY</button>
             <button type="button" className={currency === 'USD' ? 'on' : ''} onClick={() => setCurrency('USD')}>USD</button>
@@ -79,10 +96,11 @@ export function OverviewPage() {
           <div className="asset-list" data-testid="overview-balances">
             {priced.map((b) => (
               <button key={b.id} type="button" className="asset-row clickable" data-testid={`overview-asset-${b.symbol}`} onClick={() => {
-                void assetManageTarget(b.id).then((target) => {
+                void assetManageTarget(b.id, data.account.id).then((target) => {
+                  if (target.section === 'overview') return;
                   if (target.section === 'pools') s.go('pools', { pool: target.pool });
                   else s.go(target.section, { asset: target.asset });
-                }).catch(() => s.go('assets', { asset: b.id }));
+                }).catch(() => {});
               }}>
                 <AssetIcon symbol={b.symbol} />
                 <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id}</div></div>
@@ -118,14 +136,14 @@ export function OverviewPage() {
               </button>
             ) : data.credit.map((c) => (
               <button key={c.id} type="button" className="pos-row" onClick={() => s.go('credit')}>
-                <AssetIcon symbol="BTS" />
-                <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')}</div><div className="row-sub">{c.id}</div></div>
+                <AssetIcon symbol={c.symbol || 'BTS'} />
+                <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')} · {formatAmount(c.amount, c.precision)} {c.symbol}</div><div className="row-sub">{c.detail} · {c.id}</div></div>
                 <span className="ghost">{t('管理', 'Manage')}</span>
               </button>
             ))}
             <h3>{t('挂单', 'Open orders')}</h3>
             {data.orders.length === 0 ? <p className="muted">{t('没有挂单', 'No open orders')}</p> : data.orders.map((o) => (
-              <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{o.id}</div></div></div>
+              <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{formatAmount(o.sell, o.sellPrecision)} {o.sellSymbol} · {o.id}</div></div></div>
             ))}
           </div>
         )}

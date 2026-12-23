@@ -22,6 +22,7 @@ export interface ManageProposal {
   canApproveActive: boolean;
   canApproveOwner: boolean;
   canDelete: boolean;
+  canDeleteOwner: boolean;
   status: Array<{ accountId: string; role: 'active' | 'owner'; satisfied: boolean }>;
 }
 
@@ -51,7 +52,7 @@ export async function loadProposals(accountId: string): Promise<{ items: ManageP
   } catch { /* optional */ }
   const byId = new Map<string, Record<string, unknown>>();
   let error: string | undefined;
-  for (const id of [...related].slice(0, 20)) {
+  for (const id of related) {
     try {
       for (const p of await chain.db<Array<Record<string, unknown>>>('get_proposed_transactions', id)) {
         if (p?.id) byId.set(String(p.id), p);
@@ -137,6 +138,7 @@ export async function loadProposals(accountId: string): Promise<{ items: ManageP
       canApproveActive: rA.includes(accountId) || member,
       canApproveOwner: rO.includes(accountId),
       canDelete: rA.includes(accountId),
+      canDeleteOwner: !rA.includes(accountId) && rO.includes(accountId),
       status: [
         ...rA.map((R) => ({ accountId: R, role: 'active' as const, satisfied: satisfied(R, 'active') })),
         ...rO.map((R) => ({ accountId: R, role: 'owner' as const, satisfied: satisfied(R, 'owner') })),

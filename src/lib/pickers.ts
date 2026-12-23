@@ -21,6 +21,28 @@ export interface TicketChoice {
   currentType: number;
   amount: string;
   assetId: string;
+  status?: string;
+  nextAutoUpdateTime?: string;
+  nextTypeDowngradeTime?: string;
+}
+
+const TICKET_TYPE_IDS: Record<string, number> = {
+  liquid: 0,
+  lock_180_days: 1,
+  lock_360_days: 2,
+  lock_720_days: 3,
+  lock_forever: 4,
+};
+
+/** Chain APIs return ticket types as names such as `lock_forever`; older objects may use 0–4. */
+export function ticketTypeId(value: unknown): number {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 4) return value;
+  const raw = String(value ?? '').trim();
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    if (n >= 0 && n <= 4) return n;
+  }
+  return TICKET_TYPE_IDS[raw] ?? Number.NaN;
 }
 
 export interface FundChoice {
@@ -87,10 +109,13 @@ export function mapTickets(raw: any[]): TicketChoice[] {
     out.push({
       id,
       account: String(o.account ?? ''),
-      targetType: Number(o.target_type ?? 0),
-      currentType: Number(o.current_type ?? o.target_type ?? 0),
+      targetType: ticketTypeId(o.target_type ?? 0),
+      currentType: ticketTypeId(o.current_type ?? o.target_type ?? 0),
       amount: sat,
       assetId,
+      status: o.status != null ? String(o.status) : undefined,
+      nextAutoUpdateTime: o.next_auto_update_time != null ? String(o.next_auto_update_time) : undefined,
+      nextTypeDowngradeTime: o.next_type_downgrade_time != null ? String(o.next_type_downgrade_time) : undefined,
     });
   }
   return out;

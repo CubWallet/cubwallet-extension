@@ -77,6 +77,7 @@ img { display: block; }
 .amount-box input { border: 0; background: transparent; outline: none; width: 100%; font-size: 18px; }
 .amount-box b { color: var(--muted); }
 .hint { color: var(--muted); font-size: 12px; }
+.pick-row.disabled, .pick-row:disabled { opacity: .55; cursor: not-allowed; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .primary, .danger, .ghost { border-radius: 999px; padding: 10px 16px; border: 0; font-weight: 600; text-align: center; }
 .primary { background: var(--accent); color: #fff; }
