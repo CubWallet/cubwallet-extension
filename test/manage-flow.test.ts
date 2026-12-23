@@ -70,7 +70,10 @@ describe('manage flow pages', () => {
     expect(gov).toContain("t('可提取', 'Withdrawable')");
     expect(gov).toContain('DateTimeField');
     expect(gov).toContain('loadCommitteeMember');
-    expect(gov).toContain("t('我创建的预算项目', 'Workers I created')");
+    expect(gov).toContain("t('治理 / 投票', 'Governance / Voting')");
+    expect(gov).toContain("t('保存更改', 'Save changes')");
+    expect(gov).toContain("t('隐藏旧提案', 'Hide legacy proposals')");
+    expect(gov).toContain('buildVoteAccountUpdate');
     const withdraw = read('../apps/manage/src/pages/Withdraw.tsx');
     expect(withdraw).toContain('DateTimeField');
     expect(withdraw).toContain("t('每天', 'Daily')");

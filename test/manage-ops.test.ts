@@ -3,7 +3,7 @@ import { namedOp } from '../apps/manage/src/lib/wallet';
 import { wrapAsProposal } from '../apps/manage/src/lib/propose';
 import { applyTicketShare } from '../apps/manage/src/lib/holdings';
 import {
-  buildAccountWhitelist, buildAssetGlobalSettle, buildCommitteeMemberCreate, buildCustomAuthorityCreate,
+  buildAccountWhitelist, buildAssetGlobalSettle, buildCommitteeMemberCreate, buildCommitteeMemberUpdate, buildCustomAuthorityCreate,
   buildCustomAuthorityUpdate, buildOverrideTransfer, buildVestingBalanceCreate, buildWithdrawPermissionCreate, buildWorkerCreate,
   displayResolvedList, firstAuthAccount, vestingPolicy, workerInitializer,
 } from '../apps/manage/src/lib/ops-build';
@@ -70,6 +70,7 @@ describe('manage operation builders', () => {
       name: 'docs', url: 'https://example.com', initializer: workerInitializer('vesting', 7),
     }));
     roundTrip(buildCommitteeMemberCreate('1.2.9', 'https://example.com'));
+    roundTrip(buildCommitteeMemberUpdate('1.2.9', '1.5.10', 'https://example.org'));
     roundTrip(buildWithdrawPermissionCreate({
       from: '1.2.9', authorized: '1.2.10', assetId: '1.3.0', limit: 100000n, periodSec: 86400, periods: 30, start: '2030-01-01T00:00:00',
     }));
