@@ -1,19 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { cloneAuthority, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
+import { cloneAuthority, type Authority } from '../../../../src/lib/authority';
 import { buildHolderAccountUpdate, holderForKind, NULL_ACCOUNT_ID, TEMP_ACCOUNT_ID } from '../../../../src/lib/account-control';
-import { isLifetimeMember } from '../../../../src/lib/defi-ops';
 import type { AccountOptions } from '../../../../src/lib/voting';
 import { accountsById, loadAccountObject, lookupAccount } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AuthEditor } from '../components/auth';
-import { CapsuleTabs, DateTimeField, SubmitHint, TextField, useSubmitText } from '../components/ui';
+import { CapsuleTabs, DateTimeField, Icon, SubmitHint, TextField, useSubmitText } from '../components/ui';
 import { loadCustomAuthorities, type CustomAuthView } from '../lib/account-lists';
 import { buildAccountWhitelist, buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, firstAuthAccount, WHITELIST_LISTING } from '../lib/ops-build';
 import { chainTimeToLocalInput, localInputToChainTime, nowLocalInput, plusDaysLocalInput } from '../lib/local-time';
 import { ALL_OPS } from '../../../../src/lib/ops';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
+import { buildPermissionUpdateBody, loadRecentAccountUpdates, memoKeyStatus, permissionDraftDirty, type AccountUpdateHistoryRow } from '../lib/permissions';
 
 const COMMON_OPS = [0, 1, 2, 3, 6, 10, 11, 14, 15, 16, 17, 22, 23, 24, 25, 32, 33, 49, 50, 51, 52, 67, 68, 72, 73];
 
@@ -29,16 +29,17 @@ function optionsOf(acc: Record<string, unknown>): AccountOptions {
   };
 }
 
-function shortKey(key: string): string {
-  return key.length > 16 ? `${key.slice(0, 8)}…${key.slice(-6)}` : key;
+function customAuthKeys(auth: Record<string, unknown> | null | undefined): string[] {
+  const rows = Array.isArray(auth?.key_auths) ? auth!.key_auths as unknown[] : [];
+  return rows.map((row) => Array.isArray(row) ? String(row[0] ?? '') : '').filter(Boolean);
 }
 
 export function PermissionsPage() {
   const t = useT();
   const s = useSession();
-  const submitText = useSubmitText();
-  const initialTab = s.route.mode === 'ltm' ? 'ltm' : s.route.mode === 'custom' ? 'custom' : s.route.mode === 'whitelist' ? 'whitelist' : 'active';
-  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'ltm' | 'risk' | 'custom' | 'whitelist'>(initialTab);
+  const submitText = useSubmitText(t('保存更改', 'Save changes'));
+  const initialTab = s.route.mode === 'custom' ? 'custom' : s.route.mode === 'whitelist' ? 'whitelist' : 'active';
+  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'risk' | 'custom' | 'whitelist'>(initialTab);
   const [customs, setCustoms] = useState<CustomAuthView[]>([]);
   const [customNote, setCustomNote] = useState<string | null>(null);
   const [caOp, setCaOp] = useState('0');
@@ -53,7 +54,6 @@ export function PermissionsPage() {
   const [editTo, setEditTo] = useState('');
   const [editWho, setEditWho] = useState('');
   const [loadedCa, setLoadedCa] = useState<{ enabled: boolean; from: string; to: string; who: string } | null>(null);
-  const [lifetime, setLifetime] = useState<boolean | null>(null);
   const [acc, setAcc] = useState<Record<string, unknown> | null>(null);
   const [owner, setOwner] = useState<Authority | null>(null);
   const [active, setActive] = useState<Authority | null>(null);
@@ -64,10 +64,10 @@ export function PermissionsPage() {
   const [listing, setListing] = useState('1');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copiedMemo, setCopiedMemo] = useState(false);
   const [loadedOwner, setLoadedOwner] = useState<Authority | null>(null);
   const [loadedActive, setLoadedActive] = useState<Authority | null>(null);
   const [loadedMemo, setLoadedMemo] = useState('');
+  const [history, setHistory] = useState<AccountUpdateHistoryRow[] | null>(null);
 
   useEffect(() => {
     if (!s.viewed) return;
@@ -82,11 +82,10 @@ export function PermissionsPage() {
       setLoadedOwner(cloneAuthority(nextOwner));
       setLoadedActive(cloneAuthority(nextActive));
       setLoadedMemo(nextMemo);
-      setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));
     }).catch((e) => setErr((e as Error).message));
   }, [s.viewed?.id, s.refreshKey]);
   useEffect(() => {
-    if (s.route.mode === 'ltm') setTab('ltm');
+    if (s.route.mode === 'ltm') { s.go('overview', { mode: 'ltm' }); return; }
     if (s.route.mode === 'custom') setTab('custom');
     if (s.route.mode === 'whitelist') setTab('whitelist');
   }, [s.route.mode]);
@@ -94,6 +93,12 @@ export function PermissionsPage() {
     if (!s.viewed) { setCustoms([]); return; }
     void loadCustomAuthorities(s.viewed.id).then((r) => { setCustoms(r.rows); setCustomNote(r.note ?? null); }).catch(() => setCustoms([]));
   }, [s.viewed?.id, s.network, s.refreshKey]);
+  useEffect(() => {
+    if (!s.viewed) { setHistory(null); return; }
+    let alive = true;
+    void loadRecentAccountUpdates(s.viewed.id, s.viewed.name).then((rows) => { if (alive) setHistory(rows); }).catch(() => { if (alive) setHistory(null); });
+    return () => { alive = false; };
+  }, [s.viewed?.id, s.viewed?.name, s.network, s.refreshKey]);
 
   const opChoices = useMemo(() => {
     const q = opQuery.trim().toLowerCase();
@@ -109,26 +114,30 @@ export function PermissionsPage() {
     });
   }, [opQuery]);
 
+  const dirty = permissionDraftDirty({ owner, loadedOwner, active, loadedActive, memo, loadedMemo });
+  const editingAuth = tab === 'active' || tab === 'owner' || tab === 'memo';
+  const prefix = s.network === 'testnet' ? 'TEST' : 'BTS';
+  const memoStatus = memoKeyStatus(memo, prefix);
+
+  const resetDraft = () => {
+    if (loadedOwner) setOwner(cloneAuthority(loadedOwner));
+    if (loadedActive) setActive(cloneAuthority(loadedActive));
+    setMemo(loadedMemo);
+    setErr(null);
+  };
+
   const submitAuth = async () => {
-    if (!s.viewed || !acc || !owner || !active) return;
+    if (!s.viewed || !acc || !owner || !active || !loadedOwner || !loadedActive) return;
+    if (!s.canSign) { setErr(s.signHint); return; }
     setBusy(true); setErr(null);
     try {
-      const prefix = s.network === 'testnet' ? 'TEST' : 'BTS';
-      const body: Record<string, unknown> = { fee: FEE, account: s.viewed.id, extensions: [] };
-      if (tab === 'owner') {
-        if (!loadedOwner || sameAuthority(owner, loadedOwner)) throw new Error(t('所有者权限没有改动', 'Owner authority is unchanged'));
-        validateAuthority(owner, { prefix, label: 'owner', selfId: s.viewed.id });
-        body.owner = owner;
-      } else if (tab === 'active') {
-        if (!loadedActive || sameAuthority(active, loadedActive)) throw new Error(t('活跃权限没有改动', 'Active authority is unchanged'));
-        validateAuthority(active, { prefix, label: 'active', selfId: s.viewed.id });
-        body.active = active;
-      } else if (tab === 'memo') {
-        if (memo.trim() === loadedMemo.trim()) throw new Error(t('备注密钥没有改动', 'Memo key is unchanged'));
-        body.new_options = { ...optionsOf(acc), memo_key: memo.trim() };
-      } else {
-        throw new Error(t('请在当前页签提交本页改动', 'Submit changes from the current tab'));
-      }
+      const body = buildPermissionUpdateBody({
+        accountId: s.viewed.id,
+        owner, loadedOwner, active, loadedActive,
+        memo, loadedMemo,
+        currentOptions: optionsOf(acc),
+        prefix,
+      });
       await s.sign([['account_update', body]]);
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
@@ -175,27 +184,85 @@ export function PermissionsPage() {
             <p className="muted">{t('修改 owner 或高风险操作时，扩展会要求再次输入钱包密码。本页不收集助记词或私钥。', 'Changing owner or other high-risk actions makes the extension ask for the wallet password again. This page never asks for a phrase or private key.')}</p>
           </div>
         </div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('活跃权限', 'Active')], ['owner', t('所有者权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['whitelist', t('账户白名单', 'Account whitelist')], ['custom', t('自定义权限', 'Custom authority')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} testid="perm-tabs" />
+        <div className="perm-tabbar">
+          <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('资金权限', 'Active')], ['owner', t('账户权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['whitelist', t('账户白名单管理', 'Account whitelist')], ['custom', t('自定义权限', 'Custom authority')], ['risk', t('高风险操作', 'High-risk actions')]]} testid="perm-tabs" />
+          {editingAuth ? (
+            <div className="perm-save-actions">
+              <button type="button" className="ghost" data-testid="perm-reset" disabled={!dirty || busy} onClick={resetDraft}>{t('重置', 'Reset')}</button>
+              <button type="button" className={`primary ${dirty ? 'ready' : ''}`} data-testid="perm-submit" disabled={!dirty || busy || !owner || !active} onClick={() => void submitAuth()}>{submitText}</button>
+            </div>
+          ) : null}
+        </div>
       </section>
       <section className="card">
-        {tab === 'active' && active ? <AuthEditor label={t('活跃权限', 'Active')} value={active} onChange={setActive} /> : null}
-        {tab === 'owner' && owner ? <AuthEditor label={t('所有者权限', 'Owner')} value={owner} onChange={setOwner} /> : null}
+        {tab === 'active' && active ? (
+          <AuthEditor
+            label={t('资金权限', 'Active')}
+            description={t('资金权限决定谁可以动用该账户的资金。可用于设置多签。', 'Active permissions define the accounts that have permission to spend funds for this account. They can be used to set up a multi-signature scheme.')}
+            value={active}
+            onChange={setActive}
+            testid="perm-active-editor"
+          />
+        ) : null}
+        {tab === 'owner' && owner ? (
+          <AuthEditor
+            label={t('账户权限', 'Owner')}
+            description={t('账户权限决定谁能控制该账户。所有者可以覆盖全部密钥并更改任何账户设置。', 'Owner permissions define who has control over the account. Owners may overwrite all keys and change any account settings.')}
+            value={owner}
+            onChange={setOwner}
+            testid="perm-owner-editor"
+          />
+        ) : null}
         {tab === 'memo' ? (
-          <div className="stack">
-            <TextField label={t('备注公钥', 'Memo public key')} value={memo} onChange={setMemo} testid="perm-memo-key" />
-            {memo ? (
-              <div className="auth-item">
-                <span title={memo}>{shortKey(memo)}</span>
-                <button type="button" className="copy-btn" onClick={() => { void navigator.clipboard.writeText(memo).then(() => { setCopiedMemo(true); setTimeout(() => setCopiedMemo(false), 1200); }); }}>{copiedMemo ? t('已复制', 'Copied') : t('复制公钥', 'Copy key')}</button>
-              </div>
-            ) : null}
+          <div className="stack" data-testid="perm-memo-editor">
+            <h3>{t('备注密钥', 'Memo key')}</h3>
+            <p className="muted">{t('备注密钥用于接收加密备注。解密备注需要控制对应的备注私钥。', 'The memo key is where you receive memos. To decode the memos you need to control the private key for the memo key.')}</p>
+            <p className="muted">{t('使用没有花费权限的公私钥对，可以把备注的只读访问权交给第三方。', 'By using a public/private key pair without spending authority, you may give read-only access to your memos to third parties.')}</p>
+            <div className="perm-memo-row">
+              <span className="perm-kind-icon key"><Icon name="key" size={18} /></span>
+              <label className="perm-memo-field">
+                <span className="amount-label">{t('备注公钥', 'Memo public key')}</span>
+                <input data-testid="perm-memo-key" value={memo} onChange={(e) => setMemo(e.target.value)} spellCheck={false} />
+              </label>
+              <span className={`perm-input-status ${memoStatus === 'valid' ? 'ok' : memoStatus === 'invalid' ? 'bad' : ''}`} data-testid="perm-memo-status">
+                {memoStatus === 'valid' ? t('有效公钥', 'Valid public key') : memoStatus === 'invalid' ? t('无效公钥', 'Invalid public key') : t('未填写', 'Empty')}
+              </span>
+            </div>
           </div>
         ) : null}
-        {tab === 'active' || tab === 'owner' || tab === 'memo' ? (
+        {editingAuth ? (
           <>
-            <p className="small muted" data-testid="perm-tab-hint">{t('本次只提交当前页签的改动。切换到其他页签后再提交，不会带上这边未确认的修改。', 'Only changes on this tab are submitted. Switching tabs and submitting will not include unconfirmed edits from another tab.')}</p>
-            <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{submitText}</button></div>
+            <p className="small muted" data-testid="perm-tab-hint">{t('保存时只提交有改动的权限字段，未修改的资金权限、账户权限或备注密钥不会被覆盖。', 'Save submits only the permission fields that changed. Unchanged active authority, owner authority, or memo key are left untouched.')}</p>
             <SubmitHint hint={!s.canSign ? s.signHint : null} />
+            {history && history.length ? (
+              <div className="perm-history" data-testid="perm-history">
+                <h3>{t('近期操作', 'Recent activity')}</h3>
+                <div className="perm-table-wrap">
+                  <table className="perm-table">
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>{t('类型', 'Type')}</th>
+                        <th>{t('详情', 'Info')}</th>
+                        <th>{t('手续费', 'Fee')}</th>
+                        <th>{t('时间', 'Time')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.map((row) => (
+                        <tr key={row.id}>
+                          <td>{row.id}</td>
+                          <td><span className="weight-pill">{row.type}</span></td>
+                          <td>{row.info}</td>
+                          <td>{row.fee}</td>
+                          <td>{row.time}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : null}
           </>
         ) : null}
         {tab === 'whitelist' ? (
@@ -225,6 +292,7 @@ export function PermissionsPage() {
                 <div key={c.id} className="subcard" data-testid="custom-auth-row">
                   <div className="row-title">{c.id} · {ALL_OPS[c.operationType]?.label ?? c.operationType}</div>
                   <div className="row-sub">{c.enabled ? t('启用', 'Enabled') : t('停用', 'Disabled')} · {formatProposalExpiration(c.validFrom).local} → {formatProposalExpiration(c.validTo).local}</div>
+                  {customAuthKeys(c.auth).map((key) => <div key={key} className="perm-full-key">{key}</div>)}
                   <div className="actions">
                     <button type="button" className="ghost" data-testid="custom-edit" disabled={busy} onClick={() => {
                       const whoId = firstAuthAccount(c.auth);
@@ -309,23 +377,6 @@ export function PermissionsPage() {
               } catch (e) { setErr((e as Error).message); }
               finally { setBusy(false); }
             })()}>{submitText}</button></div>
-          </div>
-        ) : null}
-        {tab === 'ltm' ? (
-          <div className="stack" data-testid="perm-ltm">
-            {lifetime ? <div className="banner ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div> : (
-              <>
-                <p>{t('升级为终身会员需要支付一次性会费，之后不必再缴年费。会费金额会在钱包确认页显示。', 'Upgrading to a lifetime member requires a one-time fee and no annual fee afterwards. The fee is shown on the wallet confirmation page.')}</p>
-                <div className="actions"><button type="button" className="primary" data-testid="ltm-continue" disabled={!s.canSign || busy || lifetime == null} onClick={() => void (async () => {
-                  if (!s.viewed) return;
-                  setBusy(true); setErr(null);
-                  try {
-                    await s.sign([['account_upgrade', { fee: FEE, account_to_upgrade: s.viewed.id, upgrade_to_lifetime_member: true, extensions: [] }]]);
-                  } catch (e) { setErr((e as Error).message); }
-                  finally { setBusy(false); }
-                })()}>{submitText}</button></div>
-              </>
-            )}
           </div>
         ) : null}
         {tab === 'risk' ? (

@@ -319,8 +319,8 @@ function WitnessPanel() {
       {!loading && err && !view ? <div className="banner bad">{err}</div> : null}
       {view && !witness && !view.isLifetime ? (
         <div data-testid="witness-need-ltm">
-          <p>{t('创建见证人需要终身会员。请先到账户权限页完成升级。', 'Creating a witness requires a lifetime membership. Upgrade on the permissions page first.')}</p>
-          <div className="actions"><button type="button" className="ghost" onClick={() => s.go('permissions', { mode: 'ltm' })}>{t('去升级终身会员', 'Upgrade to lifetime member')}</button></div>
+          <p>{t('创建见证人需要终身会员。请先到总览页完成升级。', 'Creating a witness requires a lifetime membership. Upgrade on the overview page first.')}</p>
+          <div className="actions"><button type="button" className="ghost" onClick={() => s.go('overview', { mode: 'ltm' })}>{t('去升级终身会员', 'Upgrade to lifetime member')}</button></div>
         </div>
       ) : null}
       {view && (witness || view.isLifetime) ? (
