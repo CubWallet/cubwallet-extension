@@ -151,5 +151,32 @@ describe('limit order expiration and take profit', () => {
     expect(orders).toContain('markupLimitPrice');
     expect(orders).toContain('+{p}%');
     expect(orders).toContain('allowCreate');
+    expect(orders).toContain("t('限价', 'Limit price')");
+    expect(orders).not.toContain('当 1');
+    expect(orders).toContain('order-chart-panel');
+    expect(orders).toContain('PriceChart');
+    expect(orders).toContain('priceInv && mid.mid ? 1 / mid.mid');
+    const trade = readFileSync(join(root, 'apps/trade/src/components/TradePanel.tsx'), 'utf8');
+    expect(trade).toContain('limit-pct-market');
+    expect(trade).toContain('limit-pct-${p}');
+    expect(trade).toContain("t('市价', 'Market')");
+    expect(trade).toContain('markupLimitPrice');
+    expect(trade).toContain("t('限价', 'Limit price')");
+  });
+
+  it('converts market buckets into receive-per-sold candles and inverts them', async () => {
+    const { bucketToPairCandle, invertCandle } = await import('../src/lib/market-candles');
+    const bucket = {
+      key: { base: '1.3.113', quote: '1.3.0', seconds: 3600, open: '2026-01-01T00:00:00' },
+      open_base: '10000', open_quote: '280000', close_base: '10000', close_quote: '290000',
+      high_base: '10000', high_quote: '300000', low_base: '10000', low_quote: '270000',
+      base_volume: '10000', quote_volume: '280000',
+    };
+    const c = bucketToPairCandle(bucket, '1.3.0', '1.3.113', { '1.3.0': 5, '1.3.113': 4 });
+    expect(c?.close).toBeCloseTo(1 / 2.9, 8);
+    const inv = invertCandle(c!);
+    expect(inv.close).toBeCloseTo(1 / c!.close, 8);
+    expect(inv.high).toBeCloseTo(1 / c!.low, 8);
+    expect(inv.low).toBeCloseTo(1 / c!.high, 8);
   });
 });

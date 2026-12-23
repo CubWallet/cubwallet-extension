@@ -14,6 +14,8 @@ import {
   takeProfitExpirationSeconds, takeProfitFromOnFill, takeProfitSummary, type TakeProfitMode,
 } from '../lib/limit-order';
 import { usePropose } from './propose';
+import { PriceChart } from './price-chart';
+import { invertCandle, type MarketCandle } from '../lib/market-candles';
 
 const DAY_CHIPS = ['1', '7', '28'] as const;
 const PCT_CHIPS = [1, 5, 10] as const;
@@ -65,6 +67,8 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const [side, setSide] = useState<'sell' | 'buy'>('sell');
   const [pctPick, setPctPick] = useState<'market' | '1' | '5' | '10' | null>('market');
   const [showChart, setShowChart] = useState(false);
+  const [candles, setCandles] = useState<MarketCandle[]>([]);
+  const [chartBusy, setChartBusy] = useState(false);
   const [days, setDays] = useState('28');
   const [fok, setFok] = useState(false);
   const [tpMode, setTpMode] = useState<TakeProfitMode>('none');
@@ -94,6 +98,15 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   };
   // new market pair: fetch its mid price and prefill (unless the user typed a price for this pair)
   useEffect(() => { setPriceAuto(true); loadMid(true); }, [sellAst?.id, recvAst?.id]);
+  useEffect(() => {
+    if (!showChart || !sellAst || !recvAst || sellAst.id === recvAst.id) { setCandles([]); return; }
+    let alive = true;
+    setChartBusy(true);
+    void send<MarketCandle[]>({ type: 'getMarketCandles', sell: sellAst.id, receive: recvAst.id }).then((rows) => {
+      if (alive) setCandles(rows);
+    }, () => { if (alive) setCandles([]); }).finally(() => { if (alive) setChartBusy(false); });
+    return () => { alive = false; };
+  }, [showChart, sellAst?.id, recvAst?.id]);
   const reload = () => load.run(async () => { setOrders(await send<OpenOrderView[]>({ type: 'getOpenOrders', accountId })); setOrdersReady(true); });
   useEffect(() => {
     if (!focusOrderId) return;
@@ -279,11 +292,18 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                 <button type="button" className={`limit-pill${side === 'sell' ? ' on' : ''}`} data-testid="order-side-sell" onClick={() => chooseSide('sell')}>{t('卖出', 'Sell')}</button>
                 <button type="button" className={`limit-pill${side === 'buy' ? ' on' : ''}`} data-testid="order-side-buy" onClick={() => chooseSide('buy')}>{t('买入', 'Buy')}</button>
               </div>
-              <button type="button" className={`icon-btn limit-chart${showChart ? ' on' : ''}`} data-testid="order-chart" aria-label={t('市场价格', 'Market price')} onClick={() => setShowChart((v) => !v)}><Icon name="feed" size={18} /></button>
+              <button type="button" className={`icon-btn limit-chart${showChart ? ' on' : ''}`} data-testid="order-chart" aria-label={t('价格走势', 'Price chart')} onClick={() => setShowChart((v) => !v)}><Icon name="candles" size={18} /></button>
             </div>
+            {showChart ? (
+              <div className="limit-chart-panel" data-testid="order-chart-panel">
+                {chartBusy ? <div className="chart chart-empty muted">{t('加载图表…', 'Loading chart…')}</div> : (
+                  <PriceChart candles={priceInv ? candles.map(invertCandle) : candles} mode="line" span={7 * 86400} bucket={3600} lang={lang === 'en' ? 'en' : 'zh'} quote={priceInv ? (sellAst?.symbol ?? '') : (recvAst?.symbol ?? '')} />
+                )}
+              </div>
+            ) : null}
             <div className="limit-card" data-testid="order-price-card">
               <div className="limit-card-head">
-                <span className="small muted">{sellAst ? t(`当 1 ${sellAst.symbol} 价值`, `When 1 ${sellAst.symbol} is worth`) : t('限价', 'Limit price')}</span>
+                <span className="small muted">{t('限价', 'Limit price')}</span>
                 <button type="button" className="icon-btn" data-testid="order-price-invert" aria-label={t('翻转价格方向', 'Invert price')} onClick={() => setPriceInv((v) => !v)}><Icon name="swap" size={16} /></button>
               </div>
               <div className="limit-card-row">
@@ -298,8 +318,8 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                 <span className="small muted">
                   {mid?.mid != null ? (
                     <>
-                      {mid.source === 'book' ? t('中间价', 'Mid') : mid.source === 'last' ? t('最新成交价', 'Last price') : t('流动池价格', 'Pool price')} <b data-testid="order-mid-value">{displayPrice(mid.mid)}</b>
-                      {showChart ? <span className="mid-sides"> · {t('买一', 'Bid')} <span data-testid="order-bid">{displayPrice(mid.bid)}</span> / {t('卖一', 'Ask')} <span data-testid="order-ask">{displayPrice(mid.ask)}</span></span> : null}
+                      {mid.source === 'book' ? t('中间价', 'Mid') : mid.source === 'last' ? t('最新成交价', 'Last price') : t('流动池价格', 'Pool price')} <b data-testid="order-mid-value">{displayPrice(priceInv && mid.mid ? 1 / mid.mid : mid.mid)}</b>
+                      {priceInv && sellAst && recvAst ? <span> {sellAst.symbol}/{recvAst.symbol}</span> : recvAst && sellAst ? <span> {recvAst.symbol}/{sellAst.symbol}</span> : null}
                     </>
                   ) : midBusy ? t('读取市场价格…', 'Loading market price…') : t('这个市场暂无价格', 'No market price')}
                 </span>
