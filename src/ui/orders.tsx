@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Icon, PageHeader, TxSuccess } from './kit';
+import { AssetIcon, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
+import { AssetPicker, type AssetLite, type PriceMap } from './asset-picker';
+import { useWhitelist } from './whitelist-store';
 import { amountFromPrice, formatAmount, parseAmount, shownError } from '../lib/amount';
 import type { AssetRef, BalanceView, OpenOrderView, WalletState } from '../lib/messages';
 import { ConfirmOps, useOpsFlow } from './ops-flow';
@@ -42,8 +44,10 @@ function sellAmountFromReceive(recvRaw: bigint, sellPrecision: number, receivePr
 
 export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, focusOrderId, allowCreate = true }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean; focusOrderId?: string; allowCreate?: boolean }) {
   const t = useT();
-  const { lang } = usePrefs();
+  const { lang, settings } = usePrefs();
   const explorer = useExplorer(state.network);
+  const whitelist = useWhitelist(state.network);
+  const currency = settings?.preferences.currency ?? 'CNY';
   const flow = useOpsFlow(accountId);
   const propose = usePropose(accountId, state.accounts.filter((a) => a.network === state.network));
   const [editId, setEditId] = useState<string | null>(null);
@@ -59,10 +63,10 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     const timer = window.setTimeout(() => setLitOrder(undefined), 4000);
     return () => window.clearTimeout(timer);
   }, [focusOrderId]);
-  const [sellQ, setSellQ] = useState(DEFAULT_LIMIT_SELL_SYMBOL);
-  const [recvQ, setRecvQ] = useState(DEFAULT_LIMIT_RECV_SYMBOL);
   const [sellAst, setSellAst] = useState<AssetRef | null>(null);
   const [recvAst, setRecvAst] = useState<AssetRef | null>(null);
+  const [picker, setPicker] = useState<'sell' | 'buy' | null>(null);
+  const [prices, setPrices] = useState<PriceMap | null>(null);
   const [amount, setAmount] = useState('');
   const [buyAmt, setBuyAmt] = useState('');
   const [price, setPrice] = useState('');
@@ -88,6 +92,11 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const [confirmDetails, setConfirmDetails] = useState<React.ReactNode>(null);
   const loadBalances = () => send<BalanceView[]>({ type: 'getBalances', accountId }).then(setBalances, () => {});
   useEffect(() => { void loadBalances(); }, [accountId]);
+  useEffect(() => {
+    if (!balances.length || currency === 'none') { setPrices(null); return; }
+    const ids = [...new Set(balances.map((b) => b.asset_id).concat(sellAst ? [sellAst.id] : [], recvAst ? [recvAst.id] : []))];
+    void send<{ assets: PriceMap }>({ type: 'getPrices', assetIds: ids }).then((r) => setPrices(r.assets), () => setPrices(null));
+  }, [balances, currency, sellAst?.id, recvAst?.id, state.network]);
   useTxSettled(() => { void loadBalances(); void reload(); setTimeout(() => { void loadBalances(); void reload(); }, 3000); });
   const loadMid = (applyPrice: boolean) => {
     if (!sellAst || !recvAst || sellAst.id === recvAst.id) { setMid(null); return; }
@@ -118,8 +127,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   }, [focusOrderId, orders]);
   useEffect(() => {
     setOrdersReady(false);
-    setSellQ(DEFAULT_LIMIT_SELL_SYMBOL);
-    setRecvQ(DEFAULT_LIMIT_RECV_SYMBOL);
+    setPicker(null);
     void reload();
     void resolve(DEFAULT_LIMIT_SELL_SYMBOL, setSellAst);
     void resolveDefaultReceive();
@@ -129,6 +137,10 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     const rows = await send<AssetRef[]>({ type: 'searchAssets', query });
     const exact = assetWithExactSymbol(rows, query) ?? rows.find((a) => a.id === query) ?? null;
     set(exact ?? rows[0] ?? null);
+  };
+  const resolvePicked = async (picked: AssetLite): Promise<AssetRef> => {
+    const rows = await send<AssetRef[]>({ type: 'searchAssets', query: picked.id });
+    return rows.find((a) => a.id === picked.id) ?? { id: picked.id, symbol: picked.symbol, precision: picked.precision };
   };
   const resolveDefaultReceive = async () => {
     const ast = await send<AssetRef | null>({ type: 'lookupAssetSymbol', symbol: DEFAULT_LIMIT_RECV_SYMBOL });
@@ -274,9 +286,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     loadMid(true);
   };
   const swapPair = () => {
-    const nextSellQ = recvQ, nextRecvQ = sellQ;
     const nextSell = recvAst, nextRecv = sellAst;
-    setSellQ(nextSellQ); setRecvQ(nextRecvQ);
     setSellAst(nextSell); setRecvAst(nextRecv);
     setAmount(side === 'buy' ? buyAmt : recvEst.replace(/,/g, ''));
     setBuyAmt(side === 'sell' ? amount : sellEst.replace(/,/g, ''));
@@ -285,10 +295,16 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     setSide((s) => (s === 'sell' ? 'buy' : 'sell'));
     setPctPick(null);
   };
-  const chooseSide = (next: 'sell' | 'buy') => {
-    if (next === side) return;
-    swapPair();
-    setSide(next);
+  const applyPicked = async (which: 'sell' | 'buy', picked: AssetLite) => {
+    const ast = await resolvePicked(picked);
+    if (which === 'sell') {
+      if (recvAst && ast.id === recvAst.id) { swapPair(); setPicker(null); return; }
+      setSellAst(ast);
+    } else {
+      if (sellAst && ast.id === sellAst.id) { swapPair(); setPicker(null); return; }
+      setRecvAst(ast);
+    }
+    setPicker(null);
   };
   const applyPct = (pct: number | 'market') => {
     if (mid?.mid == null || !recvAst) return;
@@ -309,6 +325,8 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     if (Number.isFinite(n) && n > 0) setPrice(invertPriceText(v, recvAst?.precision ?? 8));
   };
   const quoteSym = priceInv ? (sellAst?.symbol ?? '—') : (recvAst?.symbol ?? '—');
+  const baseAst = priceInv ? recvAst : sellAst;
+  const verified = (id: string | undefined) => !!id && (whitelist?.assets ?? []).some((w) => w.id === id);
   const title = allowCreate ? t('限价挂单', 'Limit orders') : t('我的挂单', 'My open orders');
   return (
     <div className="screen" data-testid="defi-orders">
@@ -316,13 +334,6 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
       <div className="screen-body">
         {allowCreate ? (
           <div className="limit-form" data-testid="limit-form">
-            <div className="limit-toolbar">
-              <div className="limit-sides" data-testid="order-side">
-                <button type="button" className={`limit-pill${side === 'sell' ? ' on' : ''}`} data-testid="order-side-sell" onClick={() => chooseSide('sell')}>{t('卖出', 'Sell')}</button>
-                <button type="button" className={`limit-pill${side === 'buy' ? ' on' : ''}`} data-testid="order-side-buy" onClick={() => chooseSide('buy')}>{t('买入', 'Buy')}</button>
-              </div>
-              <button type="button" className={`icon-btn limit-chart${showChart ? ' on' : ''}`} data-testid="order-chart" aria-label={t('价格走势', 'Price chart')} onClick={() => setShowChart((v) => !v)}><Icon name="candles" size={18} /></button>
-            </div>
             {showChart ? (
               <div className="limit-chart-panel" data-testid="order-chart-panel">
                 {chartBusy ? <div className="chart chart-empty muted">{t('加载图表…', 'Loading chart…')}</div> : (
@@ -332,8 +343,22 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
             ) : null}
             <div className="limit-card" data-testid="order-price-card">
               <div className="limit-card-head">
-                <span className="small muted">{t('限价', 'Limit price')}</span>
-                <button type="button" className="icon-btn" data-testid="order-price-invert" aria-label={t('翻转价格方向', 'Invert price')} onClick={() => setPriceInv((v) => !v)}><Icon name="swap" size={16} /></button>
+                {baseAst ? (
+                  <span className="small muted limit-price-label" data-testid="order-price-label">
+                    {t('当 1', 'When 1')}
+                    <span className="limit-price-base">
+                      <AssetIcon symbol={baseAst.symbol} id={baseAst.id} size={16} />
+                      <b data-testid="order-price-base">{baseAst.symbol}</b>
+                    </span>
+                    {t('价值', 'is worth')}
+                  </span>
+                ) : (
+                  <span className="small muted" data-testid="order-price-label">{t('限价', 'Limit price')}</span>
+                )}
+                <span className="limit-price-actions">
+                  <button type="button" className={`icon-btn limit-chart${showChart ? ' on' : ''}`} data-testid="order-chart" aria-label={t('价格走势', 'Price chart')} onClick={() => setShowChart((v) => !v)}><Icon name="candles" size={18} /></button>
+                  <button type="button" className="icon-btn" data-testid="order-price-invert" aria-label={t('翻转价格方向', 'Invert price')} onClick={() => setPriceInv((v) => !v)}><Icon name="swap" size={16} /></button>
+                </span>
               </div>
               <div className="limit-card-row">
                 <input className="limit-hero" data-testid="order-price" value={shownPrice} onChange={(e) => onPriceInput(e.target.value)} inputMode="decimal" placeholder="0" />
@@ -359,15 +384,15 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
               <div className="limit-card">
                 <div className="limit-card-head">
                   <span className="small muted">{t('卖出', 'Sell')}</span>
-                  {sellBal ? <span className="small muted" data-testid="order-bal">{t('余额', 'Balance')} {formatAmount(sellBal.amount, sellBal.precision)} {side === 'sell' ? <button type="button" className="link" onClick={() => setAmount(formatAmount(sellBal.amount, sellBal.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button> : null}</span> : null}
+                  {sellBal ? <span className="small muted" data-testid="order-bal">{t('余额', 'Balance')} {formatAmount(sellBal.amount, sellBal.precision)} <button type="button" className="link" onClick={() => { setSide('sell'); setAmount(formatAmount(sellBal.amount, sellBal.precision).replace(/,/g, '')); }}>{t('最大', 'Max')}</button></span> : null}
                 </div>
                 <div className="limit-card-row">
-                  {side === 'sell' ? (
-                    <input className="limit-hero" data-testid="order-amount" value={amount} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" placeholder="0" />
-                  ) : (
-                    <div className="limit-hero out" data-testid="order-amount">{sellEst || '0'}</div>
-                  )}
-                  <AssetInput testid="order-sell-asset" value={sellQ} onChange={setSellQ} onCommit={() => void resolve(sellQ, setSellAst)} ast={sellAst} />
+                  <input className="limit-hero" data-testid="order-amount" value={side === 'sell' ? amount : (sellEst || '')} onChange={(e) => { setSide('sell'); setAmount(e.target.value.trim()); }} inputMode="decimal" placeholder="0" />
+                  <button type="button" className="asset-pick" data-testid="order-sell-asset" onClick={() => setPicker('sell')}>
+                    {sellAst ? <AssetIcon symbol={sellAst.symbol} id={sellAst.id} size={20} /> : null}
+                    <span className="asset-sym-line">{sellAst?.symbol ?? t('选择资产', 'Select')}{verified(sellAst?.id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span>
+                    <Icon name="down" size={14} />
+                  </button>
                 </div>
               </div>
               <button type="button" className="limit-flip" data-testid="order-flip" title={t('上下互换', 'Flip')} onClick={swapPair}><Icon name="down" size={16} /></button>
@@ -377,12 +402,12 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                   {buyBal ? <span className="small muted">{t('余额', 'Balance')} {formatAmount(buyBal.amount, buyBal.precision)}</span> : null}
                 </div>
                 <div className="limit-card-row">
-                  {side === 'buy' ? (
-                    <input className="limit-hero" data-testid="order-receive" value={buyAmt} onChange={(e) => setBuyAmt(e.target.value.trim())} inputMode="decimal" placeholder="0" />
-                  ) : (
-                    <div className="limit-hero out" data-testid="order-receive">{recvEst || '0'}</div>
-                  )}
-                  <AssetInput testid="order-recv-asset" value={recvQ} onChange={setRecvQ} onCommit={() => void resolve(recvQ, setRecvAst)} ast={recvAst} />
+                  <input className="limit-hero" data-testid="order-receive" value={side === 'buy' ? buyAmt : (recvEst || '')} onChange={(e) => { setSide('buy'); setBuyAmt(e.target.value.trim()); }} inputMode="decimal" placeholder="0" />
+                  <button type="button" className="asset-pick" data-testid="order-recv-asset" onClick={() => setPicker('buy')}>
+                    {recvAst ? <AssetIcon symbol={recvAst.symbol} id={recvAst.id} size={20} /> : null}
+                    <span className="asset-sym-line">{recvAst?.symbol ?? t('选择资产', 'Select')}{verified(recvAst?.id) ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}</span>
+                    <Icon name="down" size={14} />
+                  </button>
                 </div>
               </div>
             </div>
@@ -472,6 +497,19 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
           </ul>
         )}
       </div>
+      {picker ? (
+        <AssetPicker
+          mode={picker === 'sell' ? 'from' : 'to'}
+          balances={balances}
+          reachable={null}
+          prices={prices}
+          currency={currency}
+          exclude={picker === 'sell' ? (recvAst?.id ?? null) : (sellAst?.id ?? null)}
+          whitelist={whitelist?.assets ?? []}
+          onClose={() => setPicker(null)}
+          onPick={(a) => { void applyPicked(picker, a); }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -495,14 +533,4 @@ function OrderEditPreview({ o, price, amount }: { o: OpenOrderView; price: strin
     text = shownError(e, t);
   }
   return <p className="small muted" data-testid="order-edit-preview">{text}</p>;
-}
-
-function AssetInput({ value, onChange, onCommit, ast, testid }: { value: string; onChange: (v: string) => void; onCommit: () => void; ast: AssetRef | null; testid: string }) {
-  return (
-    <label className="asset-pick asset-input" title={ast ? `${ast.symbol} ${ast.id}` : undefined}>
-      {ast ? <AssetIcon symbol={ast.symbol} id={ast.id} size={20} /> : null}
-      <input data-testid={testid} value={value} onChange={(e) => onChange(e.target.value.toUpperCase())} onBlur={onCommit} onKeyDown={(e) => { if (e.key === 'Enter') onCommit(); }} spellCheck={false} />
-      <Icon name="down" size={14} />
-    </label>
-  );
 }
