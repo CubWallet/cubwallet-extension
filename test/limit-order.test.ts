@@ -141,6 +141,10 @@ describe('limit order expiration and take profit', () => {
     expect(defi).not.toContain('data-testid="defi-orders"');
     expect(defi).toContain('allowCreate={false}');
     expect(swap).toContain('swap-tab-orders');
+    expect(swap).not.toContain('swap-tab-pool');
+    expect(swap).not.toContain('PoolLpScreen');
+    expect(defi).toContain('data-testid="defi-pool"');
+    expect(defi).toContain('data-testid="defi-pool-create"');
     expect(orders).toContain('order-tp-once');
     expect(orders).toContain('order-tp-loop');
     expect(orders).toContain('order-days-forever');

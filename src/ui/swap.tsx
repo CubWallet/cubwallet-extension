@@ -15,7 +15,6 @@ import { useWhitelist } from './whitelist-store';
 import type { SimulationView } from '../lib/simulate';
 import type { Nav } from './nav';
 import { OrdersScreen } from './orders';
-import { PoolLpScreen } from './pool-lp';
 
 type AssetLite = { id: string; symbol: string; precision: number };
 type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
@@ -626,7 +625,7 @@ function AssetPicker({ mode, balances, reachable, prices, currency, exclude, whi
 
 export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletState; nav: Nav; assetId?: string; embedded?: boolean }) {
   const t = useT();
-  const [hub, setHub] = useState<'swap' | 'orders' | 'pool'>('swap');
+  const [hub, setHub] = useState<'swap' | 'orders'>('swap');
   const account = state.accounts.find((a) => a.id === state.selectedAccountId);
   if (!account) return <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />;
   return (
@@ -634,12 +633,9 @@ export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletSta
       <div className="seg-tabs swap-hub-tabs" data-testid="swap-hub-tabs">
         <button type="button" className={`seg ${hub === 'swap' ? 'active' : ''}`} data-testid="swap-tab-swap" onClick={() => setHub('swap')}>{t('兑换', 'Swap')}</button>
         <button type="button" className={`seg ${hub === 'orders' ? 'active' : ''}`} data-testid="swap-tab-orders" onClick={() => setHub('orders')}>{t('限价', 'Limit')}</button>
-        <button type="button" className={`seg ${hub === 'pool' ? 'active' : ''}`} data-testid="swap-tab-pool" onClick={() => setHub('pool')}>{t('流动池', 'Pools')}</button>
       </div>
       {hub === 'orders' ? (
         <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded />
-      ) : hub === 'pool' ? (
-        <PoolLpScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded onCreate={() => nav.go('defi', 'pool-create')} />
       ) : (
         <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />
       )}
