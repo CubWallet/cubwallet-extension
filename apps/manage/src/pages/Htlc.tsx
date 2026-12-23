@@ -4,22 +4,23 @@ import { chainTimePlus } from '../../../../src/lib/credit';
 import { HTLC_ALGOS, algoFromVariant, generatePreimage, parsePreimageHex, preimageMatches, prepareHtlcHash, type HtlcAlgo } from '../../../../src/lib/htlc';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { loadHtlcs, type HtlcRowView } from '../../../../src/background/extra-data';
-import { AccountAvatar, AmountField, AssetPickerField, CapsuleTabs, Pager, TextField } from '../components/ui';
+import { AccountAvatar, AmountField, AssetPickerField, CapsuleTabs, EmptyState, Pager, TextField, useSubmitText } from '../components/ui';
 import { manageChain } from '../lib/chain-client';
 import { lookupAccount, lookupAsset, type AssetRef } from '../lib/data';
-import { findSavedPreimage, listSavedPreimages, savePreimage } from '../lib/htlc-store';
+import { findSavedPreimage, loadSavedPreimages, savePreimage } from '../lib/htlc-store';
 import { chain } from '../lib/chain';
 import { useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 
-type Tab = 'list' | 'create' | 'redeem' | 'extend';
+type Tab = 'list' | 'create';
 
 export function HtlcPage() {
   const t = useT();
   const s = useSession();
-  const [tab, setTab] = useState<Tab>('list');
+  const submitText = useSubmitText();
+  const [tab, setTab] = useState<Tab>(s.route.mode === 'create' ? 'create' : 'list');
   const [rows, setRows] = useState<HtlcRowView[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -35,15 +36,17 @@ export function HtlcPage() {
   const [shownSecret, setShownSecret] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<{ hash: [number, string]; size: number } | null>(null);
   const [savedAck, setSavedAck] = useState(false);
-  const [htlcId, setHtlcId] = useState('');
+  const [openId, setOpenId] = useState('');
   const [preimageHex, setPreimageHex] = useState('');
   const [extendHours, setExtendHours] = useState('24');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [maxTimeout, setMaxTimeout] = useState(2592000);
   const [maxPreimage, setMaxPreimage] = useState(10240);
-  const [savedRows, setSavedRows] = useState<ReturnType<typeof listSavedPreimages>>([]);
+  const [savedRows, setSavedRows] = useState<ReturnType<typeof loadSavedPreimages>>([]);
+  const [revealHash, setRevealHash] = useState('');
 
+  useEffect(() => { if (s.route.mode === 'create') setTab('create'); else if (s.route.mode === 'list') setTab('list'); }, [s.route.mode]);
   useEffect(() => {
     void lookupAsset('BTS').then((a) => { if (a) setAsset({ id: a.id, symbol: a.symbol, precision: a.precision }); }).catch(() => {});
   }, [s.network]);
@@ -55,18 +58,23 @@ export function HtlcPage() {
       if (opts?.max_preimage_size) setMaxPreimage(Number(opts.max_preimage_size));
     }).catch(() => {});
   }, [s.network]);
-  useEffect(() => { setSavedRows(listSavedPreimages(s.network)); }, [s.network, s.refreshKey, shownSecret]);
+  useEffect(() => {
+    setSavedRows(s.viewed ? loadSavedPreimages(s.network, s.viewed.id) : []);
+    setRevealHash('');
+  }, [s.network, s.viewed?.id, s.refreshKey, shownSecret]);
   const reload = () => {
     if (!s.viewed) { setRows([]); return; }
     void loadHtlcs(manageChain, s.viewed.id).then((r) => {
       setRows(r.rows);
-      setNote(r.note.unsupported ? t('当前节点没有哈希时间锁查询接口，仍可手动填写 ID。', 'This node has no HTLC query. You can still enter an id.') : (r.note.error ?? null));
+      setNote(r.note.unsupported ? t('当前节点没有哈希时间锁查询接口。', 'This node has no HTLC query.') : (r.note.error ?? null));
     }, (e) => setErr((e as Error).message));
   };
   useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
   useEffect(() => { setPrepared(null); setShownSecret(null); setSavedAck(false); }, [algo, preimageSize, mode]);
 
   const shown = useMemo(() => rows.filter((r) => matchesQuery(query, r.id, r.from, r.to, r.fromName, r.toName, r.symbol, r.assetId)), [rows, query]);
+  const received = shown.filter((r) => r.role === 'to');
+  const sent = shown.filter((r) => r.role === 'from');
   const pages = pageCount(shown.length);
   const safePage = clampPage(page, shown.length);
 
@@ -121,78 +129,105 @@ export function HtlcPage() {
     finally { setBusy(false); }
   };
 
-  const redeem = async () => {
+  const redeem = async (row: HtlcRowView) => {
     if (!s.viewed) return;
     setBusy(true); setErr(null);
     try {
-      const id = htlcId.trim();
-      if (!/^1\.16\.\d+$/.test(id)) throw new Error(t('哈希时间锁 ID 格式不正确', 'HTLC id is not valid'));
-      const row = rows.find((r) => r.id === id);
       const pre = parsePreimageHex(preimageHex);
-      if (row) {
-        const a = algoFromVariant(row.hashVariant);
-        if (a && !preimageMatches(a, pre, row.hashHex, row.preimageSize)) throw new Error(t('原像与该哈希时间锁的哈希或长度不一致', 'Preimage does not match this HTLC hash or length'));
-      }
-      await s.sign([['htlc_redeem', { fee: FEE, htlc_id: id, redeemer: s.viewed.id, preimage: preimageHex.trim().toLowerCase(), extensions: [] }]]);
+      const a = algoFromVariant(row.hashVariant);
+      if (a && !preimageMatches(a, pre, row.hashHex, row.preimageSize)) throw new Error(t('原像与该哈希时间锁的哈希或长度不一致', 'Preimage does not match this HTLC hash or length'));
+      await s.sign([['htlc_redeem', { fee: FEE, htlc_id: row.id, redeemer: s.viewed.id, preimage: preimageHex.trim().toLowerCase(), extensions: [] }]]);
+      setOpenId('');
       reload();
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
 
-  const extend = async () => {
+  const extend = async (row: HtlcRowView) => {
     if (!s.viewed) return;
     setBusy(true); setErr(null);
     try {
-      const id = htlcId.trim();
-      if (!/^1\.16\.\d+$/.test(id)) throw new Error(t('哈希时间锁 ID 格式不正确', 'HTLC id is not valid'));
       const secs = Math.round(Number(extendHours) * 3600);
       if (!Number.isInteger(secs) || secs <= 0) throw new Error(t('延长时间无效', 'Extension is invalid'));
       if (secs > maxTimeout) throw new Error(t(`延长最长 ${Math.floor(maxTimeout / 86400)} 天`, `Extension can be at most ${Math.floor(maxTimeout / 86400)} days`));
-      await s.sign([['htlc_extend', { fee: FEE, htlc_id: id, update_issuer: s.viewed.id, seconds_to_add: secs, extensions: [] }]]);
+      await s.sign([['htlc_extend', { fee: FEE, htlc_id: row.id, update_issuer: s.viewed.id, seconds_to_add: secs, extensions: [] }]]);
+      setOpenId('');
       reload();
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
 
-  const fillSaved = (row: HtlcRowView) => {
-    if (!s.viewed) return;
-    const saved = findSavedPreimage(s.network, s.viewed.id, row.hashHex);
-    if (saved) setPreimageHex(saved.preimage);
+  const openRow = (row: HtlcRowView) => {
+    setOpenId(openId === row.id ? '' : row.id);
+    setErr(null);
+    if (row.role === 'to' && s.viewed) {
+      const saved = findSavedPreimage(s.network, s.viewed.id, row.hashHex);
+      setPreimageHex(saved?.preimage ?? '');
+    }
   };
+
+  const renderRows = (list: HtlcRowView[], empty: string, testid: string) => (
+    <div className="stack" data-testid={testid}>
+      {list.length === 0 ? <p className="muted">{empty}</p> : pageSlice(list, safePage).map((r) => (
+        <div key={r.id + r.role} className="subcard" data-testid="htlc-row">
+          <div className="hero-id">
+            <AccountAvatar name={(r.role === 'from' ? r.toName : r.fromName) || r.id} size={36} />
+            <div>
+              <div className="row-title">{r.role === 'from' ? t('我锁定给', 'I locked for') : t('锁给我', 'Locked for me')} {r.role === 'from' ? (r.toName || r.to) : (r.fromName || r.from)}</div>
+              <div className="row-sub">{formatAmount(r.amount, r.precision)} {r.symbol || r.assetId} · {r.id} · {t('到期', 'Expires')} {formatProposalExpiration(r.expiration).local}</div>
+            </div>
+          </div>
+          <div className="row-actions">
+            <button type="button" className="ghost" onClick={() => openRow(r)}>{r.role === 'to' ? t('兑付', 'Redeem') : t('延长', 'Extend')}</button>
+          </div>
+          {openId === r.id && r.role === 'to' ? (
+            <div className="stack" data-testid="htlc-redeem-form">
+              <TextField label={t('原像（十六进制）', 'Preimage (hex)')} value={preimageHex} onChange={setPreimageHex} testid="htlc-preimage" />
+              <p className="warn" data-testid="htlc-redeem-warn">{t('兑付会把原像写上链，之后任何人都能看到。原像在兑付前不会离开本机。', 'Redeeming publishes the preimage on chain, where anyone can read it. Until then it stays on this device.')}</p>
+              <div className="actions"><button type="button" className="primary" data-testid="htlc-action-go" disabled={!s.canSign || busy} onClick={() => void redeem(r)}>{submitText}</button></div>
+            </div>
+          ) : null}
+          {openId === r.id && r.role === 'from' ? (
+            <div className="stack" data-testid="htlc-extend-form">
+              <AmountField label={t('延长（小时）', 'Extend by (hours)')} value={extendHours} onChange={setExtendHours} testid="htlc-extend-hours" hint={t('延长只改超时，不暴露原像。', 'Extending only changes the timeout and does not reveal the preimage.')} />
+              <div className="actions"><button type="button" className="primary" data-testid="htlc-action-go" disabled={!s.canSign || busy} onClick={() => void extend(r)}>{submitText}</button></div>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <div className="stack" data-testid="page-htlc">
       <section className="card">
         <div className="page-head"><h2>{t('哈希时间锁', 'Hash time lock')}</h2></div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['list', t('列表', 'List')], ['create', t('创建', 'Create')], ['redeem', t('兑付', 'Redeem')], ['extend', t('延长', 'Extend')]]} testid="htlc-tabs" />
+        <CapsuleTabs value={tab} onChange={setTab} items={[['list', t('我的列表', 'My locks')], ['create', t('创建', 'Create')]]} testid="htlc-tabs" />
         <p className="muted">{t('原像只在本机浏览器生成和保存，不会上传到任何服务器。兑付时原像会写上链，这是领取资金所必需的。', 'The preimage is generated and stored only in this browser and is never uploaded. Redeeming publishes the preimage on chain, which is required to claim the funds.')}</p>
       </section>
       {tab === 'list' ? (
-        <section className="card">
+        <section className="card stack">
           <TextField label={t('搜索', 'Search')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} placeholder={t('1.16.x / 账户', '1.16.x / account')} />
           {note ? <div className="banner">{note}</div> : null}
-          <div className="picker" data-testid="htlc-list" style={{ maxHeight: 'none' }}>
-            {pageSlice(shown, safePage).length === 0 ? <p className="muted">{t('没有进行中的哈希时间锁', 'No open hash time locks')}</p> : pageSlice(shown, safePage).map((r) => (
-              <div key={r.id + r.role} className="pick-row" data-testid="htlc-row">
-                <AccountAvatar name={(r.role === 'from' ? r.toName : r.fromName) || r.id} size={36} />
-                <div>
-                  <div className="row-title">{r.role === 'from' ? t('我锁定给', 'I locked for') : t('锁给我', 'Locked for me')} {r.role === 'from' ? (r.toName || r.to) : (r.fromName || r.from)}</div>
-                  <div className="row-sub">{formatAmount(r.amount, r.precision)} {r.symbol || r.assetId} · {r.id} · {t('到期', 'Expires')} {formatProposalExpiration(r.expiration).local}</div>
-                </div>
-                <button type="button" className="ghost" onClick={() => { setHtlcId(r.id); if (r.role === 'to') { fillSaved(r); setTab('redeem'); } else setTab('extend'); }}>{r.role === 'to' ? t('兑付', 'Redeem') : t('延长', 'Extend')}</button>
-              </div>
-            ))}
-          </div>
+          {shown.length === 0 ? <EmptyState text={t('没有进行中的哈希时间锁。', 'No open hash time locks.')} action={t('去创建', 'Create one')} onAction={() => setTab('create')} testid="htlc-empty" /> : null}
+          <h3>{t('我收到的（可兑付）', 'Received (can redeem)')}</h3>
+          {renderRows(received, t('没有锁给当前账户的哈希时间锁。', 'No hash time locks are waiting for this account.'), 'htlc-received')}
+          <h3>{t('我发出的（可延长）', 'Sent (can extend)')}</h3>
+          {renderRows(sent, t('当前账户没有发出中的哈希时间锁。', 'This account has no outgoing hash time locks.'), 'htlc-sent')}
           <Pager page={safePage} pages={pages} onChange={setPage} />
           <h3>{t('本机保存的原像', 'Preimages saved in this browser')}</h3>
-          <p className="small muted">{t('原像只保存在本机浏览器，不会上传。可在此查看或复制备份。', 'Preimages stay in this browser and are never uploaded. You can view or copy them here.')}</p>
-          {savedRows.length === 0 ? <p className="muted">{t('本机还没有保存原像。', 'No preimage is saved in this browser yet.')}</p> : savedRows.map((row) => (
-            <div key={row.hash} className="secret-box">
-              <div className="row-sub">{row.accountId} · {row.algo} · {row.size} {t('字节', 'bytes')} · {row.savedAt}</div>
-              <p className="mono-secret">{row.preimage}</p>
-              <button type="button" className="ghost" onClick={() => void navigator.clipboard.writeText(row.preimage)}>{t('复制原像', 'Copy preimage')}</button>
+          <p className="small muted">{t('只显示当前账户在当前网络下保存的原像。明文默认隐藏。', 'Only preimages saved for this account on this network are shown. Plaintext stays hidden until you reveal it.')}</p>
+          {savedRows.length === 0 ? <p className="muted">{t('本机还没有为当前账户保存原像。', 'No preimage is saved for this account in this browser yet.')}</p> : savedRows.map((row) => (
+            <div key={row.hash} className="secret-box" data-testid="htlc-saved-row">
+              <div className="row-sub">{row.algo} · {row.size} {t('字节', 'bytes')} · {row.savedAt}</div>
+              {revealHash === row.hash ? <p className="mono-secret">{row.preimage}</p> : <p className="secret-mask">••••••••••••••••</p>}
+              <div className="row-actions">
+                <button type="button" className="ghost" data-testid="htlc-show-preimage" onClick={() => setRevealHash(revealHash === row.hash ? '' : row.hash)}>{revealHash === row.hash ? t('隐藏', 'Hide') : t('显示', 'Show')}</button>
+                <button type="button" className="ghost" onClick={() => void navigator.clipboard.writeText(row.preimage)}>{t('复制原像', 'Copy preimage')}</button>
+              </div>
             </div>
           ))}
+          {err ? <div className="banner bad">{err}</div> : null}
         </section>
       ) : null}
       {tab === 'create' ? (
@@ -221,22 +256,7 @@ export function HtlcPage() {
           )}
           <AmountField label={t('超时（小时）', 'Timeout (hours)')} value={hours} onChange={setHours} testid="htlc-hours" hint={`${t('最长', 'At most')} ${Math.floor(maxTimeout / 3600)} ${t('小时', 'hours')} · ${t('到期时间约', 'Expires about')} ${formatProposalExpiration(chainTimePlus(Math.round((Number(hours) || 0) * 3600))).local}`} />
           {err ? <div className="banner bad">{err}</div> : null}
-          <div className="actions"><button type="button" className="primary" data-testid="htlc-create-go" disabled={!s.canSign || busy} onClick={() => void create()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
-        </section>
-      ) : null}
-      {tab === 'redeem' || tab === 'extend' ? (
-        <section className="card stack">
-          <TextField label={t('哈希时间锁 ID', 'HTLC id')} value={htlcId} onChange={setHtlcId} testid="htlc-id" placeholder="1.16.…" />
-          {tab === 'redeem' ? (
-            <>
-              <TextField label={t('原像（十六进制）', 'Preimage (hex)')} value={preimageHex} onChange={setPreimageHex} testid="htlc-preimage" />
-              <p className="warn" data-testid="htlc-redeem-warn">{t('兑付会把原像写上链，之后任何人都能看到。原像在兑付前不会离开本机。', 'Redeeming publishes the preimage on chain, where anyone can read it. Until then it stays on this device.')}</p>
-            </>
-          ) : (
-            <AmountField label={t('延长（小时）', 'Extend by (hours)')} value={extendHours} onChange={setExtendHours} testid="htlc-extend-hours" hint={t('延长只改超时，不暴露原像。', 'Extending only changes the timeout and does not reveal the preimage.')} />
-          )}
-          {err ? <div className="banner bad">{err}</div> : null}
-          <div className="actions"><button type="button" className="primary" data-testid="htlc-action-go" disabled={!s.canSign || busy} onClick={() => void (tab === 'redeem' ? redeem() : extend())}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+          <div className="actions"><button type="button" className="primary" data-testid="htlc-create-go" disabled={!s.canSign || busy} onClick={() => void create()}>{submitText}</button></div>
         </section>
       ) : null}
     </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { cloneAuthority, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { buildHolderAccountUpdate, holderForKind, NULL_ACCOUNT_ID, TEMP_ACCOUNT_ID } from '../../../../src/lib/account-control';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
@@ -8,11 +8,14 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AuthEditor } from '../components/auth';
-import { CapsuleTabs, SubmitHint, TextField } from '../components/ui';
+import { CapsuleTabs, DateTimeField, SubmitHint, TextField, useSubmitText } from '../components/ui';
 import { loadCustomAuthorities, type CustomAuthView } from '../lib/account-lists';
-import { buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, firstAuthAccount, toChainTime } from '../lib/ops-build';
+import { buildAccountWhitelist, buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, firstAuthAccount, WHITELIST_LISTING } from '../lib/ops-build';
+import { chainTimeToLocalInput, localInputToChainTime, nowLocalInput, plusDaysLocalInput } from '../lib/local-time';
 import { ALL_OPS } from '../../../../src/lib/ops';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
+
+const COMMON_OPS = [0, 1, 2, 3, 6, 10, 11, 14, 15, 16, 17, 22, 23, 24, 25, 32, 33, 49, 50, 51, 52, 67, 68, 72, 73];
 
 function optionsOf(acc: Record<string, unknown>): AccountOptions {
   const o = (acc.options ?? {}) as Record<string, unknown>;
@@ -33,12 +36,15 @@ function shortKey(key: string): string {
 export function PermissionsPage() {
   const t = useT();
   const s = useSession();
-  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'ltm' | 'risk' | 'custom'>(s.route.mode === 'ltm' ? 'ltm' : s.route.mode === 'custom' ? 'custom' : 'active');
+  const submitText = useSubmitText();
+  const initialTab = s.route.mode === 'ltm' ? 'ltm' : s.route.mode === 'custom' ? 'custom' : s.route.mode === 'whitelist' ? 'whitelist' : 'active';
+  const [tab, setTab] = useState<'active' | 'owner' | 'memo' | 'ltm' | 'risk' | 'custom' | 'whitelist'>(initialTab);
   const [customs, setCustoms] = useState<CustomAuthView[]>([]);
   const [customNote, setCustomNote] = useState<string | null>(null);
   const [caOp, setCaOp] = useState('0');
-  const [caFrom, setCaFrom] = useState('');
-  const [caTo, setCaTo] = useState('');
+  const [opQuery, setOpQuery] = useState('');
+  const [caFrom, setCaFrom] = useState(nowLocalInput());
+  const [caTo, setCaTo] = useState(plusDaysLocalInput(30));
   const [caWho, setCaWho] = useState('');
   const [caEnabled, setCaEnabled] = useState(true);
   const [editCa, setEditCa] = useState('');
@@ -54,6 +60,8 @@ export function PermissionsPage() {
   const [memo, setMemo] = useState('');
   const [transferTo, setTransferTo] = useState('');
   const [confirmName, setConfirmName] = useState('');
+  const [listAcc, setListAcc] = useState('');
+  const [listing, setListing] = useState('1');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedMemo, setCopiedMemo] = useState(false);
@@ -77,27 +85,50 @@ export function PermissionsPage() {
       setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));
     }).catch((e) => setErr((e as Error).message));
   }, [s.viewed?.id, s.refreshKey]);
-  useEffect(() => { if (s.route.mode === 'ltm') setTab('ltm'); if (s.route.mode === 'custom') setTab('custom'); }, [s.route.mode]);
+  useEffect(() => {
+    if (s.route.mode === 'ltm') setTab('ltm');
+    if (s.route.mode === 'custom') setTab('custom');
+    if (s.route.mode === 'whitelist') setTab('whitelist');
+  }, [s.route.mode]);
   useEffect(() => {
     if (!s.viewed) { setCustoms([]); return; }
     void loadCustomAuthorities(s.viewed.id).then((r) => { setCustoms(r.rows); setCustomNote(r.note ?? null); }).catch(() => setCustoms([]));
   }, [s.viewed?.id, s.network, s.refreshKey]);
+
+  const opChoices = useMemo(() => {
+    const q = opQuery.trim().toLowerCase();
+    const rows = ALL_OPS.filter((d) => !d.virtual);
+    const filtered = q ? rows.filter((d) => `${d.id} ${d.name} ${d.label}`.toLowerCase().includes(q)) : rows;
+    return [...filtered].sort((a, b) => {
+      const ai = COMMON_OPS.indexOf(a.id);
+      const bi = COMMON_OPS.indexOf(b.id);
+      if (ai === -1 && bi === -1) return a.id - b.id;
+      if (ai === -1) return 1;
+      if (bi === -1) return -1;
+      return ai - bi;
+    });
+  }, [opQuery]);
 
   const submitAuth = async () => {
     if (!s.viewed || !acc || !owner || !active) return;
     setBusy(true); setErr(null);
     try {
       const prefix = s.network === 'testnet' ? 'TEST' : 'BTS';
-      const ownerChanged = !!(loadedOwner && !sameAuthority(owner, loadedOwner));
-      const activeChanged = !!(loadedActive && !sameAuthority(active, loadedActive));
-      const memoChanged = memo.trim() !== loadedMemo.trim();
-      if (!ownerChanged && !activeChanged && !memoChanged) throw new Error(t('没有要修改的内容', 'Nothing to update'));
-      if (ownerChanged) validateAuthority(owner, { prefix, label: 'owner', selfId: s.viewed.id });
-      if (activeChanged) validateAuthority(active, { prefix, label: 'active', selfId: s.viewed.id });
       const body: Record<string, unknown> = { fee: FEE, account: s.viewed.id, extensions: [] };
-      if (ownerChanged) body.owner = owner;
-      if (activeChanged) body.active = active;
-      if (memoChanged) body.new_options = { ...optionsOf(acc), memo_key: memo.trim() };
+      if (tab === 'owner') {
+        if (!loadedOwner || sameAuthority(owner, loadedOwner)) throw new Error(t('所有者权限没有改动', 'Owner authority is unchanged'));
+        validateAuthority(owner, { prefix, label: 'owner', selfId: s.viewed.id });
+        body.owner = owner;
+      } else if (tab === 'active') {
+        if (!loadedActive || sameAuthority(active, loadedActive)) throw new Error(t('活跃权限没有改动', 'Active authority is unchanged'));
+        validateAuthority(active, { prefix, label: 'active', selfId: s.viewed.id });
+        body.active = active;
+      } else if (tab === 'memo') {
+        if (memo.trim() === loadedMemo.trim()) throw new Error(t('备注密钥没有改动', 'Memo key is unchanged'));
+        body.new_options = { ...optionsOf(acc), memo_key: memo.trim() };
+      } else {
+        throw new Error(t('请在当前页签提交本页改动', 'Submit changes from the current tab'));
+      }
       await s.sign([['account_update', body]]);
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
@@ -144,7 +175,7 @@ export function PermissionsPage() {
             <p className="muted">{t('修改 owner 或高风险操作时，扩展会要求再次输入钱包密码。本页不收集助记词或私钥。', 'Changing owner or other high-risk actions makes the extension ask for the wallet password again. This page never asks for a phrase or private key.')}</p>
           </div>
         </div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('活跃权限', 'Active')], ['owner', t('所有者权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['custom', t('自定义权限', 'Custom authority')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} />
+        <CapsuleTabs value={tab} onChange={setTab} items={[['active', t('活跃权限', 'Active')], ['owner', t('所有者权限', 'Owner')], ['memo', t('备注密钥', 'Memo key')], ['whitelist', t('账户白名单', 'Account whitelist')], ['custom', t('自定义权限', 'Custom authority')], ['ltm', t('终身会员', 'Lifetime member')], ['risk', t('高风险操作', 'High-risk actions')]]} testid="perm-tabs" />
       </section>
       <section className="card">
         {tab === 'active' && active ? <AuthEditor label={t('活跃权限', 'Active')} value={active} onChange={setActive} /> : null}
@@ -160,12 +191,30 @@ export function PermissionsPage() {
             ) : null}
           </div>
         ) : null}
-        {tab !== 'risk' && tab !== 'ltm' && tab !== 'custom' ? (
+        {tab === 'active' || tab === 'owner' || tab === 'memo' ? (
           <>
-            <p className="small muted">{t('本次只会提交有改动的字段。只改活跃权限或备注密钥时，不需要所有者权限。', 'Only changed fields are submitted. Changing active authority or the memo key does not require owner authority.')}</p>
-            <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+            <p className="small muted" data-testid="perm-tab-hint">{t('本次只提交当前页签的改动。切换到其他页签后再提交，不会带上这边未确认的修改。', 'Only changes on this tab are submitted. Switching tabs and submitting will not include unconfirmed edits from another tab.')}</p>
+            <div className="actions"><button type="button" className="primary" data-testid="perm-submit" disabled={!s.canSign || busy || !owner || !active} onClick={() => void submitAuth()}>{submitText}</button></div>
             <SubmitHint hint={!s.canSign ? s.signHint : null} />
           </>
+        ) : null}
+        {tab === 'whitelist' ? (
+          <div className="stack" data-testid="perm-whitelist">
+            <h3>{t('账户白名单管理', 'Account whitelist')}</h3>
+            <p className="muted">{t('这是账户级名单操作，与某一个发行资产无关。', 'This is an account-level listing action and is not tied to a selected issued asset.')}</p>
+            <TextField label={t('目标账户', 'Account to list')} value={listAcc} onChange={setListAcc} testid="whitelist-account" />
+            <CapsuleTabs value={listing} onChange={setListing} items={WHITELIST_LISTING.map((x) => [String(x.id), t(x.zh, x.en)])} />
+            <div className="actions"><button type="button" className="primary" data-testid="whitelist-go" disabled={!s.canSign || busy} onClick={() => void (async () => {
+              if (!s.viewed) return;
+              setBusy(true); setErr(null);
+              try {
+                const target = await lookupAccount(listAcc);
+                if (!target) throw new Error(t('找不到账户', 'Account not found'));
+                await s.sign([buildAccountWhitelist(s.viewed.id, target.id, Number(listing))]);
+              } catch (e) { setErr((e as Error).message); }
+              finally { setBusy(false); }
+            })()}>{s.propose.on ? submitText : t('提交名单变更', 'Submit listing')}</button></div>
+          </div>
         ) : null}
         {tab === 'custom' ? (
           <div className="stack" data-testid="perm-custom">
@@ -181,8 +230,8 @@ export function PermissionsPage() {
                       const whoId = firstAuthAccount(c.auth);
                       setEditCa(c.id);
                       setEditEnabled(c.enabled);
-                      setEditFrom(c.validFrom);
-                      setEditTo(c.validTo);
+                      setEditFrom(chainTimeToLocalInput(c.validFrom) || nowLocalInput());
+                      setEditTo(chainTimeToLocalInput(c.validTo) || plusDaysLocalInput(30));
                       setEditWho(whoId);
                       setLoadedCa({ enabled: c.enabled, from: c.validFrom, to: c.validTo, who: whoId });
                       if (whoId) void accountsById([whoId]).then((m) => { if (m[whoId]?.name) setEditWho(m[whoId]!.name); }).catch(() => {});
@@ -207,57 +256,59 @@ export function PermissionsPage() {
                       <p className="small muted">{t('操作类型', 'Operation type')}：{ALL_OPS[c.operationType]?.label ?? c.operationType}。{t('操作类型创建后不可修改，如需更换请新建或删除。', 'The operation type cannot be changed after creation. Create a new authority or delete this one to switch.')}</p>
                       <label className="check-line"><input type="checkbox" checked={editEnabled} onChange={(e) => setEditEnabled(e.target.checked)} /> {t('启用', 'Enabled')}</label>
                       <TextField label={t('授权账户（账户名或 1.2.x）', 'Authorized account (name or 1.2.x)')} value={editWho} onChange={setEditWho} testid="custom-edit-who" />
-                      <TextField label={t('开始时间 UTC', 'Valid from UTC')} value={editFrom} onChange={setEditFrom} testid="custom-edit-from" />
-                      <TextField label={t('结束时间 UTC', 'Valid to UTC')} value={editTo} onChange={setEditTo} testid="custom-edit-to" />
+                      <DateTimeField label={t('开始时间', 'Valid from')} value={editFrom} onChange={setEditFrom} testid="custom-edit-from" />
+                      <DateTimeField label={t('结束时间', 'Valid to')} value={editTo} onChange={setEditTo} testid="custom-edit-to" />
                       <div className="actions"><button type="button" className="primary" data-testid="custom-edit-go" disabled={!s.canSign || busy} onClick={() => void (async () => {
                         if (!s.viewed || !loadedCa) return;
                         setBusy(true); setErr(null);
                         try {
-                          const acc = await lookupAccount(editWho);
-                          if (!acc) throw new Error(t(`找不到授权账户 ${editWho}`, `Authorized account ${editWho} not found`));
-                          const nextFrom = toChainTime(editFrom);
-                          const nextTo = toChainTime(editTo);
+                          const who = await lookupAccount(editWho);
+                          if (!who) throw new Error(t(`找不到授权账户 ${editWho}`, `Authorized account ${editWho} not found`));
+                          const nextFrom = localInputToChainTime(editFrom);
+                          const nextTo = localInputToChainTime(editTo);
                           const patch: { enabled?: boolean; validFrom?: string; validTo?: string; auth?: { weight_threshold: number; account_auths: [string, number][]; key_auths: [string, number][]; address_auths: [string, number][] } } = {};
                           if (editEnabled !== loadedCa.enabled) patch.enabled = editEnabled;
                           if (nextFrom !== loadedCa.from) patch.validFrom = nextFrom;
                           if (nextTo !== loadedCa.to) patch.validTo = nextTo;
-                          if (acc.id !== loadedCa.who) patch.auth = { weight_threshold: 1, account_auths: [[acc.id, 1]], key_auths: [], address_auths: [] };
+                          if (who.id !== loadedCa.who) patch.auth = { weight_threshold: 1, account_auths: [[who.id, 1]], key_auths: [], address_auths: [] };
                           await s.sign([buildCustomAuthorityUpdate({ account: s.viewed.id, authorityId: c.id, ...patch })]);
                           setEditCa('');
                         } catch (e) { setErr((e as Error).message); }
                         finally { setBusy(false); }
-                      })()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+                      })()}>{submitText}</button></div>
                     </div>
                   ) : null}
                 </div>
               ))}
             </div>
             <h3>{t('创建自定义权限', 'Create custom authority')}</h3>
+            <TextField label={t('按名称筛选操作', 'Filter operations by name')} value={opQuery} onChange={setOpQuery} testid="custom-op-filter" placeholder={t('转账 / 挂单 / transfer', 'transfer / order')} />
             <label className="amount-field">
               <span className="amount-label">{t('操作类型', 'Operation type')}</span>
               <span className="amount-box">
                 <select data-testid="custom-op" value={caOp} onChange={(e) => setCaOp(e.target.value)}>
-                  {ALL_OPS.filter((d) => !d.virtual).map((d) => <option key={d.id} value={String(d.id)}>{d.id} · {d.label}</option>)}
+                  {opChoices.map((d) => <option key={d.id} value={String(d.id)}>{d.id} · {d.label}</option>)}
                 </select>
               </span>
             </label>
             <TextField label={t('授权账户', 'Authorized account')} value={caWho} onChange={setCaWho} testid="custom-who" />
-            <TextField label={t('开始时间 UTC', 'Valid from UTC')} value={caFrom} onChange={setCaFrom} placeholder="YYYY-MM-DDTHH:mm:ss" />
-            <TextField label={t('结束时间 UTC', 'Valid to UTC')} value={caTo} onChange={setCaTo} placeholder="YYYY-MM-DDTHH:mm:ss" />
+            <DateTimeField label={t('开始时间', 'Valid from')} value={caFrom} onChange={setCaFrom} testid="custom-from" />
+            <DateTimeField label={t('结束时间', 'Valid to')} value={caTo} onChange={setCaTo} testid="custom-to" />
+            <label className="check-line"><input type="checkbox" data-testid="custom-enabled" checked={caEnabled} onChange={(e) => setCaEnabled(e.target.checked)} /> {t('创建后立即启用', 'Enable immediately after creation')}</label>
             <div className="actions"><button type="button" className="primary" data-testid="custom-create-go" disabled={!s.canSign || busy} onClick={() => void (async () => {
               if (!s.viewed) return;
               setBusy(true); setErr(null);
               try {
-                const acc = await lookupAccount(caWho);
-                if (!acc) throw new Error(t('找不到授权账户', 'Authorized account not found'));
+                const who = await lookupAccount(caWho);
+                if (!who) throw new Error(t('找不到授权账户', 'Authorized account not found'));
                 await s.sign([buildCustomAuthorityCreate({
-                  account: s.viewed.id, enabled: caEnabled, validFrom: toChainTime(caFrom), validTo: toChainTime(caTo),
+                  account: s.viewed.id, enabled: caEnabled, validFrom: localInputToChainTime(caFrom), validTo: localInputToChainTime(caTo),
                   operationType: Number(caOp),
-                  auth: { weight_threshold: 1, account_auths: [[acc.id, 1]], key_auths: [], address_auths: [] },
+                  auth: { weight_threshold: 1, account_auths: [[who.id, 1]], key_auths: [], address_auths: [] },
                 })]);
               } catch (e) { setErr((e as Error).message); }
               finally { setBusy(false); }
-            })()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+            })()}>{submitText}</button></div>
           </div>
         ) : null}
         {tab === 'ltm' ? (
@@ -272,7 +323,7 @@ export function PermissionsPage() {
                     await s.sign([['account_upgrade', { fee: FEE, account_to_upgrade: s.viewed.id, upgrade_to_lifetime_member: true, extensions: [] }]]);
                   } catch (e) { setErr((e as Error).message); }
                   finally { setBusy(false); }
-                })()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+                })()}>{submitText}</button></div>
               </>
             )}
           </div>

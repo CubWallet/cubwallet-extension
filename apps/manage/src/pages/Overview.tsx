@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
 import { assetManageTarget, loadOverview, type OverviewData } from '../lib/data';
-import { loadAccountTickets } from '../../../../src/background/extra-data';
+import { loadAccountTickets, loadHtlcs } from '../../../../src/background/extra-data';
 import { manageChain } from '../lib/chain-client';
+import { listSametFunds } from '../lib/data';
+import { loadWithdrawPermissions } from '../lib/account-lists';
+import { loadProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, type Fiat, type PricedBalance } from '../lib/valuation';
 import { applyTicketShare, type TicketSlice } from '../lib/holdings';
 import { useT } from '../lib/i18n';
@@ -22,6 +25,10 @@ export function OverviewPage() {
   const [err, setErr] = useState<string | null>(null);
   const [lockedBts, setLockedBts] = useState('0');
   const [ticketFiat, setTicketFiat] = useState<number | null>(null);
+  const [flashCount, setFlashCount] = useState(0);
+  const [htlcCount, setHtlcCount] = useState(0);
+  const [proposalCount, setProposalCount] = useState(0);
+  const [withdrawCount, setWithdrawCount] = useState(0);
   useEffect(() => {
     if (!s.viewed) return;
     let alive = true;
@@ -43,6 +50,17 @@ export function OverviewPage() {
       setPriced(aligned.rows);
       setTicketFiat(ticketFiatNow);
       setTotal(aligned.total);
+      const [funds, htlcs, proposals, withdraws] = await Promise.all([
+        listSametFunds().catch(() => []),
+        loadHtlcs(manageChain, s.viewed!.id).catch(() => ({ rows: [] as Array<{ id: string }> })),
+        loadProposals(s.viewed!.id).catch(() => ({ items: [] as Array<{ id: string }> })),
+        loadWithdrawPermissions(s.viewed!.id).catch(() => ({ given: [], received: [] })),
+      ]);
+      if (!alive) return;
+      setFlashCount(funds.filter((f) => f.owner === s.viewed!.id).length);
+      setHtlcCount(htlcs.rows.length);
+      setProposalCount(proposals.items.length);
+      setWithdrawCount((withdraws.given?.length ?? 0) + (withdraws.received?.length ?? 0));
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);
@@ -131,18 +149,42 @@ export function OverviewPage() {
             ))}
             <h3>{t('借贷', 'Credit')}</h3>
             {data.credit.length === 0 ? (
-              <button type="button" className="pos-row" data-testid="overview-credit-open" onClick={() => s.go('credit')}>
+              <button type="button" className="pos-row" data-testid="overview-credit-open" onClick={() => s.go('credit', { mode: 'mine' })}>
                 <AssetIcon symbol="BTS" />
-                <div><div className="row-title">{t('借贷', 'Credit')}</div><div className="row-sub">{t('没有借贷仓位。可以查看报价、借款和合约。', 'No credit positions. You can browse offers, borrow and manage deals.')}</div></div>
+                <div><div className="row-title">{t('借贷', 'Credit')}</div><div className="row-sub">{t('没有借贷仓位。可以查看我的报价和合约。', 'No credit positions. You can open my offers and deals.')}</div></div>
                 <span className="ghost">{t('进入', 'Open')}</span>
               </button>
             ) : data.credit.map((c) => (
-              <button key={c.id} type="button" className="pos-row" onClick={() => s.go('credit')}>
+              <button key={c.id} type="button" className="pos-row" data-testid="overview-credit-row" onClick={() => s.go('credit', { mode: c.kind === 'offer' ? 'mine' : 'deals' })}>
                 <AssetIcon symbol={c.symbol || 'BTS'} />
                 <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')} · {formatAmount(c.amount, c.precision)} {c.symbol}</div><div className="row-sub">{c.detail} · {c.id}</div></div>
                 <span className="ghost">{t('管理', 'Manage')}</span>
               </button>
             ))}
+            <h3>{t('我的闪电贷资金池', 'My flash-loan funds')}</h3>
+            <button type="button" className="pos-row" data-testid="overview-flash" onClick={() => s.go('flash', { mode: 'mine' })}>
+              <AssetIcon symbol="BTS" />
+              <div><div className="row-title">{t('我的资金池', 'My funds')}</div><div className="row-sub">{flashCount} {t('个', '')}</div></div>
+              <span className="ghost">{t('管理', 'Manage')}</span>
+            </button>
+            <h3>{t('进行中的哈希时间锁', 'Open hash time locks')}</h3>
+            <button type="button" className="pos-row" data-testid="overview-htlc" onClick={() => s.go('htlc', { mode: 'list' })}>
+              <AssetIcon symbol="BTS" />
+              <div><div className="row-title">{t('哈希时间锁', 'Hash time locks')}</div><div className="row-sub">{htlcCount} {t('笔进行中', 'open')}</div></div>
+              <span className="ghost">{t('管理', 'Manage')}</span>
+            </button>
+            <h3>{t('待处理提案', 'Open proposals')}</h3>
+            <button type="button" className="pos-row" data-testid="overview-proposals" onClick={() => s.go('proposals')}>
+              <AssetIcon symbol="BTS" />
+              <div><div className="row-title">{t('提案 / 多签', 'Proposals')}</div><div className="row-sub">{proposalCount} {t('条待处理', 'open')}</div></div>
+              <span className="ghost">{t('管理', 'Manage')}</span>
+            </button>
+            <h3>{t('定期提款授权', 'Withdrawal permissions')}</h3>
+            <button type="button" className="pos-row" data-testid="overview-withdraw" onClick={() => s.go('withdraw', { mode: 'given' })}>
+              <AssetIcon symbol="BTS" />
+              <div><div className="row-title">{t('定期提款', 'Withdrawals')}</div><div className="row-sub">{withdrawCount} {t('条授权', 'permissions')}</div></div>
+              <span className="ghost">{t('管理', 'Manage')}</span>
+            </button>
             <h3>{t('挂单', 'Open orders')}</h3>
             {data.orders.length === 0 ? <p className="muted">{t('没有挂单', 'No open orders')}</p> : data.orders.map((o) => (
               <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{formatAmount(o.sell, o.sellPrecision)} {o.sellSymbol} · {o.id}</div></div></div>

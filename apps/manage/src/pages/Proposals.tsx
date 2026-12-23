@@ -3,10 +3,13 @@ import { parseAmount } from '../../../../src/lib/amount';
 import { cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { expirationFromHead, formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { AuthEditor } from '../components/auth';
-import { AccountAvatar, AmountField, AssetPickerField, CapsuleTabs, Pager, SubmitHint, TextField, confirmAction } from '../components/ui';
+import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { PROPOSABLE_OPS } from '../../../../src/lib/defi-ops';
 import { OPS_BY_NAME } from '../../../../src/lib/ops';
-import { loadAccountObject, lookupAccount, type AssetRef } from '../lib/data';
+import { loadVestingBalances, type VestingRowView } from '../../../../src/background/extra-data';
+import { manageChain } from '../lib/chain-client';
+import { loadAccountObject, lookupAccount, lookupAsset, type AssetRef } from '../lib/data';
+import { formatAmount } from '../../../../src/lib/amount';
 import { useLang, useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
 import { loadProposalParams, loadProposals, type ManageProposal } from '../lib/proposal-data';
@@ -115,10 +118,12 @@ export function ProposalsPage() {
 function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy: (v: boolean) => void; err: string | null; setErr: (v: string | null) => void }) {
   const t = useT();
   const s = useSession();
+  const submitText = useSubmitText();
   const [kind, setKind] = useState<'transfer' | 'authority' | 'issue' | 'reserve' | 'override' | 'settle' | 'vesting' | 'committee' | 'other'>('transfer');
   const [issueTo, setIssueTo] = useState('');
   const [ovFrom, setOvFrom] = useState('');
   const [vestingId, setVestingId] = useState('');
+  const [vestingRows, setVestingRows] = useState<VestingRowView[]>([]);
   const [committeeUrl, setCommitteeUrl] = useState('');
   const [otherName, setOtherName] = useState('limit_order_cancel');
   const [otherJson, setOtherJson] = useState('{\n  "fee_paying_account": "",\n  "order": "1.7.0",\n  "extensions": []\n}');
@@ -137,6 +142,10 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
 
   useEffect(() => { void loadProposalParams().then(setParams).catch(() => setParams(null)); }, [s.network]);
   useEffect(() => { if (s.viewed && !from) setFrom(s.viewed.name); }, [s.viewed?.name]);
+  useEffect(() => {
+    if (!s.viewed || kind !== 'vesting') { setVestingRows([]); return; }
+    void loadVestingBalances(manageChain, s.viewed.id).then((book) => setVestingRows(book.rows.filter((r) => BigInt(r.total) > 0n)), () => setVestingRows([]));
+  }, [s.viewed?.id, s.network, s.refreshKey, kind]);
   const committeeTarget = kind === 'authority'
     ? loaded?.id === '1.2.0' || loaded?.name === 'committee-account'
     : ['committee-account', '1.2.0'].includes(from.trim().toLowerCase());
@@ -210,7 +219,7 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
         inner = ['asset_settle', { fee: FEE, account: s.viewed.id, amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id }, extensions: [] }];
       } else if (kind === 'vesting') {
         if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
-        if (!/^1\.13\.\d+$/.test(vestingId.trim())) throw new Error(t('锁仓余额 ID 无效', 'Vesting balance id is invalid'));
+        if (!/^1\.13\.\d+$/.test(vestingId.trim())) throw new Error(t('请从当前账户的锁仓余额中选择一条', 'Choose a vesting balance from this account'));
         inner = ['vesting_balance_withdraw', { fee: FEE, vesting_balance: vestingId.trim(), owner: s.viewed.id, amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id } }];
       } else if (kind === 'committee') {
         inner = ['committee_member_create', { fee: FEE, committee_member_account: s.viewed.id, url: committeeUrl.trim() }];
@@ -263,8 +272,22 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
         </>
       ) : kind === 'vesting' ? (
         <>
-          <TextField label={t('锁仓余额 ID', 'Vesting balance id')} value={vestingId} onChange={setVestingId} placeholder="1.13.x" />
-          <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} />
+          <p className="muted">{t('从当前账户的锁仓余额中选择，不必手填 1.13.x。', 'Choose from this account’s vesting balances. You do not need to type a 1.13.x id.')}</p>
+          <div className="picker" data-testid="proposal-vesting-list">
+            {vestingRows.length === 0 ? <EmptyState text={t('当前账户没有锁仓余额。', 'This account has no vesting balances.')} testid="proposal-vesting-empty" /> : vestingRows.map((r) => (
+              <button key={r.id} type="button" className={`pick-row ${vestingId === r.id ? 'on' : ''}`} data-testid="proposal-vesting-row" onClick={() => {
+                setVestingId(r.id);
+                setAmount(formatAmount(r.withdrawable, r.precision).replace(/,/g, ''));
+                void lookupAsset(r.assetId).then((a) => { if (a) setAsset({ id: a.id, symbol: a.symbol, precision: a.precision }); }).catch(() => setAsset({ id: r.assetId, symbol: r.symbol, precision: r.precision }));
+              }}>
+                <AssetIcon symbol={r.symbol} />
+                <div>
+                  <div className="row-title">{r.symbol} · {formatAmount(r.withdrawable, r.precision)}</div>
+                  <div className="row-sub">{r.id} · {t('总额', 'Total')} {formatAmount(r.total, r.precision)}</div>
+                </div>
+              </button>
+            ))}
+          </div>
           <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} />
         </>
       ) : kind === 'committee' ? (
@@ -299,7 +322,7 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
       {kind === 'authority' && !committeeTarget ? <p className="small muted">{t('修改权限默认审核期 1 小时。批准足够后链上自动执行。', 'Permission changes default to a 1 hour review. The proposal executes once approvals are enough.')}</p> : null}
       {kind === 'transfer' && !committeeTarget ? <p className="small muted">{t('批准足够后链上自动执行。', 'The proposal executes once approvals are enough.')}</p> : null}
       {err ? <div className="banner bad">{err}</div> : null}
-      <div className="actions"><button type="button" className="primary" data-testid="proposal-continue" disabled={!s.canSign || busy} onClick={() => void submit()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+      <div className="actions"><button type="button" className="primary" data-testid="proposal-continue" disabled={!s.canSign || busy} onClick={() => void submit()}>{submitText}</button></div>
       <SubmitHint hint={!s.canSign ? s.signHint : null} />
     </section>
   );

@@ -2,13 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { applyDeltas, asBig, collateralRatioX1000, formatRatioPct, percentToRatio } from '../../../../src/lib/smartcoin';
 import { buildAssetSettle, estimateSettlePayout } from '../../../../src/lib/holder-ops';
-import { loadFull, loadSmartMarket, searchBitassets, settleBlocked, type AssetRef, type SmartMarket } from '../lib/data';
+import { loadFull, loadOverview, loadSmartMarket, searchBitassets, settleBlocked, type AssetRef, type CallRow, type SmartMarket } from '../lib/data';
 import { loadPendingSettles, type PendingSettleRow } from '../lib/account-lists';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { AmountField, AssetIcon, CapsuleTabs, TextField } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, EmptyState, TextField, useSubmitText } from '../components/ui';
 
 type Mode = 'borrow' | 'repay' | 'add' | 'remove' | 'tcr' | 'bid' | 'settle';
 
@@ -16,10 +16,11 @@ export function StablecoinPage() {
   const t = useT();
   const { lang } = useLang();
   const s = useSession();
+  const submitText = useSubmitText();
   const [hits, setHits] = useState<AssetRef[]>([]);
   const [query, setQuery] = useState('');
   const [assetId, setAssetId] = useState(s.route.asset);
-  const [mode, setMode] = useState<Mode>((s.route.mode as Mode) || 'borrow');
+  const [mode, setMode] = useState<Mode>((s.route.mode as Mode) || 'repay');
   const [market, setMarket] = useState<SmartMarket | null>(null);
   const [col, setCol] = useState('');
   const [debt, setDebt] = useState('');
@@ -28,9 +29,22 @@ export function StablecoinPage() {
   const [pos, setPos] = useState<{ collateral: string; debt: string } | null>(null);
   const [bal, setBal] = useState('0');
   const [pending, setPending] = useState<PendingSettleRow[]>([]);
+  const [mine, setMine] = useState<CallRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(!s.route.asset);
 
+  useEffect(() => {
+    if (!s.viewed) { setMine([]); return; }
+    void loadOverview(s.viewed).then((d) => {
+      setMine(d.calls);
+      if (!assetId && d.calls.length === 1) {
+        setAssetId(d.calls[0]!.debt.id);
+        setMode('repay');
+        setSearchOpen(false);
+      }
+    }).catch(() => setMine([]));
+  }, [s.viewed?.id, s.network, s.refreshKey]);
   useEffect(() => {
     const timer = setTimeout(() => {
       void searchBitassets(query).then((rows) => {
@@ -40,8 +54,8 @@ export function StablecoinPage() {
     }, 180);
     return () => clearTimeout(timer);
   }, [s.network, query]);
-  useEffect(() => { if (s.route.asset) setAssetId(s.route.asset); }, [s.route.asset]);
-  useEffect(() => { if (s.route.mode) setMode(s.route.mode as Mode); }, [s.route.mode]);
+  useEffect(() => { if (s.route.asset) { setAssetId(s.route.asset); setSearchOpen(false); } }, [s.route.asset]);
+  useEffect(() => { if (s.route.mode && ['borrow', 'repay', 'add', 'remove', 'tcr', 'bid', 'settle'].includes(s.route.mode)) setMode(s.route.mode as Mode); }, [s.route.mode]);
   useEffect(() => { setCol(''); setDebt(''); setTcr(''); setSettleAmt(''); }, [mode, assetId]);
   useEffect(() => {
     if (!assetId || !s.viewed) return;
@@ -61,6 +75,7 @@ export function StablecoinPage() {
       if (!alive) return;
       setPending(waits);
       if (m.globallySettled && mode !== 'settle' && mode !== 'bid') setMode('bid');
+      else if (!hit && mode !== 'borrow' && mode !== 'settle' && mode !== 'bid') setMode('borrow');
     })().catch((e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [assetId, s.viewed?.id, s.network, s.refreshKey]);
@@ -121,6 +136,17 @@ export function StablecoinPage() {
     ['bid', t('竞价抵押', 'Bid collateral')], ['settle', t('清算', 'Settle')],
   ];
 
+  const openMine = (row: CallRow) => {
+    setAssetId(row.debt.id);
+    setMode('repay');
+    setSearchOpen(false);
+  };
+  const openSearch = (id: string) => {
+    setAssetId(id);
+    setMode(mine.some((c) => c.debt.id === id) ? 'repay' : 'borrow');
+    setSearchOpen(false);
+  };
+
   return (
     <div className="stack" data-testid="page-stablecoin">
       <section className="card">
@@ -130,17 +156,34 @@ export function StablecoinPage() {
             <p className="muted">{t('清算是持有人发起的强制清算，只有智能币支持。', 'Settle is holder-initiated force settlement. Only smartcoins support it.')}</p>
           </div>
         </div>
-        <TextField label={t('搜索智能币', 'Search smartcoins')} value={query} onChange={setQuery} testid="smartcoin-search" placeholder="CNY / USD / 1.3.x" />
-        <div className="picker" data-testid="smartcoin-asset">
-          {hits.map((h) => (
-            <button key={h.id} type="button" className={`pick-row ${assetId === h.id ? 'on' : ''}`} onClick={() => setAssetId(h.id)}>
-              <AssetIcon symbol={h.symbol} />
-              <div><div className="row-title">{h.symbol}</div><div className="row-sub">{h.id}</div></div>
+        <h3>{t('我的债仓', 'My debt positions')}</h3>
+        <div className="picker" data-testid="smartcoin-mine" style={{ maxHeight: 'none', marginTop: 12 }}>
+          {mine.length === 0 ? <EmptyState text={t('当前账户没有债仓。可以在下面借入或清算其他智能币。', 'This account has no debt positions. Borrow or settle another smartcoin below.')} testid="smartcoin-empty" /> : mine.map((c) => (
+            <button key={c.debt.id} type="button" className={`pick-row ${assetId === c.debt.id ? 'on' : ''}`} data-testid="smartcoin-mine-row" onClick={() => openMine(c)}>
+              <AssetIcon symbol={c.debt.symbol} />
+              <div>
+                <div className="row-title">{c.debt.symbol}</div>
+                <div className="row-sub">{t('抵押', 'Collateral')} {formatAmount(c.collateral, c.backing.precision)} {c.backing.symbol} · {t('债务', 'Debt')} {formatAmount(c.debtAmount, c.debt.precision)} {c.debt.symbol} · {t('当前抵押率', 'Current ratio')} {c.crText}</div>
+              </div>
             </button>
           ))}
         </div>
       </section>
-      {!assetId ? <section className="card"><p className="muted">{t('请先选择一种稳定币。', 'Choose a stablecoin first.')}</p></section> : (
+      <section className="card">
+        <h3>{t('借入或清算其他智能币', 'Borrow or settle another smartcoin')}</h3>
+        <TextField label={t('搜索智能币', 'Search smartcoins')} value={query} onChange={(v) => { setQuery(v); setSearchOpen(true); }} testid="smartcoin-search" placeholder="CNY / USD / 1.3.x" />
+        {searchOpen || !assetId ? (
+          <div className="picker" data-testid="smartcoin-asset">
+            {hits.map((h) => (
+              <button key={h.id} type="button" className={`pick-row ${assetId === h.id ? 'on' : ''}`} onClick={() => openSearch(h.id)}>
+                <AssetIcon symbol={h.symbol} />
+                <div><div className="row-title">{h.symbol}</div><div className="row-sub">{h.id}</div></div>
+              </button>
+            ))}
+          </div>
+        ) : <div className="actions"><button type="button" className="ghost" onClick={() => setSearchOpen(true)}>{t('更换智能币', 'Change smartcoin')}</button></div>}
+      </section>
+      {!assetId ? <section className="card"><p className="muted">{t('请先选择一条债仓，或搜索一种智能币。', 'Choose a debt position, or search for a smartcoin.')}</p></section> : (
       <section className="card">
         {market ? (
           <div className="page-head">
@@ -173,7 +216,7 @@ export function StablecoinPage() {
           )}
           {err ? <div className="banner bad">{err}</div> : null}
           {mode === 'bid' && market && !market.globallySettled ? <p className="warn">{t('当前没有全局清算，不能竞价抵押。', 'There is no global settlement, so collateral cannot be bid.')}</p> : null}
-          <div className="actions"><button type="button" className="primary" data-testid="smartcoin-submit" disabled={!s.canSign || busy || !market || (mode === 'bid' && !market.globallySettled)} onClick={() => void submit()}>{busy ? t('等待钱包确认…', 'Waiting for wallet…') : t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+          <div className="actions"><button type="button" className="primary" data-testid="smartcoin-submit" disabled={!s.canSign || busy || !market || (mode === 'bid' && !market.globallySettled)} onClick={() => void submit()}>{busy ? t('等待钱包确认…', 'Waiting for wallet…') : submitText}</button></div>
         </div>
       </section>
       )}

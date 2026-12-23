@@ -2,6 +2,8 @@ import { chain } from './chain';
 import { asBig, collateralRatioX1000, formatRatioPct, isGloballySettled, type PriceLike } from '../../../../src/lib/smartcoin';
 import { settleBlockReason } from '../../../../src/lib/holder-ops';
 import type { PoolObject } from '../../../../src/lib/swap';
+import { loadCreditOffers, type CreditOfferView } from '../../../../src/background/extra-data';
+import { manageChain } from './chain-client';
 
 export interface AssetRef { id: string; symbol: string; precision: number }
 
@@ -452,6 +454,47 @@ async function pageObjects(method: string, startId: string): Promise<Array<Recor
     start = last;
   }
   return out;
+}
+
+export async function listCreditOfferObjects(): Promise<Array<Record<string, unknown>>> {
+  return pageObjects('list_credit_offers', '1.21.0');
+}
+
+export async function loadMarketCreditOffers(assetId?: string): Promise<{ offers: CreditOfferView[]; note: { unsupported: boolean; error?: string } }> {
+  if (assetId) return loadCreditOffers(manageChain, { assetId });
+  const listed = await listCreditOfferObjects().catch(() => [] as Array<Record<string, unknown>>);
+  const assetIds = [...new Set(listed.map((o) => String(o.asset_type ?? '')).filter((id) => /^1\.3\.\d+$/.test(id)))];
+  const fallback = assetIds.length ? assetIds : ['1.3.0'];
+  if (!assetIds.length) {
+    const popular = ['BTS', 'CNY', 'USD', 'BTC', 'ETH', 'GOLD', 'EUR'];
+    const rows = await chain.db<Array<Record<string, unknown> | null>>('lookup_asset_symbols', popular).catch(() => []);
+    for (const a of rows || []) if (a?.id) fallback.push(String(a.id));
+  }
+  const uniq = [...new Set(fallback)];
+  const chunks = await Promise.all(uniq.map((id) => loadCreditOffers(manageChain, { assetId: id })));
+  const seen = new Set<string>();
+  const offers: CreditOfferView[] = [];
+  let note = { unsupported: false as boolean, error: undefined as string | undefined };
+  for (const chunk of chunks) {
+    if (chunk.note.unsupported) note = { unsupported: true, error: chunk.note.error };
+    else if (chunk.note.error && !note.error) note = { unsupported: false, error: chunk.note.error };
+    for (const offer of chunk.offers) {
+      if (seen.has(offer.id)) continue;
+      seen.add(offer.id);
+      offers.push(offer);
+    }
+  }
+  return { offers, note };
+}
+
+export async function loadCommitteeMember(accountId: string): Promise<{ id: string; url: string; totalVotes: string; voteId: string } | null> {
+  try {
+    const obj = await chain.db<Record<string, unknown> | null>('get_committee_member_by_account', accountId);
+    if (!obj?.id) return null;
+    return { id: String(obj.id), url: String(obj.url ?? ''), totalVotes: String(obj.total_votes ?? 0), voteId: String(obj.vote_id ?? '') };
+  } catch {
+    return null;
+  }
 }
 
 export async function listSametFunds(): Promise<Array<{ id: string; owner: string; assetId: string; balance: string; feeRate: number; symbol?: string; precision?: number }>> {

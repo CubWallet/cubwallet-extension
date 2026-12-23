@@ -87,7 +87,11 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .banner { padding: 12px 14px; border-radius: 16px; background: #fff7e8; color: #8a5a12; }
 .banner.bad { background: #fdecee; color: var(--down); }
 .banner.ok { background: #e8f8f1; color: var(--up); }
-.picker { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow: auto; scroll-snap-type: y mandatory; scroll-padding-top: 0; }
+.banner.propose-on { background: #fff1d6; color: #8a4b08; border: 1px solid #f0c36d; font-weight: 650; }
+.empty-state { padding: 18px 4px; }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.secret-mask { letter-spacing: .18em; color: var(--muted); }
+.picker { display: flex; flex-direction: column; gap: 8px; max-height: 280px; overflow: auto; scroll-snap-type: y mandatory; scroll-padding-top: 0; margin-top: 8px; }
 .picker .pick-row { scroll-snap-align: start; scroll-snap-stop: always; }
 .auth-item { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 14px; background: #f8f9fb; }
 .auth-who { display: flex; align-items: center; gap: 10px; min-width: 0; }

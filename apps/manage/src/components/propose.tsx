@@ -18,6 +18,7 @@ export function ProposeBar() {
       </label>
       {s.propose.on ? (
         <div className="stack" style={{ marginTop: 12 }}>
+          <div className="banner propose-on" data-testid="propose-active">{t('提案模式已开启：本页提交会包装成提案，批准足够后才执行。提交成功或切换账户后会自动关闭。', 'Proposal mode is on: submits from this page are wrapped as a proposal and run after enough approvals. It turns off after a successful submit or when you switch accounts.')}</div>
           <TextField label={t('支付手续费的账户', 'Fee-paying account')} value={s.propose.payer} onChange={(v) => s.setPropose({ payer: v })} testid="propose-payer" placeholder={s.viewed.name} />
           <div className="two-col">
             <AmountField label={t('有效期（天）', 'Lifetime (days)')} value={s.propose.days} onChange={(v) => s.setPropose({ days: v })} testid="propose-days" />
