@@ -10,7 +10,7 @@ import { diffVotes } from '../src/lib/voting';
 import { opTypeName } from '../src/lib/describe';
 import { generatePreimage, hashPreimage, prepareHtlcHash } from '../src/lib/htlc';
 import { filterPoolChoices, mapPoolChoices, mapSametFunds, mapTickets } from '../src/lib/pickers';
-import { csvEscape, filterHistory, historyExportRecords, historyFacts, historySummary, historyToCsv, historyToJson, priceRatio } from '../src/lib/history-export';
+import { csvEscape, historyExportRecords, historyFacts, historySummary, historyToCsv, historyToJson, priceRatio } from '../src/lib/history-export';
 import { chainTimePlus } from '../src/lib/credit';
 import { formatProposalExpiration } from '../src/lib/proposal-wrap';
 import { feeRatePercent } from '../src/lib/defi-ops';
@@ -208,7 +208,7 @@ describe('picker mapping', () => {
   });
 });
 
-describe('history filter and csv', () => {
+describe('history csv', () => {
   const assets = { '1.3.0': { symbol: 'BTS', precision: 5 } };
   const accounts = { '1.2.9': 'alice' };
   const transfer = historyFacts(
@@ -221,18 +221,11 @@ describe('history filter and csv', () => {
     assetIds: transfer.assetIds, group: transfer.group, memo: 'say "hi", please',
   };
 
-  it('filters by group, asset, direction and date', () => {
+  it('keeps transfer facts used by history rows', () => {
     expect(transfer.amountsText).toContain('BTS');
     expect(transfer.counterparty).toBe('alice');
     expect(transfer.feeText).toContain('BTS');
     expect(transfer.group).toBe('transfer');
-    const rows = [row, { ...row, time: '2026-01-01T00:00:00', direction: 'in' as const, name: 'htlc_create', group: 'htlc', label: 'HTLC' }];
-    expect(filterHistory(rows, { direction: 'out' })).toHaveLength(1);
-    expect(filterHistory(rows, { group: 'htlc' })).toHaveLength(1);
-    expect(filterHistory(rows, { asset: 'bts' })).toHaveLength(2);
-    expect(filterHistory(rows, { asset: '1.3.121' })).toHaveLength(0);
-    expect(filterHistory(rows, { from: '2026-06-01', to: '2026-06-02' })).toHaveLength(1);
-    expect(filterHistory(rows, { from: '2026-07-01' })).toHaveLength(0);
   });
 
   it('escapes csv fields that contain commas, quotes or newlines', () => {

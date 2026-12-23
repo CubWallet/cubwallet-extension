@@ -1,26 +1,25 @@
 /**
- * History filters and CSV / JSON export. Pure: the UI passes rows it already loaded.
+ * History facts and CSV / JSON export. Pure: the UI passes rows it already loaded.
  * Decrypted memos are a field on the row, never written here.
  */
 import { OPS_BY_ID, type Operation } from './ops';
 import { historyIcon } from './history-icons';
 import { formatAmount, plainAmount } from './amount';
-import { historyTimeMs } from './pending';
 import type { HistoryEntry } from './messages';
 
-export interface HistoryGroup { id: string; zh: string; en: string; categories: string[] }
+export interface HistoryGroup { id: string; categories: string[] }
 
 export const HISTORY_GROUPS: HistoryGroup[] = [
-  { id: 'transfer', zh: '转账', en: 'Transfers', categories: ['transfer-in', 'transfer-out', 'transfer-self', 'transfer-override'] },
-  { id: 'trade', zh: '交易', en: 'Trading', categories: ['swap', 'order', 'fill', 'cancel', 'pool'] },
-  { id: 'collateral', zh: '抵押', en: 'Collateral', categories: ['collateral', 'settlement'] },
-  { id: 'credit', zh: '借贷', en: 'Credit', categories: ['credit'] },
-  { id: 'governance', zh: '治理', en: 'Governance', categories: ['governance', 'lock', 'vote'] },
-  { id: 'vesting', zh: '锁仓余额', en: 'Vesting', categories: ['vesting'] },
-  { id: 'htlc', zh: '哈希时间锁', en: 'HTLC', categories: ['htlc'] },
-  { id: 'account', zh: '账户', en: 'Account', categories: ['account', 'authority', 'membership', 'proposal', 'permission', 'memo-key'] },
-  { id: 'asset', zh: '资产', en: 'Assets', categories: ['asset', 'claim', 'flash-loan'] },
-  { id: 'other', zh: '其他', en: 'Other', categories: ['other', 'blind'] },
+  { id: 'transfer', categories: ['transfer-in', 'transfer-out', 'transfer-self', 'transfer-override'] },
+  { id: 'trade', categories: ['swap', 'order', 'fill', 'cancel', 'pool'] },
+  { id: 'collateral', categories: ['collateral', 'settlement'] },
+  { id: 'credit', categories: ['credit'] },
+  { id: 'governance', categories: ['governance', 'lock', 'vote'] },
+  { id: 'vesting', categories: ['vesting'] },
+  { id: 'htlc', categories: ['htlc'] },
+  { id: 'account', categories: ['account', 'authority', 'membership', 'proposal', 'permission', 'memo-key'] },
+  { id: 'asset', categories: ['asset', 'claim', 'flash-loan'] },
+  { id: 'other', categories: ['other', 'blind'] },
 ];
 
 export function historyGroupId(name: string, direction?: 'in' | 'out' | 'self', op?: [number, Record<string, unknown>]): string {
@@ -303,47 +302,6 @@ export interface HistoryFilterInput {
   block_num?: number;
   brief?: string;
   summary?: string;
-}
-
-export interface HistoryFilter {
-  group?: string;
-  /** Matches an asset id or a symbol inside the amount text. */
-  asset?: string;
-  direction?: '' | 'in' | 'out';
-  from?: string;
-  to?: string;
-}
-
-function dayStart(isoDate: string): number | null {
-  if (!isoDate) return null;
-  const ms = Date.parse(`${isoDate}T00:00:00Z`);
-  return Number.isFinite(ms) ? ms : null;
-}
-
-export function filterHistory<T extends HistoryFilterInput>(rows: T[], f: HistoryFilter): T[] {
-  const asset = (f.asset ?? '').trim().toLowerCase();
-  const from = f.from ? dayStart(f.from) : null;
-  const to = f.to ? dayStart(f.to) : null;
-  const toEnd = to == null ? null : to + 86400_000 - 1;
-  return rows.filter((r) => {
-    const group = r.group || historyGroupId(r.name, r.direction, r.op);
-    if (f.group && group !== f.group) return false;
-    if (f.direction === 'in' || f.direction === 'out') {
-      if (r.direction !== f.direction) return false;
-    }
-    if (asset) {
-      const ids = (r.assetIds ?? []).join(' ').toLowerCase();
-      const blob = `${ids} ${r.amountsText ?? ''} ${r.brief ?? ''} ${r.summary ?? ''}`.toLowerCase();
-      if (!blob.includes(asset)) return false;
-    }
-    if (from != null || toEnd != null) {
-      const t = historyTimeMs(r.time);
-      if (t == null) return false;
-      if (from != null && t < from) return false;
-      if (toEnd != null && t > toEnd) return false;
-    }
-    return true;
-  });
 }
 
 export interface HistoryExportRecord {
