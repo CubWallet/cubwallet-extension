@@ -40,14 +40,37 @@ export function publicKeyToString(pub: Uint8Array, prefix = 'BTS'): string {
   return prefix + base58.encode(concatBytes(pub, checksum));
 }
 
+/** Graphene's default key: 33 zero bytes. Used on-chain as "no memo / no signing key". */
+export const NULL_PUBLIC_KEY_BODY = '1111111111111111111111111111111114T1Anm';
+
+export function isNullPublicKey(s: string): boolean {
+  const m = /^([A-Z]{2,8})([1-9A-HJ-NP-Za-km-z]+)$/.exec(String(s ?? '').trim());
+  return !!m && m[2] === NULL_PUBLIC_KEY_BODY;
+}
+
 export function parsePublicKey(s: string): { prefix: string; bytes: Uint8Array } {
-  const m = /^([A-Z]{2,8})([1-9A-HJ-NP-Za-km-z]{40,60})$/.exec(s);
+  return parsePublicKeyBytes(s, false);
+}
+
+/** Same as parsePublicKey, but accepts the all-zero Graphene null key used as a memo key. */
+export function parsePublicKeyAllowNull(s: string): { prefix: string; bytes: Uint8Array } {
+  return parsePublicKeyBytes(s, true);
+}
+
+function parsePublicKeyBytes(s: string, allowNull: boolean): { prefix: string; bytes: Uint8Array } {
+  // Null key body is 39 chars because leading zero bytes encode as '1'. Normal keys are longer.
+  const m = /^([A-Z]{2,8})([1-9A-HJ-NP-Za-km-z]{39,60})$/.exec(s);
   if (!m) throw new Error(`invalid public key: ${s}`);
   const prefix = m[1] as string;
   const raw = base58.decode(m[2] as string);
   if (raw.length !== 37) throw new Error('invalid public key length');
   const pub = raw.slice(0, 33);
   if (!equalBytes(ripemd160(pub).slice(0, 4), raw.slice(33))) throw new Error('invalid public key checksum');
+  const zero = pub.every((b) => b === 0);
+  if (zero) {
+    if (!allowNull) throw new Error('invalid public key: null key');
+    return { prefix, bytes: pub };
+  }
   // throws if not on curve
   secp256k1.Point.fromBytes(pub);
   return { prefix, bytes: pub };

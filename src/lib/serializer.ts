@@ -6,7 +6,7 @@
  */
 import { bytesToHex, concatBytes, hexToBytes } from './bytes';
 import { base58 } from '@scure/base';
-import { parsePublicKey, publicKeyToString } from './keys';
+import { parsePublicKey, parsePublicKeyAllowNull, publicKeyToString } from './keys';
 import { ripemd160 } from '@noble/hashes/legacy.js';
 import { sha512 } from '@noble/hashes/sha2.js';
 
@@ -331,7 +331,7 @@ export function pair<A, B>(a: T<A>, b: T<B>): T<[A, B]> {
 
 export const publicKey: T<string> = {
   name: 'public_key',
-  write: (w, v) => w.raw(parsePublicKey(v).bytes),
+  write: (w, v) => w.raw(parsePublicKeyAllowNull(v).bytes),
   read: (r) => publicKeyToString(r.raw(33), r.prefix),
 };
 

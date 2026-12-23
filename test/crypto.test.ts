@@ -32,6 +32,7 @@ describe('key derivation (reference-wallet account+password)', () => {
     const k = randomPrivateKey();
     const s = publicKeyToString(publicKeyFromPrivate(k), 'TEST');
     expect(parsePublicKey(s).prefix).toBe('TEST');
+    expect(() => parsePublicKey('BTS1111111111111111111111111111111114T1Anm')).toThrow();
   });
 });
 

@@ -8,9 +8,11 @@ import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatAmount } from '../lib/amount';
-import { cloneAuthority, sameAuthority, type Authority, type AuthorityDiffLine } from '../lib/authority';
+import { cloneAuthority, sameAuthority, type Authority } from '../lib/authority';
+import { DiffList } from './diff-list';
 import type { AccountSecurityView, SecurityPreview, WalletState } from '../lib/messages';
 import { AuthorityEditor } from './authority-editor';
+import { AccountControlPanel } from './account-control';
 
 type Tab = 'active' | 'owner' | 'memo';
 
@@ -140,29 +142,13 @@ export function SecurityScreen({ state, accountId, onBack }: { state: WalletStat
           <button type="button" data-testid="security-reset" disabled={!changed} onClick={reset}>{t('还原', 'Reset')}</button>
           <button type="button" className="primary" data-testid="security-continue" disabled={watchOnly || !changed || previewRun.busy || !sat(owner) || !sat(active)} onClick={cont}>{previewRun.busy ? t('准备中…', 'Preparing…') : t('检查修改', 'Review changes')}</button>
         </div>
+        {view ? <AccountControlPanel state={state} accountId={accountId} accountName={view.name} watchOnly={watchOnly} hasOwnerKey={view.hasOwnerKey} onDone={() => { void reload(); }} /> : null}
       </div>
     </div>
   );
 }
 
-export function DiffList({ title, lines, names, walletPubs, testid }: { title: string; lines: AuthorityDiffLine[]; names: Record<string, string>; walletPubs: Set<string>; testid?: string }) {
-  const t = useT();
-  if (!lines.length) return null;
-  const label = (w: string) => /^1\.2\.\d+$/.test(w) ? `${names[w] ?? w} (${w})` : shortId(w, 10, 6);
-  return (
-    <div className="diff-box" data-testid={testid}>
-      <div className="diff-title">{title}</div>
-      {lines.map((l, i) => (
-        <div key={i} className={`diff-line diff-${l.kind}`}>
-          {l.kind === 'threshold' ? <>{t('阈值', 'Threshold')} {l.from} → <b>{l.to}</b></>
-            : l.kind === 'add' ? <>+ {label(l.what)} · {t('权重', 'weight')} {l.to}{walletPubs.has(l.what) ? <span className="tag ok-tag">{t('本钱包', 'wallet')}</span> : null}</>
-              : l.kind === 'remove' ? <>− {label(l.what)} · {t('权重', 'weight')} {l.from}{walletPubs.has(l.what) ? <span className="tag bad-tag">{t('本钱包', 'wallet')}</span> : null}</>
-                : <>{label(l.what)} · {t('权重', 'weight')} {l.from} → <b>{l.to}</b></>}
-        </div>
-      ))}
-    </div>
-  );
-}
+export { DiffList } from './diff-list';
 
 function SecurityConfirm({ preview, accountName, busy, error, onBack, onSubmit }: {
   preview: SecurityPreview; accountName: string; busy: boolean; error: string | null; onBack: () => void;

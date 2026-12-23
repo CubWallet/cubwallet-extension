@@ -234,6 +234,10 @@ export type UiRequest =
   | { type: 'generateAccountKey'; accountId: string; role: 'owner' | 'active' | 'memo'; walletPassword?: string }
   | ({ type: 'previewSecurityUpdate' } & SecurityUpdateRequest)
   | ({ type: 'executeSecurityUpdate'; confirmName?: string; ownerPassword?: string; losePhrase?: string } & SecurityUpdateRequest)
+  | { type: 'previewAccountControl'; accountId: string; kind: 'destroy' | 'abandon' | 'transfer'; target?: string }
+  | { type: 'executeAccountControl'; accountId: string; kind: 'destroy' | 'abandon' | 'transfer'; target?: string; confirmName?: string; ownerPassword?: string; losePhrase?: string }
+  | { type: 'previewAccountRekey'; accountId: string; mode: 'password' | 'brain' | 'wif'; secret: string }
+  | { type: 'executeAccountRekey'; accountId: string; mode: 'password' | 'brain' | 'wif'; secret: string; confirmName?: string; ownerPassword?: string; losePhrase?: string }
   | { type: 'getProposals'; accountId: string }
   | { type: 'getProposalParams' }
   | { type: 'getHomeAlerts' }
@@ -275,6 +279,10 @@ export interface SecurityPreview extends WalletOpsPreview {
   loseOwner: boolean;
   loseActive: boolean;
   losePhrase: string;
+  /** Present on destroy / abandon / transfer / rekey previews. */
+  action?: 'destroy' | 'abandon' | 'transfer' | 'rekey';
+  holder?: { id: string; name: string };
+  newPubs?: { owner: string; active: string; memo: string };
 }
 
 export interface ProposalOpView { name: string; label: string; labelEn?: string; summaryZh: string; summaryEn: string; risk: string }
