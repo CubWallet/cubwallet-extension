@@ -146,6 +146,7 @@ describe('manage operations', () => {
       main: '人民币', short_name: 'Yuan', market: 'BTS',
     });
     expect(readableDescription('1 Swedish krona')).toBe('1 Swedish krona');
+    expect(readableDescription('{"main":"","market":""}')).toBe('');
   });
 });
 

@@ -3,6 +3,7 @@ import { parseAssetDescription } from '../../../../src/lib/asset-info';
 /** Readable description text. JSON descriptions prefer the main field. */
 export function readableDescription(raw: string): string {
   const parsed = parseAssetDescription(raw);
+  if (parsed.raw.trim().startsWith('{')) return parsed.main;
   return parsed.main || raw;
 }
 
