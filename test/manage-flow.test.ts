@@ -77,11 +77,17 @@ describe('manage flow pages', () => {
     expect(withdraw).toContain('withdraw-claim-open');
     expect(withdraw).toContain('chainTimeToLocalInput(r.periodStart)');
     const perm = read('../apps/manage/src/pages/Permissions.tsx');
-    expect(perm).toContain('本次只提交当前页签的改动');
+    expect(perm).toContain('保存时只提交有改动的权限字段');
     expect(perm).toContain("tab === 'owner'");
     expect(perm).toContain("tab === 'whitelist'");
+    expect(perm).toContain('账户白名单管理');
     expect(perm).toContain('custom-op-filter');
     expect(perm).toContain('custom-enabled');
+    expect(perm).toContain('perm-reset');
+    expect(perm).not.toContain('shortKey');
+    const auth = read('../apps/manage/src/components/auth.tsx');
+    expect(auth).not.toContain('shortKey');
+    expect(auth).toContain('perm-full-key');
     const proposals = read('../apps/manage/src/pages/Proposals.tsx');
     expect(proposals).toContain('proposal-vesting-list');
     expect(proposals).not.toContain('placeholder="1.13.x"');
