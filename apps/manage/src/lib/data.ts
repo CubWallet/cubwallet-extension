@@ -4,6 +4,13 @@ import { settleBlockReason } from '../../../../src/lib/holder-ops';
 import type { PoolObject } from '../../../../src/lib/swap';
 
 export interface AssetRef { id: string; symbol: string; precision: number }
+
+/** Show the asset symbol, or the id when the chain symbol is missing. */
+export function assetLabel(symbol: unknown, id: string): string {
+  const text = typeof symbol === 'string' ? symbol.trim() : symbol == null ? '' : String(symbol).trim();
+  if (!text || text === 'undefined' || text === 'null') return id;
+  return text;
+}
 export interface AccountRef { id: string; name: string }
 
 export interface BalanceRow extends AssetRef { amount: string }
@@ -72,11 +79,11 @@ export async function lookupAsset(query: string): Promise<(AssetRef & { raw: Rec
   if (/^1\.3\.\d+$/.test(q)) {
     const rows = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [q]);
     const a = rows?.[0];
-    return a?.id ? { id: String(a.id), symbol: String(a.symbol), precision: Number(a.precision), raw: a } : null;
+    return a?.id ? { id: String(a.id), symbol: assetLabel(a.symbol, String(a.id)), precision: Number(a.precision), raw: a } : null;
   }
   const rows = await chain.db<Array<Record<string, unknown> | null>>('lookup_asset_symbols', [q.toUpperCase()]);
   const a = rows?.[0];
-  return a?.id ? { id: String(a.id), symbol: String(a.symbol), precision: Number(a.precision), raw: a } : null;
+  return a?.id ? { id: String(a.id), symbol: assetLabel(a.symbol, String(a.id)), precision: Number(a.precision), raw: a } : null;
 }
 
 export async function assetsById(ids: string[]): Promise<Record<string, AssetRef>> {
@@ -84,7 +91,7 @@ export async function assetsById(ids: string[]): Promise<Record<string, AssetRef
   const out: Record<string, AssetRef> = {};
   if (!uniq.length) return out;
   const objs = await chain.db<Array<Record<string, unknown> | null>>('get_assets', uniq);
-  for (const o of objs || []) if (o?.id) out[String(o.id)] = { id: String(o.id), symbol: String(o.symbol), precision: Number(o.precision) };
+  for (const o of objs || []) if (o?.id) out[String(o.id)] = { id: String(o.id), symbol: assetLabel(o.symbol, String(o.id)), precision: Number(o.precision) };
   return out;
 }
 
@@ -98,7 +105,8 @@ export async function accountsById(ids: string[]): Promise<Record<string, Accoun
 }
 
 function asAsset(a: Record<string, unknown>): AssetRef {
-  return { id: String(a.id), symbol: String(a.symbol), precision: Number(a.precision) };
+  const id = String(a.id);
+  return { id, symbol: assetLabel(a.symbol, id), precision: Number(a.precision) };
 }
 
 export async function searchAssets(query: string): Promise<AssetRef[]> {
@@ -253,14 +261,14 @@ export async function searchBitassets(query: string): Promise<AssetRef[]> {
   if (!q) {
     const popular = ['CNY', 'USD', 'EUR', 'GOLD', 'SILVER', 'BTC', 'RUBLE', 'JPY', 'GBP', 'CAD'];
     const r = await chain.db<Array<Record<string, unknown> | null>>('lookup_asset_symbols', popular);
-    return (r || []).filter((a) => a?.bitasset_data_id).map((a) => ({ id: String(a!.id), symbol: String(a!.symbol), precision: Number(a!.precision) }));
+    return (r || []).filter((a) => a?.bitasset_data_id).map((a) => ({ id: String(a!.id), symbol: assetLabel(a!.symbol, String(a!.id)), precision: Number(a!.precision) }));
   }
   if (/^1\.3\.\d+$/.test(q)) {
     const r = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [q]);
-    return (r || []).filter((a) => a?.bitasset_data_id).map((a) => ({ id: String(a!.id), symbol: String(a!.symbol), precision: Number(a!.precision) }));
+    return (r || []).filter((a) => a?.bitasset_data_id).map((a) => ({ id: String(a!.id), symbol: assetLabel(a!.symbol, String(a!.id)), precision: Number(a!.precision) }));
   }
   const r = await chain.db<Array<Record<string, unknown>>>('list_assets', q, 20);
-  return (r || []).filter((a) => a?.bitasset_data_id && String(a.symbol).startsWith(q)).map((a) => ({ id: String(a.id), symbol: String(a.symbol), precision: Number(a.precision) }));
+  return (r || []).filter((a) => a?.bitasset_data_id && String(a.symbol).startsWith(q)).map((a) => ({ id: String(a.id), symbol: assetLabel(a.symbol, String(a.id)), precision: Number(a.precision) }));
 }
 
 export interface SmartMarket {

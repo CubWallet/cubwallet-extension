@@ -8,7 +8,8 @@ import {
 } from '../../../../src/lib/asset-ops';
 import { tickerMid, type TickerQuote } from '../../../../src/lib/prices';
 import { chain } from '../lib/chain';
-import { accountsById, listIssuedAssets, lookupAccount, lookupAsset, searchAssets, type AccountRef, type AssetRef } from '../lib/data';
+import { accountsById, assetLabel, listIssuedAssets, lookupAccount, lookupAsset, searchAssets, type AccountRef, type AssetRef } from '../lib/data';
+import { descriptionForSubmit, readableDescription } from '../lib/description';
 import { coreExchangeFromBtsPer, coreOneToOne, settlementPrice } from '../lib/feed';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -35,6 +36,7 @@ export function AssetsPage() {
   const [editDesc, setEditDesc] = useState('');
   const [editSupply, setEditSupply] = useState('');
   const [loadedDesc, setLoadedDesc] = useState('');
+  const [loadedRawDesc, setLoadedRawDesc] = useState('');
   const [loadedSupply, setLoadedSupply] = useState('');
   const [amount, setAmount] = useState('');
   const [to, setTo] = useState('');
@@ -76,9 +78,11 @@ export function AssetsPage() {
       const prec = Number(row.precision);
       const maxWhole = plainAmount(String(opts.max_supply ?? 0), prec);
       const description = String(opts.description ?? '');
-      setEditDesc(description);
+      const readable = readableDescription(description);
+      setEditDesc(readable);
       setEditSupply(maxWhole);
-      setLoadedDesc(description);
+      setLoadedDesc(readable);
+      setLoadedRawDesc(description);
       setLoadedSupply(maxWhole);
       const names = await accountsById([String(row.issuer ?? '')]);
       setIssuer(names[String(row.issuer ?? '')] ?? null);
@@ -209,12 +213,12 @@ export function AssetsPage() {
             <div className="picker" data-testid="issued-assets">
               {shownAssets.length === 0 ? <p className="muted">{t('当前账户还没有发行资产。可以搜索其他资产。', 'This account has not issued assets yet. Search for another asset.')}</p> : shownAssets.map((a) => (
                 <button key={a.id} type="button" className={`pick-row ${selectedId === a.id ? 'on' : ''}`} onClick={() => setSelectedId(a.id)}>
-                  <AssetIcon symbol={a.symbol} />
-                  <div><div className="row-title">{a.symbol}</div><div className="row-sub">{a.id}</div></div>
+                  <AssetIcon symbol={assetLabel(a.symbol, a.id)} />
+                  <div><div className="row-title">{assetLabel(a.symbol, a.id)}</div><div className="row-sub">{a.id}</div></div>
                 </button>
               ))}
             </div>
-            {info ? <div className="hero-id"><AssetIcon symbol={String(info.symbol)} /><div><div className="row-title">{String(info.symbol)}</div><div className="row-sub">{String(info.id)} · {t('发行人', 'Issuer')} {issuer?.name ?? t('正在读取…', 'Loading…')}</div></div></div> : null}
+            {info ? <div className="hero-id"><AssetIcon symbol={assetLabel(info.symbol, String(info.id))} /><div><div className="row-title">{assetLabel(info.symbol, String(info.id))}</div><div className="row-sub">{String(info.id)} · {t('发行人', 'Issuer')} {issuer?.name ?? t('正在读取…', 'Loading…')}</div></div></div> : null}
             {tab === 'update' ? (
               <>
                 <TextField label={t('描述', 'Description')} value={editDesc} onChange={setEditDesc} />
@@ -231,7 +235,7 @@ export function AssetsPage() {
                     maxMarketFee: BigInt(String(opts.max_market_fee ?? opts.max_supply ?? 0)),
                     issuerPermissions: Number(opts.issuer_permissions ?? UIA_PERMISSION_MASK),
                     flags: Number(opts.flags ?? 0),
-                    description: unchangedDesc ? String(opts.description ?? '') : editDesc,
+                    description: descriptionForSubmit(loadedRawDesc || String(opts.description ?? ''), editDesc, loadedDesc),
                     coreExchangeRate: opts.core_exchange_rate as AssetOptionsInput['coreExchangeRate'],
                   };
                   await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);

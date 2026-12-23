@@ -5,6 +5,8 @@ import { MANAGE_SITE, manageUrl, openManage } from '../src/lib/manage-link';
 import { manageHash, parseManageLocation } from '../apps/manage/src/lib/router';
 import { namedOp } from '../apps/manage/src/lib/wallet';
 import { coreExchangeFromBtsPer, percentToMillionths, settlementPrice } from '../apps/manage/src/lib/feed';
+import { assetLabel } from '../apps/manage/src/lib/data';
+import { descriptionForSubmit, readableDescription } from '../apps/manage/src/lib/description';
 
 const home = readFileSync(join(__dirname, '../src/ui/home.tsx'), 'utf8');
 const defi = readFileSync(join(__dirname, '../src/ui/defi.tsx'), 'utf8');
@@ -63,6 +65,22 @@ describe('manage operations', () => {
   it('converts a flash-loan fee percent into millionths', () => {
     expect(percentToMillionths('1')).toBe(10000);
     expect(percentToMillionths('0.01')).toBe(100);
+  });
+
+  it('shows the asset id when a symbol is missing', () => {
+    expect(assetLabel('SEK', '1.3.111')).toBe('SEK');
+    expect(assetLabel('', '1.3.111')).toBe('1.3.111');
+    expect(assetLabel(undefined, '1.3.111')).toBe('1.3.111');
+  });
+
+  it('shows JSON asset descriptions as readable text and preserves untouched chain JSON', () => {
+    const raw = '{"main":"1 Chinese Yuan, 1元人民币","short_name":"Yuan","market":"BTS"}';
+    expect(readableDescription(raw)).toBe('1 Chinese Yuan, 1元人民币');
+    expect(descriptionForSubmit(raw, '1 Chinese Yuan, 1元人民币', '1 Chinese Yuan, 1元人民币')).toBe(raw);
+    expect(JSON.parse(descriptionForSubmit(raw, '人民币', '1 Chinese Yuan, 1元人民币'))).toEqual({
+      main: '人民币', short_name: 'Yuan', market: 'BTS',
+    });
+    expect(readableDescription('1 Swedish krona')).toBe('1 Swedish krona');
   });
 });
 
