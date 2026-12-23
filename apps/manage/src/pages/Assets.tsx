@@ -11,14 +11,15 @@ import { NULL_ACCOUNT_ID, NULL_ACCOUNT_NAME } from '../../../../src/lib/account-
 import { buildBlackholeTransfer } from '../../../../src/lib/holder-ops';
 import { tickerMid, type TickerQuote } from '../../../../src/lib/prices';
 import { chain } from '../lib/chain';
-import { accountsById, assetLabel, listIssuedAssets, loadFull, lookupAccount, lookupAsset, searchAssets, type AccountRef, type AssetRef } from '../lib/data';
+import { accountsById, assetLabel, assetsById, listIssuedAssets, loadFull, lookupAccount, lookupAsset, resolveAccountInputs, resolveAssetInputs, searchAssets, type AccountRef, type AssetRef } from '../lib/data';
+import { displayResolvedList } from '../lib/ops-build';
 import { descriptionForSubmit, readableDescription } from '../lib/description';
 import { coreExchangeFromBtsPer, coreOneToOne, settlementPrice } from '../lib/feed';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { AmountField, AssetIcon, CapsuleTabs, TextField, confirmAction } from '../components/ui';
 import { AssetBitBoxes } from '../components/asset-bits';
-import { buildAccountWhitelist, buildAssetGlobalSettle, buildOverrideTransfer, chainIds, parseIdList, WHITELIST_LISTING } from '../lib/ops-build';
+import { buildAccountWhitelist, buildAssetGlobalSettle, buildOverrideTransfer, chainIds, WHITELIST_LISTING } from '../lib/ops-build';
 
 type Tab = 'create' | 'create-mpa' | 'update' | 'issue' | 'burn' | 'blackhole' | 'fees' | 'feed' | 'issuer' | 'advanced';
 
@@ -90,6 +91,7 @@ export function AssetsPage() {
   const [newIssuer, setNewIssuer] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(true);
 
   useEffect(() => {
     if (s.route.mode === 'create-mpa') setTab('create-mpa');
@@ -142,10 +144,16 @@ export function AssetsPage() {
       setEditMaxFee(maxFeeWhole); setLoadedMaxFee(maxFeeWhole);
       setEditPerms(Number(opts.issuer_permissions ?? 0));
       setEditFlags(Number(opts.flags ?? 0));
-      const wa = chainIds(opts.whitelist_authorities).join(', ');
-      const ba = chainIds(opts.blacklist_authorities).join(', ');
-      const wm = chainIds(opts.whitelist_markets).join(', ');
-      const bm = chainIds(opts.blacklist_markets).join(', ');
+      const waIds = chainIds(opts.whitelist_authorities);
+      const baIds = chainIds(opts.blacklist_authorities);
+      const wmIds = chainIds(opts.whitelist_markets);
+      const bmIds = chainIds(opts.blacklist_markets);
+      const accLabels = await accountsById([...waIds, ...baIds]).catch(() => ({} as Record<string, AccountRef>));
+      const assetLabels = await assetsById([...wmIds, ...bmIds]).catch(() => ({} as Record<string, AssetRef>));
+      const wa = displayResolvedList(waIds, Object.fromEntries(Object.entries(accLabels).map(([id, a]) => [id, a.name])));
+      const ba = displayResolvedList(baIds, Object.fromEntries(Object.entries(accLabels).map(([id, a]) => [id, a.name])));
+      const wm = displayResolvedList(wmIds, Object.fromEntries(Object.entries(assetLabels).map(([id, a]) => [id, a.symbol])));
+      const bm = displayResolvedList(bmIds, Object.fromEntries(Object.entries(assetLabels).map(([id, a]) => [id, a.symbol])));
       setWlAuth(wa); setLoadedWlAuth(wa); setBlAuth(ba); setLoadedBlAuth(ba);
       setWlMkt(wm); setLoadedWlMkt(wm); setBlMkt(bm); setLoadedBlMkt(bm);
       if (s.viewed) {
@@ -292,15 +300,22 @@ export function AssetsPage() {
         <section className="card">
           <div className="stack">
             <h3>{t('选择资产', 'Choose an asset')}</h3>
-            <TextField label={t('搜索资产', 'Search assets')} value={assetQ} onChange={setAssetQ} testid="asset-manage-id" placeholder={t('当前账户发行的资产，或搜索其他资产', 'Assets issued by this account, or search others')} />
+            <label className="amount-field">
+              <span className="amount-label">{t('搜索资产', 'Search assets')}</span>
+              <span className="amount-box">
+                <input data-testid="asset-manage-id" value={assetQ} onChange={(e) => { setAssetQ(e.target.value); setPickerOpen(true); }} onFocus={() => setPickerOpen(true)} placeholder={t('当前账户发行的资产，或搜索其他资产', 'Assets issued by this account, or search others')} spellCheck={false} />
+              </span>
+            </label>
+            {pickerOpen || !selectedId ? (
             <div className="picker" data-testid="issued-assets">
               {shownAssets.length === 0 ? <p className="muted">{t('当前账户还没有发行资产。可以搜索其他资产。', 'This account has not issued assets yet. Search for another asset.')}</p> : shownAssets.map((a) => (
-                <button key={a.id} type="button" className={`pick-row ${selectedId === a.id ? 'on' : ''}`} onClick={() => setSelectedId(a.id)}>
+                <button key={a.id} type="button" className={`pick-row ${selectedId === a.id ? 'on' : ''}`} onClick={() => { setSelectedId(a.id); setPickerOpen(false); }}>
                   <AssetIcon symbol={assetLabel(a.symbol, a.id)} />
                   <div><div className="row-title">{assetLabel(a.symbol, a.id)}</div><div className="row-sub">{a.id}</div></div>
                 </button>
               ))}
             </div>
+            ) : null}
             {info ? <div className="hero-id"><AssetIcon symbol={assetLabel(info.symbol, String(info.id))} /><div><div className="row-title">{assetLabel(info.symbol, String(info.id))}</div><div className="row-sub">{String(info.id)} · {t('发行人', 'Issuer')} {issuer?.name ?? t('正在读取…', 'Loading…')}</div></div></div> : null}
             {tab === 'update' ? (
               <>
@@ -331,10 +346,10 @@ export function AssetsPage() {
                     flags: editFlags,
                     description: descriptionForSubmit(loadedRawDesc || String(opts.description ?? ''), editDesc, loadedDesc),
                     coreExchangeRate: opts.core_exchange_rate as AssetOptionsInput['coreExchangeRate'],
-                    whitelistAuthorities: wlAuth.trim() === loadedWlAuth.trim() ? chainIds(opts.whitelist_authorities) : parseIdList(wlAuth, 'account'),
-                    blacklistAuthorities: blAuth.trim() === loadedBlAuth.trim() ? chainIds(opts.blacklist_authorities) : parseIdList(blAuth, 'account'),
-                    whitelistMarkets: wlMkt.trim() === loadedWlMkt.trim() ? chainIds(opts.whitelist_markets) : parseIdList(wlMkt, 'asset'),
-                    blacklistMarkets: blMkt.trim() === loadedBlMkt.trim() ? chainIds(opts.blacklist_markets) : parseIdList(blMkt, 'asset'),
+                    whitelistAuthorities: wlAuth.trim() === loadedWlAuth.trim() ? chainIds(opts.whitelist_authorities) : await resolveAccountInputs(wlAuth),
+                    blacklistAuthorities: blAuth.trim() === loadedBlAuth.trim() ? chainIds(opts.blacklist_authorities) : await resolveAccountInputs(blAuth),
+                    whitelistMarkets: wlMkt.trim() === loadedWlMkt.trim() ? chainIds(opts.whitelist_markets) : await resolveAssetInputs(wlMkt),
+                    blacklistMarkets: blMkt.trim() === loadedBlMkt.trim() ? chainIds(opts.blacklist_markets) : await resolveAssetInputs(blMkt),
                     extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
                   };
                   await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);
@@ -470,11 +485,11 @@ export function AssetsPage() {
               <>
                 <div className="subcard">
                   <h3>{t('白名单与黑名单', 'Whitelist and blacklist')}</h3>
-                  <TextField label={t('白名单账户 ID', 'Whitelist authority ids')} value={wlAuth} onChange={setWlAuth} testid="asset-wl-auth" />
-                  <TextField label={t('黑名单账户 ID', 'Blacklist authority ids')} value={blAuth} onChange={setBlAuth} testid="asset-bl-auth" />
-                  <TextField label={t('白名单市场资产 ID', 'Whitelist market asset ids')} value={wlMkt} onChange={setWlMkt} />
-                  <TextField label={t('黑名单市场资产 ID', 'Blacklist market asset ids')} value={blMkt} onChange={setBlMkt} />
-                  <p className="small muted">{t('保存时会连同当前参数一起提交，未改动的名单保持原样。', 'Saving submits these lists with the current options. Unchanged lists stay as they are.')}</p>
+                  <TextField label={t('白名单账户（账户名或 1.2.x，逗号分隔）', 'Whitelist accounts (name or 1.2.x, comma-separated)')} value={wlAuth} onChange={setWlAuth} testid="asset-wl-auth" />
+                  <TextField label={t('黑名单账户（账户名或 1.2.x，逗号分隔）', 'Blacklist accounts (name or 1.2.x, comma-separated)')} value={blAuth} onChange={setBlAuth} testid="asset-bl-auth" />
+                  <TextField label={t('白名单市场（资产符号或 1.3.x，逗号分隔）', 'Whitelist markets (symbol or 1.3.x, comma-separated)')} value={wlMkt} onChange={setWlMkt} testid="asset-wl-mkt" />
+                  <TextField label={t('黑名单市场（资产符号或 1.3.x，逗号分隔）', 'Blacklist markets (symbol or 1.3.x, comma-separated)')} value={blMkt} onChange={setBlMkt} testid="asset-bl-mkt" />
+                  <p className="small muted">{t('可填写账户名或资产符号。保存前会解析成链上 ID；找不到时会提示具体名称。', 'Enter account names or asset symbols. They are resolved to chain ids before submit.')}</p>
                   <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
                     const a = needAsset();
                     const opts = a.options as Record<string, unknown>;
@@ -486,10 +501,10 @@ export function AssetsPage() {
                       flags: Number(opts.flags ?? 0),
                       description: String(opts.description ?? ''),
                       coreExchangeRate: opts.core_exchange_rate as AssetOptionsInput['coreExchangeRate'],
-                      whitelistAuthorities: parseIdList(wlAuth, 'account'),
-                      blacklistAuthorities: parseIdList(blAuth, 'account'),
-                      whitelistMarkets: parseIdList(wlMkt, 'asset'),
-                      blacklistMarkets: parseIdList(blMkt, 'asset'),
+                      whitelistAuthorities: await resolveAccountInputs(wlAuth),
+                      blacklistAuthorities: await resolveAccountInputs(blAuth),
+                      whitelistMarkets: await resolveAssetInputs(wlMkt),
+                      blacklistMarkets: await resolveAssetInputs(blMkt),
                       extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
                     };
                     await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);

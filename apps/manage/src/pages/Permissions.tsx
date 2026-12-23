@@ -3,14 +3,14 @@ import { cloneAuthority, sameAuthority, validateAuthority, type Authority } from
 import { buildHolderAccountUpdate, holderForKind, NULL_ACCOUNT_ID, TEMP_ACCOUNT_ID } from '../../../../src/lib/account-control';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
 import type { AccountOptions } from '../../../../src/lib/voting';
-import { loadAccountObject, lookupAccount } from '../lib/data';
+import { accountsById, loadAccountObject, lookupAccount } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AuthEditor } from '../components/auth';
 import { CapsuleTabs, SubmitHint, TextField } from '../components/ui';
 import { loadCustomAuthorities, type CustomAuthView } from '../lib/account-lists';
-import { buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, toChainTime } from '../lib/ops-build';
+import { buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, firstAuthAccount, toChainTime } from '../lib/ops-build';
 import { ALL_OPS } from '../../../../src/lib/ops';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 
@@ -41,6 +41,12 @@ export function PermissionsPage() {
   const [caTo, setCaTo] = useState('');
   const [caWho, setCaWho] = useState('');
   const [caEnabled, setCaEnabled] = useState(true);
+  const [editCa, setEditCa] = useState('');
+  const [editEnabled, setEditEnabled] = useState(true);
+  const [editFrom, setEditFrom] = useState('');
+  const [editTo, setEditTo] = useState('');
+  const [editWho, setEditWho] = useState('');
+  const [loadedCa, setLoadedCa] = useState<{ enabled: boolean; from: string; to: string; who: string } | null>(null);
   const [lifetime, setLifetime] = useState<boolean | null>(null);
   const [acc, setAcc] = useState<Record<string, unknown> | null>(null);
   const [owner, setOwner] = useState<Authority | null>(null);
@@ -171,6 +177,16 @@ export function PermissionsPage() {
                   <div className="row-title">{c.id} · {ALL_OPS[c.operationType]?.label ?? c.operationType}</div>
                   <div className="row-sub">{c.enabled ? t('启用', 'Enabled') : t('停用', 'Disabled')} · {formatProposalExpiration(c.validFrom).local} → {formatProposalExpiration(c.validTo).local}</div>
                   <div className="actions">
+                    <button type="button" className="ghost" data-testid="custom-edit" disabled={busy} onClick={() => {
+                      const whoId = firstAuthAccount(c.auth);
+                      setEditCa(c.id);
+                      setEditEnabled(c.enabled);
+                      setEditFrom(c.validFrom);
+                      setEditTo(c.validTo);
+                      setEditWho(whoId);
+                      setLoadedCa({ enabled: c.enabled, from: c.validFrom, to: c.validTo, who: whoId });
+                      if (whoId) void accountsById([whoId]).then((m) => { if (m[whoId]?.name) setEditWho(m[whoId]!.name); }).catch(() => {});
+                    }}>{t('修改', 'Edit')}</button>
                     <button type="button" className="ghost" disabled={!s.canSign || busy} onClick={() => void (async () => {
                       if (!s.viewed) return;
                       setBusy(true); setErr(null);
@@ -186,6 +202,33 @@ export function PermissionsPage() {
                       finally { setBusy(false); }
                     })()}>{t('删除', 'Delete')}</button>
                   </div>
+                  {editCa === c.id ? (
+                    <div className="stack" data-testid="custom-edit-form">
+                      <p className="small muted">{t('操作类型', 'Operation type')}：{ALL_OPS[c.operationType]?.label ?? c.operationType}。{t('操作类型创建后不可修改，如需更换请新建或删除。', 'The operation type cannot be changed after creation. Create a new authority or delete this one to switch.')}</p>
+                      <label className="check-line"><input type="checkbox" checked={editEnabled} onChange={(e) => setEditEnabled(e.target.checked)} /> {t('启用', 'Enabled')}</label>
+                      <TextField label={t('授权账户（账户名或 1.2.x）', 'Authorized account (name or 1.2.x)')} value={editWho} onChange={setEditWho} testid="custom-edit-who" />
+                      <TextField label={t('开始时间 UTC', 'Valid from UTC')} value={editFrom} onChange={setEditFrom} testid="custom-edit-from" />
+                      <TextField label={t('结束时间 UTC', 'Valid to UTC')} value={editTo} onChange={setEditTo} testid="custom-edit-to" />
+                      <div className="actions"><button type="button" className="primary" data-testid="custom-edit-go" disabled={!s.canSign || busy} onClick={() => void (async () => {
+                        if (!s.viewed || !loadedCa) return;
+                        setBusy(true); setErr(null);
+                        try {
+                          const acc = await lookupAccount(editWho);
+                          if (!acc) throw new Error(t(`找不到授权账户 ${editWho}`, `Authorized account ${editWho} not found`));
+                          const nextFrom = toChainTime(editFrom);
+                          const nextTo = toChainTime(editTo);
+                          const patch: { enabled?: boolean; validFrom?: string; validTo?: string; auth?: { weight_threshold: number; account_auths: [string, number][]; key_auths: [string, number][]; address_auths: [string, number][] } } = {};
+                          if (editEnabled !== loadedCa.enabled) patch.enabled = editEnabled;
+                          if (nextFrom !== loadedCa.from) patch.validFrom = nextFrom;
+                          if (nextTo !== loadedCa.to) patch.validTo = nextTo;
+                          if (acc.id !== loadedCa.who) patch.auth = { weight_threshold: 1, account_auths: [[acc.id, 1]], key_auths: [], address_auths: [] };
+                          await s.sign([buildCustomAuthorityUpdate({ account: s.viewed.id, authorityId: c.id, ...patch })]);
+                          setEditCa('');
+                        } catch (e) { setErr((e as Error).message); }
+                        finally { setBusy(false); }
+                      })()}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>

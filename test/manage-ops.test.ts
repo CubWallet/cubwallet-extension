@@ -4,9 +4,10 @@ import { wrapAsProposal } from '../apps/manage/src/lib/propose';
 import { applyTicketShare } from '../apps/manage/src/lib/holdings';
 import {
   buildAccountWhitelist, buildAssetGlobalSettle, buildCommitteeMemberCreate, buildCustomAuthorityCreate,
-  buildOverrideTransfer, buildVestingBalanceCreate, buildWithdrawPermissionCreate, buildWorkerCreate,
-  vestingPolicy, workerInitializer,
+  buildCustomAuthorityUpdate, buildOverrideTransfer, buildVestingBalanceCreate, buildWithdrawPermissionCreate, buildWorkerCreate,
+  displayResolvedList, firstAuthAccount, vestingPolicy, workerInitializer,
 } from '../apps/manage/src/lib/ops-build';
+import { borrowerCapText, collateralPerUnitText, sameBorrowerRows, sameCollateralRows } from '../apps/manage/src/lib/credit-lists';
 import { buildAssetUpdate, defaultCoreRate } from '../src/lib/asset-ops';
 import { buildBlackholeTransfer } from '../src/lib/holder-ops';
 import { OPS_BY_NAME, normalizeOperations, serializeTransaction, deserializeTransaction, type Operation } from '../src/lib/ops';
@@ -109,5 +110,29 @@ describe('manage operation builders', () => {
 
   it('routes the withdraw section', () => {
     expect(parseManageLocation('#/withdraw/clone?network=mainnet', '')).toMatchObject({ section: 'withdraw', account: 'clone' });
+  });
+
+  it('shows readable credit collateral and borrower caps, and treats unchanged lists as the same', () => {
+    expect(collateralPerUnitText('10000', '150000', 4, 5)).toBe('1.5');
+    expect(borrowerCapText('25000', 4)).toBe('2.5');
+    const cols = [{ asset: { id: '1.3.0', symbol: 'BTS', precision: 5 }, perUnit: '1.5' }];
+    expect(sameCollateralRows(cols, [{ asset: { id: '1.3.0', symbol: 'BTS', precision: 5 }, perUnit: '1.5' }])).toBe(true);
+    expect(sameCollateralRows(cols, [{ asset: { id: '1.3.0', symbol: 'BTS', precision: 5 }, perUnit: '2' }])).toBe(false);
+    expect(sameBorrowerRows([{ name: 'alice', max: '2.5' }], [{ name: 'Alice', max: '2.5' }])).toBe(true);
+  });
+
+  it('displays resolved whitelist labels and updates only changed custom-authority fields', () => {
+    expect(displayResolvedList(['1.2.3', '1.2.9'], { '1.2.3': 'null-account' })).toBe('null-account, 1.2.9');
+    expect(firstAuthAccount({ account_auths: [['1.2.10', 1]] })).toBe('1.2.10');
+    const updated = buildCustomAuthorityUpdate({
+      account: '1.2.9', authorityId: '1.17.5', validTo: '2031-01-01T00:00:00',
+      auth: { weight_threshold: 1, account_auths: [['1.2.10', 1]], key_auths: [], address_auths: [] },
+    });
+    expect(updated[1].new_enabled).toBeUndefined();
+    expect(updated[1].new_valid_from).toBeUndefined();
+    expect(updated[1].new_valid_to).toBe('2031-01-01T00:00:00');
+    expect(updated[1].new_auth).toBeTruthy();
+    expect(updated[1]).not.toHaveProperty('operation_type');
+    expect(() => buildCustomAuthorityUpdate({ account: '1.2.9', authorityId: '1.17.5' })).toThrow(/没有要修改/);
   });
 });

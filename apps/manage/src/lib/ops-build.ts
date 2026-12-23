@@ -229,13 +229,26 @@ export function parseIdList(text: string, kind: 'account' | 'asset'): string[] {
   const re = kind === 'account' ? /^1\.2\.\d+$/ : /^1\.3\.\d+$/;
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const part of text.split(/[\s,]+/).filter(Boolean)) {
+  for (const part of text.split(/[\s,，]+/).filter(Boolean)) {
     if (!re.test(part)) throw new Error(`${part} 不是有效的${kind === 'account' ? '账户' : '资产'} ID`);
     if (seen.has(part)) continue;
     seen.add(part);
     out.push(part);
   }
   return out;
+}
+
+export function displayResolvedList(ids: string[], labels: Record<string, string>): string {
+  return ids.map((id) => labels[id] || id).join(', ');
+}
+
+export function firstAuthAccount(auth: Record<string, unknown> | null | undefined): string {
+  const rows = Array.isArray(auth?.account_auths) ? auth!.account_auths as unknown[] : [];
+  for (const row of rows) {
+    if (Array.isArray(row) && /^1\.2\.\d+$/.test(String(row[0] ?? ''))) return String(row[0]);
+    if (row && typeof row === 'object' && /^1\.2\.\d+$/.test(String((row as { 0?: unknown })[0] ?? ''))) return String((row as { 0?: unknown })[0]);
+  }
+  return '';
 }
 
 export function chainIds(raw: unknown): string[] {

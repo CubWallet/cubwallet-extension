@@ -78,6 +78,32 @@ export async function lookupAccount(query: string): Promise<AccountRef | null> {
   return a?.id ? { id: a.id, name: a.name } : null;
 }
 
+export async function resolveAccountInputs(text: string): Promise<string[]> {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of text.split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean)) {
+    const acc = await lookupAccount(part);
+    if (!acc) throw new Error(`找不到账户 ${part}`);
+    if (seen.has(acc.id)) continue;
+    seen.add(acc.id);
+    out.push(acc.id);
+  }
+  return out;
+}
+
+export async function resolveAssetInputs(text: string): Promise<string[]> {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const part of text.split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean)) {
+    const asset = await lookupAsset(part);
+    if (!asset) throw new Error(`找不到资产 ${part}`);
+    if (seen.has(asset.id)) continue;
+    seen.add(asset.id);
+    out.push(asset.id);
+  }
+  return out;
+}
+
 export async function lookupAsset(query: string): Promise<(AssetRef & { raw: Record<string, unknown> }) | null> {
   const q = query.trim();
   if (!q) return null;

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
+import { borrowerCapText, collateralPerUnitText, sameBorrowerRows, sameCollateralRows, type BorrowerEditRow, type CollateralEditRow } from '../lib/credit-lists';
 import {
   AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, creditOfferIdle, sortCreditOffers,
 } from '../../../../src/lib/credit';
@@ -251,10 +252,10 @@ function MineOffers({ offers, query, setQuery, page, setPage, busy, onSign }: {
   const [minDeal, setMinDeal] = useState('');
   const [disableDays, setDisableDays] = useState('');
   const [enabled, setEnabled] = useState(true);
-  const [colText, setColText] = useState('');
-  const [borrowerText, setBorrowerText] = useState('');
-  const [loadedCol, setLoadedCol] = useState('');
-  const [loadedBorrowers, setLoadedBorrowers] = useState('');
+  const [cols, setCols] = useState<CollateralEditRow[]>([{ asset: null, perUnit: '' }]);
+  const [borrowers, setBorrowers] = useState<BorrowerEditRow[]>([{ name: '', max: '' }]);
+  const [loadedCols, setLoadedCols] = useState<CollateralEditRow[]>([]);
+  const [loadedBorrowers, setLoadedBorrowers] = useState<BorrowerEditRow[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const shown = pageSlice(offers, clampPage(page, offers.length));
   return (
@@ -272,11 +273,18 @@ function MineOffers({ offers, query, setQuery, page, setPage, busy, onSign }: {
             </div>
             {BigInt(o.balance) !== BigInt(o.currentBalance) ? <p className="warn">{t('该报价仍有未还借款，须等全部还清后才能删除。', 'This offer still has unpaid loans. It can be deleted only after every deal is repaid.')}</p> : null}
             <div className="actions">
-              <button type="button" className="ghost" onClick={() => {
+              <button type="button" className="ghost" data-testid="credit-edit" onClick={() => {
                 setEdit(o.id); setFeeRate(millionthsToPercent(o.feeRate)); setEnabled(o.enabled); setDays(String(Math.round(o.maxDurationSeconds / 86400))); setMinDeal(formatAmount(o.minDealAmount, o.precision).replace(/,/g, '')); setDisableDays('');
-                const cols = o.collateral.map((c) => `${c.assetId}:${c.quoteAmount}`).join(', ');
-                const bors = o.borrowers.map((b) => `${b.accountId}:${b.max}`).join(', ');
-                setColText(cols); setLoadedCol(cols); setBorrowerText(bors); setLoadedBorrowers(bors);
+                const nextCols = o.collateral.length ? o.collateral.map((c) => ({
+                  asset: { id: c.assetId, symbol: c.symbol || c.assetId, precision: c.precision },
+                  perUnit: collateralPerUnitText(c.baseAmount, c.quoteAmount, o.precision, c.precision),
+                })) : [{ asset: null, perUnit: '' }];
+                const nextBorrowers = o.borrowers.length ? o.borrowers.map((b) => ({
+                  name: b.name || b.accountId,
+                  max: borrowerCapText(b.max, o.precision),
+                })) : [{ name: '', max: '' }];
+                setCols(nextCols); setLoadedCols(nextCols);
+                setBorrowers(nextBorrowers); setLoadedBorrowers(nextBorrowers);
               }}>{t('修改', 'Edit')}</button>
               <button type="button" className="danger" data-testid="credit-delete" disabled={!s.canSign || busy || BigInt(o.balance) !== BigInt(o.currentBalance)} onClick={() => {
                 if (!confirmAction(t('确认删除这个借贷报价？', 'Delete this credit offer?'))) return;
@@ -291,55 +299,79 @@ function MineOffers({ offers, query, setQuery, page, setPage, busy, onSign }: {
                 <AmountField label={t('最小成交（可空）', 'Minimum deal (optional)')} value={minDeal} onChange={setMinDeal} />
                 <AmountField label={t('自动关闭（天后，可空）', 'Auto-disable after days (optional)')} value={disableDays} onChange={setDisableDays} />
                 <CheckRow checked={enabled} onChange={() => setEnabled((v) => !v)} title={t('启用', 'Enabled')} />
-                <TextField label={t('可接受抵押（资产ID:每1单位借款所需抵押的原始数量）', 'Collateral (assetId:raw amount per 1 borrowed)')} value={colText} onChange={setColText} testid="credit-collateral-list" />
+                <div data-testid="credit-collateral-list">
+                  {cols.map((row, i) => (
+                    <div key={i} className="stack">
+                      <AssetPickerField label={t('可接受抵押', 'Acceptable collateral')} value={row.asset} onChange={(a) => setCols((cur) => cur.map((x, j) => j === i ? { ...x, asset: a } : x))} exclude={o.assetId} />
+                      {row.asset ? <AmountField label={t('每 1 单位借款需要的抵押', 'Collateral required per 1 borrowed')} value={row.perUnit} onChange={(v) => setCols((cur) => cur.map((x, j) => j === i ? { ...x, perUnit: v } : x))} unit={row.asset.symbol} icon={row.asset.symbol} /> : null}
+                      <div className="actions"><button type="button" className="ghost" onClick={() => setCols((cur) => cur.length <= 1 ? [{ asset: null, perUnit: '' }] : cur.filter((_, j) => j !== i))}>{t('删除这行抵押', 'Remove this collateral')}</button></div>
+                    </div>
+                  ))}
+                  <div className="actions"><button type="button" className="ghost" onClick={() => setCols((cur) => [...cur, { asset: null, perUnit: '' }])}>{t('添加抵押', 'Add collateral')}</button></div>
+                </div>
                 <p className="small muted">{t('可接受抵押不能为空。名单未改动时不会提交该字段，避免误清空。', 'Acceptable collateral cannot be empty. An unchanged list is not submitted, so it cannot be cleared by accident.')}</p>
-                <TextField label={t('指定借款人（账户ID:上限原始数量，空则任何人）', 'Borrowers (accountId:raw cap, empty = anyone)')} value={borrowerText} onChange={setBorrowerText} testid="credit-borrower-list" />
+                <div data-testid="credit-borrower-list">
+                  {borrowers.map((row, i) => (
+                    <div key={i} className="two-col">
+                      <TextField label={t('指定借款人（空则任何人）', 'Allowed borrower (empty = anyone)')} value={row.name} onChange={(v) => setBorrowers((cur) => cur.map((x, j) => j === i ? { ...x, name: v } : x))} />
+                      {row.name ? <AmountField label={t('该借款人上限', 'Cap for that borrower')} value={row.max} onChange={(v) => setBorrowers((cur) => cur.map((x, j) => j === i ? { ...x, max: v } : x))} /> : null}
+                      <div className="actions"><button type="button" className="ghost" onClick={() => setBorrowers((cur) => cur.length <= 1 ? [{ name: '', max: '' }] : cur.filter((_, j) => j !== i))}>{t('删除这行借款人', 'Remove this borrower')}</button></div>
+                    </div>
+                  ))}
+                  <div className="actions"><button type="button" className="ghost" onClick={() => setBorrowers((cur) => [...cur, { name: '', max: '' }])}>{t('添加借款人', 'Add borrower')}</button></div>
+                </div>
                 <div className="actions"><button type="button" className="primary" data-testid="credit-update-go" disabled={!s.canSign || busy} onClick={() => {
-                  try {
-                    const body: Record<string, unknown> = { fee: FEE, owner_account: s.viewed!.id, offer_id: o.id, extensions: [] };
-                    if (delta) body.delta_amount = { amount: parseSignedAmount(delta, o.precision).toString(), asset_id: o.assetId };
-                    if (feeRate.trim() && percentToMillionths(feeRate) !== o.feeRate) body.fee_rate = percentToMillionths(feeRate);
-                    if (days.trim()) {
-                      const sec = Math.round(Number(days) * 86400);
-                      if (!Number.isFinite(sec) || sec <= 0 || Number(days) > CREDIT_MAX_DAYS) throw new Error(t(`最长期限须在 1–${CREDIT_MAX_DAYS} 天`, `Max duration must be 1–${CREDIT_MAX_DAYS} days`));
-                      if (sec !== o.maxDurationSeconds) body.max_duration_seconds = sec;
-                    }
-                    if (minDeal.trim()) {
-                      const raw = allowZero(minDeal, o.precision).toString();
-                      if (raw !== o.minDealAmount) body.min_deal_amount = raw;
-                    }
-                    if (disableDays.trim()) {
-                      const off = Math.round(Number(disableDays) * 86400);
-                      if (!Number.isFinite(off) || off <= 0 || Number(disableDays) > CREDIT_MAX_DAYS) throw new Error(t(`自动关闭须在 1–${CREDIT_MAX_DAYS} 天`, `Auto-disable must be 1–${CREDIT_MAX_DAYS} days`));
-                      body.auto_disable_time = chainTimePlus(off);
-                    }
-                    if (enabled !== o.enabled) body.enabled = enabled;
-                    if (colText.trim() !== loadedCol.trim()) {
-                      const collateral: [string, { base: { amount: string; asset_id: string }; quote: { amount: string; asset_id: string } }][] = [];
-                      for (const part of colText.split(',').map((x) => x.trim()).filter(Boolean)) {
-                        const [assetId, quote] = part.split(':').map((x) => x.trim());
-                        if (!/^1\.3\.\d+$/.test(assetId ?? '') || !/^\d+$/.test(quote ?? '')) throw new Error(t('抵押名单格式应为 资产ID:原始数量', 'Collateral list must be assetId:rawAmount'));
-                        const prev = o.collateral.find((c) => c.assetId === assetId);
-                        collateral.push([assetId!, { base: { amount: prev?.baseAmount ?? (10n ** BigInt(o.precision)).toString(), asset_id: o.assetId }, quote: { amount: quote!, asset_id: assetId! } }]);
+                  void (async () => {
+                    try {
+                      const body: Record<string, unknown> = { fee: FEE, owner_account: s.viewed!.id, offer_id: o.id, extensions: [] };
+                      if (delta) body.delta_amount = { amount: parseSignedAmount(delta, o.precision).toString(), asset_id: o.assetId };
+                      if (feeRate.trim() && percentToMillionths(feeRate) !== o.feeRate) body.fee_rate = percentToMillionths(feeRate);
+                      if (days.trim()) {
+                        const sec = Math.round(Number(days) * 86400);
+                        if (!Number.isFinite(sec) || sec <= 0 || Number(days) > CREDIT_MAX_DAYS) throw new Error(t(`最长期限须在 1–${CREDIT_MAX_DAYS} 天`, `Max duration must be 1–${CREDIT_MAX_DAYS} days`));
+                        if (sec !== o.maxDurationSeconds) body.max_duration_seconds = sec;
                       }
-                      if (!collateral.length) throw new Error(t('可接受抵押不能为空', 'Acceptable collateral cannot be empty'));
-                      body.acceptable_collateral = collateral;
-                    }
-                    if (borrowerText.trim() !== loadedBorrowers.trim()) {
-                      const borrowers: [string, string][] = [];
-                      for (const part of borrowerText.split(',').map((x) => x.trim()).filter(Boolean)) {
-                        const [accountId, max] = part.split(':').map((x) => x.trim());
-                        if (!/^1\.2\.\d+$/.test(accountId ?? '') || !/^\d+$/.test(max ?? '')) throw new Error(t('借款人名单格式应为 账户ID:原始上限', 'Borrower list must be accountId:rawCap'));
-                        borrowers.push([accountId!, max!]);
+                      if (minDeal.trim()) {
+                        const raw = allowZero(minDeal, o.precision).toString();
+                        if (raw !== o.minDealAmount) body.min_deal_amount = raw;
                       }
-                      body.acceptable_borrowers = borrowers;
-                    }
-                    if (!body.delta_amount && body.fee_rate == null && body.max_duration_seconds == null && body.min_deal_amount == null && !body.auto_disable_time && body.enabled == null && !body.acceptable_collateral && !body.acceptable_borrowers) {
-                      throw new Error(t('没有要修改的内容', 'Nothing to update'));
-                    }
-                    setErr(null);
-                    void onSign([['credit_offer_update', body]]);
-                  } catch (e) { setErr((e as Error).message); }
+                      if (disableDays.trim()) {
+                        const off = Math.round(Number(disableDays) * 86400);
+                        if (!Number.isFinite(off) || off <= 0 || Number(disableDays) > CREDIT_MAX_DAYS) throw new Error(t(`自动关闭须在 1–${CREDIT_MAX_DAYS} 天`, `Auto-disable must be 1–${CREDIT_MAX_DAYS} days`));
+                        body.auto_disable_time = chainTimePlus(off);
+                      }
+                      if (enabled !== o.enabled) body.enabled = enabled;
+                      if (!sameCollateralRows(cols, loadedCols)) {
+                        const collateral: [string, { base: { amount: string; asset_id: string }; quote: { amount: string; asset_id: string } }][] = [];
+                        for (const row of cols) {
+                          if (!row.asset && !row.perUnit.trim()) continue;
+                          if (row.asset && !row.perUnit.trim()) throw new Error(t('已选择抵押资产，请填写每单位借款需要的抵押数量', 'A collateral asset is selected. Enter the collateral required per unit borrowed.'));
+                          if (!row.asset && row.perUnit.trim()) throw new Error(t('请选择抵押资产', 'Choose a collateral asset'));
+                          if (row.asset) {
+                            const price = collateralPriceFromPerUnit(o.assetId, o.precision, row.asset.id, row.asset.precision, parseAmount(row.perUnit, row.asset.precision));
+                            collateral.push([row.asset.id, price]);
+                          }
+                        }
+                        if (!collateral.length) throw new Error(t('可接受抵押不能为空', 'Acceptable collateral cannot be empty'));
+                        body.acceptable_collateral = collateral;
+                      }
+                      if (!sameBorrowerRows(borrowers, loadedBorrowers)) {
+                        const allowed: [string, string][] = [];
+                        for (const row of borrowers) {
+                          if (!row.name.trim()) continue;
+                          const acc = await lookupAccount(row.name);
+                          if (!acc) throw new Error(t(`找不到借款人 ${row.name}`, `Borrower ${row.name} not found`));
+                          allowed.push([acc.id, (row.max.trim() ? parseAmount(row.max, o.precision) : 0n).toString()]);
+                        }
+                        body.acceptable_borrowers = allowed;
+                      }
+                      if (!body.delta_amount && body.fee_rate == null && body.max_duration_seconds == null && body.min_deal_amount == null && !body.auto_disable_time && body.enabled == null && !body.acceptable_collateral && !body.acceptable_borrowers) {
+                        throw new Error(t('没有要修改的内容', 'Nothing to update'));
+                      }
+                      setErr(null);
+                      await onSign([['credit_offer_update', body]]);
+                    } catch (e) { setErr((e as Error).message); }
+                  })();
                 }}>{t('提交到钱包确认', 'Submit for wallet confirmation')}</button></div>
               </div>
             ) : null}
