@@ -1,16 +1,196 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { formatAmount } from '../../../../src/lib/amount';
-import { AmountField, AssetIcon, AssetPickerField, EmptyState, SubmitHint, confirmAction, useSubmitText } from '../components/ui';
+import { formatAmount, plainAmount } from '../../../../src/lib/amount';
+import { AmountField, AssetPickerField, CapsuleTabs, EmptyState, SubmitHint, confirmAction, useSubmitText } from '../components/ui';
 import { lookupAsset, type AssetRef } from '../lib/data';
-import { estimateGridFees, loadGridConfigs, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { estimateGridFees, loadAccountAssetBalances, loadGridConfigs, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { gridNftDataUri } from '../lib/grid-nft';
+import { isGridNftPreview, previewGridPositions } from '../lib/grid-preview';
 import {
-  GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, buildGridConfig, buildGridOperations, cancelGridOperations,
-  groupOrdersByGrid, newGridId, planGrid, type GridConfig, type GridPlan, type LiveGridOrder,
+  GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, buildGridConfig, buildGridOperations,
+  computeGridEarnings, decreaseGridOperations, deleteGridOperations, groupOrdersByGrid,
+  inPriceRange, increaseGridOperations, lockedFromOrders, newGridId, nextGridSeq,
+  normalizeGridConfig, planGridFromDeposits, planRemainingGrid, previewDecrease, rangeRatio,
+  scaledPriceText, type GridConfig, type GridPlan, type GridPosition, type LiveGridOrder,
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
+import { formatMoney, loadFiatPrices } from '../lib/valuation';
+
+type DetailTab = 'earn' | 'increase' | 'decrease' | 'delete';
 
 export function PoolGridPanel() {
+  const t = useT();
+  const s = useSession();
+  const preview = isGridNftPreview();
+  const creating = s.route.mode === 'custom-create';
+  const detailId = /^[0-9a-f]{32}$/.test(s.route.pool) ? s.route.pool : '';
+  const [configs, setConfigs] = useState<GridConfig[]>([]);
+  const [orders, setOrders] = useState<LiveGridOrder[]>([]);
+  const [symbols, setSymbols] = useState<Record<string, AssetRef>>({});
+  const [prices, setPrices] = useState<Record<string, string>>({});
+  const [balances, setBalances] = useState<Record<string, string>>({});
+  const [fiat, setFiat] = useState<Record<string, number | null>>({});
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (preview) {
+      const mock = previewGridPositions();
+      setConfigs(mock.positions.map((p) => p.config));
+      setOrders(mock.orders);
+      setBalances(mock.balances);
+      setPrices({ '1.3.0/1.3.113': mock.price });
+      setSymbols({
+        '1.3.0': { id: '1.3.0', symbol: 'BTS', precision: 5 },
+        '1.3.113': { id: '1.3.113', symbol: 'CNY', precision: 4 },
+      });
+      return;
+    }
+    if (!s.viewed) { setConfigs([]); setOrders([]); setBalances({}); return; }
+    void Promise.all([loadGridConfigs(s.viewed.id), loadLiveGridOrders(s.viewed.id), loadAccountAssetBalances(s.viewed.id)]).then(([c, o, b]) => {
+      setConfigs(c);
+      setOrders(o);
+      setBalances(b);
+    }).catch(() => { setConfigs([]); setOrders([]); setBalances({}); });
+  }, [s.viewed?.id, s.network, s.refreshKey, preview]);
+
+  useEffect(() => {
+    if (preview) return;
+    const ids = [...new Set([
+      ...configs.flatMap((c) => [c.base, c.quote]),
+      ...orders.flatMap((o) => [o.sellAsset, o.receiveAsset]),
+    ])];
+    if (!ids.length) return;
+    void Promise.all(ids.map((id) => lookupAsset(id))).then((rows) => {
+      const next: Record<string, AssetRef> = {};
+      for (const row of rows) if (row) next[row.id] = { id: row.id, symbol: row.symbol, precision: row.precision };
+      setSymbols(next);
+    }).catch(() => {});
+  }, [configs, orders, preview]);
+
+  const groups = useMemo(() => groupOrdersByGrid(orders, configs), [orders, configs]);
+  const positions = useMemo(() => {
+    const sorted = [...configs].sort((a, b) => ((a.seq ?? 0) - (b.seq ?? 0)) || (a.created - b.created) || a.id.localeCompare(b.id));
+    return sorted.map((config, i) => {
+      const group = groups.find((g) => g.config?.id === config.id);
+      const locked = lockedFromOrders(group?.orders ?? [], config.base, config.quote);
+      return normalizeGridConfig(config, { amountA: locked.amountA, amountB: locked.amountB, seq: config.seq ?? i + 1 });
+    });
+  }, [configs, groups]);
+
+  useEffect(() => {
+    if (preview) return;
+    const pairs = [...new Set(positions.map((p) => `${p.pair.assetA}/${p.pair.assetB}`))];
+    void Promise.all(pairs.map(async (key) => {
+      const [a, b] = key.split('/');
+      const base = symbols[a!] ?? await lookupAsset(a!);
+      const quote = symbols[b!] ?? await lookupAsset(b!);
+      if (!base || !quote) return [key, ''] as const;
+      const price = await loadPairPrice(base, quote);
+      return [key, price ?? ''] as const;
+    })).then((rows) => {
+      setPrices((cur) => ({ ...cur, ...Object.fromEntries(rows.filter((r) => r[1])) }));
+    }).catch(() => {});
+  }, [positions, symbols, preview, s.network]);
+
+  useEffect(() => {
+    const rows = Object.values(symbols).map((a) => ({ ...a, amount: String(10 ** a.precision) }));
+    if (!rows.length) return;
+    void loadFiatPrices(rows, s.currency).then((priced) => {
+      const next: Record<string, number | null> = {};
+      for (const row of priced.rows) next[row.id] = row.units > 0 && row.fiat != null ? row.fiat / row.units : row.fiat;
+      setFiat(next);
+    }).catch(() => setFiat({}));
+  }, [symbols, s.currency, s.network]);
+
+  const openList = () => s.go('pools', { mode: 'custom', pool: '' });
+  const openCreate = () => s.go('pools', { mode: 'custom-create', pool: '' });
+  const openDetail = (id: string) => s.go('pools', { mode: 'custom', pool: id });
+
+  if (creating) {
+    return <CreatePositionForm usedMarks={[...orders.map((o) => o.mark), ...configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i))]} nextSeq={nextGridSeq(configs)} balances={balances} onBack={openList} preview={preview} />;
+  }
+
+  const selected = positions.find((p) => p.id === detailId) ?? null;
+  if (detailId && selected) {
+    const group = groups.find((g) => g.config?.id === selected.id);
+    return (
+      <PositionDetail
+        position={selected}
+        orders={group?.orders ?? []}
+        symbols={symbols}
+        price={prices[`${selected.pair.assetA}/${selected.pair.assetB}`] ?? ''}
+        balances={balances}
+        fiat={fiat}
+        onBack={openList}
+        preview={preview}
+        err={err}
+        setErr={setErr}
+      />
+    );
+  }
+
+  return (
+    <div className="stack" data-testid="pool-grid">
+      <section className="card stack">
+        <div className="page-head">
+          <div>
+            <h3>{t('自定义区间 · 仓位 NFT', 'Custom range · Position NFTs')}</h3>
+            <p className="muted">{t('1 个仓位 NFT 对应 1 个网格策略。底层用限价单网格模拟 Uniswap V3 自定义区间，仓位元数据写在链上 custom 记录里。', 'One position NFT is one grid strategy. Limit orders simulate a Uniswap V3 custom range, and position metadata is stored in an on-chain custom record.')}</p>
+          </div>
+          <button type="button" className="primary" data-testid="grid-nft-create" onClick={openCreate}>{t('新建仓位 NFT', 'New position NFT')}</button>
+        </div>
+        <p className="pool-note">{t('现价下方挂买单，上方挂卖单。一格成交后，链上自动止盈会挂出反向单。价格跑出区间时，仓位会变成单边资产。', 'Bids sit below the current price and asks sit above it. After a cell fills, the chain places the reverse order. If price leaves the range, the position becomes one-sided.')}</p>
+      </section>
+      {positions.length === 0 ? <section className="card"><EmptyState text={t('当前账户还没有自定义区间仓位。', 'This account has no custom-range positions yet.')} action={t('新建仓位 NFT', 'New position NFT')} onAction={openCreate} testid="grid-empty" /></section> : (
+        <div className="nft-grid" data-testid="grid-nft-list">
+          {positions.map((position) => {
+            const group = groups.find((g) => g.config?.id === position.id);
+            const live = group?.orders ?? [];
+            const locked = lockedFromOrders(live, position.pair.assetA, position.pair.assetB);
+            const base = symbols[position.pair.assetA];
+            const quote = symbols[position.pair.assetB];
+            const price = prices[`${position.pair.assetA}/${position.pair.assetB}`] ?? '';
+            const inRange = price ? inPriceRange(price, position.config.min_price, position.config.max_price) : false;
+            const value = fiatValue(locked.amountA, base, locked.amountB, quote, fiat);
+            let excess = '';
+            try {
+              if (price && base && quote) {
+                const earn = computeGridEarnings({
+                  lockedA: locked.amountA, lockedB: locked.amountB,
+                  depositedA: position.depositedA, depositedB: position.depositedB,
+                  withdrawnA: position.withdrawnA, withdrawnB: position.withdrawnB,
+                  currentPrice: price, precisionA: base.precision, precisionB: quote.precision,
+                });
+                excess = `${earn.excessQuote >= 0 ? '+' : ''}${earn.excessQuote.toFixed(2)} ${quote.symbol}`;
+              }
+            } catch { /* price missing */ }
+            return (
+              <button key={position.id} type="button" className="nft-card" data-testid="grid-nft-card" onClick={() => openDetail(position.id)}>
+                <img className="nft-art" alt="" src={gridNftDataUri({
+                  seq: position.seq, shortId: position.shortId,
+                  pair: `${base?.symbol ?? position.pair.assetA}/${quote?.symbol ?? position.pair.assetB}`,
+                  minPrice: position.minPrice, maxPrice: position.maxPrice,
+                  gridCount: position.gridCount, spreadBps: position.spreadBps, inRange,
+                })} />
+                <div className="nft-meta">
+                  <div className="row-title">{base?.symbol ?? position.pair.assetA}/{quote?.symbol ?? position.pair.assetB} · #{position.seq}</div>
+                  <div className="row-sub">{t('总估值', 'Value')} {formatMoney(value, s.currency)}</div>
+                  <div className="row-sub">{t('锁定', 'Locked')} {formatAmount(locked.amountA, base?.precision ?? 5)} {base?.symbol ?? ''} · {formatAmount(locked.amountB, quote?.precision ?? 4)} {quote?.symbol ?? ''}</div>
+                  <div className="row-sub">{t('网格收益', 'Grid PnL')} {excess || '—'}</div>
+                  <div className="row-sub">{t(`活跃挂单 ${live.length}`, `${live.length} open orders`)}</div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CreatePositionForm({ usedMarks, nextSeq, balances, onBack, preview }: {
+  usedMarks: number[]; nextSeq: number; balances: Record<string, string>; onBack: () => void; preview: boolean;
+}) {
   const t = useT();
   const s = useSession();
   const submitText = useSubmitText();
@@ -20,13 +200,11 @@ export function PoolGridPanel() {
   const [maxPrice, setMaxPrice] = useState('');
   const [currentPrice, setCurrentPrice] = useState('');
   const [gridN, setGridN] = useState('8');
-  const [quotePerGrid, setQuotePerGrid] = useState('');
+  const [amountA, setAmountA] = useState('');
+  const [amountB, setAmountB] = useState('');
   const [plan, setPlan] = useState<GridPlan | null>(null);
   const [planErr, setPlanErr] = useState<string | null>(null);
   const [feeRaw, setFeeRaw] = useState<string | null>(null);
-  const [configs, setConfigs] = useState<GridConfig[]>([]);
-  const [orders, setOrders] = useState<LiveGridOrder[]>([]);
-  const [symbols, setSymbols] = useState<Record<string, AssetRef>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -40,8 +218,6 @@ export function PoolGridPanel() {
   useEffect(() => {
     if (!base || !quote) return;
     setCurrentPrice('');
-    setMinPrice('');
-    setMaxPrice('');
     void loadPairPrice(base, quote).then((price) => {
       if (!price) return;
       setCurrentPrice(price);
@@ -54,93 +230,57 @@ export function PoolGridPanel() {
   }, [base?.id, quote?.id, s.network]);
 
   useEffect(() => {
-    if (!s.viewed) { setConfigs([]); setOrders([]); return; }
-    void Promise.all([loadGridConfigs(s.viewed.id), loadLiveGridOrders(s.viewed.id)]).then(([c, o]) => {
-      setConfigs(c);
-      setOrders(o);
-    }).catch(() => { setConfigs([]); setOrders([]); });
-  }, [s.viewed?.id, s.network, s.refreshKey]);
-
-  useEffect(() => {
-    const ids = [...new Set([
-      ...configs.flatMap((c) => [c.base, c.quote]),
-      ...orders.flatMap((o) => [o.sellAsset, o.receiveAsset]),
-    ])];
-    if (!ids.length) return;
-    void Promise.all(ids.map((id) => lookupAsset(id))).then((rows) => {
-      const next: Record<string, AssetRef> = {};
-      for (const row of rows) if (row) next[row.id] = { id: row.id, symbol: row.symbol, precision: row.precision };
-      setSymbols(next);
-    }).catch(() => {});
-  }, [configs, orders]);
-
-  const usedMarks = useMemo(() => [
-    ...orders.map((o) => o.mark),
-    ...configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i)),
-  ], [orders, configs]);
-
-  useEffect(() => {
     setPlan(null);
     setFeeRaw(null);
-    if (!base || !quote || !minPrice || !maxPrice || !currentPrice || !quotePerGrid) { setPlanErr(null); return; }
+    if (!base || !quote || !minPrice || !maxPrice || !currentPrice || (!amountA && !amountB)) { setPlanErr(null); return; }
     try {
       const markBase = allocateMarkBase(usedMarks, Math.floor(Number(gridN) || 0));
-      const next = planGrid({ base, quote, minPrice, maxPrice, currentPrice, gridN: Number(gridN), quotePerGrid, markBase });
+      const next = planGridFromDeposits({ base, quote, minPrice, maxPrice, currentPrice, gridN: Number(gridN), depositA: amountA, depositB: amountB, markBase });
       setPlan(next);
       setPlanErr(null);
       if (s.viewed) {
-        const config = buildGridConfig(next, '0'.repeat(32), 0);
+        const config = buildGridConfig(next, '0'.repeat(32), 0, { seq: nextSeq });
         void estimateGridFees(buildGridOperations(next, s.viewed.id, config)).then(setFeeRaw);
       }
     } catch (e) {
       setPlanErr((e as Error).message);
     }
-  }, [base, quote, minPrice, maxPrice, currentPrice, gridN, quotePerGrid, usedMarks, s.viewed?.id]);
-
-  const groups = useMemo(() => groupOrdersByGrid(orders, configs), [orders, configs]);
+  }, [base, quote, minPrice, maxPrice, currentPrice, gridN, amountA, amountB, usedMarks, s.viewed?.id, nextSeq]);
 
   const submit = async () => {
     if (!s.viewed || !plan) return;
     setBusy(true); setErr(null);
     try {
       const id = newGridId();
-      const config = buildGridConfig(plan, id);
+      const config = buildGridConfig(plan, id, Math.floor(Date.now() / 1000), { seq: nextSeq });
       await s.sign(buildGridOperations(plan, s.viewed.id, config));
+      onBack();
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
-
-  const cancelGroup = async (config: GridConfig | null, rows: LiveGridOrder[]) => {
-    if (!s.viewed) return;
-    if (!confirmAction(t('确认撤掉这个网格的全部挂单？', 'Cancel every order in this grid?'))) return;
-    setBusy(true); setErr(null);
-    try {
-      await s.sign(cancelGridOperations(s.viewed.id, rows.map((r) => r.id), config));
-    } catch (e) { setErr((e as Error).message); }
-    finally { setBusy(false); }
-  };
-
-  const label = (id: string) => symbols[id]?.symbol ?? id;
-  const prec = (id: string) => symbols[id]?.precision ?? 5;
 
   return (
-    <div className="stack" data-testid="pool-grid">
+    <div className="stack" data-testid="grid-nft-create-form">
       <section className="card stack">
-        <h3>{t('自定义区间', 'Custom range')}</h3>
-        <p className="pool-note">{t('自定义区间用链上限价单网格模拟区间流动性。现价下方挂买单，上方挂卖单。一格成交后，链上自动止盈会挂出反向单。价格跑出区间时，仓位会变成单边资产。', 'Custom range simulates concentrated liquidity with on-chain limit orders. Bids sit below the current price and asks sit above it. After a cell fills, the chain places the reverse order. If price leaves the range, the position becomes one-sided.')}</p>
+        <div className="page-head">
+          <h3>{t('新建仓位 NFT', 'New position NFT')}</h3>
+          <button type="button" className="ghost" onClick={onBack}>{t('返回列表', 'Back to list')}</button>
+        </div>
         <div className="two-col">
-          <AssetPickerField label={t('基础资产', 'Base asset')} value={base} onChange={setBase} testid="grid-base" exclude={quote?.id} />
-          <AssetPickerField label={t('报价资产', 'Quote asset')} value={quote} onChange={setQuote} testid="grid-quote" exclude={base?.id} />
+          <AssetPickerField label={t('资产 A', 'Asset A')} value={base} onChange={setBase} testid="grid-base" exclude={quote?.id} />
+          <AssetPickerField label={t('资产 B', 'Asset B')} value={quote} onChange={setQuote} testid="grid-quote" exclude={base?.id} />
         </div>
         <p className="muted" data-testid="grid-current-price">{base && quote ? t(`当前价格：1 ${base.symbol} = ${currentPrice || '—'} ${quote.symbol}`, `Current price: 1 ${base.symbol} = ${currentPrice || '—'} ${quote.symbol}`) : t('请选择交易对', 'Choose a pair')}</p>
         <div className="two-col">
           <AmountField label={t('最低价', 'Min price')} value={minPrice} onChange={setMinPrice} testid="grid-min" />
           <AmountField label={t('最高价', 'Max price')} value={maxPrice} onChange={setMaxPrice} testid="grid-max" />
         </div>
+        <AmountField label={t(`格数（${GRID_MIN_CELLS}–${GRID_MAX_CELLS}）`, `Grid cells (${GRID_MIN_CELLS}–${GRID_MAX_CELLS})`)} value={gridN} onChange={setGridN} testid="grid-n" />
         <div className="two-col">
-          <AmountField label={t(`格数（${GRID_MIN_CELLS}–${GRID_MAX_CELLS}）`, `Grid cells (${GRID_MIN_CELLS}–${GRID_MAX_CELLS})`)} value={gridN} onChange={setGridN} testid="grid-n" />
-          <AmountField label={t('每格报价资产数量', 'Quote amount per cell')} value={quotePerGrid} onChange={setQuotePerGrid} unit={quote?.symbol} icon={quote?.symbol} testid="grid-quote-amount" />
+          <AmountField label={t('投入资产 A', 'Deposit asset A')} value={amountA} onChange={setAmountA} unit={base?.symbol} icon={base?.symbol} testid="grid-amount-a" />
+          <AmountField label={t('投入资产 B', 'Deposit asset B')} value={amountB} onChange={setAmountB} unit={quote?.symbol} icon={quote?.symbol} testid="grid-amount-b" />
         </div>
+        <p className="small muted">{t(`可用 ${base ? formatAmount(balances[base.id] ?? 0, base.precision) : '—'} ${base?.symbol ?? ''} · ${quote ? formatAmount(balances[quote.id] ?? 0, quote.precision) : '—'} ${quote?.symbol ?? ''}`, `Available ${base ? formatAmount(balances[base.id] ?? 0, base.precision) : '—'} ${base?.symbol ?? ''} · ${quote ? formatAmount(balances[quote.id] ?? 0, quote.precision) : '—'} ${quote?.symbol ?? ''}`)}</p>
         {planErr ? <div className="banner bad">{planErr}</div> : null}
         {plan ? (
           <>
@@ -151,7 +291,7 @@ export function PoolGridPanel() {
             </div>
             <div className="pool-table-wrap">
               <table className="grid-preview" data-testid="grid-preview">
-                <thead><tr><th>#</th><th>{t('价格', 'Price')}</th><th>{t('方向', 'Side')}</th><th>{t('卖出', 'Sell')}</th><th>{t('买入', 'Receive')}</th></tr></thead>
+                <thead><tr><th>#</th><th>{t('价格', 'Price')}</th><th>{t('方向', 'Side')}</th><th>{t('卖出', 'Sell')}</th><th>{t('买入', 'Receive')}</th><th>{t('价差', 'Spread')}</th></tr></thead>
                 <tbody>
                   {plan.cells.map((cell) => (
                     <tr key={cell.index}>
@@ -160,6 +300,7 @@ export function PoolGridPanel() {
                       <td className={cell.side === 'sell' ? 'grid-side-sell' : cell.side === 'buy' ? 'grid-side-buy' : ''}>{cell.side === 'sell' ? t('卖出', 'Sell') : cell.side === 'buy' ? t('买入', 'Buy') : t('空档', 'Empty')}</td>
                       <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.sellAmount, cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
                       <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.receiveAmount, cell.side === 'buy' ? plan.base.precision : plan.quote.precision)} ${cell.side === 'buy' ? plan.base.symbol : plan.quote.symbol}`}</td>
+                      <td>{cell.side === 'empty' ? '—' : `${cell.spreadPercent} bps`}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -169,39 +310,249 @@ export function PoolGridPanel() {
         ) : null}
         {err ? <div className="banner bad">{err}</div> : null}
         <div className="actions">
-          <button type="button" className="primary" data-testid="grid-submit" disabled={!s.canSign || busy || !plan} onClick={() => void submit()}>{submitText}</button>
+          <button type="button" className="primary" data-testid="grid-submit" disabled={!s.canSign || busy || !plan || preview} onClick={() => void submit()}>{submitText}</button>
         </div>
-        <SubmitHint hint={!s.canSign ? s.signHint : !plan ? t('请先填好区间、格数和每格数量。', 'Set the range, cell count and amount first.') : null} />
-      </section>
-      <section className="card stack" data-testid="grid-positions">
-        <h3>{t('我的网格仓位', 'My grid positions')}</h3>
-        {groups.length === 0 ? <EmptyState text={t('当前账户还没有网格仓位。', 'This account has no grid positions yet.')} testid="grid-empty" /> : groups.map((g) => {
-          const baseId = g.config?.base ?? g.orders[0]?.sellAsset ?? '';
-          const quoteId = g.config?.quote ?? g.orders[0]?.receiveAsset ?? '';
-          return (
-            <div key={`${g.markBase}-${g.config?.id ?? 'live'}`} className="subcard" data-testid="grid-position">
-              <div className="hero-id">
-                {baseId ? <AssetIcon symbol={label(baseId)} /> : null}
-                <div>
-                  <div className="row-title">{label(baseId)}/{label(quoteId)}</div>
-                  <div className="row-sub">
-                    {g.config ? t(`区间 ${priceText(g.config.min_price)} – ${priceText(g.config.max_price)} · ${g.gridN} 格`, `Range ${priceText(g.config.min_price)} – ${priceText(g.config.max_price)} · ${g.gridN} cells`) : t('未读到链上配置，仍可按标记撤单', 'On-chain config was not found. Orders can still be cancelled by marker.')}
-                    {' · '}{t(`当前挂单 ${g.orders.length}`, `${g.orders.length} open orders`)}
-                  </div>
-                </div>
-              </div>
-              {g.orders.map((o) => (
-                <div key={o.id} className="row-sub">{o.id} · {t('卖出', 'Sell')} {formatAmount(o.sellAmount, prec(o.sellAsset))} {label(o.sellAsset)}</div>
-              ))}
-              <div className="actions">
-                <button type="button" className="danger" data-testid="grid-cancel" disabled={!s.canSign || busy || (!g.orders.length && !g.config)} onClick={() => void cancelGroup(g.config, g.orders)}>{t('撤销全部挂单', 'Cancel all orders')}</button>
-              </div>
-            </div>
-          );
-        })}
+        <SubmitHint hint={preview ? t('预览模式不会广播交易。', 'Preview mode does not broadcast transactions.') : !s.canSign ? s.signHint : !plan ? t('请先填好区间、格数和投入资金。', 'Set the range, cell count and deposit first.') : null} />
       </section>
     </div>
   );
+}
+
+function PositionDetail({ position, orders, symbols, price, balances, fiat, onBack, preview, err, setErr }: {
+  position: GridPosition; orders: LiveGridOrder[]; symbols: Record<string, AssetRef>; price: string;
+  balances: Record<string, string>; fiat: Record<string, number | null>; onBack: () => void; preview: boolean;
+  err: string | null; setErr: (v: string | null) => void;
+}) {
+  const t = useT();
+  const s = useSession();
+  const submitText = useSubmitText();
+  const [tab, setTab] = useState<DetailTab>('earn');
+  const jump = (next: DetailTab) => {
+    setTab(next);
+    document.getElementById(`grid-section-${next}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const [addA, setAddA] = useState('');
+  const [addB, setAddB] = useState('');
+  const [pct, setPct] = useState('50');
+  const [showOrders, setShowOrders] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const base = symbols[position.pair.assetA];
+  const quote = symbols[position.pair.assetB];
+  const locked = lockedFromOrders(orders, position.pair.assetA, position.pair.assetB);
+  const inRange = price ? inPriceRange(price, position.config.min_price, position.config.max_price) : false;
+  const ratio = price ? rangeRatio(price, position.config.min_price, position.config.max_price) : 0;
+  const value = fiatValue(locked.amountA, base, locked.amountB, quote, fiat);
+  let earn: ReturnType<typeof computeGridEarnings> | null = null;
+  try {
+    if (price && base && quote) {
+      earn = computeGridEarnings({
+        lockedA: locked.amountA, lockedB: locked.amountB,
+        depositedA: position.depositedA, depositedB: position.depositedB,
+        withdrawnA: position.withdrawnA, withdrawnB: position.withdrawnB,
+        currentPrice: price, precisionA: base.precision, precisionB: quote.precision,
+      });
+    }
+  } catch { earn = null; }
+  const excessFiat = earn && quote && fiat[quote.id] != null ? earn.excessQuote * (fiat[quote.id] as number) : null;
+  const percent = Math.floor(Number(pct) || 0);
+  let decreasePreview: ReturnType<typeof previewDecrease> | null = null;
+  try { decreasePreview = previewDecrease(locked.amountA, locked.amountB, percent); } catch { decreasePreview = null; }
+
+  const fillPct = (raw: string, precision: number, share: number, set: (v: string) => void) => {
+    const v = (BigInt(raw || '0') * BigInt(share)) / 100n;
+    set(plainAmount(v.toString(), precision));
+  };
+
+  const run = async (ops: Array<[string, Record<string, unknown>]>) => {
+    if (preview) { setErr(t('预览模式不会广播交易。', 'Preview mode does not broadcast transactions.')); return; }
+    setBusy(true); setErr(null);
+    try { await s.sign(ops); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  const increase = async () => {
+    if (!s.viewed || !base || !quote || !price) return;
+    const addRawA = parseMaybe(addA, base.precision);
+    const addRawB = parseMaybe(addB, quote.precision);
+    const plan = planGridFromDeposits({
+      base, quote, minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
+      gridN: position.gridCount, depositA: (BigInt(locked.amountA) + addRawA).toString(),
+      depositB: (BigInt(locked.amountB) + addRawB).toString(), markBase: position.markerBase, raw: true,
+    });
+    await run(increaseGridOperations({
+      accountId: s.viewed.id, position, orders, plan, addA: addRawA.toString(), addB: addRawB.toString(),
+    }));
+  };
+
+  const decrease = async () => {
+    if (!s.viewed || !base || !quote || !price || !decreasePreview) return;
+    const plan = planRemainingGrid({
+      base, quote, minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
+      gridN: position.gridCount, remainA: decreasePreview.remainA, remainB: decreasePreview.remainB, markBase: position.markerBase,
+    });
+    await run(decreaseGridOperations({
+      accountId: s.viewed.id, position, orders, plan,
+      withdrawA: decreasePreview.withdrawA, withdrawB: decreasePreview.withdrawB,
+    }));
+  };
+
+  const remove = async () => {
+    if (!s.viewed) return;
+    if (!confirmAction(t('确认删除这个仓位 NFT？将撤销本仓位全部活跃限价单，资金全额退回账户余额，并删除链上仓位配置。', 'Delete this position NFT? Every open order will be cancelled, funds return to the account, and the on-chain position record is removed.'))) return;
+    await run(deleteGridOperations(s.viewed.id, orders.map((o) => o.id), position.config));
+    onBack();
+  };
+
+  return (
+    <div className="stack" data-testid="grid-nft-detail">
+      <section className="card">
+        <div className="page-head">
+          <h3>{t('仓位 NFT', 'Position NFT')} #{position.seq}</h3>
+          <button type="button" className="ghost" data-testid="grid-nft-back" onClick={onBack}>{t('返回列表', 'Back to list')}</button>
+        </div>
+        <div className="nft-detail-hero">
+          <img className="nft-art large" alt="" data-testid="grid-nft-art" src={gridNftDataUri({
+            seq: position.seq, shortId: position.shortId,
+            pair: `${base?.symbol ?? ''}/${quote?.symbol ?? ''}`,
+            minPrice: position.minPrice, maxPrice: position.maxPrice,
+            gridCount: position.gridCount, spreadBps: position.spreadBps, inRange,
+          })} />
+          <div className="stack">
+            <div className={`nft-status ${inRange ? 'in' : 'out'}`} data-testid="grid-nft-status">{inRange ? t('区间内', 'In range') : t('超出区间', 'Out of range')}</div>
+            <p className="muted">{t(`当前价格 1 ${base?.symbol ?? 'A'} = ${price || '—'} ${quote?.symbol ?? 'B'}`, `Current price 1 ${base?.symbol ?? 'A'} = ${price || '—'} ${quote?.symbol ?? 'B'}`)}</p>
+            <div className="range-bar" data-testid="grid-range-bar">
+              <div className="range-fill" style={{ width: `${Math.round(ratio * 100)}%` }} />
+              <span className="range-marker" style={{ left: `${Math.round(ratio * 100)}%` }} />
+            </div>
+            <div className="row-sub">{scaledPriceText(position.config.min_price)} – {scaledPriceText(position.config.max_price)} · {position.gridCount} {t('格', 'cells')} · {position.spreadBps} bps</div>
+            <div className="grid-stats">
+              <div className="grid-stat"><span className="muted">{t('当前估值', 'Current value')}</span><b>{formatMoney(value, s.currency)}</b></div>
+              <div className="grid-stat"><span className="muted">{t('锁定', 'Locked')} {base?.symbol}</span><b>{formatAmount(locked.amountA, base?.precision ?? 5)}</b></div>
+              <div className="grid-stat"><span className="muted">{t('锁定', 'Locked')} {quote?.symbol}</span><b>{formatAmount(locked.amountB, quote?.precision ?? 4)}</b></div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section className="card stack">
+        <CapsuleTabs value={tab} onChange={jump} items={[
+          ['earn', t('查看收益', 'Earnings')],
+          ['increase', t('增加资金', 'Increase liquidity')],
+          ['decrease', t('提取资金', 'Decrease liquidity')],
+          ['delete', t('删除 NFT', 'Delete NFT')],
+        ]} testid="grid-nft-tabs" />
+        <div className="stack" id="grid-section-earn">
+          <h3>{t('查看收益', 'Earnings')}</h3>
+          <div className="stack" data-testid="grid-earnings">
+            <div className="grid-stats">
+              <div className="grid-stat"><span className="muted">{t('当前仓位资产', 'Position assets')}</span><b>{formatAmount(locked.amountA, base?.precision ?? 5)} {base?.symbol} + {formatAmount(locked.amountB, quote?.precision ?? 4)} {quote?.symbol}</b></div>
+              <div className="grid-stat"><span className="muted">{t('按市价估值', 'Marked value')}</span><b>{formatMoney(value, s.currency)}</b></div>
+              <div className="grid-stat"><span className="muted">{t('活跃挂单', 'Open orders')}</span><b>{orders.length}</b></div>
+            </div>
+            <div className="kv">
+              <dt>{t('累计投入', 'Deposited')}</dt><dd>{formatAmount(position.depositedA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(position.depositedB, quote?.precision ?? 4)} {quote?.symbol}</dd>
+              <dt>{t('累计提取', 'Withdrawn')}</dt><dd>{formatAmount(position.withdrawnA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(position.withdrawnB, quote?.precision ?? 4)} {quote?.symbol}</dd>
+              <dt>{t('净资产变化', 'Net asset change')}</dt><dd>{earn ? `${signedAmount(earn.netA, base?.precision ?? 5)} ${base?.symbol} · ${signedAmount(earn.netB, quote?.precision ?? 4)} ${quote?.symbol}` : '—'}</dd>
+              <dt>{t('相对持仓超额收益', 'Excess vs HODL')}</dt><dd>{earn ? `${earn.excessQuote >= 0 ? '+' : ''}${earn.excessQuote.toFixed(4)} ${quote?.symbol} · ${formatMoney(excessFiat, s.currency)} · ${earn.excessPct == null ? '—' : `${(earn.excessPct * 100).toFixed(2)}%`}` : '—'}</dd>
+            </div>
+            <p className="small muted">{t('口径：当前总价值 = 当前挂单锁定资产 + 累计提取；单纯持仓 = 按当前市价计算累计投入资产的市值。BSIP-85 on_fill 且 size_percent=10000 会把网格价差自动复投回反向挂单，因此挂单资产增量体现网格做市收益。页面只使用链上能读到的挂单和 custom 流水，不估算未记录的成交明细。', 'Current total value is locked orders plus withdrawn amounts. HODL is the deposited assets marked at the current price. BSIP-85 on_fill with size_percent=10000 compounds the grid spread into the reverse order, so the change in working balances is the market-making result. Only on-chain orders and custom cash-flow records are used.')}</p>
+            <button type="button" className="ghost" data-testid="grid-orders-toggle" onClick={() => setShowOrders((v) => !v)}>{showOrders ? t('收起活跃挂单明细', 'Hide open orders') : t('展开活跃挂单明细', 'Show open orders')}</button>
+            {showOrders ? (
+              <div className="pool-table-wrap" data-testid="grid-order-list">
+                <table className="grid-preview">
+                  <thead><tr><th>ID</th><th>{t('方向', 'Side')}</th><th>{t('价格', 'Price')}</th><th>{t('数量', 'Amount')}</th></tr></thead>
+                  <tbody>
+                    {orders.map((o) => {
+                      const sellBase = o.sellAsset === position.pair.assetA;
+                      const sellPrec = sellBase ? (base?.precision ?? 5) : (quote?.precision ?? 4);
+                      const recvPrec = sellBase ? (quote?.precision ?? 4) : (base?.precision ?? 5);
+                      const px = Number(o.sellAmount) > 0 ? (sellBase
+                        ? (Number(o.receiveAmount) / 10 ** recvPrec) / (Number(o.sellAmount) / 10 ** sellPrec)
+                        : (Number(o.sellAmount) / 10 ** sellPrec) / (Number(o.receiveAmount) / 10 ** recvPrec)) : 0;
+                      return (
+                        <tr key={o.id}>
+                          <td>{o.id}</td>
+                          <td>{sellBase ? t('卖出 A', 'Sell A') : t('买入 A', 'Buy A')}</td>
+                          <td>{px ? shortPrice(String(px)) : '—'}</td>
+                          <td>{formatAmount(o.sellAmount, sellPrec)} {sellBase ? base?.symbol : quote?.symbol}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="stack" id="grid-section-increase" data-testid="grid-increase">
+            <h3>{t('增加资金', 'Increase liquidity')}</h3>
+            <AmountField label={t('追加资产 A', 'Add asset A')} value={addA} onChange={setAddA} unit={base?.symbol} icon={base?.symbol} testid="grid-add-a" />
+            <div className="pct-row">
+              {[25, 50, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-a-${n}`} onClick={() => base && fillPct(balances[base.id] ?? '0', base.precision, n, setAddA)}>{n === 100 ? 'MAX' : `${n}%`}</button>)}
+            </div>
+            <AmountField label={t('追加资产 B', 'Add asset B')} value={addB} onChange={setAddB} unit={quote?.symbol} icon={quote?.symbol} testid="grid-add-b" />
+            <div className="pct-row">
+              {[25, 50, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} onClick={() => quote && fillPct(balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? 'MAX' : `${n}%`}</button>)}
+            </div>
+            <p className="small muted">{t('将撤销当前活跃挂单，把剩余资产与本次追加合并后，按原区间和格数重新挂出。', 'Open orders are cancelled, remaining assets are combined with the new deposit, and the same range and cell count are placed again.')}</p>
+            <div className="actions">
+              <button type="button" className="primary" data-testid="grid-increase-submit" disabled={!s.canSign || busy || preview} onClick={() => void increase().catch((e) => setErr((e as Error).message))}>{submitText}</button>
+            </div>
+        </div>
+        <div className="stack" id="grid-section-decrease" data-testid="grid-decrease">
+            <h3>{t('提取资金', 'Decrease liquidity')}</h3>
+            <div className="pct-row">
+              {[25, 50, 75].map((n) => <button key={n} type="button" className={`ghost ${pct === String(n) ? 'on' : ''}`} data-testid={`grid-dec-${n}`} onClick={() => setPct(String(n))}>{n}%</button>)}
+            </div>
+            <AmountField label={t('自定义比例（1–99）', 'Custom percent (1–99)')} value={pct} onChange={setPct} testid="grid-dec-pct" />
+            <p className="small muted">{t('若要 100% 全部退出，请使用「删除 NFT（取消网格）」。', 'To exit 100%, use Delete NFT (cancel grid).')}</p>
+            {decreasePreview ? (
+              <div className="kv" data-testid="grid-dec-preview">
+                <dt>{t('本次退回', 'Returned now')}</dt><dd>{formatAmount(decreasePreview.withdrawA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(decreasePreview.withdrawB, quote?.precision ?? 4)} {quote?.symbol}</dd>
+                <dt>{t('留在网格', 'Left in grid')}</dt><dd>{formatAmount(decreasePreview.remainA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(decreasePreview.remainB, quote?.precision ?? 4)} {quote?.symbol}</dd>
+              </div>
+            ) : <div className="banner bad">{t('提取比例须在 1% 到 99% 之间。', 'Withdraw percent must be between 1% and 99%.')}</div>}
+            <div className="actions">
+              <button type="button" className="primary" data-testid="grid-decrease-submit" disabled={!s.canSign || busy || preview || !decreasePreview} onClick={() => void decrease().catch((e) => setErr((e as Error).message))}>{submitText}</button>
+            </div>
+        </div>
+        <div className="stack" id="grid-section-delete" data-testid="grid-delete">
+            <h3>{t('删除 NFT', 'Delete NFT')}</h3>
+            <p>{t('删除仓位（取消网格）将撤销本仓位全部活跃限价单、资金全额退回账户余额，并删除链上仓位配置。', 'Delete position (cancel grid) cancels every open limit order, returns all funds to the account, and removes the on-chain position record.')}</p>
+            <div className="actions">
+              <button type="button" className="danger" data-testid="grid-delete-submit" disabled={!s.canSign || busy || preview} onClick={() => void remove()}>{t('删除仓位（取消网格）', 'Delete position (cancel grid)')}</button>
+            </div>
+        </div>
+        {err ? <div className="banner bad">{err}</div> : null}
+        <SubmitHint hint={preview ? t('预览模式不会广播交易。', 'Preview mode does not broadcast transactions.') : !s.canSign ? s.signHint : null} />
+      </section>
+    </div>
+  );
+}
+
+function fiatValue(amountA: string, base: AssetRef | undefined, amountB: string, quote: AssetRef | undefined, fiat: Record<string, number | null>): number | null {
+  if (!base || !quote) return null;
+  const pa = fiat[base.id];
+  const pb = fiat[quote.id];
+  if (pa == null && pb == null) return null;
+  const a = Number(amountA) / 10 ** base.precision;
+  const b = Number(amountB) / 10 ** quote.precision;
+  return (pa ?? 0) * a + (pb ?? 0) * b;
+}
+
+function parseMaybe(text: string, precision: number): bigint {
+  const t = text.trim();
+  if (!t) return 0n;
+  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('金额格式不正确');
+  const [i, f = ''] = t.split('.') as [string, string?];
+  if (f.length > precision) throw new Error(`该资产最多 ${precision} 位小数`);
+  return BigInt(i + f.padEnd(precision, '0'));
+}
+
+function signedAmount(raw: string, precision: number): string {
+  const n = BigInt(raw);
+  const text = formatAmount((n < 0n ? -n : n).toString(), precision);
+  return n > 0n ? `+${text}` : n < 0n ? `-${text}` : text;
 }
 
 function trim(n: number): string {
@@ -212,12 +563,4 @@ function shortPrice(price: string): string {
   const n = Number(price);
   if (!Number.isFinite(n)) return price;
   return trim(n);
-}
-
-function priceText(scaled: string): string {
-  const n = BigInt(scaled);
-  const s = n.toString().padStart(13, '0');
-  const int = s.slice(0, s.length - 12) || '0';
-  const frac = s.slice(s.length - 12).replace(/0+$/, '');
-  return frac ? `${int}.${frac}` : int;
 }
