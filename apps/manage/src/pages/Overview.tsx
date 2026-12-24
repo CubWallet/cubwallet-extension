@@ -13,6 +13,7 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, useSubmitText } from '../components/ui';
+import { VestingBalancesCard } from '../components/VestingBalances';
 
 const ALLOC_LABEL: Record<AllocationSlice['id'], [string, string]> = {
   available: ['可用余额', 'Available'],
@@ -188,6 +189,7 @@ export function OverviewPage() {
               else if (row.id === 'orders') s.go('orders');
               else if (row.id === 'smartcoin') s.go('stablecoin');
               else if (row.id === 'tickets') s.go('governance', { mode: 'tickets' });
+              else if (row.id === 'vesting') document.getElementById('overview-vesting')?.scrollIntoView({ block: 'start' });
             }}>
               <div className="row-title">{t(...ALLOC_LABEL[row.id])}</div>
               <div className="hero-value" style={{ fontSize: 22 }}>{formatMoney(row.fiat, currency)}</div>
@@ -196,6 +198,7 @@ export function OverviewPage() {
           ))}
         </div>
       </section>
+      <VestingBalancesCard />
       <section className="card">
         <div className="page-head">
           <h2>{t('持仓', 'Holdings')}</h2>

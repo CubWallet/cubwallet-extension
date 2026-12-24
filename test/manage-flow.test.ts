@@ -140,6 +140,7 @@ describe('manage flow pages', () => {
     expect(overview).not.toContain("onClick={() => setCurrency('CNY')}");
     expect(overview).not.toContain("onClick={() => setCurrency('USD')}");
     expect(overview).not.toContain("s.go('htlc'");
+    expect(overview).toContain('VestingBalancesCard');
     expect(overview).not.toContain("s.go('vesting'");
     expect(overview).not.toContain("s.go('withdraw'");
     expect(overview).toContain('data-testid="overview-core"');
