@@ -193,6 +193,8 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .gov-table { width: 100%; border-collapse: collapse; }
 .gov-table th, .gov-table td { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; white-space: nowrap; }
 .gov-table td:nth-child(2), .gov-table td:nth-child(3) { white-space: normal; }
+.activity-txid { display: inline-flex; align-items: center; gap: 8px; }
+.activity-txid .ghost { padding: 2px 8px; font-size: 12px; }
 .gov-table tbody tr.supported { background: #f4f7ff; }
 .gov-sort { font-weight: 650; color: var(--ink); padding: 0; }
 .gov-sort.on { color: var(--accent); }

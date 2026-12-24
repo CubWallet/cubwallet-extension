@@ -5,7 +5,7 @@ import { lookupAccount, type AccountRef } from './data';
 import { manageHash, readRoute, writeRoute, type ManageRoute, type Section } from './router';
 import { chainInfo, connectedAccounts, getProvider, requestAccounts, signAndBroadcast, waitForProvider, type Account, type NamedOp, type Provider } from './wallet';
 import type { Operation as ChainOp } from '../../../../src/lib/ops';
-import { EMPTY_PROPOSE, wrapAsProposal, type ProposeDraft } from './propose';
+import { EMPTY_PROPOSE, shouldWrapOpsAsProposal, wrapAsProposal, type ProposeDraft } from './propose';
 import { loadProposalParams } from './proposal-data';
 import { persistCurrency, readStoredCurrency, resetTickerCache, type Fiat } from './valuation';
 import { LIVE_REFRESH_MS, isDocumentHidden, shouldAutoRefresh } from './live-refresh';
@@ -170,6 +170,12 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
   }, [viewed?.id]);
 
+  useEffect(() => {
+    if (route.section === 'proposals') {
+      setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
+    }
+  }, [route.section]);
+
   const go = useCallback((section: Section, extra?: Partial<ManageRoute>) => {
     const account = extra?.account ?? viewed?.name ?? viewed?.id ?? route.account;
     writeRoute({ section, account, network, asset: extra?.asset, pool: extra?.pool, mode: extra?.mode });
@@ -233,21 +239,15 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setTxPending(true);
     try {
       let toSend: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]> = ops;
-      if (propose.on) {
-        const already = ops.every((op) => {
-          const head = op[0];
-          return head === 'proposal_create' || head === 22;
-        });
-        if (!already) {
-          const params = await loadProposalParams();
-          const payerRaw = (propose.payer || viewed.id).trim();
-          const payer = /^1\.2\.\d+$/.test(payerRaw) ? payerRaw : (await lookupAccount(payerRaw))?.id;
-          if (!payer) throw new Error('找不到提案手续费支付账户');
-          toSend = [wrapAsProposal({
-            operations: ops, feePayingAccount: payer, days: propose.days, review: propose.review,
-            maxLifetime: params.maxLifetime, headTime: params.headTime,
-          })];
-        }
+      if (propose.on && shouldWrapOpsAsProposal(ops)) {
+        const params = await loadProposalParams();
+        const payerRaw = (propose.payer || viewed.id).trim();
+        const payer = /^1\.2\.\d+$/.test(payerRaw) ? payerRaw : (await lookupAccount(payerRaw))?.id;
+        if (!payer) throw new Error('找不到提案手续费支付账户');
+        toSend = [wrapAsProposal({
+          operations: ops, feePayingAccount: payer, days: propose.days, review: propose.review,
+          maxLifetime: params.maxLifetime, headTime: params.headTime,
+        })];
       }
       const before = await chain.db<Record<string, unknown>>('get_dynamic_global_properties').catch(() => null);
       const startHead = Number(before?.head_block_number ?? 0);

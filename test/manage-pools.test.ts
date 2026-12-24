@@ -291,7 +291,10 @@ describe('grid position NFT', () => {
     const decDecoded = decodeGridStorage(String((decreased.at(-1)![1] as { data: string }).data));
     expect(decDecoded?.config?.wa).toBe(cut.withdrawA);
     expect(decDecoded?.config?.wb).toBe(cut.withdrawB);
-    expect(() => previewDecrease(locked.amountA, locked.amountB, 100)).toThrow(/删除仓位/);
+    const full = previewDecrease(locked.amountA, locked.amountB, 100);
+    expect(full.withdrawA).toBe(locked.amountA);
+    expect(full.remainA).toBe('0');
+    expect(full.remainB).toBe('0');
 
     const removed = deleteGridOperations('1.2.9', live.map((o) => o.id), position.config);
     expect(removed.filter((op) => op[0] === 'limit_order_cancel')).toHaveLength(live.length);

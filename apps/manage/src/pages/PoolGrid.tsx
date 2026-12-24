@@ -16,7 +16,7 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { formatMoney, loadFiatPrices } from '../lib/valuation';
 
-type DetailTab = 'earn' | 'increase' | 'decrease' | 'delete';
+type DetailTab = 'earn' | 'increase' | 'decrease';
 
 export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
   const t = useT();
@@ -334,7 +334,7 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
   const [addA, setAddA] = useState('');
   const [addB, setAddB] = useState('');
   const [pct, setPct] = useState('50');
-  const [showOrders, setShowOrders] = useState(true);
+  const [showOrders, setShowOrders] = useState(false);
   const [busy, setBusy] = useState(false);
   const base = symbols[position.pair.assetA];
   const quote = symbols[position.pair.assetB];
@@ -355,6 +355,7 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
   } catch { earn = null; }
   const excessFiat = earn && quote && fiat[quote.id] != null ? earn.excessQuote * (fiat[quote.id] as number) : null;
   const percent = Math.floor(Number(pct) || 0);
+  const fullExit = percent === 100;
   let decreasePreview: ReturnType<typeof previewDecrease> | null = null;
   try { decreasePreview = previewDecrease(locked.amountA, locked.amountB, percent); } catch { decreasePreview = null; }
 
@@ -386,7 +387,12 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
   };
 
   const decrease = async () => {
-    if (!s.viewed || !base || !quote || !price || !decreasePreview) return;
+    if (!s.viewed || !decreasePreview) return;
+    if (fullExit) {
+      await remove();
+      return;
+    }
+    if (!base || !quote || !price) return;
     const plan = planRemainingGrid({
       base, quote, minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
       gridN: position.gridCount, remainA: decreasePreview.remainA, remainB: decreasePreview.remainB, markBase: position.markerBase,
@@ -439,7 +445,6 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
           ['earn', t('查看收益', 'Earnings')],
           ['increase', t('增加资金', 'Increase liquidity')],
           ['decrease', t('提取资金', 'Decrease liquidity')],
-          ['delete', t('删除 NFT', 'Delete NFT')],
         ]} testid="grid-nft-tabs" />
         <div className="stack" id="grid-section-earn">
           <h3>{t('查看收益', 'Earnings')}</h3>
@@ -502,25 +507,19 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
         <div className="stack" id="grid-section-decrease" data-testid="grid-decrease">
             <h3>{t('提取资金', 'Decrease liquidity')}</h3>
             <div className="pct-row">
-              {[25, 50, 75].map((n) => <button key={n} type="button" className={`ghost ${pct === String(n) ? 'on' : ''}`} data-testid={`grid-dec-${n}`} onClick={() => setPct(String(n))}>{n}%</button>)}
+              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className={`ghost ${pct === String(n) ? 'on' : ''}`} data-testid={`grid-dec-${n}`} onClick={() => setPct(String(n))}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
-            <AmountField label={t('自定义比例（1–99）', 'Custom percent (1–99)')} value={pct} onChange={setPct} testid="grid-dec-pct" />
-            <p className="small muted">{t('若要 100% 全部退出，请使用「删除 NFT（取消网格）」。', 'To exit 100%, use Delete NFT (cancel grid).')}</p>
+            <AmountField label={t('自定义比例（1–100）', 'Custom percent (1–100)')} value={pct} onChange={setPct} testid="grid-dec-pct" />
+            <p className="small muted" data-testid="grid-dec-full-hint">{t('提取 100%（全部）将撤销本仓位全部活跃限价单、资金全额退回账户，并同时删除该仓位 NFT。', 'Withdrawing 100% cancels every open order, returns all funds, and deletes this position NFT.')}</p>
             {decreasePreview ? (
               <div className="kv" data-testid="grid-dec-preview">
                 <dt>{t('本次退回', 'Returned now')}</dt><dd>{formatAmount(decreasePreview.withdrawA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(decreasePreview.withdrawB, quote?.precision ?? 4)} {quote?.symbol}</dd>
                 <dt>{t('留在网格', 'Left in grid')}</dt><dd>{formatAmount(decreasePreview.remainA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(decreasePreview.remainB, quote?.precision ?? 4)} {quote?.symbol}</dd>
               </div>
-            ) : <div className="banner bad">{t('提取比例须在 1% 到 99% 之间。', 'Withdraw percent must be between 1% and 99%.')}</div>}
+            ) : <div className="banner bad">{t('提取比例须在 1% 到 100% 之间。', 'Withdraw percent must be between 1% and 100%.')}</div>}
+            {fullExit ? <p className="warn" data-testid="grid-dec-delete-warn">{t('当前选择全部提取：提交后将删除该仓位 NFT。', 'Full exit selected: submitting will delete this position NFT.')}</p> : null}
             <div className="actions">
-              <button type="button" className="primary" data-testid="grid-decrease-submit" disabled={!s.canSign || busy || preview || !decreasePreview} onClick={() => void decrease().catch((e) => setErr((e as Error).message))}>{submitText}</button>
-            </div>
-        </div>
-        <div className="stack" id="grid-section-delete" data-testid="grid-delete">
-            <h3>{t('删除 NFT', 'Delete NFT')}</h3>
-            <p>{t('删除仓位（取消网格）将撤销本仓位全部活跃限价单、资金全额退回账户余额，并删除链上仓位配置。', 'Delete position (cancel grid) cancels every open limit order, returns all funds to the account, and removes the on-chain position record.')}</p>
-            <div className="actions">
-              <button type="button" className="danger" data-testid="grid-delete-submit" disabled={!s.canSign || busy || preview} onClick={() => void remove()}>{t('删除仓位（取消网格）', 'Delete position (cancel grid)')}</button>
+              <button type="button" className={fullExit ? 'danger' : 'primary'} data-testid="grid-decrease-submit" disabled={!s.canSign || busy || preview || !decreasePreview} onClick={() => void decrease().catch((e) => setErr((e as Error).message))}>{fullExit ? t('全部提取并删除 NFT', 'Withdraw all and delete NFT') : submitText}</button>
             </div>
         </div>
         {err ? <div className="banner bad">{err}</div> : null}
