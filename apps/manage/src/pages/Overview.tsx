@@ -1,11 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
-import { assetManageTarget, loadAccountObject, loadOverview, type OverviewData } from '../lib/data';
-import { loadAccountTickets, loadHtlcs } from '../../../../src/background/extra-data';
+import { assetManageTarget, listSametFunds, loadAccountObject, loadOverview, type OverviewData } from '../lib/data';
+import { loadAccountTickets } from '../../../../src/background/extra-data';
 import { manageChain } from '../lib/chain-client';
-import { listSametFunds } from '../lib/data';
-import { loadWithdrawPermissions } from '../lib/account-lists';
 import { countOpenProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
 import { applyTicketShare, overviewAssetHoldings, type TicketSlice } from '../lib/holdings';
@@ -40,9 +38,7 @@ export function OverviewPage() {
   const [lockedBts, setLockedBts] = useState('0');
   const [ticketFiat, setTicketFiat] = useState<number | null>(null);
   const [flashCount, setFlashCount] = useState(0);
-  const [htlcCount, setHtlcCount] = useState(0);
   const [proposalCount, setProposalCount] = useState(0);
-  const [withdrawCount, setWithdrawCount] = useState(0);
   const [lifetime, setLifetime] = useState<boolean | null>(null);
   const [ltmBusy, setLtmBusy] = useState(false);
   const [ltmErr, setLtmErr] = useState<string | null>(null);
@@ -80,17 +76,13 @@ export function OverviewPage() {
       setPriced(aligned.rows);
       setTicketFiat(ticketFiatNow);
       setTotal(aligned.total);
-      const [funds, htlcs, proposals, withdraws] = await Promise.all([
+      const [funds, proposals] = await Promise.all([
         listSametFunds().catch(() => []),
-        loadHtlcs(manageChain, s.viewed!.id).catch(() => ({ rows: [] as Array<{ id: string }> })),
         countOpenProposals(s.viewed!.id).catch(() => 0),
-        loadWithdrawPermissions(s.viewed!.id).catch(() => ({ given: [], received: [] })),
       ]);
       if (!alive) return;
       setFlashCount(funds.filter((f) => f.owner === s.viewed!.id).length);
-      setHtlcCount(htlcs.rows.length);
       setProposalCount(typeof proposals === 'number' ? proposals : 0);
-      setWithdrawCount((withdraws.given?.length ?? 0) + (withdraws.received?.length ?? 0));
       const allocation = await loadAllocation(s.viewed!.id, d, currency, ticketFiatNow).catch(() => null);
       if (!alive) return;
       setAlloc(allocation?.slices ?? []);
@@ -181,8 +173,7 @@ export function OverviewPage() {
               else if (row.id === 'pools') s.go('pools', { mode: 'held' });
               else if (row.id === 'orders') s.go('orders');
               else if (row.id === 'smartcoin') s.go('stablecoin');
-              else if (row.id === 'vesting') s.go('vesting');
-              else s.go('governance', { mode: 'tickets' });
+              else if (row.id === 'tickets') s.go('governance', { mode: 'tickets' });
             }}>
               <div className="row-title">{t(...ALLOC_LABEL[row.id])}</div>
               <div className="hero-value" style={{ fontSize: 22 }}>{formatMoney(row.fiat, currency)}</div>
@@ -269,28 +260,10 @@ export function OverviewPage() {
               <div><div className="row-title">{t('我的资金池', 'My funds')}</div><div className="row-sub">{flashCount} {t('个', '')}</div></div>
               <span className="ghost">{t('管理', 'Manage')}</span>
             </button>
-            <h3>{t('进行中的哈希时间锁', 'Open hash time locks')}</h3>
-            <button type="button" className="pos-row" data-testid="overview-htlc" onClick={() => s.go('htlc', { mode: 'list' })}>
-              <AssetIcon symbol="BTS" />
-              <div><div className="row-title">{t('哈希时间锁', 'Hash time locks')}</div><div className="row-sub">{htlcCount} {t('笔进行中', 'open')}</div></div>
-              <span className="ghost">{t('管理', 'Manage')}</span>
-            </button>
             <h3>{t('待处理提案', 'Open proposals')}</h3>
             <button type="button" className="pos-row" data-testid="overview-proposals" onClick={() => s.go('proposals')}>
               <AssetIcon symbol="BTS" />
               <div><div className="row-title">{t('多签交易', 'Multi-sig')}</div><div className="row-sub">{proposalCount} {t('条待处理', 'open')}</div></div>
-              <span className="ghost">{t('管理', 'Manage')}</span>
-            </button>
-            <h3>{t('锁仓余额', 'Vesting balances')}</h3>
-            <button type="button" className="pos-row" data-testid="overview-vesting" onClick={() => s.go('vesting')}>
-              <AssetIcon symbol="BTS" />
-              <div><div className="row-title">{t('锁仓余额', 'Vesting balances')}</div><div className="row-sub">{t('查看并提取按锁仓期解锁的余额', 'View and claim balances that unlock over time')}</div></div>
-              <span className="ghost">{t('管理', 'Manage')}</span>
-            </button>
-            <h3>{t('定期提款授权', 'Withdrawal permissions')}</h3>
-            <button type="button" className="pos-row" data-testid="overview-withdraw" onClick={() => s.go('withdraw', { mode: 'given' })}>
-              <AssetIcon symbol="BTS" />
-              <div><div className="row-title">{t('定期提款', 'Withdrawals')}</div><div className="row-sub">{withdrawCount} {t('条授权', 'permissions')}</div></div>
               <span className="ghost">{t('管理', 'Manage')}</span>
             </button>
             <h3>{t('挂单', 'Open orders')}</h3>

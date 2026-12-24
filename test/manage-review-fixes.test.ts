@@ -5,7 +5,6 @@ import {
   reserveCoreFee, sliderWindow, v2OtherAmount, v3ApplyPercent,
 } from '../apps/manage/src/lib/pool-add';
 import { orderPriceEditError, orderUnitPrice, orderExpectedReceiveRaw, buildLimitOrderUpdate } from '../apps/manage/src/lib/orders-board';
-import { isBatchHeader, memoRowsHint, parseBatchCsv, parseBatchText, validateBatchRows } from '../apps/manage/src/lib/batch-transfer';
 import { shouldReloadDraft } from '../apps/manage/src/lib/draft-guard';
 import { mergeActivityRefresh } from '../apps/manage/src/lib/activity';
 import { loadGridConfigs } from '../apps/manage/src/lib/grid-chain';
@@ -152,7 +151,7 @@ describe('pool wizard maths', () => {
   });
 });
 
-describe('orders and batch transfer', () => {
+describe('orders board', () => {
   it('leaves one-sided price edits as an error and computes unit price from sell_price', () => {
     expect(orderPriceEditError('1', '')).toBe('修改价格时需同时填写卖出量与接收量');
     expect(orderPriceEditError('', '1')).toBe('修改价格时需同时填写卖出量与接收量');
@@ -166,22 +165,6 @@ describe('orders and batch transfer', () => {
     };
     expect(orderUnitPrice(row)).toBeCloseTo(0.1);
     expect(orderExpectedReceiveRaw(row)).toBe('500');
-  });
-
-  it('parses Chinese CSV headers, keeps pasted newlines, and warns about ignored memos', () => {
-    expect(isBatchHeader('账户', '数量')).toBe(true);
-    expect(parseBatchCsv('账户,数量,备注\nabit,1.5,hello\n')).toEqual([{ account: 'abit', amount: '1.5', memo: 'hello' }]);
-    expect(parseBatchCsv('收款账户,金额\nbob,2\n')).toEqual([{ account: 'bob', amount: '2', memo: undefined }]);
-    expect(parseBatchText('alice,1\nbob,2')).toHaveLength(2);
-    expect(memoRowsHint([{ account: 'abit', amount: '1', memo: 'note' }])).toMatch(/备注已被忽略/);
-    const over = validateBatchRows(
-      [{ account: 'abit', amount: '9' }],
-      { abit: { id: '1.2.9', name: 'abit' } },
-      5,
-      900000n,
-      { assetId: '1.3.0', feeRaw: 1000n },
-    );
-    expect(over.problems).toContain('转出 BTS 总额加上预估手续费超过可用余额');
   });
 });
 

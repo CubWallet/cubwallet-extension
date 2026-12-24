@@ -19,7 +19,7 @@ export const MANAGE_RPC_METHODS = [
 
 export type ManageRpcMethod = (typeof MANAGE_RPC_METHODS)[number];
 
-export type ManageSection = 'overview' | 'stablecoin' | 'pools' | 'assets' | 'flash' | 'credit' | 'htlc' | 'proposals' | 'governance' | 'vesting' | 'permissions';
+export type ManageSection = 'overview' | 'stablecoin' | 'pools' | 'assets' | 'flash' | 'credit' | 'proposals' | 'governance' | 'permissions';
 
 export interface ManageLinkOpts {
   account?: string;

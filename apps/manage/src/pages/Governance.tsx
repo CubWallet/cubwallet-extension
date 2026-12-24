@@ -58,7 +58,6 @@ export function GovernancePage() {
   const forceReloadRef = React.useRef(true);
 
   useEffect(() => {
-    if (s.route.mode === 'vesting') { s.go('vesting'); return; }
     setTab(tabFromMode(s.route.mode));
   }, [s.route.mode]);
 

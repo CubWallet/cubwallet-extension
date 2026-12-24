@@ -122,7 +122,6 @@ img { display: block; }
 .brand-name { font-size: 15px; letter-spacing: .2px; white-space: nowrap; }
 .mode-badge { display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 7px; font-size: 11px; font-weight: 650; background: var(--side-2); color: #c5cad3; white-space: nowrap; }
 .nav-group { display: flex; flex-direction: column; gap: 4px; }
-.batch-paste { width: 100%; min-height: 96px; resize: vertical; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--input); }
 .nav-label { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--side-muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 4px 10px 6px; }
 .nav-btn { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: transparent; border: 0; color: #c5cad3; padding: 10px 12px; border-radius: 12px; }
 .nav-btn.on, .nav-btn:hover { background: var(--side-hover); color: #fff; }

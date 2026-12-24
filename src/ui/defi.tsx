@@ -94,7 +94,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
             <span className="grow left"><b>{t('借贷', 'Credit')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-htlc" onClick={() => openManage({ account: account.name, network: state.network, section: 'htlc' })}>
+          <button type="button" className="defi-card" data-testid="defi-htlc" onClick={() => open('htlc')}>
             <span className="action-icon"><Icon name="hourglass" /></span>
             <span className="grow left"><b>{t('哈希时间锁', 'Hash time lock')}</b></span>
             <Icon name="right" size={16} />
@@ -135,7 +135,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
             <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b></span>
             <Icon name="right" size={16} />
           </button>
-          <button type="button" className="defi-card" data-testid="defi-vesting" onClick={() => openManage({ account: account.name, network: state.network, section: 'vesting' })}>
+          <button type="button" className="defi-card" data-testid="defi-vesting" onClick={() => open('vesting')}>
             <span className="action-icon"><Icon name="hourglass" /></span>
             <span className="grow left"><b>{t('锁仓余额', 'Vesting balances')}</b></span>
             <Icon name="right" size={16} />

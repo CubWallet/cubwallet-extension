@@ -7,7 +7,6 @@ import { FEE, namedOp } from '../apps/manage/src/lib/wallet';
 import { coreExchangeFromBtsPer, percentToMillionths, settlementPrice } from '../apps/manage/src/lib/feed';
 import { hundredthsToPercent, percentToHundredths } from '../apps/manage/src/lib/fees';
 import { pageCount, pageSlice } from '../apps/manage/src/lib/list';
-import { findSavedPreimage, listSavedPreimages, savePreimage } from '../apps/manage/src/lib/htlc-store';
 import { buildPoolFeeUpdate } from '../apps/manage/src/lib/pool-update';
 import { parseSignedAmount } from '../apps/manage/src/lib/signed-amount';
 import { ticketTypeId } from '../src/lib/pickers';
@@ -15,7 +14,6 @@ import { classifyVesting } from '../src/lib/vesting';
 import { assetLabel } from '../apps/manage/src/lib/data';
 import { descriptionForSubmit, readableDescription } from '../apps/manage/src/lib/description';
 import { creditFee } from '../src/lib/credit';
-import { prepareHtlcHash } from '../src/lib/htlc';
 
 const home = readFileSync(join(__dirname, '../src/ui/home.tsx'), 'utf8');
 const defi = readFileSync(join(__dirname, '../src/ui/defi.tsx'), 'utf8');
@@ -69,12 +67,12 @@ describe('manage router', () => {
     expect(parseManageLocation('#/overview/alice', '?network=testnet')).toMatchObject({ section: 'overview', account: 'alice', network: 'testnet' });
     expect(parseManageLocation('#/stablecoin/1.2.9?asset=1.3.15&mode=settle', '')).toMatchObject({ section: 'stablecoin', account: '1.2.9', asset: '1.3.15', mode: 'settle' });
     expect(parseManageLocation('#/credit/alice?network=mainnet', '')).toMatchObject({ section: 'credit', account: 'alice' });
-    expect(parseManageLocation('#/governance/alice?mode=vesting', '')).toMatchObject({ section: 'vesting', account: 'alice' });
-    expect(parseManageLocation('#/governance/alice?tab=vesting', '')).toMatchObject({ section: 'vesting', account: 'alice' });
-    expect(parseManageLocation('#/vesting/alice?network=mainnet', '')).toMatchObject({ section: 'vesting', account: 'alice', network: 'mainnet' });
+    expect(parseManageLocation('#/governance/alice?mode=vesting', '')).toMatchObject({ section: 'governance', account: 'alice', mode: 'vesting' });
+    expect(parseManageLocation('#/governance/alice?tab=vesting', '')).toMatchObject({ section: 'governance', account: 'alice', mode: 'vesting' });
+    expect(parseManageLocation('#/vesting/alice?network=mainnet', '')).toMatchObject({ section: 'overview', account: 'alice', network: 'mainnet' });
     expect(manageHash({ section: 'assets', account: 'alice', network: 'mainnet', mode: 'create' })).toBe('#/assets/alice?network=mainnet&mode=create');
-    expect(manageHash({ section: 'htlc', account: 'alice', network: 'testnet' })).toBe('#/htlc/alice?network=testnet');
-    expect(parseManageLocation('#/withdraw/alice?network=mainnet', '')).toMatchObject({ section: 'withdraw', account: 'alice' });
+    expect(manageHash({ section: 'orders', account: 'alice', network: 'testnet' })).toBe('#/orders/alice?network=testnet');
+    expect(parseManageLocation('#/withdraw/alice?network=mainnet', '')).toMatchObject({ section: 'overview', account: 'alice' });
   });
 });
 
@@ -121,25 +119,9 @@ describe('manage operations', () => {
     expect(namedOp(['account_upgrade', { fee: FEE, account_to_upgrade: '1.2.1', upgrade_to_lifetime_member: true, extensions: [] }])[0]).toBe('account_upgrade');
   });
 
-  it('pages long lists and keeps HTLC preimages in local storage only', () => {
+  it('pages long lists', () => {
     expect(pageCount(17)).toBe(3);
     expect(pageSlice(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], 1)).toEqual(['i']);
-    const store = new Map<string, string>();
-    (globalThis as { localStorage?: Storage }).localStorage = {
-      getItem: (k) => store.get(k) ?? null,
-      setItem: (k, v) => { store.set(k, v); },
-      removeItem: (k) => { store.delete(k); },
-      clear: () => store.clear(),
-      key: () => null,
-      length: 0,
-    };
-    const parts = prepareHtlcHash({ algo: 'sha256', preimage: new Uint8Array(32).fill(7) });
-    savePreimage('mainnet', '1.2.9', { hash: parts.preimageHash[1], preimage: parts.preimageHex!, algo: 'sha256', size: 32, savedAt: 'now' });
-    expect(findSavedPreimage('mainnet', '1.2.9', parts.preimageHash[1])?.preimage).toBe(parts.preimageHex);
-    expect([...store.keys()][0]).toContain('cubwallet-manage-htlc:mainnet:1.2.9');
-    Object.defineProperty(globalThis.localStorage, 'length', { configurable: true, get: () => store.size });
-    globalThis.localStorage.key = (i: number) => [...store.keys()][i] ?? null;
-    expect(listSavedPreimages('mainnet')[0]?.preimage).toBe(parts.preimageHex);
   });
 
   it('maps chain ticket type names and builds a pool fee update with only changed fields', () => {
@@ -184,11 +166,13 @@ describe('extension manage entries', () => {
     expect(defi).toContain("section: 'flash'");
     expect(defi).toContain("section: 'permissions'");
     expect(defi).toContain("section: 'credit'");
-    expect(defi).toContain("section: 'htlc'");
+    expect(defi).toContain("open('htlc')");
+    expect(defi).not.toContain("section: 'htlc'");
     expect(defi).toContain("section: 'proposals'");
     expect(defi).toContain("section: 'governance'");
     expect(defi).toContain("mode: 'tickets'");
-    expect(defi).toContain("section: 'vesting'");
+    expect(defi).toContain("open('vesting')");
+    expect(defi).not.toContain("section: 'vesting'");
     expect(defi).toContain("section: 'overview', mode: 'ltm'");
     expect(defi).not.toContain("section: 'permissions', mode: 'ltm'");
     expect(defi).not.toContain("mode: 'vesting'");

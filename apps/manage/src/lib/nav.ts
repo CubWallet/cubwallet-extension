@@ -9,19 +9,13 @@ export const NAV: NavItem[] = [
   { id: 'activity', zh: '交易记录', en: 'Activity', icon: 'history', group: 'portfolio' },
   { id: 'orders', zh: '挂单管理', en: 'Open orders', icon: 'order', group: 'trade' },
   { id: 'pools', zh: '流动池', en: 'Pools', icon: 'swap', group: 'trade' },
-  { id: 'batch-transfer', zh: '批量转账', en: 'Batch transfer', icon: 'send', group: 'trade' },
   { id: 'stablecoin', zh: '智能币', en: 'Smartcoins', icon: 'shield', group: 'defi' },
   { id: 'credit', zh: '借贷', en: 'Credit', icon: 'handshake', group: 'defi' },
   { id: 'flash', zh: '闪电贷', en: 'Flash loans', icon: 'loop', group: 'defi' },
-  { id: 'htlc', zh: '哈希时间锁', en: 'Hash time lock', icon: 'hourglass', group: 'defi' },
-  { id: 'vesting', zh: '锁仓余额', en: 'Vesting balances', icon: 'lock', group: 'defi' },
   { id: 'governance', zh: '治理', en: 'Governance', icon: 'ballot', group: 'account' },
   { id: 'proposals', zh: '提案 / 多签', en: 'Proposals', icon: 'contacts', group: 'account' },
   { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'account' },
-  { id: 'withdraw', zh: '定期提款', en: 'Withdrawals', icon: 'history', group: 'account' },
   { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'advanced' },
-  { id: 'custom-storage', zh: '自定义存储', en: 'Custom storage', icon: 'list', group: 'advanced' },
-  { id: 'tx-builder', zh: '交易构建器', en: 'Tx builder', icon: 'sliders', group: 'advanced' },
 ];
 
 export const NAV_GROUPS: Array<{ id: NavGroup; zh: string; en: string; defaultOpen: boolean }> = [

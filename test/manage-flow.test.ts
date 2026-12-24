@@ -4,8 +4,6 @@ import { join } from 'node:path';
 import {
   chainTimeToLocalInput, localInputToChainTime, nowLocalInput, plusDaysLocalInput,
 } from '../apps/manage/src/lib/local-time';
-import { loadSavedPreimages, savePreimage } from '../apps/manage/src/lib/htlc-store';
-import { prepareHtlcHash } from '../src/lib/htlc';
 import { MANAGE_CURRENCY_KEY, persistCurrency, readStoredCurrency } from '../apps/manage/src/lib/valuation';
 
 const read = (rel: string) => readFileSync(join(__dirname, rel), 'utf8');
@@ -94,13 +92,7 @@ describe('manage flow pages', () => {
     expect(credit).not.toContain("t('信用借款', 'Credit borrow')");
   });
 
-  it('lets HTLC, vesting, withdraw and permissions act from the current account objects', () => {
-    const htlc = read('../apps/manage/src/pages/Htlc.tsx');
-    expect(htlc).toContain("t('我收到的（可兑付）', 'Received (can redeem)')");
-    expect(htlc).toContain("t('我发出的（可延长）', 'Sent (can extend)')");
-    expect(htlc).not.toContain("['redeem', t('兑付', 'Redeem')]");
-    expect(htlc).toContain('loadSavedPreimages(s.network, s.viewed.id)');
-    expect(htlc).toContain("t('显示', 'Show')");
+  it('lets governance and permissions act from the current account objects', () => {
     const gov = read('../apps/manage/src/pages/Governance.tsx');
     expect(gov).toContain("t('我的锁仓票', 'My lock tickets')");
     expect(gov).not.toContain("['vesting', t('锁仓余额', 'Vesting balances')]");
@@ -112,16 +104,6 @@ describe('manage flow pages', () => {
     expect(gov).toContain('buildVoteAccountUpdate');
     expect(gov).toContain("s.go('overview', { mode: 'ltm' })");
     expect(gov).not.toContain("s.go('permissions', { mode: 'ltm' })");
-    const vesting = read('../apps/manage/src/pages/Vesting.tsx');
-    expect(vesting).toContain("t('锁仓余额', 'Vesting balances')");
-    expect(vesting).toContain("t('创建锁仓余额', 'Create vesting balance')");
-    expect(vesting).toContain('vesting_balance_withdraw');
-    expect(vesting).toContain('DateTimeField');
-    const withdraw = read('../apps/manage/src/pages/Withdraw.tsx');
-    expect(withdraw).toContain('DateTimeField');
-    expect(withdraw).toContain("t('每天', 'Daily')");
-    expect(withdraw).toContain('withdraw-claim-open');
-    expect(withdraw).toContain('chainTimeToLocalInput(r.periodStart)');
     const perm = read('../apps/manage/src/pages/Permissions.tsx');
     expect(perm).toContain('保存时只提交有改动的权限字段');
     expect(perm).toContain("tab === 'owner'");
@@ -157,6 +139,9 @@ describe('manage flow pages', () => {
     expect(overview).not.toContain("useState<Fiat>('CNY')");
     expect(overview).not.toContain("onClick={() => setCurrency('CNY')}");
     expect(overview).not.toContain("onClick={() => setCurrency('USD')}");
+    expect(overview).not.toContain("s.go('htlc'");
+    expect(overview).not.toContain("s.go('vesting'");
+    expect(overview).not.toContain("s.go('withdraw'");
     expect(overview).toContain('data-testid="overview-core"');
     expect(overview).not.toContain("t('锁仓票', 'Tickets')} ${formatAmount(lockedBts, 5)} BTS");
     expect(overview).not.toContain("t('总估值包含锁仓票中的 BTS。'");
@@ -174,23 +159,5 @@ describe('manage flow pages', () => {
     expect(valuation).toContain("=== 'CNY' ? 'CNY' : 'USD'");
     const propose = read('../apps/manage/src/components/propose.tsx');
     expect(propose).toContain('propose-active');
-  });
-
-  it('keeps HTLC preimages scoped to one account', () => {
-    const store = new Map<string, string>();
-    (globalThis as { localStorage?: Storage }).localStorage = {
-      getItem: (k) => store.get(k) ?? null,
-      setItem: (k, v) => { store.set(k, v); },
-      removeItem: (k) => { store.delete(k); },
-      clear: () => store.clear(),
-      key: () => null,
-      length: 0,
-    };
-    const parts = prepareHtlcHash({ algo: 'sha256', preimage: new Uint8Array(32).fill(9) });
-    savePreimage('mainnet', '1.2.9', { hash: parts.preimageHash[1], preimage: parts.preimageHex!, algo: 'sha256', size: 32, savedAt: 'now' });
-    savePreimage('mainnet', '1.2.8', { hash: 'aa', preimage: 'bb', algo: 'sha256', size: 1, savedAt: 'now' });
-    expect(loadSavedPreimages('mainnet', '1.2.9')).toHaveLength(1);
-    expect(loadSavedPreimages('mainnet', '1.2.9')[0]?.preimage).toBe(parts.preimageHex);
-    expect(loadSavedPreimages('mainnet', '1.2.8')[0]?.preimage).toBe('bb');
   });
 });
