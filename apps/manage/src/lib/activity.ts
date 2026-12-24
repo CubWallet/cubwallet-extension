@@ -224,6 +224,8 @@ export function explorerTxUrl(network: 'mainnet' | 'testnet', trxId: string | un
 export interface ActivityRow {
   id: string;
   blockNum: number;
+  trxInBlock: number;
+  opInTrx: number;
   time: string;
   localTime: string;
   kind: ActivityKind;
@@ -242,6 +244,8 @@ export function toActivityRow(item: HistoryItem, lookups: ActivityLookups, timeZ
   return {
     id: item.id,
     blockNum: item.block_num,
+    trxInBlock: Number(item.trx_in_block ?? 0),
+    opInTrx: Number(item.op_in_trx ?? 0),
     time: item.time ?? '',
     localTime: formatLocalTime(item.time, timeZone),
     kind,

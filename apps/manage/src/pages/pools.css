@@ -15,6 +15,11 @@
 .pool-pair .icons img, .pool-pair .icons .asset-icon, .pool-pair .icons .asset-badge { margin-left: -8px; border: 2px solid var(--card); }
 .pool-pair .icons img:first-child, .pool-pair .icons .asset-icon:first-child, .pool-pair .icons .asset-badge:first-child { margin-left: 0; }
 .pool-reserve-mobile { display: none; }
+.pool-metrics-mobile { display: none; }
+.pool-list-toolbar { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 12px; align-items: center; margin: 8px 0; }
+.pool-sort-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.pool-sort-row .ghost.on, .pool-sort-th.on { color: var(--accent); }
+.pool-sort-th { border: 0; background: transparent; color: inherit; font: inherit; font-weight: 650; padding: 0; cursor: pointer; }
 .pool-note { background: var(--accent-soft); color: var(--tip-ink); border-radius: 16px; padding: 12px 14px; }
 .grid-preview { width: 100%; border-collapse: collapse; font-size: 13px; }
 .grid-preview th, .grid-preview td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -119,13 +124,15 @@
   .pool-head-actions { justify-content: flex-start; }
 }
 @media (max-width: 960px) {
-  .pool-filters, .grid-stats, .nft-detail-hero { grid-template-columns: 1fr; }
+  .pool-filters, .grid-stats, .nft-detail-hero, .pool-list-toolbar { grid-template-columns: 1fr; }
   .pool-table-wrap { overflow-x: auto; }
   .pool-filters .ghost { width: 100%; }
+  .pool-sort-row { justify-content: flex-start; }
   .pool-table th:nth-child(2), .pool-table td:nth-child(2),
-  .pool-table th:nth-child(4), .pool-table td:nth-child(4),
-  .pool-table th:nth-child(5), .pool-table td:nth-child(5) { display: none; }
-  .pool-reserve-mobile { display: block; white-space: normal; }
+  .pool-table th:nth-child(6), .pool-table td:nth-child(6),
+  .pool-table th:nth-child(7), .pool-table td:nth-child(7),
+  .pool-table th:nth-child(8), .pool-table td:nth-child(8) { display: none; }
+  .pool-reserve-mobile, .pool-metrics-mobile { display: block; white-space: normal; }
   .pool-table td, .pool-pair .row-title { white-space: normal; }
   .pool-table th, .pool-table td, .grid-preview th, .grid-preview td { padding: 8px 4px; font-size: 12px; }
   .grid-preview { font-size: 12px; }

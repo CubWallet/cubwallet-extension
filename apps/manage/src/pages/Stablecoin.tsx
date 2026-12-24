@@ -17,6 +17,8 @@ import {
   tcrExtensions, tcrFromSlider, type LockField,
 } from '../lib/smartcoin-form';
 import { shouldApplyRefreshDraft } from '../lib/draft-guard';
+import { mapSmartcoinHealthBar } from '../lib/health-bar';
+import { HealthBar } from '../components/HealthBar';
 
 type Tab = 'borrow' | 'settle' | 'bid';
 
@@ -398,6 +400,21 @@ export function StablecoinPage() {
           ) : risk === 'warn' && parsed && !('error' in parsed) && parsed.debt > 0n ? (
             <div className="banner" data-testid="smartcoin-liq-warn">{t('抵押率接近维持抵押率，请留意喂价与强平价。', 'The collateral ratio is close to the maintenance ratio. Watch the feed and call price.')}</div>
           ) : null}
+          {parsed && !('error' in parsed) && parsed.debt > 0n ? (
+            <HealthBar
+              model={mapSmartcoinHealthBar({ crX1000: ratioX1000, mcr: market?.mcr ?? 1750 })}
+              zh={lang !== 'en'}
+              caption={`${t('当前抵押率', 'Current ratio')} ${formatRatioPercent(ratioX1000)} · ${t('维持抵押率', 'Maintenance')} ${formatRatioPercent(market?.mcr ?? 1750)}`}
+              testid="smartcoin-health"
+            />
+          ) : (
+            <HealthBar
+              model={mapSmartcoinHealthBar({ crX1000: ratioX1000 || DEFAULT_RATIO_X1000, mcr: market?.mcr ?? 1750 })}
+              zh={lang !== 'en'}
+              caption={`${t('调整后抵押率', 'Adjusted ratio')} ${formatRatioPercent(ratioX1000 || DEFAULT_RATIO_X1000)} · ${t('维持抵押率', 'Maintenance')} ${formatRatioPercent(market?.mcr ?? 1750)}`}
+              testid="smartcoin-health"
+            />
+          )}
 
           <div className="smart-block">
             <div className="smart-block-head">
