@@ -10,7 +10,7 @@ import { loadProposalParams } from './proposal-data';
 import { persistCurrency, readStoredCurrency, resetTickerCache, type Fiat } from './valuation';
 import { LIVE_REFRESH_MS, isDocumentHidden, shouldAutoRefresh } from './live-refresh';
 import type { NodeProbe } from './chain';
-import { builtinNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, readPinnedNode } from './node-pref';
+import { autoProbeNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, readPinnedNode } from './node-pref';
 
 interface Session {
   route: ManageRoute;
@@ -199,7 +199,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     writeRoute({ ...route, account: viewed?.name ?? route.account, network: n }, true);
   }, [route, viewed]);
 
-  const probeNodes = useCallback(() => chain.probeNodes([...new Set([...(pinnedNode ? [pinnedNode] : []), ...builtinNodes(network)])]), [network, pinnedNode]);
+  const probeNodes = useCallback(() => chain.probeNodes([...new Set([...(pinnedNode ? [pinnedNode] : []), ...autoProbeNodes(network)])]), [network, pinnedNode]);
   const switchNode = useCallback(async (url: string | null) => {
     setChainError(null);
     try {

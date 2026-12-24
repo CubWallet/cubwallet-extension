@@ -7,6 +7,7 @@ import { searchAssets, type AssetRef } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { localTimeZoneLabel } from '../lib/local-time';
 import { useSession } from '../lib/session';
+import { isGlobalReadonlyHint } from '../lib/display';
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const d = PATHS[name] ?? PATHS.info;
@@ -27,8 +28,9 @@ export function AccountAvatar({ name, size = 56 }: { name: string; size?: number
   return <IdenticonMark name={name || '?'} size={size} />;
 }
 
-export function Donut({ slices, size = 148 }: { slices: { label: string; value: number; color: string }[]; size?: number }) {
-  const total = slices.reduce((s, x) => s + x.value, 0);
+export function Donut({ slices, size = 148, total: totalOverride }: { slices: { label: string; value: number; color: string }[]; size?: number; total?: number | null }) {
+  const sliceSum = slices.reduce((s, x) => s + x.value, 0);
+  const total = totalOverride != null && totalOverride > 0 ? totalOverride : sliceSum;
   const r = 42;
   const c = 2 * Math.PI * r;
   let offset = 0;
@@ -91,7 +93,7 @@ export function AmountField({ label, value, onChange, unit, icon, testid, hint }
 }
 
 export function SubmitHint({ hint }: { hint?: string | null }) {
-  if (!hint) return null;
+  if (!hint || isGlobalReadonlyHint(hint)) return null;
   return <p className="small muted" data-testid="submit-hint">{hint}</p>;
 }
 

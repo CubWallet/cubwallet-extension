@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { builtinNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, normalizeManageNodeUrl, shortNodeLabel } from '../lib/node-pref';
+import { autoProbeNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, normalizeManageNodeUrl, shortNodeLabel } from '../lib/node-pref';
 import type { NodeProbe } from '../lib/chain';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -42,7 +42,7 @@ export function NodePanel({ onPicked }: { onPicked?: () => void }) {
         </div>
       </button>
       <div className="picker" data-testid="node-list">
-        {(rows.length ? rows : builtinNodes(s.network).map((url) => ({ url, latencyMs: null, ok: false }))).map((row) => (
+        {(rows.length ? rows : autoProbeNodes(s.network).map((url) => ({ url, latencyMs: null, ok: false }))).map((row) => (
           <button key={row.url} type="button" className={`pick-row ${s.node === row.url ? 'on' : ''}`} data-testid="node-row" onClick={() => void pick(row.url)}>
             <div>
               <div className="row-title">{shortNodeLabel(row.url)}</div>

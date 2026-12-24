@@ -11,7 +11,7 @@ import { FEE } from '../lib/wallet';
 import { AmountField, AssetIcon, CapsuleTabs, Icon, SubmitHint, TextField, useSubmitText } from '../components/ui';
 import {
   applyFillAllShortcut, applyRepayShortcut, DEFAULT_RATIO_X1000, defaultFormState, fillAllAvailableAmount, formatCallPriceText,
-  formatFeedPriceText, formatInitialRatio, formatRatioMultiplier, formatTargetAmount, isDefaultSmartSymbol,
+  classifyCollateralRisk, collateralRiskLabel, debtPerCollateral, formatFeedPriceText, formatInitialRatio, formatRatioPercent, formatTargetAmount, isDefaultSmartSymbol,
   orderDefaultSmartcoins, parseTargetAmount, pickInitialSmartAsset, positionDeltas, ratioSliderBounds,
   sliderFromTcr, syncAfterCollateralChange, syncAfterDebtChange, syncAfterRatioChange, tabFromRouteMode,
   tcrExtensions, tcrFromSlider, type LockField,
@@ -193,6 +193,18 @@ export function StablecoinPage() {
   const callText = market && parsed && !('error' in parsed)
     ? formatCallPriceText(parsed.collateral, parsed.debt, market.mcr, market.asset.id, market.backing.id, market.asset.precision, market.backing.precision)
     : '--';
+  const feedPrice = (() => {
+    if (!market?.feed) return null;
+    try { return debtPerCollateral(market.feed, market.asset.id, market.asset.precision, market.backing.precision); }
+    catch { return null; }
+  })();
+  const callPriceNum = callText !== '--' ? Number(callText) : null;
+  const risk = classifyCollateralRisk({
+    crX1000: parsed && !('error' in parsed) && parsed.debt > 0n ? ratioX1000 : null,
+    mcr: market?.mcr ?? 1750,
+    feedPrice,
+    callPrice: callPriceNum != null && Number.isFinite(callPriceNum) ? callPriceNum : null,
+  });
   const tcrValue = market ? tcrFromSlider(tcrSlider, market.mcr) : null;
   const bounds = ratioSliderBounds(market?.mcr ?? 1750);
   const ratioSlider = Math.min(bounds.max, Math.max(bounds.min, ratioX1000 || DEFAULT_RATIO_X1000));
@@ -371,13 +383,21 @@ export function StablecoinPage() {
         <section className="card smart-card" data-testid="smartcoin-borrow">
           <div className="price-overview" data-testid="smartcoin-prices">
             <div>
-              {t('当前喂价', 'Feed price')} <b data-testid="smartcoin-feed">{feedText}</b> {market ? `${market.asset.symbol}/${market.backing.symbol}` : ''}
+              {t('当前喂价', 'Feed price')} <b className={`risk-${risk}`} data-testid="smartcoin-feed" title={feedPrice != null ? String(feedPrice) : undefined}>{feedText}</b> {market ? `${market.asset.symbol} / ${market.backing.symbol}` : ''}
               <HelpTip text={t('喂价是 1 单位抵押资产可兑换的智能币数量。', 'The feed is how many smartcoin units one collateral unit is worth.')} />
             </div>
             <div>
-              {t('强平价格', 'Call price')} <b data-testid="smartcoin-call">{callText}</b> {market ? `${market.asset.symbol}/${market.backing.symbol}` : ''}
+              {t('强平价格', 'Call price')} <b className={`risk-${risk}`} data-testid="smartcoin-call" title={callPriceNum != null && Number.isFinite(callPriceNum) ? String(callPriceNum) : undefined}>{callText}</b> {market ? `${market.asset.symbol} / ${market.backing.symbol}` : ''}
             </div>
+            {parsed && !('error' in parsed) && parsed.debt > 0n ? (
+              <div className={`risk-badge risk-${risk}`} data-testid="smartcoin-risk">{collateralRiskLabel(risk, lang !== 'en')}</div>
+            ) : null}
           </div>
+          {risk === 'danger' && parsed && !('error' in parsed) && parsed.debt > 0n ? (
+            <div className="banner bad" data-testid="smartcoin-liq-warn">{t('当前喂价已低于或接近强平价，仓位可能被强制平仓。请增加抵押或偿还债务。', 'The feed is at or near the call price. This position may be liquidated. Add collateral or repay debt.')}</div>
+          ) : risk === 'warn' && parsed && !('error' in parsed) && parsed.debt > 0n ? (
+            <div className="banner" data-testid="smartcoin-liq-warn">{t('抵押率接近维持抵押率，请留意喂价与强平价。', 'The collateral ratio is close to the maintenance ratio. Watch the feed and call price.')}</div>
+          ) : null}
 
           <div className="smart-block">
             <div className="smart-block-head">
@@ -440,11 +460,11 @@ export function StablecoinPage() {
             <div className="smart-block-head">
               <div className="smart-block-title">
                 <LockBtn locked={lock === 'ratio'} onClick={() => onLock('ratio')} testid="smartcoin-lock-ratio" label={t('锁定抵押率', 'Lock collateral ratio')} />
-                <span>{t('抵押率', 'Collateral ratio')} <b data-testid="smartcoin-ratio">{formatRatioMultiplier(ratioX1000)}</b></span>
+                <span>{t('抵押率', 'Collateral ratio')} <b className={`risk-${risk}`} data-testid="smartcoin-ratio">{formatRatioPercent(ratioX1000)}</b></span>
               </div>
               <span className="muted">
                 {t('初始抵押率', 'Initial ratio')} <b data-testid="smartcoin-icr">{formatInitialRatio(market?.icr ?? market?.mcr)}</b>
-                <HelpTip text={t('初始抵押率是开仓时要求达到的抵押倍率；没有单独设置时显示维持抵押率。', 'The initial ratio is required to open a position. If unset, the maintenance ratio is shown.')} />
+                <HelpTip text={t('初始抵押率是开仓时要求达到的抵押百分比；没有单独设置时显示维持抵押率。', 'The initial ratio is the collateral percent required to open a position. If unset, the maintenance ratio is shown.')} />
               </span>
             </div>
             <input
@@ -462,7 +482,7 @@ export function StablecoinPage() {
           <div className="smart-block">
             <div className="smart-block-head">
               <div className="smart-block-title">
-                <span>{t('目标抵押率', 'Target ratio')} <b data-testid="smartcoin-tcr-label">{tcrValue == null ? t('未设置', 'Not set') : formatRatioMultiplier(tcrValue)}</b></span>
+                <span>{t('目标抵押率', 'Target ratio')} <b data-testid="smartcoin-tcr-label">{tcrValue == null ? t('未设置', 'Not set') : formatRatioPercent(tcrValue)}</b></span>
                 <HelpTip text={t('目标抵押率用于链上自动调整债仓。滑到最左侧表示不设置。', 'The target ratio lets the chain adjust the position. The leftmost slider value leaves it unset.')} />
               </div>
             </div>

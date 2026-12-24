@@ -140,9 +140,13 @@ export async function loadFiatPrices(balances: BalanceRow[], currency: Fiat): Pr
 
 export function formatMoney(value: number | null, currency: Fiat): string {
   if (value == null || !Number.isFinite(value)) return '—';
+  const sym = currency === 'CNY' ? '¥' : '$';
   if (value < 0) {
-    const abs = formatFiatFixed(Math.abs(value), currency).replace(/^≈\s*/, '');
-    return `-${abs}`;
+    const abs = Math.abs(value);
+    if (abs > 0 && abs < 0.01) return `-<${sym}0.01`;
+    const text = formatFiatFixed(abs, currency).replace(/^≈\s*/, '');
+    return `-${text}`;
   }
+  if (value > 0 && value < 0.01) return `<${sym}0.01`;
   return formatFiatFixed(value, currency).replace(/^≈\s*/, '');
 }

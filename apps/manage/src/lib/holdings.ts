@@ -47,3 +47,20 @@ export function overviewAssetHoldings<T extends { id: string }>(
   const shares = poolShareIds instanceof Set ? poolShareIds : new Set(poolShareIds);
   return rows.filter((row) => row.id !== 'tickets' && !shares.has(row.id));
 }
+
+/** Recompute each row share against the account-wide valuation total. */
+export function applyAccountTotalShare<T extends { fiat: number | null; share: number }>(
+  rows: T[],
+  accountTotal: number | null,
+): T[] {
+  const denom = accountTotal != null && accountTotal > 0 ? accountTotal : 0;
+  return rows.map((row) => ({
+    ...row,
+    share: denom > 0 && row.fiat != null ? row.fiat / denom : 0,
+  }));
+}
+
+export function formatSharePct(share: number | null | undefined): string {
+  if (share == null || !Number.isFinite(share) || share <= 0) return '—';
+  return `${(share * 100).toFixed(1)}%`;
+}

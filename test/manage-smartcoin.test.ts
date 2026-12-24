@@ -56,7 +56,7 @@ describe('manage smartcoin defaults and routing', () => {
 
 describe('manage smartcoin prices and ratios', () => {
   it('formats the feed as debt per collateral and hides the call price at zero size', () => {
-    expect(formatFeedPriceText(FEED, CNY, 4, 5)).toBe('1.0000');
+    expect(formatFeedPriceText(FEED, CNY, 4, 5)).toBe('1');
     expect(formatFeedPriceText({
       base: { amount: '100000000', asset_id: '1.3.100' },
       quote: { amount: '100000000000', asset_id: BTS },
@@ -66,8 +66,8 @@ describe('manage smartcoin prices and ratios', () => {
     const call = formatCallPriceText(300000n, 10000n, 1750, CNY, BTS, 4, 5);
     expect(call).not.toBe('--');
     expect(Number(call)).toBeGreaterThan(0);
-    expect(formatRatioMultiplier(3000)).toBe('3.00');
-    expect(formatInitialRatio(1750)).toBe('1.750');
+    expect(formatRatioMultiplier(3000)).toBe('300.0%');
+    expect(formatInitialRatio(1750)).toBe('175.0%');
   });
 
   it('reads ICR from feed extensions and falls back to MCR', () => {

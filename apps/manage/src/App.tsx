@@ -123,15 +123,16 @@ export function App() {
               </span>
             ) : null}
             {s.connected ? <span className="capsule" data-testid="connected-account"><AccountAvatar name={s.connected.name} size={22} />{s.connected.name}</span> : (
-              <button type="button" className="connect" data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>
-                {s.walletStatus === 'none' ? t('未安装扩展', 'Wallet not installed') : t('连接钱包', 'Connect wallet')}
+              <button type="button" className={`connect ${s.walletStatus === 'detecting' ? 'connect-wait' : ''}`} data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>
+                {s.walletStatus === 'detecting' ? t('检测钱包…', 'Checking wallet…') : s.walletStatus === 'none' ? t('未安装扩展', 'Wallet not installed') : t('连接钱包', 'Connect wallet')}
               </button>
             )}
           </div>
         </header>
         <div className="content">
-          {s.walletStatus === 'none' ? <div className="banner" data-testid="readonly-banner">{t('未安装小熊钱包。可以按网址中的账户只读查看，不能签名。', 'CubWallet is not installed. You can view the account in the URL, but you cannot sign.')}</div> : null}
-          {s.connected && s.viewed && s.connected.id !== s.viewed.id ? <div className="banner">{t('正在查看其他账户，当前为只读。', 'Viewing another account. This page is read-only.')}</div> : null}
+          {s.walletStatus === 'none' ? <div className="banner" data-testid="readonly-banner">{t('未安装小熊钱包。当前为只读查看，不能签名。', 'CubWallet is not installed. This page is read-only and cannot sign.')}</div> : null}
+          {s.walletStatus === 'ready' && !s.connected && s.viewed ? <div className="banner" data-testid="readonly-banner">{t('尚未连接钱包。当前为只读查看，连接后才能签名。', 'Wallet is not connected. This page is read-only until you connect.')}</div> : null}
+          {s.connected && s.viewed && s.connected.id !== s.viewed.id ? <div className="banner" data-testid="readonly-banner">{t('正在查看其他账户，当前为只读。', 'Viewing another account. This page is read-only.')}</div> : null}
           {s.walletNetwork && s.walletNetwork !== s.network ? <div className="banner" data-testid="network-mismatch">{t('钱包当前网络与本页不一致。页面继续使用网址中的网络，签名已暂停。请在钱包中切换到相同网络。', 'The wallet network differs from this page. The page keeps the network in the URL and signing is paused. Switch the wallet to the same network.')}</div> : null}
           {s.chainError ? <div className="banner bad">{s.chainError}</div> : null}
           {s.lookupError ? <div className="banner bad">{s.lookupError}</div> : null}

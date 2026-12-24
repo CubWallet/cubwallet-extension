@@ -161,12 +161,22 @@ export function summarizeActivity(op: [number, Record<string, unknown>], lookups
   if (name.startsWith('liquidity_pool_')) {
     return `${accountText(d.account, lookups)} ${String(d.pool ?? '')} ${d.amount_a ? assetText(d.amount_a, lookups) : ''} ${d.amount_b ? assetText(d.amount_b, lookups) : ''} ${d.share_amount ? assetText(d.share_amount, lookups) : ''} ${d.amount_to_sell ? assetText(d.amount_to_sell, lookups) : ''}`.replace(/\s+/g, ' ').trim();
   }
+  if (name === 'samet_fund_borrow') {
+    return `${accountText(d.borrower, lookups)} ${zh ? '借入' : 'borrows'} ${assetText(d.borrow_amount, lookups)} · ${zh ? '资金池' : 'fund'} ${String(d.fund_id ?? '')}`.trim();
+  }
+  if (name === 'samet_fund_repay') {
+    const fee = d.fund_fee ? ` · ${zh ? '手续费' : 'fee'} ${assetText(d.fund_fee, lookups)}` : '';
+    return `${accountText(d.account, lookups)} ${zh ? '归还' : 'repays'} ${assetText(d.repay_amount, lookups)}${fee} · ${zh ? '资金池' : 'fund'} ${String(d.fund_id ?? '')}`.trim();
+  }
+  if (name.startsWith('samet_fund_')) {
+    return `${accountText(d.owner_account ?? d.account, lookups)} ${zh ? activityOpLabel(name, true) : activityOpLabel(name, false)} ${String(d.fund_id ?? '')}`.trim();
+  }
   if (name.startsWith('credit_') || name === 'call_order_update') {
     return `${name} ${String(d.deal_id ?? d.offer_id ?? d.funding_account ?? '')}`.trim();
   }
   if (name.startsWith('proposal_')) return `${name} ${String(d.proposal ?? d.fee_paying_account ?? '')}`.trim();
   const label = OPS_BY_ID.get(op[0])?.label ?? name;
-  return zh ? label : name;
+  return activityOpLabel(name, zh, label);
 }
 
 export function activityLabel(kind: ActivityKind, zh: boolean): string {
@@ -174,10 +184,29 @@ export function activityLabel(kind: ActivityKind, zh: boolean): string {
   return zh ? row.zh : row.en;
 }
 
+const ACTIVITY_OP_LABELS: Record<string, [string, string]> = {
+  fill_order: ['限价单成交', 'Limit order filled'],
+  asset_settle_cancel: ['取消强制清算', 'Force settlement cancelled'],
+  fba_distribute: ['FBA 分配', 'FBA distribution'],
+  execute_bid: ['竞价成交', 'Bid filled'],
+  htlc_redeemed: ['HTLC 已兑付', 'HTLC redeemed'],
+  htlc_refund: ['HTLC 已退款', 'HTLC refunded'],
+  credit_deal_expired: ['借贷到期', 'Credit deal expired'],
+  samet_fund_borrow: ['闪电贷借款', 'Flash-loan borrow'],
+  samet_fund_repay: ['闪电贷还款', 'Flash-loan repay'],
+};
+
+export function activityOpLabel(name: string, zh: boolean, fallbackZh?: string): string {
+  const mapped = ACTIVITY_OP_LABELS[name];
+  if (mapped) return zh ? mapped[0] : mapped[1];
+  if (zh) return (fallbackZh ?? name).replace(/\(虚拟操作\)/g, '').trim() || name;
+  return name;
+}
+
 export function opTypeLabel(op: [number, Record<string, unknown>], zh: boolean): string {
   const def = OPS_BY_ID.get(op[0]);
   if (!def) return `op ${op[0]}`;
-  return zh ? def.label : def.name;
+  return activityOpLabel(def.name, zh, def.label);
 }
 
 export function explorerBlockUrl(network: 'mainnet' | 'testnet', blockNum: number): string | null {
