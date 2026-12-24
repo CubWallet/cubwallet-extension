@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs, LanguageSelect } from './prefs';
 import { headerPrimaryName, registrationServiceStatus } from './product-copy';
-import { BrandLogo, MenuRow, PageHeader, Toggle } from './kit';
+import { BrandLogo, HelpTip, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
 import { passwordStrength } from '../lib/password';
 import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinFeedback, transferMinOnCommit } from '../lib/settings';
@@ -28,17 +28,17 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
       <PageHeader title={t('设置', 'Settings')} onBack={nav.back} />
       <div className="screen-body flush">
         <div className="drawer-group">{t('通用', 'General')}</div>
-        <MenuRow icon="sliders" label={t('偏好与显示', 'Preferences and display')} sub={t('语言、主题、计价货币、零余额、默认网络', 'Language, theme, currency, zero balances, default network')} testid="settings-general" onClick={() => nav.go('settings', 'general')} />
+        <MenuRow icon="sliders" label={t('偏好与显示', 'Preferences and display')} testid="settings-general" onClick={() => nav.go('settings', 'general')} />
         <div className="drawer-group">{t('安全与隐私', 'Security and privacy')}</div>
-        <MenuRow icon="lock" label={t('安全与密码', 'Security and password')} sub={t('自动锁定、修改密码、导出私钥、备份短语', 'Auto-lock, change password, export keys, backup phrase')} testid="settings-security" onClick={() => nav.go('settings', 'security')} />
-        {state.selectedAccountId ? <MenuRow icon="key" label={t('账户权限 (多签)', 'Account permissions (multi-sig)')} sub={t('active / owner 权限、阈值、密钥轮换、备注密钥、销毁或转移账户', 'Active / owner authorities, thresholds, key rotation, memo key, destroy or transfer')} testid="settings-permissions" onClick={() => {
+        <MenuRow icon="lock" label={t('安全与密码', 'Security and password')} testid="settings-security" onClick={() => nav.go('settings', 'security')} />
+        {state.selectedAccountId ? <MenuRow icon="key" label={t('账户权限 (多签)', 'Account permissions (multi-sig)')} testid="settings-permissions" onClick={() => {
           const account = state.accounts.find((a) => a.id === state.selectedAccountId);
           openManage({ account: account?.name, network: state.network, section: 'permissions' });
         }} /> : null}
-        <MenuRow icon="shield" label={t('隐私与历史数据', 'Privacy and history data')} sub={t('Elasticsearch 地址、已连接站点', 'Elasticsearch endpoint, connected sites')} testid="settings-privacy" onClick={() => nav.go('settings', 'privacy')} />
+        <MenuRow icon="shield" label={t('隐私与历史数据', 'Privacy and history data')} testid="settings-privacy" onClick={() => nav.go('settings', 'privacy')} />
         <div className="drawer-group">{t('更多', 'More')}</div>
-        <MenuRow icon="wrench" label={t('高级', 'Advanced')} sub={t('节点、网络参数', 'Nodes, network parameters')} testid="settings-advanced" onClick={() => nav.go('settings', 'advanced')} />
-        <MenuRow icon="info" label={t('帮助 / 入门说明', 'Help / getting started')} sub={t('创建账户、备份短语、收发、兑换、锁定', 'Accounts, backup phrase, send and receive, swap, lock')} testid="settings-help" onClick={() => nav.go('help')} />
+        <MenuRow icon="wrench" label={t('高级', 'Advanced')} testid="settings-advanced" onClick={() => nav.go('settings', 'advanced')} />
+        <MenuRow icon="info" label={t('帮助 / 入门说明', 'Help / getting started')} testid="settings-help" onClick={() => nav.go('help')} />
         <MenuRow icon="info" label={t('关于小熊钱包', 'About CubWallet')} testid="settings-about" onClick={() => nav.go('settings', 'about')} />
       </div>
     </div>
@@ -129,7 +129,7 @@ function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: st
           }}
         />
       </div>
-      <div className="small muted">{t('小于这个数量不提醒，按该资产的单位计算。0 表示全部提醒。', 'Skip smaller amounts, counted in that asset\'s units. 0 notifies every transfer.')}</div>
+      <div className="small muted page-title-row">{t('到账门槛', 'Alert threshold')}<HelpTip text={t('小于这个数量不提醒，按该资产的单位计算。0 表示全部提醒。', 'Skip smaller amounts, counted in that asset\'s units. 0 notifies every transfer.')} /></div>
       {state === 'invalid' ? <div className="small bad" role="alert" data-testid="pref-transfer-min-error">{transferMinFeedback('invalid', value, lang === 'en', showKept)}</div> : null}
       {state === 'incomplete' && showKept ? <div className="small muted" data-testid="pref-transfer-min-kept">{transferMinFeedback('incomplete', value, lang === 'en', true)}</div> : null}
     </div>
@@ -137,7 +137,7 @@ function TransferMinField({ value, onCommit }: { value: string; onCommit: (v: st
 }
 
 function Row({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
-  return <div className="setting-row"><div><b>{title}</b>{desc ? <div className="small muted">{desc}</div> : null}</div><div className="setting-ctl">{children}</div></div>;
+  return <div className="setting-row"><div><b className="page-title-row">{title}{desc ? <HelpTip text={desc} /> : null}</b></div><div className="setting-ctl">{children}</div></div>;
 }
 
 function General({ nav }: { nav: Nav }) {
@@ -233,7 +233,7 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
         {keyAccounts.length === 0 ? <div className="small muted">{t('当前网络没有带私钥的账户', 'No accounts with keys on this network')}</div> : null}
         {keyAccounts.map((a) => (
           <div key={a.id} className="export-row" data-testid="export-account">
-            <div><b>{headerPrimaryName(a)}</b><div className="small muted">{headerPrimaryName(a) !== a.name ? `${a.name} · ` : ''}{a.id} · {a.hasBackupPhrase ? t('已保存备份短语', 'backup phrase saved') : t('未保存备份短语', 'no backup phrase saved')}</div></div>
+            <div><b>{headerPrimaryName(a)}</b><div className="small muted">{headerPrimaryName(a) !== a.name ? `${a.name} · ` : ''}{a.hasBackupPhrase ? t('已保存备份短语', 'backup phrase saved') : t('未保存备份短语', 'no backup phrase saved')}</div></div>
             <div className="row">
               <button type="button" className="small-btn" data-testid="export-key" onClick={() => nav.go('reveal', a.id)}>{t('导出私钥', 'Export private key')}</button>
               <button type="button" className="small-btn" data-testid="view-phrase" onClick={() => nav.go('reveal', `${a.id}|phrase`)}>{t('查看备份短语', 'View backup phrase')}</button>
@@ -249,10 +249,9 @@ function Privacy({ nav }: { nav: Nav }) {
   const t = useT();
   return (
     <div className="screen" data-testid="settings-privacy-page">
-      <PageHeader title={t('隐私与历史数据', 'Privacy and history data')} onBack={nav.back} />
+      <PageHeader title={t('隐私与历史数据', 'Privacy and history data')} hint={t('Kibana 面板:kibana.bitshares.dev(只供浏览,钱包不使用)。测试网暂无 ES,测试网历史只用节点 API。', 'Kibana: kibana.bitshares.dev (for browsing; not used by the wallet). No ES for testnet; testnet history uses the node API.')} onBack={nav.back} />
       <div className="screen-body">
         <EsSettings />
-        <p className="small muted">{t('Kibana 面板:kibana.bitshares.dev(只供浏览,钱包不使用)。测试网暂无 ES,测试网历史只用节点 API。', 'Kibana: kibana.bitshares.dev (for browsing; not used by the wallet). No ES for testnet; testnet history uses the node API.')}</p>
         <MenuRow icon="shield" label={t('已连接站点', 'Connected sites')} onClick={() => nav.go('permissions')} />
       </div>
     </div>
@@ -315,7 +314,7 @@ function ExplorerSettings({ network }: { network: NetworkId }) {
   return (
     <div className="col-form" data-testid="explorer-settings">
       <input data-testid="explorer-url" value={v} onChange={(e) => setVal(e.target.value)} placeholder={DEFAULT_EXPLORER[network]} spellCheck={false} />
-      <span className="hint">{t('留空 = 不显示浏览器链接。钱包会追加 #/tx/…、#/account/…、#/block/…、#/asset/…、#/op/…、#/pool/… 路由。示例:', 'Empty = no links. The wallet appends #/tx/…, #/account/…, #/block/…, #/asset/…, #/op/…, #/pool/… routes. Example:')} <span className="mono break">{sample ?? '-'}</span></span>
+      <span className="hint page-title-row">{t('浏览器链接', 'Explorer links')}<HelpTip text={t('留空 = 不显示浏览器链接。钱包会追加 #/tx/…、#/account/…、#/block/…、#/asset/…、#/op/…、#/pool/… 路由。', 'Empty = no links. The wallet appends #/tx/…, #/account/…, #/block/…, #/asset/…, #/op/…, #/pool/… routes.')} />{sample ? <> · <span className="mono break">{sample}</span></> : null}</span>
       <div className="row">
         <button type="button" className="primary" data-testid="explorer-save" disabled={busy || v === cur} onClick={() => void save(v)}>{t('保存', 'Save')}</button>
         <button type="button" data-testid="explorer-default" onClick={() => void save(DEFAULT_EXPLORER[network])}>{t('恢复默认', 'Default')}</button>

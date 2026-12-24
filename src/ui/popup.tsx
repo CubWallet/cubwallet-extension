@@ -7,7 +7,7 @@ import type { WalletState } from '../lib/messages';
 import { Onboarding } from './onboarding';
 import { PrefsProvider, useT, LanguageSelect } from './prefs';
 import { SwapScreen } from './swap';
-import { BrandLogo, Icon } from './kit';
+import { BrandLogo, HelpTip, Icon } from './kit';
 import { Header, Home } from './home';
 import { AccountsScreen, AddAccountScreen, RevealScreen } from './accounts';
 import { SendScreen, ReceiveScreen, ContactsScreen, PermissionsScreen } from './screens';
@@ -253,11 +253,10 @@ function Unlock({ onDone }: { onDone: (s: WalletState) => void }) {
       <form className="unlock" data-testid="unlock" onSubmit={(e) => { e.preventDefault(); void run(async () => onDone(await send({ type: 'unlock', password: pw }))); }}>
         <BrandLogo size={128} className="brand-logo-unlock" />
         <h1>{t('欢迎回来', 'Welcome back')}</h1>
-        <p className="muted">{t('去中心化交易,从这里开始', 'The decentralized exchange awaits')}</p>
         <input type="password" data-testid="unlock-pw" placeholder={t('输入密码', 'Enter your password')} value={pw} onChange={(e) => setPw(e.target.value)} autoFocus />
         <ErrorBox error={error} />
         <button className="primary big" data-testid="unlock-submit" disabled={busy || !pw} type="submit">{busy ? t('解锁中…', 'Unlocking…') : t('解锁', 'Unlock')}</button>
-        <p className="small muted">{t('忘记密码?可删除扩展后用账户名 + 密码 / 私钥重新导入。', 'Forgot it? Reinstall and re-import with account name + password or private key.')}</p>
+        <p className="small muted page-title-row">{t('忘记密码', 'Forgot password')}<HelpTip text={t('可删除扩展后用账户名 + 密码 / 私钥重新导入。', 'Reinstall and re-import with account name + password or private key.')} /></p>
       </form>
     </div>
   );

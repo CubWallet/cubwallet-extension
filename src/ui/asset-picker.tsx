@@ -118,7 +118,7 @@ export function AssetPicker({ mode, balances, reachable, prices, currency, exclu
             <AssetIcon symbol={a.symbol} id={a.id} size={30} />
             <span className="grow left">
               <span className="pick-title"><b>{a.symbol}</b>{a.verified ? <VerifiedBadge title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}{a.unverified ? <span className="uv-tag" data-testid="unverified-tag">{a.custom ? t('自定义', 'custom') : t('未验证', 'unverified')}</span> : null}</span>
-              <span className="muted small">{a.name ? `${a.name} · ` : ''}{a.id}{a.note ? ` · ${a.note}` : ''}{a.tvl != null ? ` · ${a.tvl > 0 ? t(`流动性 ≈ ${fmtBts(a.tvl)} BTS`, `liquidity ≈ ${fmtBts(a.tvl)} BTS`) : t('无流动性', 'no liquidity')}` : ''}</span>
+              <span className="muted small">{[a.name, a.unverified ? a.id : '', a.note, a.tvl != null ? (a.tvl > 0 ? t(`流动性 ≈ ${fmtBts(a.tvl)} BTS`, `liquidity ≈ ${fmtBts(a.tvl)} BTS`) : t('无流动性', 'no liquidity')) : ''].filter(Boolean).join(' · ')}</span>
               {a.warn ? <span className="lookalike" data-testid="lookalike-warn">⚠ {a.warn}</span> : null}
             </span>
             <span className="picker-amt">{amt ?? ''}{fiat ? <span className="fiat-value">{fiat}</span> : null}</span>

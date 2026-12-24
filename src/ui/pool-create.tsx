@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { HelpTip, PageHeader, TxSuccess } from './kit';
 import { formatAmount, shownError } from '../lib/amount';
 import {
   DEFAULT_SHARE_PRECISION, DEFAULT_TAKER_FEE_TEXT, DEFAULT_WITHDRAWAL_FEE_TEXT,
@@ -215,12 +215,8 @@ export function PoolCreateScreen({
 
   return (
     <div className="screen" data-testid="pool-create-form">
-      <PageHeader title={t('创建流动池', 'Create liquidity pool')} onBack={onBack} />
+      <PageHeader title={t('创建流动池', 'Create liquidity pool')} hint={t('选择两种资产并设置手续费。若还没有份额资产,钱包会在同一笔交易里先创建供应量为 0 的用户发行资产,再创建流动池。可选的首笔注资决定池子的起始价格。', 'Choose two assets and the fees. If you do not already have a share asset, the wallet creates a zero-supply user-issued asset and the pool in one transaction. An optional first deposit sets the opening price.')} onBack={onBack} />
       <div className="screen-body">
-        <p className="small muted">{t(
-          '选择两种资产并设置手续费。若还没有份额资产,钱包会在同一笔交易里先创建供应量为 0 的用户发行资产,再创建流动池。可选的首笔注资决定池子的起始价格。',
-          'Choose two assets and the fees. If you do not already have a share asset, the wallet creates a zero-supply user-issued asset and the pool in one transaction. An optional first deposit sets the opening price.',
-        )}</p>
         <ErrorBox error={ctxError ? shownError(ctxError, t) : null} />
         <AssetField testId="pool-asset-a" label={t('资产 A', 'Asset A')} value={assetA} onPick={setAssetA} />
         <AssetField testId="pool-asset-b" label={t('资产 B', 'Asset B')} value={assetB} onPick={setAssetB} />
@@ -237,7 +233,7 @@ export function PoolCreateScreen({
           <label className="field grow"><span className="field-label">{t('提取手续费 %', 'Withdrawal fee %')}</span>
             <input data-testid="pool-withdraw-fee" value={withdrawal} onChange={(e) => setWithdrawal(e.target.value.trim())} inputMode="decimal" /></label>
         </div>
-        <p className="small muted">{t('0.2 表示 0.2%。链上最小一档是 0.01%,最高 100%。', '0.2 means 0.2%. The chain step is 0.01%, and the maximum is 100%.')}</p>
+        <p className="small muted page-title-row">{t('手续费单位', 'Fee units')}<HelpTip text={t('0.2 表示 0.2%。链上最小一档是 0.01%,最高 100%。', '0.2 means 0.2%. The chain step is 0.01%, and the maximum is 100%.')} /></p>
         <div className="seg-pills" data-testid="pool-share-mode">
           <button type="button" className={shareMode === 'new' ? 'pill on' : 'pill'} data-testid="pool-share-new" onClick={() => setShareMode('new')}>{t('新建份额资产', 'New share asset')}</button>
           <button type="button" className={shareMode === 'existing' ? 'pill on' : 'pill'} data-testid="pool-share-existing" onClick={() => setShareMode('existing')}>{t('使用已有资产', 'Use an existing asset')}</button>
@@ -251,7 +247,7 @@ export function PoolCreateScreen({
               </div>
             ) : null}
             {ctx && !ctx.nextAssetId ? <div className="warn" data-testid="pool-no-next-asset">{t('当前节点没有返回下一个资产编号,暂时不能在这笔交易里新建份额资产。可以先创建供应量为 0 的用户资产,再回来选择它。', 'This node did not return the next asset id, so a new share asset cannot be created in this transaction. Create a zero-supply user asset first, then select it here.')}</div> : null}
-            <p className="small muted">{t('3 个字符的符号手续费很高,4 个字符次之。建议使用 5 个字符以上,例如 BTS.CNY。', 'A 3-character symbol has a very high fee, and 4 characters are still expensive. Prefer 5 or more characters, such as BTS.CNY.')}</p>
+            <p className="small muted page-title-row">{t('符号长度', 'Symbol length')}<HelpTip text={t('3 个字符的符号手续费很高,4 个字符次之。建议使用 5 个字符以上,例如 BTS.CNY。', 'A 3-character symbol has a very high fee, and 4 characters are still expensive. Prefer 5 or more characters, such as BTS.CNY.')} /></p>
             <label className="field"><span className="field-label">{t('符号', 'Symbol')}</span>
               <input data-testid="pool-share-symbol" value={symbol} onChange={(e) => { setSymbolTouched(true); setSymbol(e.target.value.toUpperCase()); }} placeholder="BTS.CNY" spellCheck={false} /></label>
             <div className="field-row">
@@ -260,7 +256,7 @@ export function PoolCreateScreen({
               <label className="field grow"><span className="field-label">{t('最大供应量', 'Max supply')}</span>
                 <input data-testid="pool-share-supply" value={supplyValue} onChange={(e) => { setSupplyTouched(true); setSupply(e.target.value.trim()); }} inputMode="decimal" /></label>
             </div>
-            <p className="small muted">{t('默认最大供应量取链上整数上限,避免之后注资被卡住。标志保持关闭,这样池子可以增发份额。手续费兑换率按 1 份额 = 1 BTS 填写,这不决定池子价格。', 'The default max supply is the chain integer limit, so later deposits are not blocked. Flags stay off so the pool can mint shares. The fee exchange rate is 1 share = 1 BTS and does not set the pool price.')}</p>
+            <p className="small muted page-title-row">{t('份额资产默认值', 'Share asset defaults')}<HelpTip text={t('默认最大供应量取链上整数上限,避免之后注资被卡住。标志保持关闭,这样池子可以增发份额。手续费兑换率按 1 份额 = 1 BTS 填写,这不决定池子价格。', 'The default max supply is the chain integer limit, so later deposits are not blocked. Flags stay off so the pool can mint shares. The fee exchange rate is 1 share = 1 BTS and does not set the pool price.')} /></p>
             <label className="field"><span className="field-label">{t('描述(可选)', 'Description (optional)')}</span>
               <input data-testid="pool-share-desc" value={description} onChange={(e) => setDescription(e.target.value)} /></label>
           </>
@@ -270,7 +266,7 @@ export function PoolCreateScreen({
             <label className="field"><span className="field-label">{t('合格的份额资产', 'Eligible share assets')}</span>
               <select data-testid="pool-share-pick" value={existingId} onChange={(e) => { setExistingId(e.target.value); setInspectProblems([]); }}>
                 <option value="">{t('选择', 'Choose')}</option>
-                {(ctx?.eligible ?? []).map((a) => <option key={a.id} value={a.id}>{a.symbol} · {a.id}</option>)}
+                {(ctx?.eligible ?? []).map((a) => <option key={a.id} value={a.id}>{a.symbol}</option>)}
               </select>
             </label>
             <div className="field-row">
@@ -279,7 +275,7 @@ export function PoolCreateScreen({
               <button type="button" className="small-btn inline-btn" data-testid="pool-share-search" onClick={inspectShare}>{t('检查', 'Check')}</button>
             </div>
             {showProblems.map((p) => <div className="error" key={p.zh} data-testid="pool-share-problem">{lang === 'en' ? p.en : p.zh}</div>)}
-            {existing && showProblems.length === 0 ? <p className="small" data-testid="pool-share-ok">{existing.symbol} · {existing.id}</p> : null}
+            {existing && showProblems.length === 0 ? <p className="small" data-testid="pool-share-ok">{existing.symbol}</p> : null}
           </>
         )}
         <label className="check-line">
@@ -301,10 +297,10 @@ export function PoolCreateScreen({
                 `Estimated shares ${formatAmount(built.deposit.shares.toString(), built.sharePrecision)} ${built.shareSymbol}. The first deposit mints shares equal to the larger raw amount.`,
               )}</p>
             ) : null}
-            <p className="small muted">{t('网络手续费另付,不包含在上面的数量里。', 'The network fee is paid separately and is not included in these amounts.')}</p>
+            <p className="small muted page-title-row">{t('注资说明', 'Deposit notes')}<HelpTip text={t('网络手续费另付,不包含在上面的数量里。', 'The network fee is paid separately and is not included in these amounts.')} /></p>
           </>
         ) : null}
-        <p className="small muted">{t('编号在提交时读取。若同时有别人创建了资产或流动池,这笔交易会被拒绝且不会扣费,再试一次即可。', 'Ids are read when you submit. If someone else creates an asset or a pool at the same time, the transaction is rejected and no fee is charged. Submit it again.')}</p>
+        <p className="small muted page-title-row">{t('提交说明', 'Submit notes')}<HelpTip text={t('编号在提交时读取。若同时有别人创建了资产或流动池,这笔交易会被拒绝且不会扣费,再试一次即可。', 'Ids are read when you submit. If someone else creates an asset or a pool at the same time, the transaction is rejected and no fee is charged. Submit it again.')} /></p>
         {formError && !samePair ? <div className="error" data-testid="pool-create-error">{formError}</div> : null}
         {fee ? (
           <div className="swap-quote" data-testid="pool-fee-total">
@@ -353,7 +349,7 @@ function AssetField({ testId, label, value, onPick }: { testId: string; label: s
           <button type="button" className="small-btn inline-btn" data-testid={`${testId}-search`} onClick={search}>{t('搜索', 'Search')}</button>
         </div>
       </label>
-      {value ? <p className="small" data-testid={testId}>{value.symbol} · {value.id}</p> : null}
+      {value ? <p className="small" data-testid={testId}>{value.symbol}</p> : null}
       {err ? <div className="error">{err}</div> : null}
     </div>
   );

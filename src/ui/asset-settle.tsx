@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { HelpTip, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { GRAPHENE_100_PERCENT } from '../lib/asset-ops';
 import { buildAssetSettle, estimateSettlePayout } from '../lib/holder-ops';
@@ -112,12 +112,12 @@ export function SettleForm({
               <h3 className="defi-sub">{t('待处理的强制清算', 'Pending force settlements')}</h3>
               <ul className="list compact">
                 {info.pending.map((p) => (
-                  <li key={p.id || p.settlementDate}>{p.id} · {formatAmount(p.amount, info.asset.precision)} {info.asset.symbol} · {t('到期', 'due')} {p.settlementDate || '—'}</li>
+                  <li key={p.id || p.settlementDate}>{formatAmount(p.amount, info.asset.precision)} {info.asset.symbol} · {t('到期', 'due')} {p.settlementDate || '—'}</li>
                 ))}
               </ul>
             </div>
           ) : <p className="small muted" data-testid="settle-pending-empty">{t('当前账户没有该资产的待处理强制清算。', 'This account has no pending force settlement for this asset.')}</p>}
-          <p className="small muted">{t('强制清算走链上操作 asset_settle。数量会按喂价换成抵押资产;实际到账取决于到期时的喂价、清算偏移、手续费和每期清算量上限。', 'Force settlement uses the on-chain asset_settle operation. The amount is converted to collateral at the feed; the actual payout depends on the feed at fill time, the offset, fees, and the volume cap.')}</p>
+          <p className="small muted page-title-row">{t('清算说明', 'Settlement notes')}<HelpTip text={t('数量会按喂价换成抵押资产;实际到账取决于到期时的喂价、清算偏移、手续费和每期清算量上限。', 'The amount is converted to collateral at the feed; the actual payout depends on the feed at fill time, the offset, fees, and the volume cap.')} /></p>
           {info.forceSettleFeePercent ? <p className="small muted">{t(`该资产还设置了强制清算手续费 ${pct(info.forceSettleFeePercent)}。`, `This asset also charges a force-settlement fee of ${pct(info.forceSettleFeePercent)}.`)}</p> : null}
           <label className="field"><span className="field-label">{t('清算数量', 'Amount to settle')}</span>
             <input data-testid="settle-amount" value={amt} onChange={(e) => setAmt(e.target.value.trim())} inputMode="decimal" placeholder="0" />

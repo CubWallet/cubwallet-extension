@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, Tabs, TxSuccess, shortId } from './kit';
+import { ChainIdNote, PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { parseAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { canonicalAuthority, cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, type Authority } from '../lib/authority';
@@ -39,7 +39,7 @@ export function ProposalsScreen({ state, accountId, watchOnly, onBack }: { state
   const run = (ttl: string, ops: unknown[], d?: React.ReactNode) => { setTitle(ttl); setDetails(d ?? null); void flow.runPreview(ops); };
   return (
     <div className="screen" data-testid="defi-proposals">
-      <PageHeader title={t('提案 / 多签', 'Proposals / multi-sig')} onBack={onBack} />
+      <PageHeader title={t('提案 / 多签', 'Proposals / multi-sig')} hint={tab === 'list' ? t('列出需要当前账户(或它参与控制的多签账户)批准的提案。批准只用当前账户签名。', 'Proposals that need this account, or a multi-sig account it helps control. Approvals are signed by this account only.') : t('把操作包装成提案,由多签账户的成员分别批准;批准足够后链上自动执行。当前账户支付手续费。', 'Wrap an operation in a proposal for the members of a multi-sig account to approve; it executes on chain once approvals are enough. This account pays the fee.')} onBack={onBack} />
       <div className="screen-body">
         <Tabs value={tab} onChange={setTab} testid="proposal-tabs" items={[['list', t('待处理提案', 'Proposals')], ['create', t('发起提案', 'New proposal')]]} />
         {tab === 'list'
@@ -78,7 +78,6 @@ function ProposalList({ accountId, account, watchOnly, busy, onRun }: { accountI
   const name = (p: ProposalView, id: string) => p.names[id] ?? id;
   return (
     <>
-      <p className="small muted note-text">{t('列出需要当前账户(或它参与控制的多签账户)批准的提案。批准只用当前账户签名。', 'Proposals that need this account, or a multi-sig account it helps control. Approvals are signed by this account only.')}</p>
       <ErrorBox error={load.error} />
       {warn && !items?.length ? <div className="warn small">{t('节点未能返回提案列表:', 'The node could not list proposals: ')}{localizeError(warn, lang)}</div> : null}
       {items && items.length === 0 ? <div className="empty-card small muted" data-testid="proposals-empty">{t('没有与该账户相关的提案。', 'No proposals for this account.')}</div> : null}
@@ -89,7 +88,7 @@ function ProposalList({ accountId, account, watchOnly, busy, onRun }: { accountI
         return (
           <div className="proposal-card" key={p.id} data-testid="proposal-card">
             <div className="proposal-head">
-              <b>{p.id}</b>
+              <b>{p.ops[0] ? (lang === 'en' ? (p.ops[0].labelEn || p.ops[0].name) : (p.ops[0].label || p.ops[0].name)) : t('提案', 'Proposal')}</b>
               <span className={`tag ${p.inReview ? 'warn-tag' : ''}`}>{p.inReview ? t('审核期', 'In review') : t('待批准', 'Open')}</span>
               <span className="grow" />
               <span className="small muted">{t('过期', 'Expires')} {localTime(p.expiration)}</span>
@@ -110,6 +109,7 @@ function ProposalList({ accountId, account, watchOnly, busy, onRun }: { accountI
             ) : null}
             {p.ownerKeyMissing ? <div className="small warn-text" data-testid="owner-approve-disabled">{t('需要 owner 批准,但本钱包没有该账户的 owner 私钥。', 'Owner approval is needed, but this wallet has no owner key for the account.')}</div> : null}
             {p.inReview ? <div className="small muted">{t('审核期内不能再添加批准,只能撤销。', 'No new approvals during the review period; you can only revoke.')}</div> : null}
+            <ChainIdNote id={p.id} />
             <div className="proposal-actions">
               {canAddActive || keysToAdd.length ? (
                 <button type="button" className="primary small-btn" data-testid="proposal-approve" disabled={watchOnly || busy}
@@ -225,7 +225,6 @@ function ProposalCreate({ accountId, account, watchOnly, busy, onRun }: { accoun
 
   return (
     <>
-      <p className="small muted note-text">{t('把操作包装成提案,由多签账户的成员分别批准;批准足够后链上自动执行。当前账户支付手续费。', 'Wrap an operation in a proposal for the members of a multi-sig account to approve; it executes on chain once approvals are enough. This account pays the fee.')}</p>
       <div className="seg-pills" data-testid="proposal-kind">
         <button type="button" className={kind === 'transfer' ? 'pill on' : 'pill'} data-testid="proposal-kind-transfer" onClick={() => setKind('transfer')}>{t('转账', 'Transfer')}</button>
         <button type="button" className={kind === 'authority' ? 'pill on' : 'pill'} data-testid="proposal-kind-authority" onClick={() => setKind('authority')}>{t('修改账户权限', 'Change permissions')}</button>
@@ -253,7 +252,8 @@ function ProposalCreate({ accountId, account, watchOnly, busy, onRun }: { accoun
           <ErrorBox error={loadT.error} />
           {sec && owner && active ? (
             <>
-              <div className="small muted">{sec.name} · {sec.accountId}</div>
+              <div className="small muted">{sec.name}</div>
+              <ChainIdNote id={sec.accountId} />
               <div className="defi-sub tight">Active</div>
               <AuthorityEditor role="active" value={active} onChange={setActive} names={names} onName={(id, n) => setNames((x) => ({ ...x, [id]: n }))} walletPubs={walletPubs} maxMembership={sec.maxMembership} />
               <div className="defi-sub tight">Owner</div>

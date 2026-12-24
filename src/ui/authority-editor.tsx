@@ -76,7 +76,7 @@ export function AuthorityEditor({
         {value.account_auths.map(([id, w]) => (
           <li key={id} data-testid={`auth-${role}-account`}>
             <span className="auth-ico"><Icon name="contacts" size={15} /></span>
-            <span className="grow left auth-id"><b>{names[id] ?? id}</b> <span className="muted small">{id}</span></span>
+            <span className="grow left auth-id"><b>{names[id] ?? t('账户', 'Account')}</b></span>
             <input className="auth-num" aria-label="weight" inputMode="numeric" value={String(w)} onChange={(e) => setW('account_auths', id, num(e.target.value))} />
             <button type="button" className="icon-btn" aria-label={t('移除', 'Remove')} onClick={() => remove('account_auths', id)}><Icon name="close" size={14} /></button>
           </li>

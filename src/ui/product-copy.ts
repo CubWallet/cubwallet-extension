@@ -62,9 +62,7 @@ export function parseReceiveRouteArg(arg?: string): { assetId?: string; symbol?:
 }
 
 export function receiveAssetNote(symbol: string, lang: UiLang): string {
-  return lang === 'zh'
-    ? `当前资产：${symbol}。对方转到此账户名即可。`
-    : `Asset: ${symbol}. The sender pays this account name.`;
+  return lang === 'zh' ? `当前资产：${symbol}` : `Asset: ${symbol}`;
 }
 
 /**

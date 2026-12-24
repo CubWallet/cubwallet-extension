@@ -175,7 +175,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
               <li key={r.id + r.role} data-testid="htlc-row">
                 <span className="grow">
                   <b>{r.role === 'from' ? t('我锁定给', 'I locked for') : t('锁给我', 'Locked for me')} {r.role === 'from' ? (r.toName || r.to) : (r.fromName || r.from)}</b>
-                  <span className="menu-sub">{formatAmount(r.amount, r.precision)} {r.symbol || r.assetId} · {r.id}</span>
+                  <span className="menu-sub">{formatAmount(r.amount, r.precision)} {r.symbol || r.assetId}</span>
                   <span className="menu-sub">{t('到期', 'Expires')} {formatProposalExpiration(r.expiration).local} · {t('原像', 'Preimage')} {r.preimageSize} {t('字节', 'bytes')}</span>
                 </span>
                 <button type="button" className="small-btn" onClick={() => { setHtlcId(r.id); setTab(r.role === 'to' ? 'redeem' : 'extend'); }}>{r.role === 'to' ? t('兑付', 'Redeem') : t('延长', 'Extend')}</button>

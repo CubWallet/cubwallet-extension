@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { ColumnLayer, PageHeader, Tabs, TxSuccess, shortId } from './kit';
+import { ChainIdNote, ColumnLayer, HelpTip, PageHeader, Tabs, TxSuccess, shortId } from './kit';
 import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
 import { localizeError } from '../lib/error-en';
 import { ChangePreview } from './change-preview';
@@ -93,14 +93,14 @@ export function SecurityScreen({ state, accountId, onBack, openRekey }: { state:
 
   return (
     <div className="screen" data-testid="security-screen">
-      <PageHeader title={t('账户权限', 'Account permissions')} onBack={onBack} />
+      <PageHeader title={t('账户权限', 'Account permissions')} hint={roleIntro} onBack={onBack} />
       <div className="screen-body">
         <ErrorBox error={load.error} />
         {view && owner && active ? (
           <>
-            <div className="acct-chip"><b>{view.name}</b> <span className="muted small">{view.accountId}</span></div>
+            <div className="acct-chip"><b>{view.name}</b></div>
+            <ChainIdNote id={view.accountId} />
             <Tabs value={tab} onChange={setTab} testid="security-tabs" items={[['active', 'Active'], ['owner', 'Owner'], ['memo', t('备注密钥', 'Memo key')]]} />
-            <p className="small muted note-text">{roleIntro}</p>
             {tab === 'active' ? (
               <>
                 <AuthorityEditor role="active" value={active} onChange={setActive} names={names} onName={(id, n) => setNames((x) => ({ ...x, [id]: n }))} walletPubs={walletPubs} maxMembership={view.maxMembership}
@@ -133,7 +133,7 @@ export function SecurityScreen({ state, accountId, onBack, openRekey }: { state:
               </div>
             )}
             <ErrorBox error={gen.error} />
-            <p className="small muted">{t('新密钥只保存在本钱包中(可在“导出私钥”备份)。修改前会显示差异并要求输入账户名确认。', 'New keys are stored only in this wallet (back them up via Export keys). You will see a diff and type the account name before signing.')}</p>
+            <p className="small muted page-title-row">{t('密钥保存', 'Key storage')}<HelpTip text={t('新密钥只保存在本钱包中(可在“导出私钥”备份)。修改前会显示差异并要求输入账户名确认。', 'New keys are stored only in this wallet (back them up via Export keys). You will see a diff and type the account name before signing.')} /></p>
           </>
         ) : load.busy ? <p className="small muted">{t('正在读取权限…', 'Loading permissions…')}</p> : null}
         {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { ChainIdNote, HelpTip, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount } from '../lib/amount';
 import {
   AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditCreateTerms, creditFee, creditOfferIdle, sortCreditOffers,
@@ -180,7 +180,7 @@ function OfferList({ offers, onBorrow, zh }: { offers: CreditOfferView[]; onBorr
           <span className="grow">
             <b>{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}</b>
             <span className="menu-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {(o.feeRate / 10000).toFixed(2)}% · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, zh)}</span>
-            <span className="menu-sub">{o.id}{o.enabled ? '' : ` · ${t('已关闭', 'disabled')}`}</span>
+            {o.enabled ? null : <span className="menu-sub">{t('已关闭', 'disabled')}</span>}
           </span>
           <button type="button" className="small-btn" disabled={!o.enabled} onClick={() => onBorrow(o)}>{t('借入', 'Borrow')}</button>
         </li>
@@ -266,7 +266,7 @@ function CreateOffer({ accountId, watchOnly, balances, propose, flow }: {
         <input value={borrower} onChange={(e) => setBorrower(e.target.value)} spellCheck={false} placeholder="account-name" /></label>
       {borrower ? <label className="field"><span className="field-label">{t('该借款人上限', 'Cap for that borrower')}</span>
         <input value={borrowerMax} onChange={(e) => setBorrowerMax(e.target.value.trim())} inputMode="decimal" /></label> : null}
-      <p className="small muted">{t('费率按还款金额一次性计算,10000 = 1%。抵押价格的 base 是借款资产。', 'The fee is a one-time percent of the repaid amount; 10000 = 1%. The price base is the debt asset.')}</p>
+      <p className="small muted page-title-row">{t('费率说明', 'Fee notes')}<HelpTip text={t('费率按还款金额一次性计算,10000 = 1%。抵押价格的 base 是借款资产。', 'The fee is a one-time percent of the repaid amount; 10000 = 1%. The price base is the debt asset.')} /></p>
       {propose.bar}
       <ErrorBox error={flow.previewRun.error} />
       <button type="button" className="primary" data-testid="credit-create-go" disabled={watchOnly || !amount} onClick={() => void submit().catch((e) => flow.previewRun.setError(failText(e, t)))}>{t('继续', 'Continue')}</button>
@@ -293,11 +293,12 @@ function MineOffers({ accountId, watchOnly, offers, propose, flow }: {
       <ul className="card-list" data-testid="credit-mine">
         {offers.map((o) => (
           <li key={o.id} className="order-li" data-testid="credit-mine-row">
-            <span className="grow"><b>{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}</b><span className="menu-sub">{o.id} · {o.enabled ? t('启用', 'on') : t('关闭', 'off')}</span></span>
+            <span className="grow"><b>{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}</b><span className="menu-sub">{o.enabled ? t('启用', 'on') : t('关闭', 'off')}</span></span>
             <button type="button" className="small-btn" onClick={() => { setEdit(o.id); setFeeRate(String(o.feeRate)); setEnabled(o.enabled); }}>{t('修改', 'Edit')}</button>
             <button type="button" className="small-btn danger" data-testid="credit-delete" disabled={watchOnly} onClick={() => void run([['credit_offer_delete', { fee: FEE, owner_account: accountId, offer_id: o.id, extensions: [] }]]).catch((e) => flow.previewRun.setError(failText(e, t)))}>{t('删除', 'Delete')}</button>
             {edit === o.id ? (
               <div className="order-edit">
+                <ChainIdNote id={o.id} />
                 <label className="field"><span className="field-label">{t('数量变化(正数增加)', 'Delta (positive adds)')}</span>
                   <input data-testid="credit-delta" value={delta} onChange={(e) => setDelta(e.target.value.trim())} inputMode="decimal" /></label>
                 <label className="field"><span className="field-label">{t('新费率(可空)', 'New fee rate (optional)')}</span>
@@ -476,7 +477,7 @@ function Deals(props: {
           <li key={d.id} data-testid="credit-deal" className={props.repayId === d.id ? 'selected' : undefined}>
             <button type="button" className="card-hit" onClick={() => { props.setRepayId(d.id); props.setRepayAmt(formatAmount(d.debtAmount, d.debtPrecision).replace(/,/g, '')); }}>
               <b>{formatAmount(d.debtAmount, d.debtPrecision)} {d.debtSymbol || d.debtAsset}</b>
-              <span className="menu-sub">{props.role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {d.id}</span>
+              <span className="menu-sub">{props.role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)}</span>
               <span className="menu-sub">{t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? `${when.local}` : d.latestRepayTime}</span>
             </button>
           </li>
@@ -485,6 +486,7 @@ function Deals(props: {
       </ul>
       {props.role === 'borrower' && deal ? (
         <>
+          <ChainIdNote id={deal.id} />
           <label className="field"><span className="field-label">{t('还款数量', 'Repay amount')}</span>
             <div className="field-row">
               <input className="grow" data-testid="credit-repay-amt" value={props.repayAmt} onChange={(e) => props.setRepayAmt(e.target.value.trim())} inputMode="decimal" />

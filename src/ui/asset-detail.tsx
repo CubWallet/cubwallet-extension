@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Icon, PageHeader, VerifiedBadge } from './kit';
+import { AssetIcon, HelpTip, Icon, PageHeader, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
 import { formatFiatFixed } from '../lib/prices';
 import type { AssetDetails, WalletState } from '../lib/messages';
@@ -95,8 +95,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
         </dl>
         {url ? <a className="btn" href={url} target="_blank" rel="noreferrer noopener" data-testid="asset-explorer"><Icon name="external" size={14} /> {t('在区块浏览器查看', 'View in explorer')}</a> : null}
         <div className="asset-secondary" data-testid="asset-secondary">
-          <h3>{t('其他操作', 'Other actions')}</h3>
-          <p className="small muted">{t('销毁和转入黑洞是分开的操作,都不可恢复。', 'Burn and send-to-black-hole are separate actions. Neither can be undone.')}</p>
+          <h3 className="page-title-row">{t('其他操作', 'Other actions')}<HelpTip text={t('销毁和转入黑洞是分开的操作,都不可恢复。', 'Burn and send-to-black-hole are separate actions. Neither can be undone.')} /></h3>
           <div className="asset-secondary-actions">
             <button type="button" data-testid="asset-burn" disabled={!account} onClick={() => nav.go('asset-burn', info.id)}>{t('销毁', 'Burn')}</button>
             <button type="button" data-testid="asset-blackhole" disabled={!account} onClick={() => nav.go('asset-blackhole', info.id)}>{t('转入黑洞', 'Send to black hole')}</button>

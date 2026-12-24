@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
-import { AssetIcon, PageHeader, TxSuccess } from './kit';
+import { AssetIcon, ChainIdNote, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { proportionalDeposit, quoteDeposit, quoteWithdraw } from '../lib/swap';
 import type { PoolLiquidityView, WalletState } from '../lib/messages';
@@ -141,7 +141,8 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, initialPoolI
         {data ? (
           <>
             <div className="swap-quote" data-testid="pool-reserves">
-              <div className="pool-head"><b>{data.assetA.symbol} / {data.assetB.symbol}</b><span className="muted small">{data.pool.id}</span></div>
+              <div className="pool-head"><b>{data.assetA.symbol} / {data.assetB.symbol}</b></div>
+              <ChainIdNote id={data.pool.id} />
               <dl className="kv-list">
                 <dt>{t('池内储备', 'Reserves')}</dt><dd>{formatAmount(data.pool.balance_a, data.assetA.precision)} {data.assetA.symbol}<br />{formatAmount(data.pool.balance_b, data.assetB.precision)} {data.assetB.symbol}</dd>
                 <dt>{t('份额资产', 'Share asset')}</dt><dd>{data.share.symbol}</dd>

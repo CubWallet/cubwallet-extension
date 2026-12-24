@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { HelpTip, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { applyDeltas, asBig, collateralRatioX1000, formatRatioPct, percentToRatio, ratioWarning } from '../lib/smartcoin';
 import type { AssetRef, CallPositionView, SmartcoinState, WalletState } from '../lib/messages';
@@ -187,7 +187,7 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
             {mode !== 'settle' && showTcr ? (
               <label className="field"><span className="field-label">{t('目标抵押率 % (可选)', 'Target collateral ratio % (optional)')}</span>
                 <input data-testid="smartcoin-tcr" value={tcrStr} onChange={(e) => setTcrStr(e.target.value)} inputMode="decimal" placeholder={String(market.mcr / 10 + 20)} />
-                <span className="hint">{t('写入 target_collateral_ratio,单位为百分比。留空表示不修改。', 'Stored as target_collateral_ratio. Leave blank to leave it unchanged.')}</span>
+                <span className="hint page-title-row">{t('可选', 'Optional')}<HelpTip text={t('单位为百分比。留空表示不修改。', 'Entered as a percent. Leave blank to leave it unchanged.')} /></span>
               </label>
             ) : null}
 

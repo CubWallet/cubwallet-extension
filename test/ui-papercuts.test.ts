@@ -81,8 +81,8 @@ describe('asset detail receive', () => {
     expect(parseReceiveRouteArg('1.3.0|BTS')).toEqual({ assetId: '1.3.0', symbol: 'BTS' });
     expect(parseReceiveRouteArg('1.3.113')).toEqual({ assetId: '1.3.113' });
     expect(parseReceiveRouteArg(undefined)).toEqual({});
-    expect(receiveAssetNote('BTS', 'zh')).toBe('当前资产：BTS。对方转到此账户名即可。');
-    expect(receiveAssetNote('BTS', 'en')).toBe('Asset: BTS. The sender pays this account name.');
+    expect(receiveAssetNote('BTS', 'zh')).toBe('当前资产：BTS');
+    expect(receiveAssetNote('BTS', 'en')).toBe('Asset: BTS');
   });
 });
 
@@ -107,6 +107,7 @@ describe('Chinese connection copy', () => {
     }
     expect(read('src/ui/approval.tsx')).toContain('该站点请求查看以下账户的账户名和 ID，并可向你');
     expect(read('src/ui/screens.tsx')).toContain('这些网站可以读取你授权的账户名并请求签名（每笔交易仍需你确认）。');
+    expect(read('src/ui/screens.tsx')).toContain('hint={t(\'这些网站可以读取你授权的账户名并请求签名');
     expect(read('src/ui/networks.tsx')).toContain("t('当前连接：', 'Connected: ')");
   });
 });

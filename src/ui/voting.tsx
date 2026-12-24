@@ -98,7 +98,7 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
               <input type="checkbox" data-testid={`vote-${kind}`} checked={votes.includes(x.voteId)} onChange={() => toggle(x.voteId)} />
               <span className="grow left">
                 <b>{x.name}</b>{x.active ? <span className="tag">{t('在任', 'active')}</span> : null}
-                <span className="menu-sub">{x.voteId} · {t('得票', 'votes')} {formatAmount(x.totalVotes, prec)}</span>
+                <span className="menu-sub">{t('得票', 'votes')} {formatAmount(x.totalVotes, prec)}</span>
               </span>
             </label>
           </li>
@@ -149,11 +149,11 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
                       <label className="check-row">
                         <input type="checkbox" data-testid="vote-worker" checked={votes.includes(w.voteFor)} onChange={() => toggle(w.voteFor)} />
                         <span className="grow left">
-                          <b className="break">{w.name || w.accountName || w.id}</b>
+                          <b className="break">{w.name || w.accountName || t('预算项目', 'Worker')}</b>
                           {w.funded ? <span className="tag">{t('拨款中', 'funded')}</span> : null}
                           {w.phase === 'upcoming' ? <span className="tag">{t('未开始', 'upcoming')}</span> : null}
                           <span className="menu-sub break">{t('日薪', 'Daily')} {formatAmount(w.dailyPay, prec)} BTS · {t('净票', 'Net')} {formatAmount(w.netVotes, prec)}</span>
-                          <span className="menu-sub break">{w.voteFor} · {w.begin.slice(0, 10)} – {w.end.slice(0, 10)}{w.url ? ` · ${w.url}` : ''}</span>
+                          <span className="menu-sub break">{w.begin.slice(0, 10)} – {w.end.slice(0, 10)}{w.url ? ` · ${w.url}` : ''}</span>
                         </span>
                       </label>
                     </li>
@@ -167,7 +167,7 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
                         <input type="checkbox" data-testid="vote-worker-existing" checked={votes.includes(id)} onChange={() => toggle(id)} />
                         <span className="grow left">
                           <b>{nm || t('已有预算项目票', 'Existing worker vote')}</b>
-                          <span className="menu-sub">{known?.voteAgainst === id ? `${t('反对', 'Against')} · ` : ''}{id}</span>
+                          {known?.voteAgainst === id ? <span className="menu-sub">{t('反对', 'Against')}</span> : null}
                         </span>
                       </label>
                     </li>

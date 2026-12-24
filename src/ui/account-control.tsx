@@ -42,7 +42,7 @@ export function AccountControlPanel({
   return (
     <div className="account-control" data-testid="account-control">
       <h2>{t('高风险账户操作', 'High-risk account actions')}</h2>
-      <p className="small muted">{t('这些操作都会同时修改 owner、active 和备注公钥,需要 owner 私钥。确认页会要求输入账户名和 I UNDERSTAND。', 'Each action changes owner, active and the memo key together, and needs the owner key. The confirmation asks for the account name and I UNDERSTAND.')}</p>
+      <p className="small muted">{t('这些操作会改权限,需要 owner 私钥。确认页会要求输入账户名和 I UNDERSTAND。', 'These actions change authorities and need the owner key. Confirmation asks for the account name and I UNDERSTAND.')}</p>
       {!canControlOwner ? (
         <div className="warn small" data-testid="control-owner-missing">
           {t('本钱包目前没有能满足该账户链上 owner 权限的密钥。若 owner 由其他账户成员控制,需要本钱包持有那些账户的密钥。也可以在下面临时输入 owner 私钥或助记词,仅用于本次操作。', 'This wallet does not currently hold keys that satisfy the on-chain owner authority. If owner is another account, this wallet needs that account\'s keys. You can also enter an owner private key or phrase below for this operation only.')}

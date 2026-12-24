@@ -29,18 +29,17 @@ export function ReceiveScreen({ state, nav, assetId }: { state: WalletState; nav
   const symbol = parsed.symbol || fetchedSymbol || '';
   return (
     <div className="screen" data-testid="receive-screen">
-      <PageHeader title={t('接收', 'Receive')} onBack={nav.back} />
+      <PageHeader title={t('接收', 'Receive')} hint={t('BitShares 用账户名收款，对方向下面的账户名转账即可。', 'BitShares receives by account name. Ask the sender to transfer to this name.')} onBack={nav.back} />
       <div className="screen-body center-text">
         <div><b>{headerPrimaryName(a)}</b> · {networkTitle(state.network, lang)}</div>
         <div className="qr" data-testid="qr" dangerouslySetInnerHTML={{ __html: svg }} />
-        <p className="small muted">{t('BitShares 用账户名收款：对方向下面的账户名转账即可。', 'BitShares receives by account name: ask the sender to transfer to this name.')}</p>
         {symbol ? <p className="small" data-testid="receive-asset">{receiveAssetNote(symbol, lang)}</p> : null}
         <div className="big-name" data-testid="receive-name">{a.name}</div>
-        <div className="small muted">{a.id}</div>
-        <div className="row">
+        <div className="row wrap">
           <CopyChip text={a.name} display={t('复制账户名', 'Copy account name')} testid="receive-copy" />
-          {url ? <a className="btn" href={url} target="_blank" rel="noreferrer noopener"><Icon name="external" size={14} /> {t('区块浏览器', 'Explorer')}</a> : null}
+          <CopyChip text={a.id} display={t('复制账户编号', 'Copy account id')} testid="receive-copy-id" />
         </div>
+        {url ? <a className="btn" href={url} target="_blank" rel="noreferrer noopener"><Icon name="external" size={14} /> {t('区块浏览器', 'Explorer')}</a> : null}
       </div>
     </div>
   );
@@ -96,14 +95,13 @@ export function PermissionsScreen({ nav, state }: { nav: Nav; state?: WalletStat
   useEffect(() => { void run(async () => setPerms(await send({ type: 'listPermissions' }))); }, []);
   return (
     <div className="screen" data-testid="permissions">
-      <PageHeader title={t('已连接站点', 'Connected sites')} onBack={nav.back} />
+      <PageHeader title={t('已连接站点', 'Connected sites')} hint={t('这些网站可以读取你授权的账户名并请求签名（每笔交易仍需你确认）。', 'These sites can see the accounts you approved and request signatures (every transaction still needs your approval).')} onBack={nav.back} />
       <div className="screen-body">
-        <p className="small muted">{t('这些网站可以读取你授权的账户名并请求签名（每笔交易仍需你确认）。', 'These sites can see the accounts you approved and request signatures (every transaction still needs your approval).')}</p>
         {perms && Object.keys(perms).length === 0 ? <div className="empty"><Icon name="shield" size={28} /><p>{t('没有已连接的站点', 'No connected sites')}</p></div> : null}
         <ul className="list">
           {Object.entries(perms ?? {}).map(([origin, nets]) => (
             <li key={origin} data-testid="perm-row">
-              <span className="grow"><b className="break">{origin}</b><span className="menu-sub">{Object.entries(nets).map(([n, ids]) => `${networkTitle(n as NetworkId, lang)}: ${ids.map((id) => (n === state?.network ? state.accounts.find((a) => a.id === id)?.name : undefined) ?? id).join(', ')}`).join(' · ')}</span>
+              <span className="grow"><b className="break">{origin}</b><span className="menu-sub">{Object.entries(nets).map(([n, ids]) => `${networkTitle(n as NetworkId, lang)}: ${ids.map((id) => (n === state?.network ? state.accounts.find((a) => a.id === id)?.name : undefined) ?? t('已授权账户', 'Approved account')).join(', ')}`).join(' · ')}</span>
                 {state ? <span className="small" data-testid="perm-active">{(nets[state.network] ?? []).includes(state.selectedAccountId ?? '') ? <><ConnDot on /> {t('当前账户已连接', 'Current account connected')}</> : (nets[state.network] ?? []).length ? <><ConnDot on={false} /> {t('当前账户未连接', 'Current account not connected')}</> : null}</span> : null}</span>
               <button className="small-btn danger" data-testid="perm-revoke" onClick={() => void run(async () => setPerms(await send({ type: 'revokePermission', origin })))}>{t('断开', 'Disconnect')}</button>
             </li>
