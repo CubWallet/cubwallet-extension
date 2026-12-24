@@ -174,9 +174,10 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
             return (
               <button key={position.id} type="button" className="nft-card" data-testid="grid-nft-card" onClick={() => openDetail(position.id)}>
                 <img className="nft-art" alt="" src={gridNftDataUri({
-                  seq: position.seq, shortId: position.shortId, accountName,
+                  seq: position.seq, shortId: position.shortId, accountName, instanceId: position.id,
                   pair: `${base?.symbol ?? position.pair.assetA}/${quote?.symbol ?? position.pair.assetB}`,
-                  minPrice: position.minPrice, maxPrice: position.maxPrice,
+                  minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
+                  assetAId: position.pair.assetA, assetBId: position.pair.assetB,
                   gridCount: position.gridCount, spreadBps: position.spreadBps, inRange,
                 })} />
                 <div className="nft-meta">
@@ -309,10 +310,17 @@ function CreatePositionForm({ usedMarks, nextSeq, accountName, balances, onBack,
           <>
             <div className="nft-detail-hero" data-testid="grid-nft-create-preview">
               <img className="nft-art" alt="" src={gridNftDataUri({
-                seq: nextSeq, shortId: 'preview', accountName,
+                seq: nextSeq, shortId: 'preview', accountName, instanceId: `preview-${nextSeq}`,
                 pair: `${plan.base.symbol}/${plan.quote.symbol}`,
-                minPrice: plan.minPrice, maxPrice: plan.maxPrice,
-                gridCount: plan.gridN, spreadBps: averageSpreadBps(plan), inRange: true,
+                minPrice: plan.minPrice, maxPrice: plan.maxPrice, currentPrice,
+                assetAId: plan.base.id, assetBId: plan.quote.id,
+                gridCount: plan.gridN, spreadBps: averageSpreadBps(plan),
+                inRange: (() => {
+                  const current = Number(currentPrice);
+                  const lo = Number(plan.minPrice);
+                  const hi = Number(plan.maxPrice);
+                  return Number.isFinite(current) && Number.isFinite(lo) && Number.isFinite(hi) ? current >= lo && current <= hi : true;
+                })(),
               })} />
               <div className="stack">
                 <div className="row-title">{formatGridNftLabel(accountName, nextSeq)}</div>
@@ -446,9 +454,10 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
         </div>
         <div className="nft-detail-hero">
           <img className="nft-art large" alt="" data-testid="grid-nft-art" src={gridNftDataUri({
-            seq: position.seq, shortId: position.shortId, accountName,
-            pair: `${base?.symbol ?? ''}/${quote?.symbol ?? ''}`,
-            minPrice: position.minPrice, maxPrice: position.maxPrice,
+            seq: position.seq, shortId: position.shortId, accountName, instanceId: position.id,
+            pair: `${base?.symbol ?? position.pair.assetA}/${quote?.symbol ?? position.pair.assetB}`,
+            minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
+            assetAId: position.pair.assetA, assetBId: position.pair.assetB,
             gridCount: position.gridCount, spreadBps: position.spreadBps, inRange,
           })} />
           <div className="stack">

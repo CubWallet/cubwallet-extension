@@ -192,25 +192,32 @@ describe('grid position NFT', () => {
     expect(bare.withdrawnA).toBe('0');
   });
 
-  it('renders Uniswap-style SVG card content for in-range and out-of-range positions', () => {
+  it('renders black-titanium vault card content for in-range and out-of-range positions', () => {
     const inn = renderGridNftSvg({
       seq: 1, shortId: 'a1b2c3', pair: 'BTS/CNY', minPrice: '0.0312', maxPrice: '0.0468',
-      gridCount: 8, spreadBps: 86, inRange: true, accountName: 'clone',
+      gridCount: 8, spreadBps: 86, inRange: true, accountName: 'clone', currentPrice: '0.039',
+      assetAId: '1.3.0', assetBId: '1.3.113', instanceId: 'pos-1',
     });
-    expect(inn).toContain('BTS/CNY');
+    expect(inn).toContain('viewBox="0 0 290 500"');
+    expect(inn).toContain('BTS / CNY');
     expect(inn).toContain('clone #1');
+    expect(inn).toContain('MIN');
     expect(inn).toContain('0.0312');
+    expect(inn).toContain('MAX');
     expect(inn).toContain('0.0468');
-    expect(inn).toContain('区间内');
+    expect(inn).toContain('0.86%');
     expect(inn).toContain('8 格');
-    expect(inn).toContain('86 bps');
-    expect(inn).toContain('#1d4dff');
+    expect(inn).toContain('区间内');
+    expect(inn).toContain('#f7fbff');
+    expect(inn).not.toContain('textPath');
     const out = renderGridNftSvg({
       seq: 2, shortId: '90f8e7', pair: 'BTS/CNY', minPrice: '0.045', maxPrice: '0.06',
-      gridCount: 6, spreadBps: 72, inRange: false, accountName: 'clone',
+      gridCount: 6, spreadBps: 72, inRange: false, accountName: 'clone', currentPrice: '0.039',
+      instanceId: 'pos-2',
     });
     expect(out).toContain('clone #2');
-    expect(out).toContain('超出区间');
+    expect(out).toContain('超区间');
+    expect(out).toContain('#f0c27a');
     const preview = previewGridPositions();
     expect(preview.positions).toHaveLength(2);
     expect(preview.positions[0]?.seq).toBe(1);
@@ -223,11 +230,11 @@ describe('grid position NFT', () => {
   it('keeps long account names inside the SVG card without dropping the serial', () => {
     const longName = 'abcdefghijklmnopqrstuvwxyz0123456789abcdefghijk';
     const layout = gridNftLabelLayout(longName, 12);
-    expect(layout.fontSize).toBeLessThan(22);
+    expect(layout.fontSize).toBeLessThan(12);
     expect(layout.text.endsWith('#12')).toBe(true);
     const svg = renderGridNftSvg({
       seq: 12, shortId: 'abc123', pair: 'BTS/CNY', minPrice: '0.03', maxPrice: '0.05',
-      gridCount: 4, spreadBps: 20, inRange: true, accountName: longName,
+      gridCount: 4, spreadBps: 20, inRange: true, accountName: longName, instanceId: 'long-name',
     });
     expect(svg).toContain(`font-size="${layout.fontSize}"`);
     expect(svg).toContain('#12');
