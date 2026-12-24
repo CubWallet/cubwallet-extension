@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { formatAmount, parseAmount } from '../../../../src/lib/amount';
+import { parseAmount } from '../../../../src/lib/amount';
+import { formatDisplayAmount } from '../lib/display';
 import { compilePoolCreate, DEFAULT_TAKER_FEE_TEXT, DEFAULT_WITHDRAWAL_FEE_TEXT, defaultShareSupplyWhole, DEFAULT_SHARE_PRECISION, type ShareAssetSnapshot } from '../../../../src/lib/pool-create';
 import { quoteDeposit, quoteWithdraw } from '../../../../src/lib/swap';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
@@ -15,6 +16,7 @@ import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, ChainIdNote, Che
 import { ProposeToggle } from '../components/propose';
 import { ActionDrawer } from '../components/ActionDrawer';
 import { LiveRefreshBar } from '../components/LiveRefreshBar';
+import { MetricValue, PageSkeleton } from '../components/PageSkeleton';
 import { filterPoolsByAssets } from '../lib/pool-filter';
 import { percentAmountText, v2OtherAmount, v2Insufficient } from '../lib/pool-add';
 import { PoolGridPanel } from './PoolGrid';
@@ -83,6 +85,8 @@ export function PoolsPage() {
   const [marketRows, setMarketRows] = useState<PoolMarketRow[]>([]);
   const [metricsBusy, setMetricsBusy] = useState(false);
   const [lpDrawer, setLpDrawer] = useState(false);
+  const [gridCount, setGridCount] = useState<number | null>(null);
+  const onGridCount = React.useCallback((count: number) => setGridCount(count), []);
 
   useEffect(() => {
     if (/^1\.19\.\d+$/.test(s.route.pool)) {
@@ -401,35 +405,54 @@ export function PoolsPage() {
       {view === 'positions' ? (
         <div className="stack" data-testid="pool-positions">
           <CapsuleTabs value={posFilter} onChange={setPosFilter} items={[['all', t('全部', 'All')], ['v2', 'V2'], ['v3', 'V3']]} testid="position-filter" />
-          {posFilter !== 'v3' ? (
+          {posFilter === 'all' && held.length === 0 && gridCount == null ? (
+            <PageSkeleton label={t('正在读取仓位…', 'Loading positions…')} testid="pool-positions-skeleton" rows={3} />
+          ) : null}
+          {posFilter === 'all' && held.length === 0 && gridCount === 0 ? (
             <section className="card">
-              <h3>{t('V2 原生流动池仓位', 'V2 native pool positions')}</h3>
-              {held.length === 0 ? <EmptyState text={t('当前账户还没有 V2 流动池份额。', 'This account has no V2 pool shares yet.')} action={t('去添加流动性', 'Add liquidity')} onAction={() => openWizard({ protocol: 'v2' })} testid="pools-held-empty" /> : (
-                <div className="pos-accordion" data-testid="pool-held">
-                  {held.map((p) => {
-                    const valued = poolValues[p.poolId];
-                    const open = poolId === p.poolId;
-                    return (
-                    <div key={p.poolId} className="stack">
-                    <button type="button" className={`pick-row ${open ? 'on' : ''}`} data-testid="pool-v2-position" onClick={() => {
-                      setPoolId(p.poolId); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true);
-                    }}>
-                      <AssetIcon symbol={p.assetA.symbol} />
-                      <div>
-                        <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}<span className="share-pill">{p.share.symbol}</span></div>
-                        <div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol}</div>
-                        {valued ? <div className="row-sub" data-testid="pool-v2-underlying">{formatPoolShareAmounts(valued)} · {formatMoney(valued.fiat, s.currency)}{valued.estimatedFromOneSide ? ` · ${t('按 50/50 估算', 'Estimated 50/50')}` : ''}</div> : null}
-                      </div>
-                      <span className="row-action">{t('注资 / 撤资', 'Deposit / withdraw')}</span>
-                    </button>
-                    </div>
-                    );
-                  })}
-                </div>
-              )}
+              <EmptyState
+                text={t('当前账户还没有流动池仓位。可以添加 V2 流动性，或创建自定义区间仓位。', 'This account has no pool positions yet. Add V2 liquidity or create a custom-range position.')}
+                action={t('去添加流动性', 'Add liquidity')}
+                onAction={() => openWizard()}
+                testid="pools-held-empty"
+              />
             </section>
           ) : null}
-          {posFilter !== 'v2' ? <PoolGridPanel hideCreate /> : null}
+          {!(posFilter === 'all' && held.length === 0 && (gridCount == null || gridCount === 0)) ? (
+            <>
+              {posFilter !== 'v3' && !(posFilter === 'all' && held.length === 0) ? (
+                <section className="card">
+                  <h3>{t('V2 原生流动池仓位', 'V2 native pool positions')}</h3>
+                  {held.length === 0 ? <EmptyState text={t('当前账户还没有 V2 流动池份额。', 'This account has no V2 pool shares yet.')} action={t('去添加流动性', 'Add liquidity')} onAction={() => openWizard({ protocol: 'v2' })} testid="pools-held-empty" /> : (
+                    <div className="pos-accordion" data-testid="pool-held">
+                      {held.map((p) => {
+                        const valued = poolValues[p.poolId];
+                        const open = poolId === p.poolId;
+                        return (
+                        <div key={p.poolId} className="stack">
+                        <button type="button" className={`pick-row ${open ? 'on' : ''}`} data-testid="pool-v2-position" onClick={() => {
+                          setPoolId(p.poolId); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true);
+                        }}>
+                          <AssetIcon symbol={p.assetA.symbol} />
+                          <div>
+                            <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}<span className="share-pill">{p.share.symbol}</span></div>
+                            <div className="row-sub">{formatDisplayAmount(p.shares, p.share.precision)} {p.share.symbol}</div>
+                            {valued ? <div className="row-sub" data-testid="pool-v2-underlying">{formatPoolShareAmounts(valued)} · {formatMoney(valued.fiat, s.currency)}{valued.estimatedFromOneSide ? ` · ${t('按 50/50 估算', 'Estimated 50/50')}` : ''}</div> : null}
+                          </div>
+                          <span className="row-action">{t('注资 / 撤资', 'Deposit / withdraw')}</span>
+                        </button>
+                        </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              ) : null}
+            </>
+          ) : null}
+          <div className={posFilter === 'v2' || (posFilter === 'all' && held.length === 0 && (gridCount == null || gridCount === 0)) ? 'pool-grid-probe' : undefined}>
+            <PoolGridPanel hideCreate hideEmpty={posFilter !== 'v3'} onCount={onGridCount} />
+          </div>
         </div>
       ) : null}
 
@@ -452,43 +475,56 @@ export function PoolsPage() {
               ))}
             </div>
           </div>
-          <p className="small muted">{loadingPools ? t('正在加载全部流动池…', 'Loading every pool…') : t(`筛选到 ${shown.length} 个流动池`, `${shown.length} pools matched`)}{metricsBusy ? ` · ${t('正在估算 TVL / 成交量…', 'Estimating TVL / volume…')}` : ''}</p>
+          {loadingPools && shown.length === 0 ? <PageSkeleton label={t('正在加载全部流动池…', 'Loading every pool…')} testid="pool-list-skeleton" /> : (
+            <p className="small muted">{t(`筛选到 ${shown.length} 个流动池`, `${shown.length} pools matched`)}{metricsBusy ? ` · ${t('正在估算 TVL / 成交量…', 'Estimating TVL / volume…')}` : ''}</p>
+          )}
           {shown.length > 0 ? (
             <>
-              <div className="pool-table-wrap">
+              <div className="pool-table-wrap pool-table-desktop">
                 <table className="pool-table" data-testid="pool-list">
                   <thead>
                     <tr>
                       <th>{t('流动池', 'Pool')}</th>
-                      <th>{t('类型', 'Type')}</th>
                       <th><button type="button" className={`pool-sort-th ${sortKey === 'tvl' ? 'on' : ''}`} title={zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN} onClick={() => toggleSort('tvl')}>{t('TVL', 'TVL')}</button></th>
                       <th><button type="button" className={`pool-sort-th ${sortKey === 'volume' ? 'on' : ''}`} title={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN} onClick={() => toggleSort('volume')}>{t('24h 成交量', '24h volume')}</button></th>
                       <th><button type="button" className={`pool-sort-th ${sortKey === 'apr' ? 'on' : ''}`} title={zh ? POOL_APR_TOOLTIP_ZH : POOL_APR_TOOLTIP_EN} onClick={() => toggleSort('apr')}>{t('估算 APR', 'Est. APR')}</button></th>
-                      <th><button type="button" className={`pool-sort-th ${sortKey === 'fee' ? 'on' : ''}`} onClick={() => toggleSort('fee')}>{t('兑换手续费', 'Swap fee')}</button></th>
-                      <th>{t('储备', 'Reserves')}</th>
-                      <th>{t('创建者', 'Creator')}</th>
+                      <th><button type="button" className={`pool-sort-th ${sortKey === 'fee' ? 'on' : ''}`} onClick={() => toggleSort('fee')}>{t('手续费', 'Fee')}</button></th>
                       <th></th>
                     </tr>
                   </thead>
                   <tbody>
                     {pageSlice(shown, clampPage(page, shown.length)).map((p) => {
                       const row = p as PoolMarketRow;
+                      const tvlText = `${formatMoney(row.tvl ?? null, s.currency)}${row.tvlEstimatedFromOneSide ? ` · ${t('估', 'est.')}` : ''}`;
                       return (
                       <tr key={p.id} className={poolId === p.id ? 'on' : ''} data-testid="pool-list-row" onClick={() => { setPoolId(p.id); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true); }}>
-                        <td><div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub pool-reserve-mobile">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol} · {formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</div><div className="row-sub pool-metrics-mobile">{formatMoney(row.tvl ?? null, s.currency)} · {formatMoney(row.volume24h ?? null, s.currency)} · {formatPoolApr(row.apr ?? null)}</div></div></div></td>
-                        <td>V2</td>
-                        <td data-testid="pool-tvl" title={row.tvlEstimatedFromOneSide ? t('仅一侧有价格，按 50/50 估算', 'Only one side is priced; estimated 50/50') : (zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN)}>{formatMoney(row.tvl ?? null, s.currency)}{row.tvlEstimatedFromOneSide ? ` · ${t('估', 'est.')}` : ''}</td>
-                        <td data-testid="pool-volume" title={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN}>{formatMoney(row.volume24h ?? null, s.currency)}</td>
-                        <td data-testid="pool-apr" title={zh ? POOL_APR_TOOLTIP_ZH : POOL_APR_TOOLTIP_EN}>{formatPoolApr(row.apr ?? null)}</td>
+                        <td><div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">V2</div></div></div></td>
+                        <td data-testid="pool-tvl" title={row.tvlEstimatedFromOneSide ? t('仅一侧有价格，按 50/50 估算', 'Only one side is priced; estimated 50/50') : (zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN)}><MetricValue value={tvlText} /></td>
+                        <td data-testid="pool-volume" title={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN}><MetricValue value={formatMoney(row.volume24h ?? null, s.currency)} /></td>
+                        <td data-testid="pool-apr" title={zh ? POOL_APR_TOOLTIP_ZH : POOL_APR_TOOLTIP_EN}><MetricValue value={formatPoolApr(row.apr ?? null)} /></td>
                         <td>{hundredthsToPercent(p.takerFeePercent ?? 0)}%</td>
-                        <td className="row-sub pool-reserve-desktop">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol}<br />{formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</td>
-                        <td className="row-sub">{p.ownerName || p.owner || '—'}</td>
                         <td onClick={(e) => e.stopPropagation()}><button type="button" className="pool-row-action" data-testid="pool-add-liquidity" onClick={() => { setPoolId(p.id); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true); }}>{t('添加流动性', 'Add liquidity')}</button></td>
                       </tr>
                       );
                     })}
                   </tbody>
                 </table>
+              </div>
+              <div className="pool-card-list" data-testid="pool-list-mobile">
+                {pageSlice(shown, clampPage(page, shown.length)).map((p) => {
+                  const row = p as PoolMarketRow;
+                  return (
+                    <button key={p.id} type="button" className="pool-card" data-testid="pool-list-card" onClick={() => { setPoolId(p.id); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true); }}>
+                      <div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div></div>
+                      <div className="pool-card-metrics">
+                        <span><span className="muted">TVL</span> <MetricValue value={formatMoney(row.tvl ?? null, s.currency)} /></span>
+                        <span><span className="muted">{t('成交量', 'Volume')}</span> <MetricValue value={formatMoney(row.volume24h ?? null, s.currency)} /></span>
+                        <span><span className="muted">APR</span> <MetricValue value={formatPoolApr(row.apr ?? null)} /></span>
+                        <span><span className="muted">{t('手续费', 'Fee')}</span> {hundredthsToPercent(p.takerFeePercent ?? 0)}%</span>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
               <Pager page={clampPage(page, shown.length)} pages={pageCount(shown.length)} onChange={setPage} />
             </>
@@ -501,7 +537,7 @@ export function PoolsPage() {
         <>
           <section className="card">
             <h3>{t('我创建的池子', 'Pools I created')}</h3>
-            <p className="small muted">{loadingPools ? t('正在加载全部流动池…', 'Loading every pool…') : t(`当前账户创建的流动池 ${shown.length} 个`, `${shown.length} pools created by this account`)}</p>
+            {loadingPools ? <PageSkeleton label={t('正在加载全部流动池…', 'Loading every pool…')} testid="pool-mine-skeleton" rows={3} /> : <p className="small muted">{t(`当前账户创建的流动池 ${shown.length} 个`, `${shown.length} pools created by this account`)}</p>}
             {shown.length === 0 && !loadingPools ? (
               <EmptyState text={t('当前账户还没有创建流动池。', 'This account has not created a pool yet.')} action={t('去创建', 'Create one')} onAction={() => switchView('create')} testid="pools-empty" />
             ) : (
@@ -620,7 +656,8 @@ export function PoolsPage() {
         <div className="stack" data-testid="pool-v2-inline">
           {data ? (
             <>
-              <div className="hero-id"><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}<span className="share-pill">{data.share.symbol}</span></h3><p className="muted">{t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol} · {t('创建者', 'Creator')} {ownerName || data.owner}</p>
+              <div className="hero-id"><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}<span className="share-pill">{data.share.symbol}</span></h3><p className="muted">{t('份额', 'Shares')} {formatDisplayAmount(data.userShares, data.share.precision)} {data.share.symbol} · {t('创建者', 'Creator')} {ownerName || data.owner}</p>
+              <p className="muted" data-testid="pool-detail-reserves">{t('储备', 'Reserves')} {formatDisplayAmount(data.pool.balance_a, data.assetA.precision)} {data.assetA.symbol} · {formatDisplayAmount(data.pool.balance_b, data.assetB.precision)} {data.assetB.symbol}</p>
               {(() => {
                 const valuedDetail = poolValues[data.pool.id];
                 const fallback = valuedDetail ?? (() => {
@@ -638,7 +675,7 @@ export function PoolsPage() {
               <CapsuleTabs value={heldMode} onChange={setHeldMode} items={[['deposit', t('注资', 'Deposit')], ['withdraw', t('撤资', 'Withdraw')]]} />
               {heldMode === 'deposit' ? (
                 <div className="stack">
-                  <p className="small muted">{t('可用余额', 'Available')} {formatAmount(data.balanceA, data.assetA.precision)} {data.assetA.symbol} · {formatAmount(data.balanceB, data.assetB.precision)} {data.assetB.symbol}</p>
+                  <p className="small muted">{t('可用余额', 'Available')} {formatDisplayAmount(data.balanceA, data.assetA.precision)} {data.assetA.symbol} · {formatDisplayAmount(data.balanceB, data.assetB.precision)} {data.assetB.symbol}</p>
                   <AmountField label={data.assetA.symbol} value={aStr} onChange={onA} unit={data.assetA.symbol} icon={data.assetA.symbol} testid="pool-amount-a" />
                   <PercentRow testidPrefix="pool-amount-a-pct" onPick={(n) => fillPct('A', n)} />
                   <AmountField label={data.assetB.symbol} value={bStr} onChange={onB} unit={data.assetB.symbol} icon={data.assetB.symbol} testid="pool-amount-b" />
@@ -655,7 +692,7 @@ export function PoolsPage() {
               <ProposeToggle />
               <ChainIdNote id={data.pool.id} />
             </>
-          ) : <p className="muted">{t('正在读取流动池…', 'Loading pool…')}</p>}
+          ) : <PageSkeleton label={t('正在读取流动池…', 'Loading pool…')} testid="pool-drawer-skeleton" rows={3} />}
         </div>
       </ActionDrawer>
     </div>

@@ -132,6 +132,13 @@ export function mapCreditDealHealthBar(latestRepayTime: string, nowMs = Date.now
   });
 }
 
+/** Single-tone meter fill for consumer health display. Uses the mapped value position. */
+export function healthMeterFill(model: Pick<HealthBarModel, 'valuePct' | 'tone'>): number {
+  if (model.tone === 'unknown') return 0;
+  if (!Number.isFinite(model.valuePct)) return 0;
+  return Math.max(0, Math.min(100, model.valuePct));
+}
+
 export function healthToneLabel(tone: HealthTone, zh: boolean, kind: 'ratio' | 'coverage' | 'term' = 'ratio'): string {
   if (tone === 'unknown') return zh ? '风险未知' : 'Unknown risk';
   if (kind === 'coverage') {

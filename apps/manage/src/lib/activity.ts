@@ -4,7 +4,7 @@
  */
 import { OPS_BY_ID } from '../../../../src/lib/ops';
 import { fetchNodeHistory, type HistoryItem, type NodeCall } from '../../../../src/lib/history';
-import { formatAmount } from '../../../../src/lib/amount';
+import { formatDisplayAmount } from './display';
 import { chain } from './chain';
 import { accountsById, assetsById, type AccountRef, type AssetRef } from './data';
 
@@ -134,7 +134,110 @@ function assetText(amount: unknown, lookups: ActivityLookups): string {
   const meta = lookups.assets[id];
   const raw = String(row?.amount ?? '0');
   if (!meta) return `${raw} ${id || ''}`.trim();
-  try { return `${formatAmount(raw, meta.precision)} ${meta.symbol}`; } catch { return `${raw} ${meta.symbol}`; }
+  try { return `${formatDisplayAmount(raw, meta.precision)} ${meta.symbol}`; } catch { return `${raw} ${meta.symbol}`; }
+}
+
+export type ActivityFlowDir = 'in' | 'out' | 'swap' | 'none';
+
+export interface ActivityFlow {
+  direction: ActivityFlowDir;
+  amountText: string;
+  amountSymbol: string;
+  counterparty: string;
+}
+
+function amountParts(amount: unknown, lookups: ActivityLookups): { text: string; symbol: string } | null {
+  const row = amount as { amount?: unknown; asset_id?: unknown } | undefined;
+  const id = String(row?.asset_id ?? '');
+  const meta = lookups.assets[id];
+  const raw = String(row?.amount ?? '');
+  if (!raw) return null;
+  if (!meta) return { text: raw, symbol: id };
+  try { return { text: formatDisplayAmount(raw, meta.precision), symbol: meta.symbol }; } catch { return { text: raw, symbol: meta.symbol }; }
+}
+
+/** Wallet-style signed amount and counterparty for one history operation. */
+export function activityFlow(
+  op: [number, Record<string, unknown>] | [string, Record<string, unknown>],
+  lookups: ActivityLookups,
+  accountId?: string,
+): ActivityFlow {
+  const name = opNameOf(op);
+  const d = op[1] ?? {};
+  const viewed = String(accountId ?? '');
+  if (name === 'transfer') {
+    const amt = amountParts(d.amount, lookups);
+    const from = String(d.from ?? '');
+    const to = String(d.to ?? '');
+    const incoming = !!viewed && to === viewed && from !== viewed;
+    const outgoing = !!viewed && from === viewed && to !== viewed;
+    return {
+      direction: incoming ? 'in' : outgoing ? 'out' : 'none',
+      amountText: amt?.text ?? '',
+      amountSymbol: amt?.symbol ?? '',
+      counterparty: incoming ? accountText(from, lookups) : accountText(to, lookups),
+    };
+  }
+  if (name === 'fill_order' || name === 'liquidity_pool_exchange') {
+    const received = amountParts(d.receives ?? d.min_to_receive, lookups);
+    const paid = amountParts(d.pays ?? d.amount_to_sell, lookups);
+    return {
+      direction: received ? 'in' : paid ? 'out' : 'swap',
+      amountText: received?.text ?? paid?.text ?? '',
+      amountSymbol: received?.symbol ?? paid?.symbol ?? '',
+      counterparty: paid && received ? `${paid.text} ${paid.symbol}` : accountText(d.account_id ?? d.account, lookups),
+    };
+  }
+  if (name === 'limit_order_create') {
+    const sold = amountParts(d.amount_to_sell, lookups);
+    return {
+      direction: sold ? 'out' : 'none',
+      amountText: sold?.text ?? '',
+      amountSymbol: sold?.symbol ?? '',
+      counterparty: '',
+    };
+  }
+  if (name === 'limit_order_cancel' || name === 'limit_order_update') {
+    return { direction: 'none', amountText: '', amountSymbol: '', counterparty: '' };
+  }
+  if (name.startsWith('liquidity_pool_')) {
+    const a = amountParts(d.amount_a, lookups);
+    const b = amountParts(d.amount_b, lookups);
+    const share = amountParts(d.share_amount, lookups);
+    const primary = a ?? b ?? share;
+    return {
+      direction: name.includes('withdraw') ? 'in' : name.includes('deposit') ? 'out' : 'none',
+      amountText: primary?.text ?? '',
+      amountSymbol: primary?.symbol ?? '',
+      counterparty: b && a ? `${b.text} ${b.symbol}` : '',
+    };
+  }
+  if (name === 'call_order_update') {
+    const debt = amountParts(d.delta_debt, lookups);
+    const col = amountParts(d.delta_collateral, lookups);
+    const primary = debt ?? col;
+    let direction: ActivityFlowDir = 'none';
+    try {
+      const raw = BigInt(String((d.delta_debt as { amount?: unknown } | undefined)?.amount ?? 0));
+      if (raw > 0n) direction = 'in';
+      else if (raw < 0n) direction = 'out';
+    } catch { /* keep none */ }
+    return {
+      direction,
+      amountText: primary?.text?.replace(/^-/, '') ?? '',
+      amountSymbol: primary?.symbol ?? '',
+      counterparty: col ? `${col.text} ${col.symbol}` : '',
+    };
+  }
+  return { direction: 'none', amountText: '', amountSymbol: '', counterparty: '' };
+}
+
+export function formatSignedAmount(flow: Pick<ActivityFlow, 'direction' | 'amountText' | 'amountSymbol'>): string {
+  if (!flow.amountText) return '';
+  const unit = flow.amountSymbol ? ` ${flow.amountSymbol}` : '';
+  if (flow.direction === 'in') return `+${flow.amountText}${unit}`;
+  if (flow.direction === 'out') return `−${flow.amountText}${unit}`;
+  return `${flow.amountText}${unit}`;
 }
 
 function accountText(id: unknown, lookups: ActivityLookups): string {
@@ -236,11 +339,16 @@ export interface ActivityRow {
   summaryEn: string;
   memo: MemoHint;
   trxId?: string;
+  direction?: ActivityFlowDir;
+  amountText?: string;
+  amountSymbol?: string;
+  counterparty?: string;
 }
 
-export function toActivityRow(item: HistoryItem, lookups: ActivityLookups, timeZone?: string): ActivityRow {
+export function toActivityRow(item: HistoryItem, lookups: ActivityLookups, timeZone?: string, accountId?: string): ActivityRow {
   const op = item.op as [number, Record<string, unknown>];
   const kind = classifyActivity(op);
+  const flow = activityFlow(op, lookups, accountId);
   return {
     id: item.id,
     blockNum: item.block_num,
@@ -256,6 +364,10 @@ export function toActivityRow(item: HistoryItem, lookups: ActivityLookups, timeZ
     summaryEn: summarizeActivity(op, lookups, false),
     memo: opNameOf(op) === 'transfer' ? memoHint(op[1]?.memo) : { present: false, encrypted: false, text: '' },
     trxId: item.trx_id,
+    direction: flow.direction,
+    amountText: flow.amountText,
+    amountSymbol: flow.amountSymbol,
+    counterparty: flow.counterparty,
   };
 }
 
@@ -309,7 +421,7 @@ export async function loadActivityPage(accountId: string, before: number | null)
     assetsById([...assetIds]),
   ]);
   const lookups = { accounts, assets };
-  return { rows: page.items.map((item) => toActivityRow(item, lookups)), next: page.next };
+  return { rows: page.items.map((item) => toActivityRow(item, lookups, undefined, accountId)), next: page.next };
 }
 
 function collectLookupIds(value: unknown, accounts: Set<string>, assets: Set<string>) {

@@ -1,13 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CapsuleTabs, EmptyState } from '../components/ui';
+import { PageSkeleton } from '../components/PageSkeleton';
 import {
   ACTIVITY_FILTERS, activityCsv, downloadText, explorerBlockUrl, explorerTxUrl, filterActivity,
   loadActivityPage, mergeActivityRefresh, type ActivityKind, type ActivityRow,
 } from '../lib/activity';
-import { groupActivityByDate, groupActivityByTx, summarizeActivityGroup } from '../lib/activity-group';
+import { groupActivityByDate, groupActivityByTx, timelineActivityGroup } from '../lib/activity-group';
 import { attachTxids, lookupActivityTxids, shortTxid } from '../lib/activity-es';
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
+
+const KIND_MARK: Record<ActivityKind, string> = {
+  all: '·',
+  transfer: '↔',
+  trade: '⇄',
+  pool: '◎',
+  credit: '▣',
+  proposal: '☰',
+  governance: '⚑',
+  other: '•',
+};
 
 export function ActivityPage() {
   const t = useT();
@@ -68,13 +80,20 @@ export function ActivityPage() {
     }).catch(() => {});
   };
 
+  if (busy && !rows.length && !err) {
+    return (
+      <div className="stack" data-testid="page-activity">
+        <PageSkeleton label={t('正在读取交易记录…', 'Loading activity…')} testid="activity-skeleton" />
+      </div>
+    );
+  }
+
   return (
     <div className="stack" data-testid="page-activity">
       <section className="card stack">
         <div className="page-head">
           <div>
             <h2>{t('交易记录', 'Activity')}</h2>
-            <p className="muted">{t('读取当前账户的链上操作历史。同一笔交易的多条操作会合并显示，并按本地日期分组。', 'Loads this account’s on-chain history. Operations from the same transaction are grouped, then split by local date.')}</p>
           </div>
           <button type="button" className="ghost" data-testid="activity-csv" disabled={!shown.length} onClick={() => downloadText(`cubwallet-activity-${s.viewed?.name ?? 'account'}.csv`, activityCsv(shown, zh))}>
             {t('导出 CSV', 'Export CSV')}
@@ -82,73 +101,60 @@ export function ActivityPage() {
         </div>
         <CapsuleTabs value={kind} onChange={setKind} items={ACTIVITY_FILTERS.map((f) => [f.id, t(f.zh, f.en)])} testid="activity-filters" />
         {err ? <div className="banner bad">{err}</div> : null}
-        {busy && !rows.length ? <p className="muted">{t('正在读取交易记录…', 'Loading activity…')}</p> : null}
         {!busy && shown.length === 0 ? <EmptyState text={t('没有符合筛选的记录', 'No matching records')} /> : (
-          <div className="activity-groups" data-testid="activity-table">
+          <div className="activity-groups activity-timeline" data-testid="activity-table">
             {dated.map((day) => (
               <section key={day.dateKey} className="activity-day" data-testid="activity-day">
                 <h3 className="activity-day-label">{zh ? day.labelZh : day.labelEn}</h3>
-                <div className="gov-table-wrap">
-                  <table className="gov-table">
-                    <thead>
-                      <tr>
-                        <th>{t('时间', 'Time')}</th>
-                        <th>{t('类型', 'Type')}</th>
-                        <th>{t('摘要', 'Summary')}</th>
-                        <th>{t('区块', 'Block')}</th>
-                        <th>{t('交易 ID', 'Txid')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {day.groups.map((group) => {
-                        const summary = summarizeActivityGroup(group, zh);
-                        const open = openTx === group.key;
-                        const blockUrl = explorerBlockUrl(s.network, group.blockNum);
-                        const txUrl = explorerTxUrl(s.network, group.trxId);
-                        const multi = group.rows.length > 1;
-                        return (
-                          <React.Fragment key={group.key}>
-                            <tr
-                              className={`activity-main ${multi ? 'multi' : ''} ${open ? 'on' : ''}`}
-                              data-testid="activity-row"
-                              onClick={() => { if (multi) setOpenTx((cur) => (cur === group.key ? '' : group.key)); }}
-                            >
-                              <td>{group.localTime}</td>
-                              <td>{summary.type}{multi ? <span className="share-pill">{group.rows.length}</span> : null}</td>
-                              <td>
-                                {summary.summary}
-                                {multi ? <div className="small muted">{open ? t('点击收起明细', 'Click to collapse') : t('点击展开逐条明细', 'Click to expand details')}</div> : null}
-                                {!multi && group.rows[0]?.memo.present ? <div className="small muted">{group.rows[0].memo.encrypted ? t('含加密备注', 'Encrypted memo') : `${t('明文备注', 'Plain memo')}: ${group.rows[0].memo.text}`}</div> : null}
-                              </td>
-                              <td>
-                                {blockUrl ? <a href={blockUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{group.blockNum}</a> : <span>{group.blockNum}{s.network === 'testnet' ? ` · ${t('测试网', 'testnet')}` : ''}</span>}
-                              </td>
-                              <td>
-                                {group.trxId ? (
-                                  <span className="activity-txid" data-testid="activity-txid">
-                                    {txUrl ? <a href={txUrl} target="_blank" rel="noreferrer" title={group.trxId} onClick={(e) => e.stopPropagation()}>{shortTxid(group.trxId)}</a> : <span title={group.trxId}>{shortTxid(group.trxId)}</span>}
-                                    <button type="button" className="ghost" data-testid="activity-txid-copy" onClick={(e) => { e.stopPropagation(); copyTxid(group.trxId!); }}>{copied === group.trxId ? t('已复制', 'Copied') : t('复制', 'Copy')}</button>
-                                  </span>
-                                ) : <span className="muted">—</span>}
-                              </td>
-                            </tr>
-                            {open ? group.rows.map((row) => (
-                              <tr key={row.id} className="activity-detail" data-testid="activity-detail-row">
-                                <td></td>
-                                <td>{zh ? row.typeLabelZh : row.typeLabelEn}</td>
-                                <td>
-                                  {zh ? row.summaryZh : row.summaryEn}
-                                  {row.memo.present ? <div className="small muted">{row.memo.encrypted ? t('含加密备注', 'Encrypted memo') : `${t('明文备注', 'Plain memo')}: ${row.memo.text}`}</div> : null}
-                                </td>
-                                <td className="muted">{row.id}</td>
-                                <td></td>
-                              </tr>
-                            )) : null}
-                          </React.Fragment>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                <div className="activity-timeline-list">
+                  {day.groups.map((group) => {
+                    const view = timelineActivityGroup(group, zh);
+                    const open = openTx === group.key;
+                    const blockUrl = explorerBlockUrl(s.network, group.blockNum);
+                    const txUrl = explorerTxUrl(s.network, group.trxId);
+                    const multi = group.rows.length > 1;
+                    return (
+                      <div key={group.key} className={`activity-item ${open ? 'on' : ''}`}>
+                        <button
+                          type="button"
+                          className="activity-line"
+                          data-testid="activity-row"
+                          onClick={() => setOpenTx((cur) => (cur === group.key ? '' : group.key))}
+                        >
+                          <span className={`activity-icon kind-${view.iconKind}`} aria-hidden="true">{KIND_MARK[view.iconKind] ?? '•'}</span>
+                          <span className="activity-line-main">
+                            <span className="row-title">{view.type}{multi ? <span className="share-pill">{group.rows.length}</span> : null}</span>
+                            <span className="row-sub">{view.counterparty || view.summary}</span>
+                          </span>
+                          <span className="activity-line-side">
+                            {view.amount ? <span className={`activity-amt dir-${view.direction}`} data-testid="activity-amount">{view.amount}</span> : null}
+                            <span className="row-sub">{group.localTime.slice(11) || group.localTime}</span>
+                          </span>
+                        </button>
+                        {open ? (
+                          <div className="activity-detail" data-testid="activity-detail-row">
+                            <div className="small muted">{view.summary}</div>
+                            {group.rows.map((row) => (
+                              <div key={row.id} className="activity-detail-op">
+                                <div className="row-title">{zh ? row.typeLabelZh : row.typeLabelEn}</div>
+                                <div className="row-sub">{zh ? row.summaryZh : row.summaryEn}</div>
+                                {row.memo.present ? <div className="small muted">{row.memo.encrypted ? t('含加密备注', 'Encrypted memo') : `${t('明文备注', 'Plain memo')}: ${row.memo.text}`}</div> : null}
+                              </div>
+                            ))}
+                            <div className="activity-detail-meta">
+                              <span>{t('区块', 'Block')} {blockUrl ? <a href={blockUrl} target="_blank" rel="noreferrer">{group.blockNum}</a> : <span>{group.blockNum}{s.network === 'testnet' ? ` · ${t('测试网', 'testnet')}` : ''}</span>}</span>
+                              {group.trxId ? (
+                                <span className="activity-txid" data-testid="activity-txid">
+                                  {t('交易 ID', 'Txid')} {txUrl ? <a href={txUrl} target="_blank" rel="noreferrer" title={group.trxId}>{shortTxid(group.trxId)}</a> : <span title={group.trxId}>{shortTxid(group.trxId)}</span>}
+                                  <button type="button" className="ghost" data-testid="activity-txid-copy" onClick={() => copyTxid(group.trxId!)}>{copied === group.trxId ? t('已复制', 'Copied') : t('复制', 'Copy')}</button>
+                                </span>
+                              ) : <span className="muted">{t('交易 ID', 'Txid')} —</span>}
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             ))}

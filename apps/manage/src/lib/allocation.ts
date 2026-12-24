@@ -27,6 +27,28 @@ export interface AllocationInput {
   ticketFiat: number;
 }
 
+export function isZeroAllocationSlice(slice: Pick<AllocationSlice, 'fiat' | 'share'>): boolean {
+  const fiat = Number(slice.fiat);
+  const share = Number(slice.share);
+  const fiatZero = !Number.isFinite(fiat) || Math.abs(fiat) < 0.005;
+  const shareZero = !Number.isFinite(share) || Math.abs(share) < 0.0005;
+  return fiatZero && shareZero;
+}
+
+export function splitZeroAllocation<T extends Pick<AllocationSlice, 'fiat' | 'share'>>(
+  slices: T[],
+  showZeros: boolean,
+): { visible: T[]; hidden: T[] } {
+  if (showZeros) return { visible: slices, hidden: [] };
+  const visible: T[] = [];
+  const hidden: T[] = [];
+  for (const slice of slices) {
+    if (isZeroAllocationSlice(slice)) hidden.push(slice);
+    else visible.push(slice);
+  }
+  return { visible, hidden };
+}
+
 export function splitAllocation(input: AllocationInput): { slices: AllocationSlice[]; total: number } {
   const raw: Array<[AllocationId, number]> = [
     ['available', Math.max(0, input.availableFiat)],

@@ -1,5 +1,5 @@
 import React from 'react';
-import { healthToneLabel, type HealthBarModel, type HealthTone } from '../lib/health-bar';
+import { healthMeterFill, healthToneLabel, type HealthBarModel, type HealthTone } from '../lib/health-bar';
 
 export function HealthBar({
   model, zh, kind = 'ratio', caption, testid,
@@ -39,6 +39,35 @@ export function HealthBar({
         <span>{zh ? '危险' : 'Danger'}</span>
         <span className="health-liq-label" style={{ left: `${model.liquidationPct}%` }}>{zh ? '清算线' : 'Liquidation'}</span>
         <span>{zh ? '安全' : 'Safe'}</span>
+      </div>
+    </div>
+  );
+}
+
+export function HealthMeter({
+  model, zh, caption, testid,
+}: {
+  model: HealthBarModel;
+  zh: boolean;
+  caption?: string;
+  testid?: string;
+}) {
+  const tone: HealthTone = model.tone;
+  const fill = healthMeterFill(model);
+  return (
+    <div className={`health-meter health-${tone}`} data-testid={testid ?? 'health-meter'}>
+      <div className="health-meter-head">
+        <span className={`risk-badge risk-${tone}`}>{healthToneLabel(tone, zh, 'ratio')}</span>
+        {caption ? <span className="small muted">{caption}</span> : null}
+      </div>
+      <div className="health-meter-track" role="img" aria-label={healthToneLabel(tone, zh, 'ratio')}>
+        <span className="health-meter-fill" data-testid="health-meter-fill" style={{ width: `${fill}%` }} />
+        <span
+          className="health-meter-liq"
+          data-testid="health-liq-tick"
+          style={{ left: `${model.liquidationPct}%` }}
+          title={zh ? '维持抵押率' : 'Maintenance ratio'}
+        />
       </div>
     </div>
   );

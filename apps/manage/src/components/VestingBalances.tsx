@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { formatAmount, shownError } from '../../../../src/lib/amount';
+import { shownError } from '../../../../src/lib/amount';
 import { loadVestingBalances, type VestingBook, type VestingRowView } from '../../../../src/background/extra-data';
 import { manageChain } from '../lib/chain-client';
+import { formatDisplayAmount } from '../lib/display';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import {
   buildVestingWithdrawOp,
+  groupVestingByAsset,
   maxVestingAmountText,
   parseVestingWithdrawAmount,
+  splitDustVestingRows,
   vestingAmountIssue,
+  vestingBarVisible,
   vestingNowSec,
   vestingPercentAmountText,
   vestingProgress,
@@ -30,6 +34,8 @@ export function VestingBalancesCard() {
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [showDust, setShowDust] = useState(false);
+  const [openGroup, setOpenGroup] = useState('');
 
   useEffect(() => {
     if (!s.viewed) { setBook(null); setLoadErr(null); return; }
@@ -47,6 +53,8 @@ export function VestingBalancesCard() {
   }, [s.viewed?.id, s.network, s.refreshKey]);
 
   const rows = useMemo(() => visibleVestingRows(book?.rows ?? []), [book]);
+  const dustSplit = useMemo(() => splitDustVestingRows(rows, showDust), [rows, showDust]);
+  const groups = useMemo(() => groupVestingByAsset(dustSplit.visible), [dustSplit.visible]);
   const nowSec = vestingNowSec(book?.now);
   const row = rows.find((r) => r.id === pick) ?? null;
 
@@ -56,7 +64,15 @@ export function VestingBalancesCard() {
   }, [pick, rows]);
 
   if (!s.viewed) return null;
-  if (!book && !loadErr) return null;
+  if (!book && !loadErr) {
+    return (
+      <section className="card" data-testid="overview-vesting" id="overview-vesting" aria-busy="true">
+        <div className="skel skel-title" />
+        <div className="skel skel-row" />
+        <div className="skel skel-row" />
+      </section>
+    );
+  }
   if (loadErr) {
     return (
       <section className="card" data-testid="overview-vesting" id="overview-vesting">
@@ -107,30 +123,63 @@ export function VestingBalancesCard() {
       </div>
       {book?.note.error && !book.note.unsupported ? <div className="banner">{book.note.error}</div> : null}
       <div className="vesting-list" data-testid="overview-vesting-list">
-        {rows.map((item) => {
-          const type = vestingTypeLine(item.kind, item.policy);
-          const total = BigInt(item.total);
-          const withdrawable = BigInt(item.withdrawable);
-          const progress = vestingProgress(item.policy, total, withdrawable, nowSec);
-          const open = pick === item.id;
+        {groups.map((group) => {
+          const multi = group.rows.length > 1;
+          const expanded = !multi || openGroup === group.key;
+          const head = group.rows[0]!;
+          const progress = vestingProgress(head.policy, BigInt(group.total), BigInt(group.withdrawable), nowSec);
           return (
-            <div key={item.id} className={`vesting-row ${open ? 'on' : ''}`} data-testid="overview-vesting-row">
-              <button type="button" className="vesting-hit" data-testid="overview-vesting-pick" onClick={() => selectRow(item)}>
-                <AssetIcon symbol={item.symbol} />
-                <div className="vesting-main">
-                  <div className="row-title">{t(type.zh, type.en)} · {item.symbol}</div>
-                  <div className="row-sub" data-testid="overview-vesting-progress">{t(progress.zh, progress.en)}</div>
-                </div>
-                <div className="vesting-amts">
-                  <div>{t('总额', 'Total')} {formatAmount(item.total, item.precision)} {item.symbol}</div>
-                  <div className="row-title" data-testid="overview-vesting-withdrawable">{t('当前可提取', 'Withdrawable now')} {formatAmount(item.withdrawable, item.precision)}</div>
-                </div>
-                <div className="vesting-bar" aria-hidden="true"><span style={{ width: `${Math.round(progress.ratio * 100)}%` }} /></div>
-              </button>
+            <div key={group.key} className="vesting-group" data-testid="overview-vesting-group">
+              {multi ? (
+                <button type="button" className="vesting-hit vesting-group-hit" data-testid="overview-vesting-group-toggle" onClick={() => setOpenGroup((cur) => (cur === group.key ? '' : group.key))}>
+                  <AssetIcon symbol={group.symbol} />
+                  <div className="vesting-main">
+                    <div className="row-title">{group.symbol}</div>
+                    <div className="row-sub">{group.rows.length} {t('笔锁仓', 'vesting balances')}</div>
+                  </div>
+                  <div className="vesting-amts">
+                    <div>{t('总额', 'Total')} {formatDisplayAmount(group.total, group.precision)} {group.symbol}</div>
+                    <div className="row-title">{t('当前可提取', 'Withdrawable now')} {formatDisplayAmount(group.withdrawable, group.precision)}</div>
+                  </div>
+                </button>
+              ) : null}
+              {expanded ? group.rows.map((item) => {
+                const type = vestingTypeLine(item.kind, item.policy);
+                const total = BigInt(item.total);
+                const withdrawable = BigInt(item.withdrawable);
+                const itemProgress = vestingProgress(item.policy, total, withdrawable, nowSec);
+                const open = pick === item.id;
+                return (
+                  <div key={item.id} className={`vesting-row ${open ? 'on' : ''}`} data-testid="overview-vesting-row">
+                    <button type="button" className="vesting-hit" data-testid="overview-vesting-pick" onClick={() => selectRow(item)}>
+                      <AssetIcon symbol={item.symbol} />
+                      <div className="vesting-main">
+                        <div className="row-title">{t(type.zh, type.en)} · {item.symbol}</div>
+                        <div className="row-sub" data-testid="overview-vesting-progress">{t(itemProgress.zh, itemProgress.en)}</div>
+                      </div>
+                      <div className="vesting-amts">
+                        <div>{t('总额', 'Total')} {formatDisplayAmount(item.total, item.precision)} {item.symbol}</div>
+                        <div className="row-title" data-testid="overview-vesting-withdrawable">{t('当前可提取', 'Withdrawable now')} {formatDisplayAmount(item.withdrawable, item.precision)}</div>
+                      </div>
+                      {vestingBarVisible(itemProgress.ratio) ? (
+                        <div className="vesting-bar" aria-hidden="true"><span style={{ width: `${Math.round(itemProgress.ratio * 100)}%` }} /></div>
+                      ) : null}
+                    </button>
+                  </div>
+                );
+              }) : null}
+              {multi && !expanded && vestingBarVisible(progress.ratio) ? (
+                <div className="vesting-bar vesting-bar-group" aria-hidden="true"><span style={{ width: `${Math.round(progress.ratio * 100)}%` }} /></div>
+              ) : null}
             </div>
           );
         })}
       </div>
+      {dustSplit.dust.length > 0 ? (
+        <button type="button" className="ghost dust-toggle" data-testid="overview-vesting-dust" onClick={() => setShowDust((v) => !v)}>
+          {showDust ? t('收起小额锁仓', 'Hide small vesting balances') : t(`显示 ${dustSplit.dust.length} 笔小额`, `Show ${dustSplit.dust.length} small balances`)}
+        </button>
+      ) : null}
       <ActionDrawer
         open={!!row}
         title={t('提取锁仓余额', 'Withdraw vesting balance')}
@@ -178,7 +227,7 @@ function VestingWithdrawForm({ row, amount, setAmount, nowSec, err }: {
         <AssetIcon symbol={row.symbol} />
         <div>
           <div className="row-title">{t(type.zh, type.en)} · {row.symbol}</div>
-          <div className="row-sub">{t('当前可提取', 'Withdrawable now')} {formatAmount(row.withdrawable, row.precision)} {row.symbol}</div>
+          <div className="row-sub">{t('当前可提取', 'Withdrawable now')} {formatDisplayAmount(row.withdrawable, row.precision)} {row.symbol}</div>
         </div>
       </div>
       <AmountField
@@ -188,7 +237,7 @@ function VestingWithdrawForm({ row, amount, setAmount, nowSec, err }: {
         unit={row.symbol}
         icon={row.symbol}
         testid="overview-vesting-amount"
-        hint={t(`可用 ${formatAmount(row.withdrawable, row.precision)} ${row.symbol}`, `Available ${formatAmount(row.withdrawable, row.precision)} ${row.symbol}`)}
+        hint={t(`可用 ${formatDisplayAmount(row.withdrawable, row.precision)} ${row.symbol}`, `Available ${formatDisplayAmount(row.withdrawable, row.precision)} ${row.symbol}`)}
       />
       <PercentRow
         testidPrefix="overview-vesting-pct"
@@ -212,7 +261,6 @@ function VestingWithdrawFooter({ row, amount, nowSec, busy, onSubmit }: {
   onSubmit: () => void;
 }) {
   const t = useT();
-  const s = useSession();
   const withdrawable = BigInt(row.withdrawable);
   const blocked = vestingWithdrawBlockedReason(withdrawable, row.policy, BigInt(row.total), nowSec);
   const amountIssue = blocked ? null : vestingAmountIssue(amount, row.precision, withdrawable);
