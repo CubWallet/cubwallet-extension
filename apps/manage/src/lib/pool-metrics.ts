@@ -294,6 +294,67 @@ export function unitPriceMap(rows: Array<{ id: string; fiat: number | null; unit
   return out;
 }
 
+function sameStats24h(a: PoolChoice['stats24h'], b: PoolChoice['stats24h']): boolean {
+  if (a == null && b == null) return true;
+  if (a == null || b == null) return false;
+  return a.exchangeA2bAmountA === b.exchangeA2bAmountA
+    && a.exchangeA2bAmountB === b.exchangeA2bAmountB
+    && a.exchangeB2aAmountA === b.exchangeB2aAmountA
+    && a.exchangeB2aAmountB === b.exchangeB2aAmountB;
+}
+
+/** True when a background pool-list reload returned the same rows, so React can keep the previous array. */
+export function samePoolChoices(prev: PoolChoice[], next: PoolChoice[]): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i++) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (
+      a.id !== b.id
+      || a.owner !== b.owner
+      || a.ownerName !== b.ownerName
+      || a.balanceA !== b.balanceA
+      || a.balanceB !== b.balanceB
+      || a.takerFeePercent !== b.takerFeePercent
+      || a.withdrawalFeePercent !== b.withdrawalFeePercent
+      || a.assetA.id !== b.assetA.id
+      || a.assetB.id !== b.assetB.id
+      || a.share.id !== b.share.id
+      || a.assetA.symbol !== b.assetA.symbol
+      || a.assetB.symbol !== b.assetB.symbol
+      || a.share.symbol !== b.share.symbol
+      || !sameStats24h(a.stats24h, b.stats24h)
+    ) return false;
+  }
+  return true;
+}
+
+/**
+ * Keep the last TVL / volume / APR on matching pool ids while a refresh is in flight.
+ * New pools stay blank until metrics arrive. Without this, an empty price table
+ * drops every metric and the TVL sort falls back to pool-id order.
+ */
+export function retainPoolMarketMetrics(pools: PoolChoice[], previous: PoolMarketRow[]): PoolMarketRow[] {
+  if (!previous.length) return attachPoolMarketMetrics(pools, new Map());
+  const prev = new Map(previous.map((row) => [row.id, row]));
+  return pools.map((pool) => {
+    const old = prev.get(pool.id);
+    if (!old) {
+      return attachPoolMarketMetrics([pool], new Map())[0]!;
+    }
+    return {
+      ...pool,
+      tvl: old.tvl,
+      tvlEstimatedFromOneSide: old.tvlEstimatedFromOneSide,
+      volume24h: old.volume24h,
+      volumeEstimatedFromOneSide: old.volumeEstimatedFromOneSide,
+      apr: old.apr,
+      statsAvailable: old.statsAvailable,
+    };
+  });
+}
+
 export function attachPoolMarketMetrics(
   pools: PoolChoice[],
   unitPrices: Map<string, number | null>,

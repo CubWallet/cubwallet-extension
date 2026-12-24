@@ -24,6 +24,8 @@
 .pool-card-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; font-variant-numeric: tabular-nums; }
 .pool-card-metrics .metric-num, .pool-table .metric-num { white-space: nowrap; }
 .pool-list-toolbar { display: grid; grid-template-columns: minmax(220px, 320px) 1fr; gap: 12px; align-items: center; margin: 8px 0; }
+.pool-list-status { min-height: 1.4em; }
+.pool-metrics-idle { visibility: hidden; }
 .pool-sort-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .pool-sort-row .ghost.on, .pool-sort-th.on { color: var(--accent); }
 .pool-sort-th { border: 0; background: transparent; color: inherit; font: inherit; font-weight: 650; padding: 0; cursor: pointer; }

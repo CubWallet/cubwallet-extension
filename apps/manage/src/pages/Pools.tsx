@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseAmount } from '../../../../src/lib/amount';
 import { formatDisplayAmount } from '../lib/display';
 import { compilePoolCreate, DEFAULT_TAKER_FEE_TEXT, DEFAULT_WITHDRAWAL_FEE_TEXT, defaultShareSupplyWhole, DEFAULT_SHARE_PRECISION, type ShareAssetSnapshot } from '../../../../src/lib/pool-create';
@@ -24,7 +24,8 @@ import { PoolAddWizard } from './PoolAddWizard';
 import { formatMoney } from '../lib/valuation';
 import { formatPoolShareAmounts, loadPoolShareValuations, poolShareUnderlying, type PoolShareValuation } from '../lib/pool-value';
 import {
-  attachPoolMarketMetrics, filterEmptyPools, formatPoolApr, loadPoolMarketRows, sortPoolMarketRows,
+  attachPoolMarketMetrics, filterEmptyPools, formatPoolApr, loadPoolMarketRows, retainPoolMarketMetrics,
+  samePoolChoices, sortPoolMarketRows,
   POOL_APR_TOOLTIP_EN, POOL_APR_TOOLTIP_ZH, POOL_TVL_TOOLTIP_EN, POOL_TVL_TOOLTIP_ZH,
   POOL_VOLUME_TOOLTIP_EN, POOL_VOLUME_TOOLTIP_ZH,
   type PoolMarketRow, type PoolSortDir, type PoolSortKey,
@@ -84,6 +85,9 @@ export function PoolsPage() {
   const [sortDir, setSortDir] = useState<PoolSortDir>('desc');
   const [marketRows, setMarketRows] = useState<PoolMarketRow[]>([]);
   const [metricsBusy, setMetricsBusy] = useState(false);
+  const choicesRef = useRef(choices);
+  choicesRef.current = choices;
+  const currencyRef = useRef(s.currency);
   const [lpDrawer, setLpDrawer] = useState(false);
   const [gridCount, setGridCount] = useState<number | null>(null);
   const onGridCount = React.useCallback((count: number) => setGridCount(count), []);
@@ -102,10 +106,14 @@ export function PoolsPage() {
     else if (s.route.mode === 'deposit' || s.route.mode === 'held' || /^1\.19\.\d+$/.test(s.route.pool)) setView('positions');
     else if (!s.route.mode && !s.route.pool) setView((cur) => (wizardOpen || nftDetail ? cur : 'positions'));
   }, [s.route.mode, s.route.pool, wizardOpen, nftDetail]);
-  const reloadPoolList = () => {
-    if (!choices.length) setLoadingPools(true);
-    void listPools().then(setChoices, () => setChoices([])).finally(() => setLoadingPools(false));
-  };
+  const reloadPoolList = useCallback(() => {
+    if (!choicesRef.current.length) setLoadingPools(true);
+    void listPools().then((rows) => {
+      setChoices((prev) => (samePoolChoices(prev, rows) ? prev : rows));
+    }, () => {
+      if (!choicesRef.current.length) setChoices([]);
+    }).finally(() => setLoadingPools(false));
+  }, []);
   useEffect(() => {
     reloadPoolList();
     const id = window.setInterval(reloadPoolList, 60000);
@@ -176,14 +184,21 @@ export function PoolsPage() {
   }, [data, s.refreshKey, heldMode]);
 
   useEffect(() => {
-    if (view !== 'all' || !choices.length) { setMarketRows([]); return; }
-    setMarketRows(attachPoolMarketMetrics(choices, new Map()));
+    if (view !== 'all') return;
+    if (!choices.length) { setMarketRows([]); return; }
+    const currencyChanged = currencyRef.current !== s.currency;
+    currencyRef.current = s.currency;
+    setMarketRows((prev) => (
+      currencyChanged || !prev.length
+        ? attachPoolMarketMetrics(choices, new Map())
+        : retainPoolMarketMetrics(choices, prev)
+    ));
     setMetricsBusy(true);
     let stop = false;
     void loadPoolMarketRows(choices, s.currency).then((rows) => {
       if (!stop) setMarketRows(rows);
     }).catch(() => {
-      if (!stop) setMarketRows(attachPoolMarketMetrics(choices, new Map()));
+      /* Keep the last metrics so a failed refresh does not reshuffle the list. */
     }).finally(() => { if (!stop) setMetricsBusy(false); });
     return () => { stop = true; };
   }, [view, choices, s.currency, s.refreshKey]);
@@ -476,7 +491,7 @@ export function PoolsPage() {
             </div>
           </div>
           {loadingPools && shown.length === 0 ? <PageSkeleton label={t('正在加载全部流动池…', 'Loading every pool…')} testid="pool-list-skeleton" /> : (
-            <p className="small muted">{t(`筛选到 ${shown.length} 个流动池`, `${shown.length} pools matched`)}{metricsBusy ? ` · ${t('正在估算 TVL / 成交量…', 'Estimating TVL / volume…')}` : ''}</p>
+            <p className="small muted pool-list-status">{t(`筛选到 ${shown.length} 个流动池`, `${shown.length} pools matched`)}<span className={metricsBusy ? undefined : 'pool-metrics-idle'}> · {t('正在估算 TVL / 成交量…', 'Estimating TVL / volume…')}</span></p>
           )}
           {shown.length > 0 ? (
             <>
@@ -537,7 +552,7 @@ export function PoolsPage() {
         <>
           <section className="card">
             <h3>{t('我创建的池子', 'Pools I created')}</h3>
-            {loadingPools ? <PageSkeleton label={t('正在加载全部流动池…', 'Loading every pool…')} testid="pool-mine-skeleton" rows={3} /> : <p className="small muted">{t(`当前账户创建的流动池 ${shown.length} 个`, `${shown.length} pools created by this account`)}</p>}
+            {loadingPools && shown.length === 0 ? <PageSkeleton label={t('正在加载全部流动池…', 'Loading every pool…')} testid="pool-mine-skeleton" rows={3} /> : <p className="small muted">{t(`当前账户创建的流动池 ${shown.length} 个`, `${shown.length} pools created by this account`)}</p>}
             {shown.length === 0 && !loadingPools ? (
               <EmptyState text={t('当前账户还没有创建流动池。', 'This account has not created a pool yet.')} action={t('去创建', 'Create one')} onAction={() => switchView('create')} testid="pools-empty" />
             ) : (
