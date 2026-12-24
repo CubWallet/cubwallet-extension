@@ -1,6 +1,6 @@
 import type { Section } from './router';
 
-export type NavGroup = 'portfolio' | 'trade' | 'defi' | 'account' | 'advanced';
+export type NavGroup = 'portfolio' | 'trade' | 'defi' | 'account';
 
 export type NavItem = { id: Section; zh: string; en: string; icon: string; group: NavGroup };
 
@@ -12,10 +12,10 @@ export const NAV: NavItem[] = [
   { id: 'stablecoin', zh: '智能币', en: 'Smartcoins', icon: 'shield', group: 'defi' },
   { id: 'credit', zh: '借贷', en: 'Credit', icon: 'handshake', group: 'defi' },
   { id: 'flash', zh: '闪电贷', en: 'Flash loans', icon: 'loop', group: 'defi' },
+  { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'defi' },
   { id: 'governance', zh: '治理', en: 'Governance', icon: 'ballot', group: 'account' },
   { id: 'proposals', zh: '提案 / 多签', en: 'Proposals', icon: 'contacts', group: 'account' },
   { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'account' },
-  { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'advanced' },
 ];
 
 export const NAV_GROUPS: Array<{ id: NavGroup; zh: string; en: string; defaultOpen: boolean }> = [
@@ -23,7 +23,6 @@ export const NAV_GROUPS: Array<{ id: NavGroup; zh: string; en: string; defaultOp
   { id: 'trade', zh: '交易与流动池', en: 'Trade and pools', defaultOpen: true },
   { id: 'defi', zh: 'DeFi 金融', en: 'DeFi', defaultOpen: true },
   { id: 'account', zh: '治理与账户', en: 'Governance and account', defaultOpen: true },
-  { id: 'advanced', zh: '资产发行与高级工具', en: 'Issuance and tools', defaultOpen: false },
 ];
 
 export const SIDE_COLLAPSED_KEY = 'bts-manage-side-collapsed';
