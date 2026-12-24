@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { identiconCells, identiconColor } from '../lib/identicon';
+import { IdenticonMark } from '../lib/identicon-mark';
+import { AssetIdenticonMark } from '../lib/asset-identicon-mark';
 import { assetIconUrl } from '../lib/asset-icons';
 import { useT } from './prefs';
 
@@ -22,34 +23,16 @@ export function IconButton({ icon, label, onClick, testid }: { icon: string; lab
   );
 }
 
-/** BitSharesScan 5×5 identicon (hash of the account name). Proportions match the 56px site icon. */
+/** Jazzicon-style circular account mark, deterministic from the account name. */
 export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
-  const color = identiconColor(name);
-  const cells = identiconCells(name);
-  const scale = size / 56;
-  const pad = 6 * scale;
-  const gap = 2 * scale;
-  const inner = size - pad * 2;
-  const cell = (inner - gap * 4) / 5;
-  const cellR = 2 * scale;
-  const boxR = 12 * scale;
-  return (
-    <svg className="avatar" width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden data-testid="identicon" data-name={name}>
-      <rect width={size} height={size} rx={boxR} fill={color} />
-      {cells.map((on, i) => {
-        const x = pad + (i % 5) * (cell + gap);
-        const y = pad + Math.floor(i / 5) * (cell + gap);
-        return <rect key={i} x={x} y={y} width={cell} height={cell} rx={cellR} fill={on ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.1)'} />;
-      })}
-    </svg>
-  );
+  return <IdenticonMark name={name} size={size} testid="identicon" />;
 }
 
-/** Bundled logo by asset id/symbol, or a BitSharesScan-style identicon of the symbol. */
+/** Bundled logo by asset id/symbol, or a squircle token badge of the symbol. */
 export function AssetIcon({ symbol, id, size = 28 }: { symbol: string; id?: string; size?: number }) {
   const src = assetIconUrl(symbol, id);
   if (src) return <img className="asset-logo" src={src} width={size} height={size} alt="" data-testid="asset-logo" data-symbol={symbol} />;
-  return <Avatar name={symbol} size={size} />;
+  return <AssetIdenticonMark symbol={symbol} size={size} testid="asset-identicon" />;
 }
 
 /** Same certified seal as CubWallet Trade (`Verified` in apps/trade). Used next to a whitelisted asset symbol. */

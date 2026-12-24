@@ -1,6 +1,6 @@
 /**
  * Bundled asset logos (bitshares-ui, MIT). Lookup by asset id or symbol.
- * Unknown assets fall back to a BitSharesScan-style identicon in the UI.
+ * Unknown assets fall back to a squircle token badge in the UI.
  * Remote index hook is opt-in and off by default (not used at runtime).
  */
 const FILES = {

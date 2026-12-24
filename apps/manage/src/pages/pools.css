@@ -12,8 +12,8 @@
 .pool-table tbody tr:hover, .pool-table tbody tr.on { background: var(--accent-soft); }
 .pool-pair { display: flex; align-items: center; gap: 10px; }
 .pool-pair .icons { display: flex; }
-.pool-pair .icons img, .pool-pair .icons .asset-icon { margin-left: -8px; border: 2px solid var(--card); }
-.pool-pair .icons img:first-child, .pool-pair .icons .asset-icon:first-child { margin-left: 0; }
+.pool-pair .icons img, .pool-pair .icons .asset-icon, .pool-pair .icons .asset-badge { margin-left: -8px; border: 2px solid var(--card); }
+.pool-pair .icons img:first-child, .pool-pair .icons .asset-icon:first-child, .pool-pair .icons .asset-badge:first-child { margin-left: 0; }
 .pool-reserve-mobile { display: none; }
 .pool-note { background: var(--accent-soft); color: var(--tip-ink); border-radius: 16px; padding: 12px 14px; }
 .grid-preview { width: 100%; border-collapse: collapse; font-size: 13px; }

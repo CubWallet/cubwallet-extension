@@ -137,7 +137,7 @@ button.wide { width: 100%; }
 .icon-btn { border: none; background: none; padding: 6px; border-radius: 8px; color: var(--fg); }
 .icon-btn:hover { background: var(--bg2); }
 .icon-btn-space { width: 30px; }
-.avatar { display: inline-block; flex: none; line-height: 0; vertical-align: middle; }
+.avatar { display: inline-block; flex: none; line-height: 0; vertical-align: middle; border-radius: 50%; }
 .logo-mark { display: inline-flex; width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, #1a56db, #00a3ff); color: #fff; font-weight: 800; align-items: center; justify-content: center; }
 .logo-mark.big { width: 64px; height: 64px; border-radius: 18px; font-size: 32px; }
 .chip { border: none; background: var(--bg2); padding: 2px 8px; border-radius: 999px; font-size: 12px; color: var(--fg2); gap: 4px; max-width: 100%; }
@@ -464,6 +464,7 @@ body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px au
 
 /* v0.8 */
 .asset-logo { width: 28px; height: 28px; border-radius: 8px; object-fit: contain; background: var(--bg2); flex: none; }
+.asset-badge { display: inline-block; flex: none; line-height: 0; vertical-align: middle; border-radius: 28%; }
 .fiat-total { margin-top: 4px; color: var(--fg2); font-size: 14px; }
 .amt { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .fiat-value { display: block; font-size: 11px; font-weight: 400; color: var(--fg2); }

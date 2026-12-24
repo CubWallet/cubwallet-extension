@@ -5,7 +5,7 @@ import { NAV, NAV_GROUPS, persistNavGroupOpen, persistSideCollapsed, readNavGrou
 import { rememberRecentAccount } from './lib/recent-accounts';
 import { paletteShortcutLabel } from './lib/command-palette';
 import { isExtensionManagePage } from './lib/wallet';
-import { Icon } from './components/ui';
+import { AccountAvatar, Icon } from './components/ui';
 import { OverviewPage } from './pages/Overview';
 import { StablecoinPage } from './pages/Stablecoin';
 import { PoolsPage } from './pages/Pools';
@@ -116,7 +116,13 @@ export function App() {
           <div className="top-right">
             <ChainStatus />
             <PrefsMenu />
-            {s.connected ? <span className="capsule" data-testid="connected-account">{s.connected.name}</span> : (
+            {s.viewed && (!s.connected || s.connected.id !== s.viewed.id) ? (
+              <span className="capsule viewed-account" data-testid="viewed-account">
+                <AccountAvatar name={s.viewed.name} size={22} />
+                <span>{s.viewed.name}</span>
+              </span>
+            ) : null}
+            {s.connected ? <span className="capsule" data-testid="connected-account"><AccountAvatar name={s.connected.name} size={22} />{s.connected.name}</span> : (
               <button type="button" className="connect" data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>
                 {s.walletStatus === 'none' ? t('未安装扩展', 'Wallet not installed') : t('连接钱包', 'Connect wallet')}
               </button>
