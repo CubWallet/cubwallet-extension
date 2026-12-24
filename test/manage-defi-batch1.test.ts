@@ -114,7 +114,7 @@ describe('manage activity labels and readonly chrome', () => {
     expect(app).toContain('readonly-banner');
     expect(app).not.toContain('未检测到小熊钱包');
     const propose = read('../apps/manage/src/components/propose.tsx');
-    expect(propose).toContain("walletStatus === 'none'");
+    expect(propose).toContain('proposeToggleVisible');
     expect(isGlobalReadonlyHint('未检测到小熊钱包，当前只能只读查看。')).toBe(true);
     expect(isGlobalReadonlyHint('余额不足')).toBe(false);
   });

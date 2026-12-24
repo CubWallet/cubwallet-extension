@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, plainAmount } from '../../../../src/lib/amount';
 import { GridOrderBook } from '../components/grid-order-book';
 import { AmountField, AssetPickerField, CapsuleTabs, EmptyState, SubmitHint, confirmAction, useSubmitText } from '../components/ui';
+import { ProposeToggle } from '../components/propose';
 import { lookupAsset, type AssetRef } from '../lib/data';
 import { estimateGridFees, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
 import { gridNftDataUri } from '../lib/grid-nft';
@@ -344,6 +345,7 @@ function CreatePositionForm({ usedMarks, nextSeq, accountName, balances, onBack,
           </>
         ) : null}
         {err ? <div className="banner bad">{err}</div> : null}
+        <ProposeToggle />
         <div className="actions">
           <button type="button" className="primary" data-testid="grid-submit" disabled={!s.canSign || busy || !plan || preview} onClick={() => void submit()}>{submitText}</button>
         </div>
@@ -528,6 +530,7 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
               {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} onClick={() => quote && fillPct(balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
             <p className="small muted">{t('将撤销当前活跃挂单，把剩余资产与本次追加合并后，按原区间和格数重新挂出。', 'Open orders are cancelled, remaining assets are combined with the new deposit, and the same range and cell count are placed again.')}</p>
+            <ProposeToggle />
             <div className="actions">
               <button type="button" className="primary" data-testid="grid-increase-submit" disabled={!s.canSign || busy || preview} onClick={() => void increase().catch((e) => setErr((e as Error).message))}>{submitText}</button>
             </div>
@@ -546,6 +549,7 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
               </div>
             ) : <div className="banner bad">{t('提取比例须在 1% 到 100% 之间。', 'Withdraw percent must be between 1% and 100%.')}</div>}
             {fullExit ? <p className="warn" data-testid="grid-dec-delete-warn">{t('当前选择全部提取：提交后将删除该仓位 NFT。', 'Full exit selected: submitting will delete this position NFT.')}</p> : null}
+            <ProposeToggle />
             <div className="actions">
               <button type="button" className={fullExit ? 'danger' : 'primary'} data-testid="grid-decrease-submit" disabled={!s.canSign || busy || preview || !decreasePreview} onClick={() => void decrease().catch((e) => setErr((e as Error).message))}>{fullExit ? t('全部提取并删除 NFT', 'Withdraw all and delete NFT') : submitText}</button>
             </div>

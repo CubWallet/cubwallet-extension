@@ -11,6 +11,11 @@ export interface ProposeDraft {
 
 export const EMPTY_PROPOSE: ProposeDraft = { on: false, payer: '', days: '7', review: '' };
 
+/** Compact propose toggle is only useful after a wallet is connected. */
+export function proposeToggleVisible(walletStatus: 'detecting' | 'none' | 'ready', connected: boolean): boolean {
+  return walletStatus === 'ready' && connected;
+}
+
 const PROPOSAL_MANAGEMENT_NAMES = new Set(['proposal_create', 'proposal_update', 'proposal_delete']);
 const PROPOSAL_MANAGEMENT_IDS = new Set([22, 23, 24]);
 

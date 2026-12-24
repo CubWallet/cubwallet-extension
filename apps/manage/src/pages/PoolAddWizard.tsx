@@ -3,6 +3,7 @@ import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { quoteDeposit } from '../../../../src/lib/swap';
 import { GridOrderBook } from '../components/grid-order-book';
 import { AmountField, AssetIcon, AssetPickerField, SubmitHint, useSubmitText } from '../components/ui';
+import { ProposeToggle } from '../components/propose';
 import { loadPool, lookupAsset, type AssetRef, type PoolChoice } from '../lib/data';
 import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
 import { GRID_PREVIEW_ACCOUNT, isGridNftPreview, previewGridPositions } from '../lib/grid-preview';
@@ -543,6 +544,7 @@ export function PoolAddWizard({
                   <div className="grid-stat"><span className="muted">{t('实时池价', 'Live pool price')}</span><b title={poolRow && assetA && assetB ? v2PoolPrice(poolRow.pool, assetA, assetB) || undefined : undefined}>{poolRow && assetA && assetB ? `${formatDisplayPrice(v2PoolPrice(poolRow.pool, assetA, assetB)) || '—'} ${priceUnitLabel(assetA.symbol, assetB.symbol)}` : '—'}</b></div>
                 </div>
                 {err ? <div className="banner bad">{err}</div> : null}
+                <ProposeToggle />
                 <div className="actions">
                   <button type="button" className="primary" data-testid="wizard-v2-submit" disabled={!s.canSign || busy || !poolRow || v2Short || !amountA || !amountB} onClick={() => void submitV2()}>{submitText}</button>
                 </div>
@@ -637,6 +639,7 @@ export function PoolAddWizard({
                   </>
                 ) : null}
                 {err ? <div className="banner bad">{err}</div> : null}
+                <ProposeToggle />
                 <div className="actions">
                   <button type="button" className="primary" data-testid="grid-submit" disabled={!s.canSign || busy || !plan || shortA || shortB} onClick={() => void submitV3()}>{submitText}</button>
                 </div>

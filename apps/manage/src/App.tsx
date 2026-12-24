@@ -17,12 +17,14 @@ import { GovernancePage } from './pages/Governance';
 import { PermissionsPage } from './pages/Permissions';
 import { ActivityPage } from './pages/Activity';
 import { OrdersPage } from './pages/Orders';
-import { ProposeBar } from './components/propose';
+import { ProposeToggle } from './components/propose';
 import { ChainStatus } from './components/ChainStatus';
 import { PrefsMenu } from './components/PrefsMenu';
 import { CommandPalette, usePaletteHotkey } from './components/CommandPalette';
 import { EmptyGuide } from './components/EmptyGuide';
 import { ToastHost } from './components/ToastHost';
+
+const INLINE_PROPOSE_SECTIONS = new Set(['pools', 'credit', 'flash', 'orders']);
 
 export function App() {
   const t = useT();
@@ -32,6 +34,7 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => readSideCollapsed());
   const [groups, setGroups] = useState(() => readNavGroupOpen());
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const local = isExtensionManagePage();
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   usePaletteHotkey(openPalette);
@@ -39,6 +42,8 @@ export function App() {
   useEffect(() => {
     if (s.viewed) rememberRecentAccount({ name: s.viewed.name, id: s.viewed.id, network: s.network });
   }, [s.viewed, s.network]);
+
+  useEffect(() => { setDrawerOpen(false); }, [s.route.section, s.route.mode, s.route.pool]);
 
   const page = s.route.section === 'stablecoin' ? <StablecoinPage />
     : s.route.section === 'activity' ? <ActivityPage />
@@ -67,10 +72,15 @@ export function App() {
     });
   };
 
+  const goNav = (id: typeof NAV[number]['id']) => {
+    s.go(id);
+    setDrawerOpen(false);
+  };
+
   const nav = (group: NavGroup) => NAV.filter((item) => item.group === group).map((item) => {
     const label = t(item.zh, item.en);
     return (
-      <button key={item.id} type="button" className={`nav-btn ${s.route.section === item.id ? 'on' : ''}`} data-testid={`nav-${item.id}`} title={label} onClick={() => s.go(item.id)}>
+      <button key={item.id} type="button" className={`nav-btn ${s.route.section === item.id ? 'on' : ''}`} data-testid={`nav-${item.id}`} title={label} onClick={() => goNav(item.id)}>
         <Icon name={item.icon} />
         <span className="nav-text">{label}</span>
       </button>
@@ -78,9 +88,12 @@ export function App() {
   });
 
   const shortcut = useMemo(() => paletteShortcutLabel(), []);
+  const txPage = !!s.viewed && s.route.section !== 'overview' && s.route.section !== 'proposals' && s.route.section !== 'activity';
+  const pageHasInlinePropose = INLINE_PROPOSE_SECTIONS.has(s.route.section);
 
   return (
-    <div className={`shell ${collapsed ? 'side-collapsed' : ''}`} data-testid="manage-app">
+    <div className={`shell ${collapsed ? 'side-collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''}`} data-testid="manage-app">
+      {drawerOpen ? <button type="button" className="drawer-mask" data-testid="drawer-mask" aria-label={t('关闭菜单', 'Close menu')} onClick={() => setDrawerOpen(false)} /> : null}
       <aside className="side" data-testid="manage-side">
         <div className="brand-row">
           <div className="brand">
@@ -108,6 +121,9 @@ export function App() {
       </aside>
       <div className="main">
         <header className="top">
+          <button type="button" className="icon-btn menu-btn" data-testid="menu-btn" title={t('打开菜单', 'Open menu')} onClick={() => setDrawerOpen(true)}>
+            <Icon name="menu" size={18} />
+          </button>
           <form className="search" onSubmit={(e) => { e.preventDefault(); void s.setAccountQuery(q); }}>
             <Icon name="search" size={16} />
             <input data-testid="account-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('搜索账户名或 1.2.x', 'Search account name or 1.2.x')} />
@@ -138,8 +154,8 @@ export function App() {
           {s.lookupError ? <div className="banner bad">{s.lookupError}</div> : null}
           {!s.viewed ? <EmptyGuide onSearch={openPalette} /> : (
             <>
-              {s.route.section !== 'overview' && s.route.section !== 'proposals' && s.route.section !== 'activity' ? <ProposeBar /> : null}
               {page}
+              {txPage && !pageHasInlinePropose ? <ProposeToggle /> : null}
             </>
           )}
         </div>

@@ -2,7 +2,7 @@
  * Open-order board: classify ordinary vs grid orders and build cancel / update ops.
  * limit_order_update fields follow src/lib/ops.ts op 77.
  */
-import { parseAmount } from '../../../../src/lib/amount';
+import { amountFromPrice, formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { LIMIT_ORDER_EXPIRATION_MAX } from '../../../../src/lib/limit-order';
 import { GRID_MARK_ORIGIN } from './grid-v3';
 import { FEE } from './wallet';
@@ -49,6 +49,32 @@ export function orderPriceEditError(newSell: string, newReceive: string): string
   if (!sell && !recv) return null;
   if (!sell || !recv) return '修改价格时需同时填写卖出量与接收量';
   return null;
+}
+
+function plainAmountText(raw: bigint, precision: number): string {
+  return formatAmount(raw, precision).replace(/,/g, '');
+}
+
+/** Keep sell quantity, recompute the receive amount from a target unit price. */
+export function linkedOrderPriceAmounts(input: {
+  sellAmount: string;
+  targetPrice: string;
+  sellPrecision: number;
+  receivePrecision: number;
+}): { newSell: string; newReceive: string } {
+  const sellText = input.sellAmount.trim();
+  const priceText = input.targetPrice.trim();
+  if (!sellText || !priceText) throw new Error('请填写卖出数量和目标价格');
+  const sellRaw = parseAmount(sellText, input.sellPrecision);
+  const receiveRaw = amountFromPrice(sellRaw, input.sellPrecision, input.receivePrecision, priceText);
+  if (receiveRaw <= 0n) throw new Error('按目标价格算出的接收数量必须大于 0');
+  return { newSell: plainAmountText(sellRaw, input.sellPrecision), newReceive: plainAmountText(receiveRaw, input.receivePrecision) };
+}
+
+export function orderPriceMoved(currentPrice: number | null, targetPrice: string): boolean {
+  const next = Number(targetPrice);
+  if (currentPrice == null || !Number.isFinite(next) || next <= 0) return false;
+  return Math.abs(next - currentPrice) / currentPrice > 1e-9;
 }
 
 function onFillSeconds(order: { on_fill?: unknown; extensions?: { on_fill?: unknown } }): number | null {

@@ -34,6 +34,15 @@ export type AssetMonogram = {
   text: string;
 };
 
+function lettersOf(value: string): string {
+  return value.replace(/[^A-Z]/g, '');
+}
+
+/** After a dot, a pure-digit suffix such as `.0` / `.1` / `.21` is a poor badge. */
+export function isNumericAssetSuffix(part: string): boolean {
+  return /^\d+$/.test(part);
+}
+
 export function assetMonogram(symbol: string): AssetMonogram {
   const normalized = normalizeAssetSymbol(symbol);
   if (!normalized) {
@@ -44,7 +53,10 @@ export function assetMonogram(symbol: string): AssetMonogram {
   const prefix = gateway ? normalized.slice(0, dot) : '';
   const core = gateway ? normalized.slice(dot + 1) || normalized : normalized;
   let text: string;
-  if (gateway) text = core.slice(0, Math.min(2, core.length)) || '?';
+  if (gateway && isNumericAssetSuffix(core)) {
+    const letters = lettersOf(prefix) || prefix;
+    text = letters.slice(0, Math.min(2, letters.length)) || '?';
+  } else if (gateway) text = core.slice(0, Math.min(2, core.length)) || '?';
   else if (core.length <= 3) text = core;
   else text = core.slice(0, 2);
   return {

@@ -8,6 +8,7 @@ import { useSession } from '../lib/session';
 import { parseSignedAmount } from '../lib/signed-amount';
 import { FEE } from '../lib/wallet';
 import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { ProposeToggle } from '../components/propose';
 
 type Kind = 'mine' | 'create' | 'test';
 type Fund = Awaited<ReturnType<typeof listSametFunds>>[number];
@@ -55,11 +56,6 @@ export function FlashPage() {
   useEffect(() => {
     if (kind !== 'mine') return;
     if (fund && s.viewed && fund.owner !== s.viewed.id) { setFundId(''); setEditId(''); }
-    if (mine.length === 1) {
-      setFundId(mine[0]!.id);
-      setEditId(mine[0]!.id);
-      setFeeRate(millionthsToPercent(mine[0]!.feeRate));
-    }
   }, [kind, mine, fund, s.viewed]);
 
   const shownTest = useMemo(() => {
@@ -165,6 +161,7 @@ export function FlashPage() {
                 <div className="stack" data-testid="flash-edit-form">
                   <AmountField label={t('数量变化（正数增加，可用负号减少）', 'Delta (positive adds, minus withdraws)')} value={amount} onChange={setAmount} unit={f.symbol} icon={f.symbol} testid="flash-amount" />
                   <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="flash-fee" hint={t('费率没变时不会提交费率字段。', 'An unchanged fee rate is not submitted.')} />
+                  <ProposeToggle />
                   <div className="actions"><button type="button" className="primary" data-testid="flash-submit" disabled={!s.canSign || busy} onClick={() => void signUpdate(f)}>{submitText}</button></div>
                 </div>
               ) : null}
@@ -180,6 +177,7 @@ export function FlashPage() {
           <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="flash-amount" />
           <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="flash-fee" hint={t('例如 0.01 表示 0.01%，1 表示 1%', 'For example 0.01 means 0.01%, and 1 means 1%')} />
           {err ? <div className="banner bad">{err}</div> : null}
+          <ProposeToggle />
           <div className="actions"><button type="button" className="primary" data-testid="flash-submit" disabled={!s.canSign || busy} onClick={() => void signCreate()}>{submitText}</button></div>
           <SubmitHint hint={!s.canSign ? s.signHint : null} />
         </section>
@@ -190,7 +188,8 @@ export function FlashPage() {
           <p className="small muted">{loading ? t('正在加载全部资金池…', 'Loading every fund…') : t(`共 ${funds.length} 个资金池`, `${funds.length} funds`)}</p>
           <div className="picker" data-testid="flash-fund">
             {shownTest.map((f) => (
-              <button key={f.id} type="button" className={`pick-row ${fundId === f.id ? 'on' : ''}`} onClick={() => setFundId(f.id)}>
+              <button key={f.id} type="button" className={`pick-row radio-card ${fundId === f.id ? 'on' : ''}`} data-testid="flash-fund-card" onClick={() => setFundId(f.id)}>
+                <span className={`radio-dot ${fundId === f.id ? 'on' : ''}`} aria-hidden="true" />
                 <AssetIcon symbol={f.symbol ?? 'BTS'} />
                 <div>
                   <div className="row-title">{f.symbol ?? f.assetId}</div>
@@ -200,8 +199,9 @@ export function FlashPage() {
             ))}
           </div>
           <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={fund?.symbol} icon={fund?.symbol} testid="flash-amount" />
-          {feePreview ? <p className="small">{t('预计资金池费用', 'Estimated fund fee')} {feePreview} {fund?.symbol}</p> : null}
+          {feePreview ? <p className="small" data-testid="flash-fee-preview">{t('预计资金池费用', 'Estimated fund fee')} {feePreview} {fund?.symbol}</p> : <p className="small muted" data-testid="flash-fee-preview">{t('选择资金池并填写数量后显示预计手续费。', 'Choose a fund and enter an amount to preview the fee.')}</p>}
           {err ? <div className="banner bad">{err}</div> : null}
+          <ProposeToggle />
           <div className="actions"><button type="button" className="primary" data-testid="flash-submit" disabled={!s.canSign || busy || !fund} onClick={() => void signBorrow()}>{submitText}</button></div>
           <SubmitHint hint={!s.canSign ? s.signHint : !fund ? t('请选择资金池。', 'Choose a fund.') : null} />
         </section>
