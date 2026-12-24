@@ -17,11 +17,13 @@ export interface VestingViewRow {
   withdrawable: string;
 }
 
-type Policy =
+export type VestingPolicy =
   | { kind: 'linear'; begin: number; cliff: number; duration: number; beginBalance: bigint }
   | { kind: 'cdd'; vestingSeconds: number; startClaim: number; earned: bigint; lastUpdate: number }
   | { kind: 'instant' }
   | { kind: 'unknown' };
+
+type Policy = VestingPolicy;
 
 function chainSec(v: unknown): number {
   if (typeof v === 'number' && Number.isFinite(v)) return Math.floor(v);
@@ -35,7 +37,7 @@ function big(v: unknown): bigint {
   try { return BigInt(String(v ?? 0)); } catch { return 0n; }
 }
 
-export function parseVestingPolicy(policy: unknown): Policy {
+export function parseVestingPolicy(policy: unknown): VestingPolicy {
   if (!Array.isArray(policy) || policy.length < 1) return { kind: 'unknown' };
   const idx = Number(policy[0]);
   const body = (policy[1] ?? {}) as Record<string, unknown>;
