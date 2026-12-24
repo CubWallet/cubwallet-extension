@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import {
   GRID_MAX_SPREAD_BPS, formatPrice, gridLadder, gridPrice, parsePrice, planGrid, planGridFromDeposits, spreadForNeighbor, takeProfitReceive,
 } from '../apps/manage/src/lib/grid-v3';
-import { buildGridPreviewRows, gridSpread, invertPriceText, rangeFromPreset } from '../apps/manage/src/lib/pool-add';
+import { buildGridPreviewRows, formatDisplayPrice, gridSpread, invertPriceText, rangeFromPreset } from '../apps/manage/src/lib/pool-add';
 
 const base = { id: '1.3.0', symbol: 'BTS', precision: 5 };
 const quote = { id: '1.3.113', symbol: 'CNY', precision: 4 };
@@ -106,9 +106,29 @@ describe('geometric grid spread', () => {
 
     const wizard = readFileSync(join(__dirname, '../apps/manage/src/pages/PoolAddWizard.tsx'), 'utf8');
     const page = readFileSync(join(__dirname, '../apps/manage/src/pages/PoolGrid.tsx'), 'utf8');
-    expect(wizard).toContain('buildGridPreviewRows(plan.cells, currentPrice, inverted)');
-    expect(wizard).toContain('grid-market-row');
-    expect(page).toContain('buildGridPreviewRows(plan.cells, currentPrice, false)');
-    expect(page).toContain('grid-market-row');
+    const book = readFileSync(join(__dirname, '../apps/manage/src/components/grid-order-book.tsx'), 'utf8');
+    expect(wizard).toContain('<GridOrderBook');
+    expect(page).toContain('<GridOrderBook');
+    expect(book).toContain('buildGridPreviewRows(plan.cells, currentPrice, inverted)');
+    expect(book).toContain('grid-market-row');
+    expect(book).toContain('formatDisplayPrice(row.displayPrice)');
+    expect(book).not.toContain('<th>#</th>');
+  });
+
+  it('formats long preview prices into compact display text without changing stored values', () => {
+    expect(formatDisplayPrice('1234.56789')).toBe('1234.57');
+    expect(formatDisplayPrice('123.456789')).toBe('123.4568');
+    expect(formatDisplayPrice('51.282051282051')).toBe('51.2821');
+    expect(formatDisplayPrice('0.052939667168')).toBe('0.05294');
+    expect(formatDisplayPrice('0.039')).toBe('0.039');
+    expect(formatDisplayPrice('0.001234567')).toBe('0.0012346');
+    expect(formatDisplayPrice('0.0195')).toBe('0.0195');
+    const plan = planGrid({
+      base, quote, minPrice: '0.0195', maxPrice: '0.0585', currentPrice: '0.039',
+      gridN: 12, quotePerGrid: '10', markBase: 4200000000,
+    });
+    expect(plan.cells.some((c) => c.price.length > formatDisplayPrice(c.price).length)).toBe(true);
+    expect(plan.cells[0]!.price).toBe(plan.minPrice);
+    expect(plan.cells[11]!.price).toBe(plan.maxPrice);
   });
 });

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, plainAmount } from '../../../../src/lib/amount';
+import { GridOrderBook } from '../components/grid-order-book';
 import { AmountField, AssetPickerField, CapsuleTabs, EmptyState, SubmitHint, confirmAction, useSubmitText } from '../components/ui';
 import { lookupAsset, type AssetRef } from '../lib/data';
 import { estimateGridFees, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
@@ -13,7 +14,7 @@ import {
   scaledPriceText, type GridConfig, type GridPlan, type GridPosition, type LiveGridOrder,
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
-import { buildGridPreviewRows } from '../lib/pool-add';
+import { formatDisplayPrice } from '../lib/pool-add';
 import { useSession } from '../lib/session';
 import { formatMoney, loadFiatPrices } from '../lib/valuation';
 
@@ -291,7 +292,7 @@ function CreatePositionForm({ usedMarks, nextSeq, accountName, balances, onBack,
           <AssetPickerField label={t('资产 A', 'Asset A')} value={base} onChange={setBase} testid="grid-base" exclude={quote?.id} />
           <AssetPickerField label={t('资产 B', 'Asset B')} value={quote} onChange={setQuote} testid="grid-quote" exclude={base?.id} />
         </div>
-        <p className="muted" data-testid="grid-current-price">{base && quote ? t(`当前价格：1 ${base.symbol} = ${currentPrice || '—'} ${quote.symbol}`, `Current price: 1 ${base.symbol} = ${currentPrice || '—'} ${quote.symbol}`) : t('请选择交易对', 'Choose a pair')}</p>
+        <p className="muted" data-testid="grid-current-price" title={currentPrice || undefined}>{base && quote ? t(`当前价格：1 ${base.symbol} = ${currentPrice ? formatDisplayPrice(currentPrice) : '—'} ${quote.symbol}`, `Current price: 1 ${base.symbol} = ${currentPrice ? formatDisplayPrice(currentPrice) : '—'} ${quote.symbol}`) : t('请选择交易对', 'Choose a pair')}</p>
         <p className="nft-seq" data-testid="grid-nft-preview-seq">{t('仓位编号', 'Position id')} {formatGridNftLabel(accountName, nextSeq)}</p>
         <div className="two-col">
           <AmountField label={t('最低价', 'Min price')} value={minPrice} onChange={setMinPrice} testid="grid-min" />
@@ -315,7 +316,7 @@ function CreatePositionForm({ usedMarks, nextSeq, accountName, balances, onBack,
               })} />
               <div className="stack">
                 <div className="row-title">{formatGridNftLabel(accountName, nextSeq)}</div>
-                <p className="muted">{plan.base.symbol}/{plan.quote.symbol} · {plan.minPrice} – {plan.maxPrice}</p>
+                <p className="muted" title={`${plan.minPrice} – ${plan.maxPrice}`}>{plan.base.symbol}/{plan.quote.symbol} · {formatDisplayPrice(plan.minPrice)} – {formatDisplayPrice(plan.maxPrice)}</p>
               </div>
             </div>
             <div className="grid-stats" data-testid="grid-preview-stats">
@@ -324,27 +325,13 @@ function CreatePositionForm({ usedMarks, nextSeq, accountName, balances, onBack,
               <div className="grid-stat"><span className="muted">{t('预估手续费', 'Estimated fee')}</span><b>{feeRaw ? `${formatAmount(feeRaw, 5)} BTS` : t('计算中', 'Calculating')}</b></div>
             </div>
             <div className="pool-table-wrap">
-              <table className="grid-preview" data-testid="grid-preview">
-                <thead><tr><th>#</th><th>{t('价格', 'Price')}</th><th>{t('方向', 'Side')}</th><th>{t('卖出', 'Sell')}</th><th>{t('买入', 'Receive')}</th><th>{t('价差', 'Spread')}</th></tr></thead>
-                <tbody>
-                  {buildGridPreviewRows(plan.cells, currentPrice, false).map((row) => (
-                    row.kind === 'market' ? (
-                      <tr key="market" className="grid-market" data-testid="grid-market-row">
-                        <td colSpan={6}>{t('当前市价', 'Market')} {shortPrice(row.displayPrice)}</td>
-                      </tr>
-                    ) : (
-                      <tr key={row.cell.index} className={row.cell.side === 'sell' ? 'grid-row-sell' : 'grid-row-buy'}>
-                        <td>{row.cell.index + 1}</td>
-                        <td>{shortPrice(row.displayPrice)}</td>
-                        <td className={row.cell.side === 'sell' ? 'grid-side-sell' : 'grid-side-buy'}>{row.cell.side === 'sell' ? t('卖出', 'Sell') : t('买入', 'Buy')}</td>
-                        <td>{`${formatAmount(row.cell.sellAmount, row.cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${row.cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
-                        <td>{`${formatAmount(row.cell.receiveAmount, row.cell.side === 'buy' ? plan.base.precision : plan.quote.precision)} ${row.cell.side === 'buy' ? plan.base.symbol : plan.quote.symbol}`}</td>
-                        <td>{`${row.cell.spreadPercent} bps`}</td>
-                      </tr>
-                    )
-                  ))}
-                </tbody>
-              </table>
+              <GridOrderBook
+                plan={plan}
+                currentPrice={currentPrice}
+                inverted={false}
+                unit={quote?.symbol ?? ''}
+                t={t}
+              />
             </div>
           </>
         ) : null}
@@ -595,7 +582,7 @@ function LiveOrderRows({ orders, assetA, base, quote, price, t }: {
     if (!placed && Number.isFinite(market) && row.px > 0 && row.px < market) {
       out.push(
         <tr key="market" className="grid-market" data-testid="grid-market-row">
-          <td colSpan={4}>{t('当前市价', 'Market')} {shortPrice(price)}</td>
+          <td colSpan={4} title={price}>{t('当前市价', 'Market')} {formatDisplayPrice(price)} {quote?.symbol ?? ''}</td>
         </tr>,
       );
       placed = true;
@@ -604,7 +591,7 @@ function LiveOrderRows({ orders, assetA, base, quote, price, t }: {
       <tr key={row.o.id} className={row.sellBase ? 'grid-row-sell' : 'grid-row-buy'}>
         <td>{row.o.id}</td>
         <td className={row.sellBase ? 'grid-side-sell' : 'grid-side-buy'}>{row.sellBase ? t('卖出 A', 'Sell A') : t('买入 A', 'Buy A')}</td>
-        <td>{row.px ? shortPrice(String(row.px)) : '—'}</td>
+        <td title={row.px ? String(row.px) : undefined}>{row.px ? formatDisplayPrice(String(row.px)) : '—'}</td>
         <td>{formatAmount(row.o.sellAmount, row.sellPrec)} {row.sellBase ? base?.symbol : quote?.symbol}</td>
       </tr>,
     );
@@ -612,7 +599,7 @@ function LiveOrderRows({ orders, assetA, base, quote, price, t }: {
   if (!placed && price) {
     out.push(
       <tr key="market" className="grid-market" data-testid="grid-market-row">
-        <td colSpan={4}>{t('当前市价', 'Market')} {shortPrice(price)}</td>
+        <td colSpan={4} title={price}>{t('当前市价', 'Market')} {formatDisplayPrice(price)} {quote?.symbol ?? ''}</td>
       </tr>,
     );
   }
@@ -636,10 +623,4 @@ function signedAmount(raw: string, precision: number): string {
 
 function trim(n: number): string {
   return n.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
-}
-
-function shortPrice(price: string): string {
-  const n = Number(price);
-  if (!Number.isFinite(n)) return price;
-  return trim(n);
 }

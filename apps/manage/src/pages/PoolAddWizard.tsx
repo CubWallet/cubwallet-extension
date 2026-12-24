@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { quoteDeposit } from '../../../../src/lib/swap';
+import { GridOrderBook } from '../components/grid-order-book';
 import { AmountField, AssetIcon, AssetPickerField, SubmitHint, useSubmitText } from '../components/ui';
 import { loadPool, lookupAsset, type AssetRef, type PoolChoice } from '../lib/data';
 import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
@@ -11,7 +12,7 @@ import {
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
 import {
-  amountInputHint, buildGridPreviewRows, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair,
+  amountInputHint, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair, formatDisplayPrice,
   gridSideCounts, gridSpread, listPoolsForPair, nudgePrice, offsetPercent, percentAmountText,
   presetRangeCanonical, priceToSlider, pricesFromOffsets, rangeFromPreset, reserveCoreFee, sliderToPrice, sliderWindow,
   v2ApplyPercent, v2DepositQuote, v2Insufficient, v2OtherAmount, v2PoolPrice, v2SyncAfterRefresh, v3ApplyPercent,
@@ -492,7 +493,7 @@ export function PoolAddWizard({
                 </div>
               </div>
               <div className="uni-summary-price">
-                <span data-testid="wizard-live-price">{assetA && assetB ? (inverted ? `1 ${assetB.symbol} = ${displayPrice || '—'} ${assetA.symbol}` : `1 ${assetA.symbol} = ${displayPrice || '—'} ${assetB.symbol}`) : '—'}</span>
+                <span data-testid="wizard-live-price" title={displayPrice || undefined}>{assetA && assetB ? (inverted ? `1 ${assetB.symbol} = ${displayPrice ? formatDisplayPrice(displayPrice) : '—'} ${assetA.symbol}` : `1 ${assetA.symbol} = ${displayPrice ? formatDisplayPrice(displayPrice) : '—'} ${assetB.symbol}`) : '—'}</span>
                 <button type="button" className="ghost" data-testid="price-invert" onClick={() => setInverted((v) => !v)}>{t('反转价格', 'Invert price')}</button>
                 <button type="button" className="ghost" data-testid="wizard-edit-step1" onClick={() => setStep(1)}>{t('编辑', 'Edit')}</button>
               </div>
@@ -603,26 +604,13 @@ export function PoolAddWizard({
                     </button>
                     {showOrders ? (
                       <div className="pool-table-wrap">
-                        <table className="grid-preview" data-testid="grid-preview">
-                          <thead><tr><th>#</th><th>{t('价格', 'Price')}</th><th>{t('方向', 'Side')}</th><th>{t('数量', 'Amount')}</th><th>{t('价差', 'Spread')}</th></tr></thead>
-                          <tbody>
-                            {buildGridPreviewRows(plan.cells, currentPrice, inverted).map((row) => (
-                              row.kind === 'market' ? (
-                                <tr key="market" className="grid-market" data-testid="grid-market-row">
-                                  <td colSpan={5}>{t('当前市价', 'Market')} {row.displayPrice}</td>
-                                </tr>
-                              ) : (
-                                <tr key={row.cell.index} className={row.cell.side === 'sell' ? 'grid-row-sell' : 'grid-row-buy'}>
-                                  <td>{row.cell.index + 1}</td>
-                                  <td>{row.displayPrice}</td>
-                                  <td className={row.cell.side === 'sell' ? 'grid-side-sell' : 'grid-side-buy'}>{row.cell.side === 'sell' ? t('卖出', 'Sell') : t('买入', 'Buy')}</td>
-                                  <td>{`${formatAmount(row.cell.sellAmount, row.cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${row.cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
-                                  <td>{`${row.cell.spreadPercent} bps`}</td>
-                                </tr>
-                              )
-                            ))}
-                          </tbody>
-                        </table>
+                        <GridOrderBook
+                          plan={plan}
+                          currentPrice={currentPrice}
+                          inverted={inverted}
+                          unit={inverted ? (assetA?.symbol ?? '') : (assetB?.symbol ?? '')}
+                          t={t}
+                        />
                       </div>
                     ) : null}
                     <p className="small muted">{t('预估手续费', 'Estimated fee')} {feeRaw ? `${formatAmount(feeRaw, 5)} BTS` : t('计算中', 'Calculating')}</p>
@@ -670,18 +658,27 @@ function DepositCard({ label, symbol, value, onChange, balance, onPct, testid, s
 function PriceCard({ title, value, unit, offset, onChange, onNudge, testid }: {
   title: string; value: string; unit: string; offset: string; onChange: (v: string) => void; onNudge: (d: 1 | -1) => void; testid: string;
 }) {
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState(value ? formatDisplayPrice(value) : value);
+  const [focused, setFocused] = useState(false);
   const incomplete = draft === '' || draft === '.' || /^-?\d*\.$/.test(draft) || !(Number(draft) > 0);
   useEffect(() => {
-    if (!incomplete) setDraft(value);
-    else if (!draft) setDraft(value);
-  }, [value]);
+    if (focused) return;
+    if (!incomplete) setDraft(value ? formatDisplayPrice(value) : value);
+    else if (!draft) setDraft(value ? formatDisplayPrice(value) : value);
+  }, [value, focused]);
   return (
     <div className="price-card">
       <div className="deposit-head"><span>{title}</span><span className="muted">{offset || '—'}</span></div>
       <div className="price-nudge">
         <button type="button" className="ghost" data-testid={`${testid}-minus`} onClick={() => onNudge(-1)}>−</button>
-        <input data-testid={testid} value={draft} onChange={(e) => {
+        <input data-testid={testid} title={value || undefined} value={draft} onFocus={(e) => {
+          setFocused(true);
+          setDraft(value);
+          e.currentTarget.select();
+        }} onBlur={() => {
+          setFocused(false);
+          if (Number(draft) > 0) setDraft(formatDisplayPrice(draft));
+        }} onChange={(e) => {
           const next = e.target.value.trim();
           setDraft(next);
           if (Number(next) > 0) onChange(next);

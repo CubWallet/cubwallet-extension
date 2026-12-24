@@ -31,6 +31,24 @@ export function trimPrice(n: number): string {
   return n.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
 }
 
+function stripPriceZeros(text: string): string {
+  return text.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+}
+
+/** Compact read-only price text. Order placement still uses the full stored price. */
+export function formatDisplayPrice(price: string): string {
+  const raw = String(price ?? '').trim();
+  const n = Number(raw);
+  if (!raw || !Number.isFinite(n) || n <= 0) return raw;
+  if (n >= 1000) return stripPriceZeros(n.toFixed(2));
+  if (n >= 100) return stripPriceZeros(n.toFixed(4));
+  if (n >= 1) return stripPriceZeros(n.toFixed(4));
+  if (n >= 0.01) return stripPriceZeros(n.toFixed(5));
+  const exp = Math.floor(Math.log10(n));
+  const decimals = Math.min(12, Math.max(0, 4 - exp));
+  return stripPriceZeros(n.toFixed(decimals));
+}
+
 export function isIncompleteAmount(text: string): boolean {
   const t = String(text ?? '').trim();
   return t === '.' || t.endsWith('.') || t.startsWith('.');
