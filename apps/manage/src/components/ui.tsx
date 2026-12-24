@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { identiconCells, identiconColor } from '../../../../src/lib/identicon';
+import { IdenticonMark } from '../../../../src/lib/identicon-mark';
 import { PATHS } from '../../../../src/ui/icon-paths';
 import { assetLogoUrl, letterColor } from '../lib/icons';
 import { searchAssets, type AssetRef } from '../lib/data';
@@ -23,15 +23,7 @@ export function AssetIcon({ symbol, size = 36 }: { symbol: string; size?: number
 }
 
 export function AccountAvatar({ name, size = 56 }: { name: string; size?: number }) {
-  const cells = identiconCells(name || '?');
-  const color = identiconColor(name || '?');
-  return (
-    <span className="avatar" style={{ width: size, height: size, background: color }} aria-hidden="true">
-      <svg viewBox="0 0 5 5" width={size} height={size}>
-        {cells.map((on, i) => on ? <rect key={i} x={i % 5} y={Math.floor(i / 5)} width="1" height="1" fill="rgba(255,255,255,.92)" /> : null)}
-      </svg>
-    </span>
-  );
+  return <IdenticonMark name={name || '?'} size={size} />;
 }
 
 export function Donut({ slices, size = 148 }: { slices: { label: string; value: number; color: string }[]; size?: number }) {

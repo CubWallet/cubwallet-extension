@@ -136,6 +136,7 @@ img { display: block; }
 .search-kbd { flex: 0 0 auto; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); border-radius: 8px; padding: 4px 7px; font-size: 11px; font-weight: 650; }
 .top-right { justify-self: end; display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; }
 .capsule { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 8px 12px; box-shadow: var(--shadow); flex: 0 0 auto; white-space: nowrap; }
+.capsule.viewed-account, .capsule[data-testid="connected-account"] { padding: 5px 12px 5px 6px; }
 .capsule select { border: 0; background: transparent; outline: none; }
 .chain-status, .prefs-menu, .node-picker { position: relative; flex: 0 0 auto; }
 .chain-capsule { cursor: pointer; font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
@@ -211,7 +212,8 @@ a.head-block-capsule:hover { border-color: var(--accent); color: var(--accent); 
 .asset-row:hover, .pos-row:hover, .pick-row:hover, .pick-row.on { background: var(--hover); }
 .asset-icon { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: var(--card); }
 .asset-icon.letter { display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; }
-.avatar { display: inline-flex; border-radius: 18px; overflow: hidden; }
+.avatar { display: inline-flex; border-radius: 50%; overflow: hidden; flex: none; line-height: 0; }
+.avatar svg, svg.avatar { display: block; border-radius: 50%; }
 .row-title { font-weight: 650; }
 .row-sub { color: var(--muted); font-size: 12px; }
 .right { text-align: right; }
