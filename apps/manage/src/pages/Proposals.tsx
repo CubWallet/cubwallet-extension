@@ -12,7 +12,11 @@ import { loadAccountObject, lookupAccount, lookupAsset, type AssetRef } from '..
 import { formatAmount } from '../../../../src/lib/amount';
 import { useLang, useT } from '../lib/i18n';
 import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
-import { loadProposalParams, loadProposals, type ManageProposal } from '../lib/proposal-data';
+import { loadProposalBoard, loadProposalParams, type ManageProposal } from '../lib/proposal-data';
+import {
+  filterProposalList, PROPOSAL_LIST_FILTERS, proposalFailLabel, proposalStatusLabel,
+  type ProposalListFilter,
+} from '../lib/proposal-status';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 
@@ -20,9 +24,11 @@ export function ProposalsPage() {
   const t = useT();
   const { lang } = useLang();
   const s = useSession();
-  const [tab, setTab] = useState<'list' | 'create'>('list');
+  const [tab, setTab] = useState<'list' | 'create'>(s.route.mode === 'create' ? 'create' : 'list');
+  const [filter, setFilter] = useState<ProposalListFilter>('all');
   const [items, setItems] = useState<ManageProposal[]>([]);
   const [warn, setWarn] = useState<string | null>(null);
+  const [historyNote, setHistoryNote] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -32,11 +38,19 @@ export function ProposalsPage() {
   const reload = () => {
     if (!s.viewed) { setItems([]); setLoading(false); return; }
     if (!items.length) setLoading(true);
-    void loadProposals(s.viewed.id).then((r) => { setItems(r.items); setWarn(r.error ?? null); }, (e) => setErr((e as Error).message)).finally(() => setLoading(false));
+    void loadProposalBoard(s.viewed.id, s.network).then((r) => {
+      setItems(r.items);
+      setWarn(r.error ?? null);
+      setHistoryNote(r.historyNote ?? null);
+    }, (e) => setErr((e as Error).message)).finally(() => setLoading(false));
   };
   useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
+  useEffect(() => {
+    if (s.route.mode === 'create') setTab('create');
+    else if (s.route.mode === 'list') setTab('list');
+  }, [s.route.mode]);
 
-  const shown = useMemo(() => items.filter((p) => matchesQuery(query, p.id, p.proposer, p.proposerName, ...p.ops.map((o) => `${o.label} ${o.summaryZh} ${o.summaryEn}`))), [items, query]);
+  const shown = useMemo(() => filterProposalList(items, filter).filter((p) => matchesQuery(query, p.id, p.proposer, p.proposerName, ...p.ops.map((o) => `${o.label} ${o.summaryZh} ${o.summaryEn}`))), [items, query, filter]);
   const pages = pageCount(shown.length);
   const safePage = clampPage(page, shown.length);
   const rows = pageSlice(shown, safePage);
@@ -60,16 +74,18 @@ export function ProposalsPage() {
   return (
     <div className="stack" data-testid="page-proposals">
       <section className="card">
-        <div className="page-head"><h2>{t('提案 / 多签', 'Proposals / multi-sig')}</h2></div>
-        <CapsuleTabs value={tab} onChange={setTab} items={[['list', t('待处理提案', 'Open proposals')], ['create', t('发起提案', 'New proposal')]]} testid="proposal-tabs" />
+        <div className="page-head"><h2>{t('多签', 'Multi-sig')}</h2></div>
+        <CapsuleTabs value={tab} onChange={(next) => { setTab(next); s.go('proposals', { mode: next === 'create' ? 'create' : 'list' }); }} items={[['list', t('多签交易列表', 'Multi-sig list')], ['create', t('发起多签交易', 'New multi-sig')]]} testid="proposal-tabs" />
         <p className="muted">{t('批准只用当前账户签名。需要 owner 时，扩展会要求再次输入钱包密码。', 'Approvals are signed by the current account. Owner approvals make the extension ask for the wallet password again.')}</p>
       </section>
       {tab === 'list' ? (
         <section className="card">
-          <TextField label={t('搜索提案', 'Search proposals')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} placeholder={t('提案 ID、发起人或操作', 'Proposal id, proposer or operation')} />
-          {loading ? <p className="muted">{t('正在读取提案…', 'Loading proposals…')}</p> : null}
+          <CapsuleTabs value={filter} onChange={(next) => { setFilter(next); setPage(0); }} items={PROPOSAL_LIST_FILTERS.map((f) => [f.id, t(f.zh, f.en)])} testid="proposal-status-tabs" />
+          <TextField label={t('搜索多签交易', 'Search multi-sig')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} placeholder={t('提案 ID、发起人或操作', 'Proposal id, proposer or operation')} />
+          {loading ? <p className="muted">{t('正在读取多签交易…', 'Loading multi-sig transactions…')}</p> : null}
           {warn && !items.length ? <div className="banner">{t('节点未能返回提案列表：', 'The node could not list proposals: ')}{warn}</div> : null}
-          {!loading && shown.length === 0 ? <p className="muted" data-testid="proposals-empty">{t('没有与该账户相关的提案。', 'No proposals for this account.')}</p> : null}
+          {historyNote ? <p className="small muted" data-testid="proposal-history-note">{t('历史记录暂时无法读取，仍显示链上未结束的多签交易。', 'History is unavailable; open multi-sig transactions are still listed.')}</p> : null}
+          {!loading && shown.length === 0 ? <p className="muted" data-testid="proposals-empty">{t('没有符合筛选条件的多签交易。', 'No multi-sig transactions match this filter.')}</p> : null}
           <div className="stack" style={{ marginTop: 12 }}>
             {rows.map((p) => (
               <div key={p.id} className="subcard" data-testid="proposal-card">
@@ -79,7 +95,7 @@ export function ProposalsPage() {
                     <div className="row-title">{p.id}</div>
                     <div className="row-sub">{t('发起人', 'Proposer')} {p.proposerName} · {p.proposer} · {t('过期', 'Expires')} {formatProposalExpiration(p.expiration).local}</div>
                   </div>
-                  <span className="weight-pill">{p.inReview ? t('审核期', 'In review') : t('待批准', 'Open')}</span>
+                  <span className="weight-pill" data-testid={`proposal-status-${p.listStatus}`}>{p.listStatus === 'failed' ? proposalFailLabel(p.failReason, lang !== 'en') : proposalStatusLabel(p.listStatus, lang !== 'en')}{p.open && p.inReview ? ` · ${t('审核期', 'In review')}` : ''}</span>
                 </div>
                 <ol>
                   {p.ops.map((o, i) => <li key={i} className={o.risk === 'high' ? 'bad' : undefined}><b>{lang === 'en' ? o.labelEn : o.label}</b> {lang === 'en' ? o.summaryEn : o.summaryZh}</li>)}
@@ -89,7 +105,8 @@ export function ProposalsPage() {
                     <span key={st.accountId + st.role} className="weight-pill">{st.satisfied ? '✓' : '○'} {p.names[st.accountId] ?? st.accountId} · {st.role === 'owner' ? t('所有者', 'Owner') : t('活跃', 'Active')}</span>
                   ))}
                 </div>
-                {p.inReview ? <p className="small muted">{t('审核期内不能再添加批准，只能撤销。', 'No new approvals during the review period; you can only revoke.')}</p> : null}
+                {p.open && p.inReview ? <p className="small muted">{t('审核期内不能再添加批准，只能撤销。', 'No new approvals during the review period; you can only revoke.')}</p> : null}
+                {p.open ? (
                 <div className="actions">
                   {p.canApproveActive && !p.approvedActive && !p.inReview ? <button type="button" className="primary" data-testid="proposal-approve" disabled={!s.canSign || busy} onClick={() => update(p, { active_approvals_to_add: [s.viewed!.id] })}>{t('批准', 'Approve')}</button> : null}
                   {p.canApproveOwner && !p.approvedOwner && !p.inReview ? <button type="button" className="ghost" data-testid="proposal-approve-owner" disabled={!s.canSign || busy} onClick={() => update(p, { owner_approvals_to_add: [s.viewed!.id] })}>{t('以 owner 批准', 'Approve as owner')}</button> : null}
@@ -104,6 +121,7 @@ export function ProposalsPage() {
                     void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: true, proposal: p.id, extensions: [] }]]);
                   }}>{t('以所有者删除', 'Delete as owner')}</button> : null}
                 </div>
+                ) : null}
               </div>
             ))}
           </div>
