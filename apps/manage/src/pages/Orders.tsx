@@ -7,6 +7,7 @@ import { loadPairPrice } from '../lib/grid-chain';
 import { useT } from '../lib/i18n';
 import { localInputToChainTime, chainTimeToLocalInput } from '../lib/local-time';
 import { formatLocalTime } from '../lib/activity';
+import { formatDisplayPrice } from '../lib/pool-add';
 import {
   buildLimitOrderCancel, buildLimitOrderCancelBatch, buildLimitOrderUpdate, filterOrders, isGridStrategyOrder,
   linkedOrderPriceAmounts, orderExpectedReceiveRaw, orderPairKey, orderPriceEditError, orderPriceMoved, orderUnitPrice, uniquePairs, type LiveOrder, type OrderKindFilter,
@@ -199,8 +200,8 @@ export function OrdersPage() {
             {' · '}{t('卖出', 'Sell')} {formatAmount(editing.forSale, editing.sellPrecision)} {editing.sellSymbol}
             {' / '}{t('接收', 'Receive')} {formatAmount(orderExpectedReceiveRaw(editing), editing.receivePrecision)} {editing.receiveSymbol}
           </p>
-          <p className="small muted" data-testid="orders-market-price">
-            {t('当前参考市价', 'Reference market price')} {marketPrice ? `${marketPrice} ${editing.receiveSymbol}/${editing.sellSymbol}` : t('暂无市价', 'No market price')}
+          <p className="small muted" data-testid="orders-market-price" title={marketPrice || undefined}>
+            {t('当前参考市价', 'Reference market price')} {marketPrice ? `${formatDisplayPrice(marketPrice)} ${editing.receiveSymbol}/${editing.sellSymbol}` : t('暂无市价', 'No market price')}
             {targetPrice && marketPrice ? ` · ${t('目标价相对市价', 'Target vs market')} ${(((Number(targetPrice) - Number(marketPrice)) / Number(marketPrice)) * 100).toFixed(2)}%` : ''}
           </p>
           <TextField label={t('目标价格', 'Target price')} value={targetPrice} onChange={(v) => applyLinkedPrice(newSell || formatAmount(editing.forSale, editing.sellPrecision).replace(/,/g, ''), v, editing)} testid="orders-target-price" />

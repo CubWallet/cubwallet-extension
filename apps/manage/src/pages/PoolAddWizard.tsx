@@ -20,6 +20,7 @@ import {
   v3LinkedDeposit, v3SyncAfterRefresh, type ExactField,
 } from '../lib/pool-add';
 import { hundredthsToPercent } from '../lib/fees';
+import { filterEmptyPools } from '../lib/pool-metrics';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import type { PoolObject } from '../../../../src/lib/swap';
@@ -81,7 +82,7 @@ export function PoolAddWizard({
   const preview = isGridNftPreview();
   const accountName = preview ? GRID_PREVIEW_ACCOUNT : (s.viewed?.name ?? '');
 
-  const pairPools = useMemo(() => (assetA && assetB ? listPoolsForPair(pools, assetA.id, assetB.id) : []), [pools, assetA, assetB]);
+  const pairPools = useMemo(() => (assetA && assetB ? filterEmptyPools(listPoolsForPair(pools, assetA.id, assetB.id), true) : []), [pools, assetA, assetB]);
   const native = useMemo(() => {
     if (!assetA || !assetB) return null;
     return pairPools.find((p) => p.id === selectedPoolId) ?? findPoolForPair(pairPools, assetA.id, assetB.id);

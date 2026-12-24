@@ -550,10 +550,67 @@ export interface PoolChoice {
   balanceB?: string;
   takerFeePercent?: number;
   withdrawalFeePercent?: number;
+  stats24h?: {
+    exchangeA2bAmountA: string;
+    exchangeA2bAmountB: string;
+    exchangeB2aAmountA: string;
+    exchangeB2aAmountB: string;
+  } | null;
+}
+
+async function pageLiquidityPools(): Promise<Array<Record<string, unknown>>> {
+  const out: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+  let start: string | null = null;
+  for (let page = 0; page < 40; page++) {
+    let batch: Array<Record<string, unknown>> = [];
+    const attempts: unknown[][] = start
+      ? [[100, start, true], [100, start], [start, 100]]
+      : [[100, null, true], [100, '1.19.0', true], [100], [null, 100]];
+    for (const params of attempts) {
+      try {
+        const raw = await chain.db<unknown>('list_liquidity_pools', ...params);
+        if (Array.isArray(raw)) { batch = raw as Array<Record<string, unknown>>; break; }
+      } catch { /* try the next argument shape */ }
+    }
+    if (!batch.length) break;
+    let added = 0;
+    for (const row of batch) {
+      if (!row?.id) continue;
+      const id = String(row.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(row);
+      added++;
+    }
+    if (added === 0 || batch.length < 100) break;
+    const last = String(batch[batch.length - 1]?.id ?? '');
+    if (!last || last === start) break;
+    start = last;
+  }
+  return out;
+}
+
+function statsFromPool(row: Record<string, unknown>): PoolChoice['stats24h'] {
+  const st = row.statistics;
+  if (!st || typeof st !== 'object') return null;
+  const s = st as Record<string, unknown>;
+  if (
+    s._24h_exchange_a2b_amount_a == null
+    && s._24h_exchange_a2b_amount_b == null
+    && s._24h_exchange_b2a_amount_a == null
+    && s._24h_exchange_b2a_amount_b == null
+  ) return null;
+  return {
+    exchangeA2bAmountA: String(s._24h_exchange_a2b_amount_a ?? 0),
+    exchangeA2bAmountB: String(s._24h_exchange_a2b_amount_b ?? 0),
+    exchangeB2aAmountA: String(s._24h_exchange_b2a_amount_a ?? 0),
+    exchangeB2aAmountB: String(s._24h_exchange_b2a_amount_b ?? 0),
+  };
 }
 
 export async function listPools(): Promise<PoolChoice[]> {
-  const raw = await pageObjects('list_liquidity_pools', '1.19.0');
+  const raw = await pageLiquidityPools();
   const shareIds = [...new Set(raw.map((p) => String(p.share_asset ?? '')).filter((id) => /^1\.3\.\d+$/.test(id)))];
   const ids = raw.flatMap((p) => [String(p.asset_a ?? ''), String(p.asset_b ?? ''), String(p.share_asset ?? '')]);
   const assets = await assetsById(ids);
@@ -575,6 +632,7 @@ export async function listPools(): Promise<PoolChoice[]> {
       balanceB: String(p.balance_b ?? 0),
       takerFeePercent: Number(p.taker_fee_percent ?? 0),
       withdrawalFeePercent: Number(p.withdrawal_fee_percent ?? 0),
+      stats24h: statsFromPool(p),
     };
   });
 }

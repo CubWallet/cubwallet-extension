@@ -5,13 +5,13 @@ import { quoteDeposit, quoteWithdraw } from '../../../../src/lib/swap';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
 import { chain } from '../lib/chain';
 import { listIssuedAssets, listPools, loadAccountObject, loadOverview, loadPool, lookupAsset, nextIds, type AssetRef, type PoolChoice, type PoolShareRow } from '../lib/data';
-import { useT } from '../lib/i18n';
+import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { hundredthsToPercent } from '../lib/fees';
 import { buildPoolFeeUpdate } from '../lib/pool-update';
 import { clampPage, pageCount, pageSlice } from '../lib/list';
-import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, CheckRow, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { ProposeToggle } from '../components/propose';
 import { LiveRefreshBar } from '../components/LiveRefreshBar';
 import { filterPoolsByAssets } from '../lib/pool-filter';
@@ -20,6 +20,12 @@ import { PoolGridPanel } from './PoolGrid';
 import { PoolAddWizard } from './PoolAddWizard';
 import { formatMoney } from '../lib/valuation';
 import { formatPoolShareAmounts, loadPoolShareValuations, poolShareUnderlying, type PoolShareValuation } from '../lib/pool-value';
+import {
+  attachPoolMarketMetrics, filterEmptyPools, formatPoolApr, loadPoolMarketRows, sortPoolMarketRows,
+  POOL_APR_TOOLTIP_EN, POOL_APR_TOOLTIP_ZH, POOL_TVL_TOOLTIP_EN, POOL_TVL_TOOLTIP_ZH,
+  POOL_VOLUME_TOOLTIP_EN, POOL_VOLUME_TOOLTIP_ZH,
+  type PoolMarketRow, type PoolSortDir, type PoolSortKey,
+} from '../lib/pool-metrics';
 import './pools.css';
 
 type View = 'positions' | 'all' | 'mine' | 'create';
@@ -28,7 +34,9 @@ type PosFilter = 'all' | 'v2' | 'v3';
 
 export function PoolsPage() {
   const t = useT();
+  const { lang } = useLang();
   const s = useSession();
+  const zh = lang !== 'en';
   const submitText = useSubmitText();
   const nftDetail = /^[0-9a-f]{32}$/.test(s.route.pool);
   const wizardOpen = s.route.mode === 'add' || s.route.mode === 'add-v2' || s.route.mode === 'add-v3' || s.route.mode === 'custom-create';
@@ -68,6 +76,11 @@ export function PoolsPage() {
   const [poolBals, setPoolBals] = useState<Record<string, { a: string; b: string; empty: boolean }>>({});
   const [wizardSeed, setWizardSeed] = useState<{ a: AssetRef | null; b: AssetRef | null; protocol: 'v2' | 'v3'; step: 1 | 2 }>({ a: null, b: null, protocol: 'v2', step: 1 });
   const [poolValues, setPoolValues] = useState<Record<string, PoolShareValuation>>({});
+  const [hideEmpty, setHideEmpty] = useState(true);
+  const [sortKey, setSortKey] = useState<PoolSortKey>('tvl');
+  const [sortDir, setSortDir] = useState<PoolSortDir>('desc');
+  const [marketRows, setMarketRows] = useState<PoolMarketRow[]>([]);
+  const [metricsBusy, setMetricsBusy] = useState(false);
 
   useEffect(() => { if (/^1\.19\.\d+$/.test(s.route.pool)) setPoolId(s.route.pool); }, [s.route.pool]);
   useEffect(() => {
@@ -151,12 +164,35 @@ export function PoolsPage() {
     }
   }, [data, s.refreshKey, heldMode]);
 
+  useEffect(() => {
+    if (view !== 'all' || !choices.length) { setMarketRows([]); return; }
+    setMarketRows(attachPoolMarketMetrics(choices, new Map()));
+    setMetricsBusy(true);
+    let stop = false;
+    void loadPoolMarketRows(choices, s.currency).then((rows) => {
+      if (!stop) setMarketRows(rows);
+    }).catch(() => {
+      if (!stop) setMarketRows(attachPoolMarketMetrics(choices, new Map()));
+    }).finally(() => { if (!stop) setMetricsBusy(false); });
+    return () => { stop = true; };
+  }, [view, choices, s.currency, s.refreshKey]);
+
   const shown = useMemo(() => {
     const q = query.trim().toUpperCase();
-    const filtered = view === 'all' ? filterPoolsByAssets(choices, filterA?.id, filterB?.id) : view === 'mine' ? mine : choices;
-    if (!q) return filtered;
-    return filtered.filter((p) => `${p.assetA.symbol}/${p.assetB.symbol} ${p.share.symbol} ${p.id} ${p.ownerName ?? ''} ${p.owner}`.toUpperCase().includes(q));
-  }, [choices, query, view, mine, filterA?.id, filterB?.id]);
+    const source = view === 'all' ? (marketRows.length ? marketRows : attachPoolMarketMetrics(choices, new Map())) : view === 'mine' ? mine : choices;
+    const filtered = view === 'all'
+      ? filterEmptyPools(filterPoolsByAssets(source, filterA?.id, filterB?.id), hideEmpty)
+      : source;
+    const searched = !q ? filtered : filtered.filter((p) => `${p.assetA.symbol}/${p.assetB.symbol} ${p.share.symbol} ${p.id} ${p.ownerName ?? ''} ${p.owner}`.toUpperCase().includes(q));
+    if (view !== 'all') return searched;
+    return sortPoolMarketRows(searched as PoolMarketRow[], sortKey, sortDir);
+  }, [choices, marketRows, query, view, mine, filterA?.id, filterB?.id, hideEmpty, sortKey, sortDir]);
+
+  const toggleSort = (key: PoolSortKey) => {
+    if (sortKey === key) setSortDir((cur) => (cur === 'desc' ? 'asc' : 'desc'));
+    else { setSortKey(key); setSortDir('desc'); }
+    setPage(0);
+  };
 
   const isOwner = !!(s.viewed && data && data.owner === s.viewed.id);
   const poolEmpty = !!(data && BigInt(data.pool.balance_a) === 0n && BigInt(data.pool.balance_b) === 0n);
@@ -441,23 +477,51 @@ export function PoolsPage() {
             <button type="button" className="ghost" data-testid="pool-filter-clear" onClick={() => { setFilterA(null); setFilterB(null); setPage(0); }}>{t('清除筛选', 'Clear filters')}</button>
           </div>
           <TextField label={t('搜索交易对', 'Search pair')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} placeholder="BTS/CNY" />
-          <p className="small muted">{loadingPools ? t('正在加载全部流动池…', 'Loading every pool…') : t(`筛选到 ${shown.length} 个流动池`, `${shown.length} pools matched`)}</p>
+          <div className="pool-list-toolbar">
+            <CheckRow checked={hideEmpty} onChange={() => { setHideEmpty((v) => !v); setPage(0); }} title={t('隐藏空池', 'Hide empty pools')} sub={t('双边储备均为 0 的池子默认隐藏', 'Pools with both reserves at 0 are hidden by default')} testid="pool-hide-empty" />
+            <div className="pool-sort-row" data-testid="pool-sort">
+              {([['tvl', t('TVL', 'TVL')], ['volume', t('24h 成交量', '24h volume')], ['apr', t('APR', 'APR')], ['fee', t('手续费', 'Fee')]] as Array<[PoolSortKey, string]>).map(([key, label]) => (
+                <button key={key} type="button" className={`ghost ${sortKey === key ? 'on' : ''}`} data-testid={`pool-sort-${key}`} onClick={() => toggleSort(key)}>
+                  {label}{sortKey === key ? (sortDir === 'desc' ? ' ↓' : ' ↑') : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="small muted">{loadingPools ? t('正在加载全部流动池…', 'Loading every pool…') : t(`筛选到 ${shown.length} 个流动池`, `${shown.length} pools matched`)}{metricsBusy ? ` · ${t('正在估算 TVL / 成交量…', 'Estimating TVL / volume…')}` : ''}</p>
           {shown.length > 0 ? (
             <>
               <div className="pool-table-wrap">
                 <table className="pool-table" data-testid="pool-list">
-                  <thead><tr><th>{t('流动池', 'Pool')}</th><th>{t('类型', 'Type')}</th><th>{t('兑换手续费', 'Swap fee')}</th><th>{t('储备', 'Reserves')}</th><th>{t('创建者', 'Creator')}</th><th></th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>{t('流动池', 'Pool')}</th>
+                      <th>{t('类型', 'Type')}</th>
+                      <th><button type="button" className={`pool-sort-th ${sortKey === 'tvl' ? 'on' : ''}`} title={zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN} onClick={() => toggleSort('tvl')}>{t('TVL', 'TVL')}</button></th>
+                      <th><button type="button" className={`pool-sort-th ${sortKey === 'volume' ? 'on' : ''}`} title={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN} onClick={() => toggleSort('volume')}>{t('24h 成交量', '24h volume')}</button></th>
+                      <th><button type="button" className={`pool-sort-th ${sortKey === 'apr' ? 'on' : ''}`} title={zh ? POOL_APR_TOOLTIP_ZH : POOL_APR_TOOLTIP_EN} onClick={() => toggleSort('apr')}>{t('估算 APR', 'Est. APR')}</button></th>
+                      <th><button type="button" className={`pool-sort-th ${sortKey === 'fee' ? 'on' : ''}`} onClick={() => toggleSort('fee')}>{t('兑换手续费', 'Swap fee')}</button></th>
+                      <th>{t('储备', 'Reserves')}</th>
+                      <th>{t('创建者', 'Creator')}</th>
+                      <th></th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {pageSlice(shown, clampPage(page, shown.length)).map((p) => (
+                    {pageSlice(shown, clampPage(page, shown.length)).map((p) => {
+                      const row = p as PoolMarketRow;
+                      return (
                       <tr key={p.id} className={poolId === p.id ? 'on' : ''} data-testid="pool-list-row">
-                        <td><div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{p.id}</div><div className="row-sub pool-reserve-mobile">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol} · {formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</div></div></div></td>
+                        <td><div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{p.id}</div><div className="row-sub pool-reserve-mobile">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol} · {formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</div><div className="row-sub pool-metrics-mobile">{formatMoney(row.tvl ?? null, s.currency)} · {formatMoney(row.volume24h ?? null, s.currency)} · {formatPoolApr(row.apr ?? null)}</div></div></div></td>
                         <td>V2</td>
+                        <td data-testid="pool-tvl" title={row.tvlEstimatedFromOneSide ? t('仅一侧有价格，按 50/50 估算', 'Only one side is priced; estimated 50/50') : (zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN)}>{formatMoney(row.tvl ?? null, s.currency)}{row.tvlEstimatedFromOneSide ? ` · ${t('估', 'est.')}` : ''}</td>
+                        <td data-testid="pool-volume" title={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN}>{formatMoney(row.volume24h ?? null, s.currency)}</td>
+                        <td data-testid="pool-apr" title={zh ? POOL_APR_TOOLTIP_ZH : POOL_APR_TOOLTIP_EN}>{formatPoolApr(row.apr ?? null)}</td>
                         <td>{hundredthsToPercent(p.takerFeePercent ?? 0)}%</td>
                         <td className="row-sub pool-reserve-desktop">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol}<br />{formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</td>
                         <td className="row-sub">{p.ownerName || p.owner || '—'}</td>
                         <td><button type="button" className="primary" data-testid="pool-add-liquidity" onClick={() => openWizard({ a: p.assetA, b: p.assetB, protocol: 'v2', step: 2 })}>{t('添加流动性', 'Add liquidity')}</button></td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

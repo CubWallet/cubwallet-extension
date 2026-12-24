@@ -21,6 +21,8 @@ import { useSession } from '../lib/session';
 import { parseSignedAmount } from '../lib/signed-amount';
 import { FEE } from '../lib/wallet';
 import { buildCreditDealUpdate } from '../lib/credit-update';
+import { mapCreditDealHealthBar, mapCreditHealthBar } from '../lib/health-bar';
+import { HealthBar } from '../components/HealthBar';
 
 const CREDIT_MAX_DAYS = 380;
 
@@ -534,6 +536,18 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
           {plan && !('error' in plan) && borrowAmt ? (
             <p className="small" data-testid="credit-borrow-preview">{t('预计抵押', 'Estimated collateral')} {formatAmount(plan.requiredCollateral.toString(), col.precision)} {col.symbol} · {t('利息费用', 'Fee')} {formatAmount(plan.fee.toString(), offer.precision)} {offer.symbol}</p>
           ) : null}
+          {plan && !('error' in plan) && borrowAmt && colAmt ? (
+            <HealthBar
+              model={mapCreditHealthBar({
+                posted: (() => { try { return parseAmount(colAmt, col.precision); } catch { return 0n; } })(),
+                required: plan.requiredCollateral,
+              })}
+              zh={zh}
+              kind="coverage"
+              caption={`${t('已填抵押', 'Posted')} ${colAmt} ${col.symbol} · ${t('最低需要', 'Required')} ${formatAmount(plan.requiredCollateral.toString(), col.precision)} ${col.symbol}`}
+              testid="credit-health"
+            />
+          ) : null}
           <AmountField label={t('可接受的最短期限（小时，默认为报价最长）', 'Minimum duration you accept (hours)')} value={minHours} onChange={setMinHours} testid="credit-min-hours" />
           <CapsuleTabs value={String(autoRepay)} onChange={(v) => setAutoRepay(Number(v))} items={AUTO_REPAY.map((a) => [String(a.id), zh ? a.zh : a.en])} />
           {err ? <div className="banner bad">{err}</div> : null}
@@ -577,6 +591,13 @@ function Deals({ deals, role, setRole, query, setQuery, page, setPage, busy, onS
                 <div>
                   <div className="row-title">{formatAmount(d.debtAmount, d.debtPrecision)} {d.debtSymbol || d.debtAsset}</div>
                   <div className="row-sub">{role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {d.id} · {t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? when.local : d.latestRepayTime}</div>
+                  <HealthBar
+                    model={mapCreditDealHealthBar(d.latestRepayTime)}
+                    zh={lang !== 'en'}
+                    kind="term"
+                    caption={`${t('抵押', 'Collateral')} ${formatAmount(d.collateralAmount, d.collateralPrecision)} ${d.collateralSymbol || d.collateralAsset}`}
+                    testid="credit-deal-health"
+                  />
                 </div>
               </button>
               {role === 'borrower' ? (
