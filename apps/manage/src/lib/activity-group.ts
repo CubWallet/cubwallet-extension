@@ -1,7 +1,7 @@
 /**
  * Group account activity by on-chain transaction and by local calendar date.
  */
-import type { ActivityKind, ActivityRow } from './activity';
+import { formatSignedAmount, type ActivityFlowDir, type ActivityKind, type ActivityRow } from './activity';
 
 export interface ActivityTxGroup {
   key: string;
@@ -133,5 +133,33 @@ export function summarizeActivityGroup(group: ActivityTxGroup, zh: boolean): { t
   return {
     type,
     summary: zh ? `${type} · 共 ${group.rows.length} 笔操作` : `${type} · ${group.rows.length} operations`,
+  };
+}
+
+export interface ActivityTimelineView {
+  type: string;
+  summary: string;
+  counterparty: string;
+  amount: string;
+  direction: ActivityFlowDir;
+  iconKind: ActivityKind;
+}
+
+export function timelineActivityGroup(group: ActivityTxGroup, zh: boolean): ActivityTimelineView {
+  const summary = summarizeActivityGroup(group, zh);
+  const head = group.rows[0]!;
+  const amountRow = group.rows.find((row) => row.amountText) ?? head;
+  const direction = (amountRow.direction ?? 'none') as ActivityFlowDir;
+  return {
+    type: summary.type,
+    summary: summary.summary,
+    counterparty: amountRow.counterparty || '',
+    amount: formatSignedAmount({
+      direction,
+      amountText: amountRow.amountText ?? '',
+      amountSymbol: amountRow.amountSymbol ?? '',
+    }),
+    direction,
+    iconKind: group.kind === 'all' ? head.kind : group.kind,
   };
 }

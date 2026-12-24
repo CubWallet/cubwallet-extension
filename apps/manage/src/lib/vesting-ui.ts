@@ -19,6 +19,84 @@ export function visibleVestingRows(rows: VestingRowView[]): VestingRowView[] {
   });
 }
 
+export function vestingUnits(raw: string, precision: number): number {
+  try {
+    const value = Number(BigInt(raw || '0')) / 10 ** Math.max(0, precision);
+    return Number.isFinite(value) ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Tiny leftover vesting rows, including amounts that display as `<0.0001`. */
+export function isDustVestingRow(row: Pick<VestingRowView, 'total' | 'precision'>): boolean {
+  const units = vestingUnits(row.total, row.precision);
+  return units > 0 && units < 0.01;
+}
+
+export function splitDustVestingRows<T extends Pick<VestingRowView, 'total' | 'precision'>>(
+  rows: T[],
+  showDust: boolean,
+): { visible: T[]; dust: T[] } {
+  if (showDust) return { visible: rows, dust: rows.filter(isDustVestingRow) };
+  const visible: T[] = [];
+  const dust: T[] = [];
+  for (const row of rows) {
+    if (isDustVestingRow(row)) dust.push(row);
+    else visible.push(row);
+  }
+  return { visible, dust };
+}
+
+export interface VestingAssetGroup<T extends Pick<VestingRowView, 'id' | 'assetId' | 'symbol' | 'precision' | 'total' | 'withdrawable'>> {
+  key: string;
+  assetId: string;
+  symbol: string;
+  precision: number;
+  rows: T[];
+  total: string;
+  withdrawable: string;
+}
+
+export function groupVestingByAsset<T extends Pick<VestingRowView, 'id' | 'assetId' | 'symbol' | 'precision' | 'total' | 'withdrawable'>>(
+  rows: T[],
+): VestingAssetGroup<T>[] {
+  const order: string[] = [];
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = row.assetId || row.symbol;
+    const list = map.get(key);
+    if (list) list.push(row);
+    else {
+      map.set(key, [row]);
+      order.push(key);
+    }
+  }
+  return order.map((key) => {
+    const items = map.get(key) ?? [];
+    const head = items[0]!;
+    let total = 0n;
+    let withdrawable = 0n;
+    for (const item of items) {
+      try { total += BigInt(item.total || '0'); } catch { /* skip */ }
+      try { withdrawable += BigInt(item.withdrawable || '0'); } catch { /* skip */ }
+    }
+    return {
+      key,
+      assetId: head.assetId,
+      symbol: head.symbol,
+      precision: head.precision,
+      rows: items,
+      total: total.toString(),
+      withdrawable: withdrawable.toString(),
+    };
+  });
+}
+
+export function vestingBarVisible(ratio: number): boolean {
+  return Number.isFinite(ratio) && ratio > 0 && ratio < 0.999;
+}
+
 export function vestingPolicyLabel(policy: unknown): VestingCopy {
   const parsed = parseVestingPolicy(policy);
   if (parsed.kind === 'linear') return { zh: '线性解锁（Linear）', en: 'Linear vesting' };

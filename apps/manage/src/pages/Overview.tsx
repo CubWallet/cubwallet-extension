@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { formatAmount } from '../../../../src/lib/amount';
 import { isLifetimeMember } from '../../../../src/lib/defi-ops';
 import { assetManageTarget, listSametFunds, loadAccountObject, loadOverview, type OverviewData } from '../lib/data';
 import { loadAccountTickets } from '../../../../src/background/extra-data';
@@ -7,7 +6,8 @@ import { manageChain } from '../lib/chain-client';
 import { countOpenProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
 import { applyAccountTotalShare, applyTicketShare, formatSharePct, overviewAssetHoldings, splitDustHoldings, type TicketSlice } from '../lib/holdings';
-import { loadAllocation, type AllocationSlice } from '../lib/allocation';
+import { loadAllocation, splitZeroAllocation, type AllocationSlice } from '../lib/allocation';
+import { formatDisplayAmount } from '../lib/display';
 import { formatPoolShareAmounts, loadPoolShareValuations, type PoolShareValuation } from '../lib/pool-value';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -47,6 +47,7 @@ export function OverviewPage() {
   const [poolValues, setPoolValues] = useState<Record<string, PoolShareValuation>>({});
   const [overviewReady, setOverviewReady] = useState(false);
   const [showDust, setShowDust] = useState(false);
+  const [showZeroAlloc, setShowZeroAlloc] = useState(false);
   const viewedKey = `${s.viewed?.id ?? ''}:${s.network}`;
   useEffect(() => {
     if (s.route.mode !== 'ltm' || !data) return;
@@ -105,6 +106,7 @@ export function OverviewPage() {
   const shownAssets = showDust ? assetRows : dustSplit.visible;
   const ticketRow = priced.find((r) => r.id === 'tickets') ?? null;
   const allocColors = ['#3d6bff', '#12b886', '#f59f00', '#f06595', '#845ef7', '#15aabf'];
+  const allocSplit = useMemo(() => splitZeroAllocation(alloc, showZeroAlloc), [alloc, showZeroAlloc]);
 
   const slices = useMemo(() => {
     const valued = priced.filter((r) => (r.fiat ?? 0) > 0);
@@ -162,10 +164,10 @@ export function OverviewPage() {
             </div>
           </div>
           <div className="hero-value" data-testid="overview-total">{formatMoney(total, currency)}</div>
-          <div className="muted" data-testid="overview-core">{core ? `${formatAmount(core.amount, core.precision)} ${core.symbol}` : '0'}</div>
+          <div className="muted" data-testid="overview-core">{core ? `${formatDisplayAmount(core.amount, core.precision)} ${core.symbol}` : '0'}</div>
         </div>
-        <div className="alloc">
-          <Donut slices={slices} total={total} />
+        <div className="alloc alloc-compact" data-testid="overview-donut">
+          <Donut slices={slices} total={total} size={112} />
           <div className="legend">
             {slices.length === 0 ? <span className="muted">{t('暂无估值', 'No valuation yet')}</span> : slices.map((s) => (
               <div key={s.label} className="legend-row"><span className="dot" style={{ background: s.color }} /><span>{s.label}</span><b style={{ marginLeft: 'auto' }}>{formatSharePct(total ? s.value / total : 0)}</b></div>
@@ -181,9 +183,11 @@ export function OverviewPage() {
         <div className="alloc-stack" data-testid="overview-alloc-stack" aria-hidden="true">
           {alloc.map((row, i) => row.share > 0 ? <span key={row.id} style={{ width: `${Math.max(row.share * 100, 0.8)}%`, background: allocColors[i] ?? COLORS[i] }} /> : null)}
         </div>
-        <div className="alloc-grid">
-          {alloc.map((row) => (
-            <button key={row.id} type="button" className="alloc-card" data-testid={`overview-alloc-${row.id}`} onClick={() => {
+        <div className="alloc-list" data-testid="overview-alloc-list">
+          {allocSplit.visible.map((row) => {
+            const color = allocColors[alloc.findIndex((item) => item.id === row.id)] ?? COLORS[0];
+            return (
+            <button key={row.id} type="button" className="alloc-line" data-testid={`overview-alloc-${row.id}`} onClick={() => {
               if (row.id === 'available') setTab('assets');
               else if (row.id === 'pools') s.go('pools', { mode: 'held' });
               else if (row.id === 'orders') s.go('orders');
@@ -191,12 +195,19 @@ export function OverviewPage() {
               else if (row.id === 'tickets') s.go('governance', { mode: 'tickets' });
               else if (row.id === 'vesting') document.getElementById('overview-vesting')?.scrollIntoView({ block: 'start' });
             }}>
-              <div className="row-title">{t(...ALLOC_LABEL[row.id])}</div>
-              <div className="hero-value" style={{ fontSize: 22 }}>{formatMoney(row.fiat, currency)}</div>
-              <div className="muted">{(row.share * 100).toFixed(1)}%</div>
+              <span className="dot" style={{ background: color }} />
+              <span className="row-title">{t(...ALLOC_LABEL[row.id])}</span>
+              <span className="alloc-line-value">{formatMoney(row.fiat, currency)}</span>
+              <span className="muted">{(row.share * 100).toFixed(1)}%</span>
             </button>
-          ))}
+            );
+          })}
         </div>
+        {allocSplit.hidden.length > 0 || showZeroAlloc ? (
+          <button type="button" className="ghost dust-toggle" data-testid="overview-alloc-zeros" onClick={() => setShowZeroAlloc((v) => !v)}>
+            {showZeroAlloc ? t('隐藏零值分类', 'Hide empty categories') : t(`显示全部 · ${allocSplit.hidden.length} 项为零`, `Show all · ${allocSplit.hidden.length} empty`)}
+          </button>
+        ) : null}
       </section>
       <VestingBalancesCard />
       <section className="card">
@@ -217,7 +228,7 @@ export function OverviewPage() {
               }}>
                 <AssetIcon symbol={b.symbol} />
                 <div><div className="row-title">{b.symbol}</div></div>
-                <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub" data-testid={`overview-share-${b.id}`}>{formatSharePct(b.share)}</div></div>
+                <div className="right"><div>{formatDisplayAmount(b.amount, b.precision)}</div><div className="row-sub" data-testid={`overview-share-${b.id}`}>{formatSharePct(b.share)}</div></div>
                 <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
               </button>
             ))}
@@ -245,7 +256,7 @@ export function OverviewPage() {
                 <AssetIcon symbol={p.assetA.symbol} />
                 <div>
                   <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div>
-                  <div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol}</div>
+                  <div className="row-sub">{formatDisplayAmount(p.shares, p.share.precision)} {p.share.symbol}</div>
                   {valued ? <div className="row-sub" data-testid="overview-pool-underlying">{formatPoolShareAmounts(valued)} · {formatMoney(valued.fiat, currency)}{valued.estimatedFromOneSide ? ` · ${t('按 50/50 估算', 'Estimated 50/50')}` : ''}</div> : null}
                 </div>
                 <span className="ghost">{valued ? formatMoney(valued.fiat, currency) : t('管理', 'Manage')}</span>
@@ -258,7 +269,7 @@ export function OverviewPage() {
                 <AssetIcon symbol="BTS" />
                 <div>
                   <div className="row-title">{t('锁仓票', 'Lock tickets')}</div>
-                  <div className="row-sub">{formatAmount(lockedBts, 5)} BTS · {t('锁仓票中的 BTS', 'BTS locked in tickets')}</div>
+                  <div className="row-sub">{formatDisplayAmount(lockedBts, 5)} BTS · {t('锁仓票中的 BTS', 'BTS locked in tickets')}</div>
                 </div>
                 <span className="ghost">{formatMoney(ticketFiat, currency)}</span>
               </button>
@@ -273,7 +284,7 @@ export function OverviewPage() {
             ) : data.credit.map((c) => (
               <button key={c.id} type="button" className="pos-row" data-testid="overview-credit-row" onClick={() => s.go('credit', { mode: c.kind === 'offer' ? 'mine' : 'deals' })}>
                 <AssetIcon symbol={c.symbol || 'BTS'} />
-                <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')} · {formatAmount(c.amount, c.precision)} {c.symbol}</div><div className="row-sub">{c.detail}</div></div>
+                <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')} · {formatDisplayAmount(c.amount, c.precision)} {c.symbol}</div><div className="row-sub">{c.detail}</div></div>
                 <span className="ghost">{t('管理', 'Manage')}</span>
               </button>
             ))}
@@ -291,7 +302,7 @@ export function OverviewPage() {
             </button>
             <h3>{t('挂单', 'Open orders')}</h3>
             {data.orders.length === 0 ? <p className="muted">{t('没有挂单', 'No open orders')}</p> : data.orders.map((o) => (
-              <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{formatAmount(o.sell, o.sellPrecision)} {o.sellSymbol}</div></div></div>
+              <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{formatDisplayAmount(o.sell, o.sellPrecision)} {o.sellSymbol}</div></div></div>
             ))}
           </div>
         )}
@@ -320,8 +331,8 @@ function OverviewSkeleton({ label }: { label: string }) {
       </section>
       <section className="card">
         <div className="skel skel-title" />
-        <div className="alloc-grid">
-          {Array.from({ length: 6 }, (_, i) => <div key={i} className="skel skel-card" />)}
+        <div className="alloc-list">
+          {Array.from({ length: 3 }, (_, i) => <div key={i} className="skel skel-row" />)}
         </div>
       </section>
       <section className="card">

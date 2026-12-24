@@ -21,7 +21,7 @@ import { formatMoney, loadFiatPrices } from '../lib/valuation';
 
 type DetailTab = 'earn' | 'increase' | 'decrease';
 
-export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
+export function PoolGridPanel({ hideCreate, hideEmpty, onCount }: { hideCreate?: boolean; hideEmpty?: boolean; onCount?: (count: number) => void } = {}) {
   const t = useT();
   const s = useSession();
   const preview = isGridNftPreview();
@@ -108,6 +108,8 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
     }).catch(() => setFiat({}));
   }, [symbols, s.currency, s.network]);
 
+  React.useEffect(() => { onCount?.(positions.length); }, [positions.length, onCount]);
+
   const openList = () => s.go('pools', { mode: 'custom', pool: '' });
   const openCreate = () => s.go('pools', { mode: 'custom-create', pool: '' });
   const openDetail = (id: string) => s.go('pools', { mode: 'custom', pool: id });
@@ -149,7 +151,7 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
         </div>
         <p className="pool-note">{t('现价下方挂买单，上方挂卖单。一格成交后，链上自动止盈会挂出反向单。价格跑出区间时，仓位会变成单边资产。', 'Bids sit below the current price and asks sit above it. After a cell fills, the chain places the reverse order. If price leaves the range, the position becomes one-sided.')}</p>
       </section>
-      {positions.length === 0 ? <section className="card"><EmptyState text={t('当前账户还没有自定义区间仓位。', 'This account has no custom-range positions yet.')} action={hideCreate ? undefined : t('新建仓位 NFT', 'New position NFT')} onAction={hideCreate ? undefined : openCreate} testid="grid-empty" /></section> : (
+      {positions.length === 0 ? (hideEmpty ? null : <section className="card"><EmptyState text={t('当前账户还没有自定义区间仓位。', 'This account has no custom-range positions yet.')} action={hideCreate ? undefined : t('新建仓位 NFT', 'New position NFT')} onAction={hideCreate ? undefined : openCreate} testid="grid-empty" /></section>) : (
         <div className="nft-grid" data-testid="grid-nft-list">
           {positions.map((position) => {
             const group = groups.find((g) => g.config?.id === position.id);
