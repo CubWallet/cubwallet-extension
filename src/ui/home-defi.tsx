@@ -69,7 +69,7 @@ export function HomeDefiPanel({
               <button type="button" key={p.poolId} className="asset-row home-defi-row" data-testid="home-lp-row" data-pool={p.poolId} onClick={() => onPool(p.poolId)}>
                 <span className="asset-main">
                   <b>{p.assetA.symbol} / {p.assetB.symbol}</b>
-                  <span className="home-defi-sub">{p.poolId} · {t('份额', 'Shares')} {formatAmount(p.shareAmount, p.sharePrecision)} {p.shareSymbol}</span>
+                  <span className="home-defi-sub">{t('份额', 'Shares')} {formatAmount(p.shareAmount, p.sharePrecision)} {p.shareSymbol}</span>
                   <span className="home-defi-sub">{formatAmount(p.amountA, p.assetA.precision)} {p.assetA.symbol} + {formatAmount(p.amountB, p.assetB.precision)} {p.assetB.symbol}</span>
                 </span>
                 {value ? <span className="amt"><span className="fiat-value" data-testid="home-lp-fiat">{value}</span></span> : null}

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, ColumnLayer, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
+import { AssetIcon, ChainIdNote, ColumnLayer, HelpTip, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { AssetPicker, fiatLine, type AssetLite, type PriceMap } from './asset-picker';
 import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
 import { ChangePreview } from './change-preview';
@@ -38,12 +38,12 @@ function RouteBreakdown({ route, assets, hops }: { route: SwapRouteView; assets:
       <div className="swap-route-path" data-testid="swap-route-path">{routePath(route, assets)}</div>
       {hops ? route.hops.map((h, i) => (
         <div className="swap-hop" key={h.poolId} data-testid={`swap-hop-${i}`}>
-          <b>{t(`第 ${i + 1} 跳`, `Hop ${i + 1}`)} {h.poolId}</b>
+          <b>{t(`第 ${i + 1} 跳`, `Hop ${i + 1}`)}</b>
           <span>{t(`卖出 ${fmt(h.amountToSell, h.sellAsset)}，预计 ${fmt(h.expected, h.receiveAsset)}，最低 ${fmt(h.minReceive, h.receiveAsset)}`, `Sell ${fmt(h.amountToSell, h.sellAsset)}, expected ${fmt(h.expected, h.receiveAsset)}, minimum ${fmt(h.minReceive, h.receiveAsset)}`)}</span>
         </div>
       )) : null}
-      {route.hops.length > 1 ? <div className="small muted" data-testid="swap-dust">{t('第一跳若实际得到多于最低接收,多出的中间资产会留在账户里。', 'If the first hop pays more than its minimum, the extra intermediate asset stays in your account.')}</div> : null}
-      {route.unverified && route.intermediate ? <div className="warn" data-testid="swap-unverified">{t(`这条路径经过未验证资产 ${mid}（${route.intermediate}）。`, `This route goes through unverified asset ${mid} (${route.intermediate}).`)}</div> : null}
+      {route.hops.length > 1 ? <div className="small muted page-title-row" data-testid="swap-dust">{t('中间资产', 'Intermediate asset')}<HelpTip text={t('第一跳若实际得到多于最低接收,多出的中间资产会留在账户里。', 'If the first hop pays more than its minimum, the extra intermediate asset stays in your account.')} /></div> : null}
+      {route.unverified && route.intermediate ? <div className="warn" data-testid="swap-unverified">{t(`这条路径经过未验证资产 ${mid}。`, `This route goes through unverified asset ${mid}.`)}</div> : null}
     </div>
   );
 }
@@ -343,7 +343,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
                 {SLIPPAGES.map((v) => <button type="button" key={v} className={`word-chip${slip === v && !customSlip ? ' on' : ''}`} data-testid={`slip-${v}`} onClick={() => { setSlip(v); setCustomSlip(''); }}>{v / 100}%</button>)}
                 <input className="slip-input" data-testid="slip-custom" placeholder={t('自定义 %', 'Custom %')} value={customSlip} inputMode="decimal" onChange={(e) => { const v = e.target.value; setCustomSlip(v); const n = Math.round(Number(v) * 100); if (v && Number.isFinite(n) && n >= 0 && n <= 5000) setSlip(n); }} />
               </div>
-              {slip > 300 ? <span className="hint warn-text">{t('滑点较大,成交价可能明显差于报价', 'High slippage: you may get a much worse price')}</span> : <span className="hint">{t('实际得到少于“最低接收”时交易会失败。', 'The swap fails if you would receive less than the minimum.')}</span>}
+              {slip > 300 ? <span className="hint warn-text">{t('滑点较大,成交价可能明显差于报价', 'High slippage: you may get a much worse price')}</span> : <span className="hint page-title-row">{t('滑点', 'Slippage')}<HelpTip text={t('实际得到少于“最低接收”时交易会失败。', 'The swap fails if you would receive less than the minimum.')} /></span>}
             </div>
           ) : null}
         </div>
@@ -413,9 +413,9 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
                     ))}
                     <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
                     <dt>{t('价格影响', 'Price impact')}</dt><dd data-testid="swap-impact" className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
-                    <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.poolIds.join(' → ')}</dd>
+                    <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.hops.map((h) => `${assetSymbol(view?.assets, h.assetA)} / ${assetSymbol(view?.assets, h.assetB)}`).join(' → ')}</dd>
                   </>
-                ) : <><dt>{t('报价', 'Quote')}</dt><dd className="muted">{t('输入数量后显示池费、最低接收和价格影响', 'Enter an amount to see pool fee, minimum received and price impact')}</dd></>}
+                ) : null}
               </dl>
             ) : null}
           </div>
@@ -435,7 +435,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:这条路径相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the route is shallow for this size.`)}</div> : null}
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
             {needsUnverified ? <label className="ack"><input type="checkbox" data-testid="swap-unverified-ack" checked={unverifiedAck} onChange={(e) => setUnverifiedAck(e.target.checked)} /> {t('我了解中间资产未经验证,仍然继续', 'I understand the intermediate asset is unverified')}</label> : null}
-            <div className="small muted">{t(`报价按池子当前链上状态精确计算,${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新;确认时钱包会再次核对。`, `Exact quote from the pools' on-chain state, updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago; re-checked before signing.`)}</div>
+            <div className="small muted page-title-row">{t(`报价 ${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新`, `Quote updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago`)}<HelpTip text={t('报价按池子当前链上状态精确计算,确认时钱包会再次核对。', 'The quote is computed from the pools’ current on-chain state and is checked again before signing.')} /></div>
           </>
         ) : null}
 
@@ -473,9 +473,10 @@ function PoolCard({ pool, assets, explorer }: { pool: PoolObject; assets: Record
   const url = explorer('pool', pool.id);
   return (
     <div className="pool-card" data-testid="swap-pool-card">
-      <div className="pool-head"><b>{t('流动池', 'Pool')} {pool.id}</b>{url ? <a href={url} target="_blank" rel="noreferrer noopener" data-testid="swap-pool-link"><Icon name="external" size={13} /></a> : null}</div>
+      <div className="pool-head"><b>{t('流动池', 'Pool')} {a?.symbol ?? ''} / {b?.symbol ?? ''}</b>{url ? <a href={url} target="_blank" rel="noreferrer noopener" data-testid="swap-pool-link"><Icon name="external" size={13} /></a> : null}</div>
+      <ChainIdNote id={pool.id} />
       <dl className="kv-list small">
-        <dt>{t('份额资产', 'Share asset')}</dt><dd>{s?.symbol ?? ''} <span className="muted">{pool.share_asset}</span></dd>
+        <dt>{t('份额资产', 'Share asset')}</dt><dd>{s?.symbol ?? pool.share_asset}</dd>
         <dt>{t('池内余额', 'Balances')}</dt><dd>{a ? formatAmount(String(pool.balance_a), a.precision) : pool.balance_a} {a?.symbol}<br />{b ? formatAmount(String(pool.balance_b), b.precision) : pool.balance_b} {b?.symbol}</dd>
         <dt>{t('兑换费 / 撤出费', 'Taker / withdraw fee')}</dt><dd>{pool.taker_fee_percent / 100}% / {pool.withdrawal_fee_percent / 100}%</dd>
       </dl>

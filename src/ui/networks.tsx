@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, usePrefs } from './prefs';
-import { Icon, PageHeader, Toggle } from './kit';
+import { HelpTip, Icon, PageHeader, Toggle } from './kit';
 import { localizeError } from '../lib/error-en';
 import { NETWORKS, networkTitle, NetworkId } from '../lib/networks';
 import { DEFAULT_ES } from '../lib/settings';
@@ -93,7 +93,7 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
             <input data-testid="node-new" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="wss://example.com/ws 或 ws://192.168.1.10:8090" spellCheck={false} />
             <button type="submit" className="primary" data-testid="node-add" disabled={!newUrl}>{t('添加', 'Add')}</button>
           </div>
-          <span className="hint">{t('公共节点须为 wss://;本机和局域网可用 ws://;本机还可用 http://(localhost / 127.0.0.1)。连接时会校验 chain_id,不匹配的节点不会被使用。', 'Public nodes must be wss://; this machine and the LAN may use ws://; this machine may also use http:// (localhost / 127.0.0.1). The chain_id is verified, mismatching nodes are never used.')}</span>
+          <span className="hint page-title-row">{t('节点地址规则', 'Node URL rules')}<HelpTip text={t('公共节点须为 wss://;本机和局域网可用 ws://;本机还可用 http://(localhost / 127.0.0.1)。连接时会校验 chain_id,不匹配的节点不会被使用。', 'Public nodes must be wss://; this machine and the LAN may use ws://; this machine may also use http:// (localhost / 127.0.0.1). The chain_id is verified, mismatching nodes are never used.')} /></span>
         </form>
       )}
       <ErrorBox error={error} />
@@ -139,7 +139,7 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
   }
   return (
     <div className="screen" data-testid="networks">
-      <PageHeader title={t('选择网络', 'Select network')} onBack={onBack} />
+      <PageHeader title={t('选择网络', 'Select network')} hint={t('BitShares 只有主网和测试网两条链;可为每条链添加自定义节点,包括本机和局域网 RPC。', 'BitShares has a mainnet and a testnet; you can add custom nodes to each, including a local or LAN RPC.')} onBack={onBack} />
       <div className="screen-body">
         <ul className="list">
           {Object.values(NETWORKS).map((n) => (
@@ -172,7 +172,6 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
           ))}
         </ul>
         <ErrorBox error={error} />
-        <p className="small muted">{t('BitShares 只有主网和测试网两条链;可为每条链添加自定义节点,包括本机和局域网 RPC。', 'BitShares has a mainnet and a testnet; you can add custom nodes to each, including a local or LAN RPC.')}</p>
       </div>
     </div>
   );
@@ -204,8 +203,7 @@ function EsNetworkSettings({ network }: { network: NetworkId }) {
   return (
     <div className="es-settings" data-testid={network === 'mainnet' ? 'es-settings' : 'es-settings-' + network}>
       <div className="setting-row">
-        <div><b>{t(`用 Elasticsearch 查询${label}账户历史`, `Use Elasticsearch for ${label} account history`)}</b>
-          <div className="small muted">{t('ES 失败时自动改用节点 history API。测试网若未配置公共 ES,将只用节点历史接口。', 'Falls back to the node history API when ES fails. If no public testnet ES is configured, only the node history API is used.')}</div></div>
+        <div><b className="page-title-row">{t(`用 Elasticsearch 查询${label}账户历史`, `Use Elasticsearch for ${label} account history`)}<HelpTip text={t('ES 失败时自动改用节点 history API。测试网若未配置公共 ES,将只用节点历史接口。', 'Falls back to the node history API when ES fails. If no public testnet ES is configured, only the node history API is used.')} /></b></div>
         <Toggle label="ES" testid={network === 'mainnet' ? 'es-toggle' : 'es-toggle-' + network} checked={!!cur} onChange={(on) => void save(on ? (fallback || v || '') : '')} />
       </div>
       <label className="field">
@@ -213,7 +211,7 @@ function EsNetworkSettings({ network }: { network: NetworkId }) {
         <div className="row">
           <input data-testid={network === 'mainnet' ? 'es-url' : 'es-url-' + network} value={v} onChange={(e) => setVal(e.target.value)} placeholder={fallback || 'https://'} spellCheck={false} />
         </div>
-        <span className="hint">{t('只读匿名查询 /bitshares-*/_search;只接受 https://,不能包含用户名密码。', 'Anonymous read-only /bitshares-*/_search; https:// only, no credentials.')}</span>
+        <span className="hint page-title-row">{t('地址要求', 'Endpoint rules')}<HelpTip text={t('只读匿名查询 /bitshares-*/_search;只接受 https://,不能包含用户名密码。', 'Anonymous read-only /bitshares-*/_search; https:// only, no credentials.')} /></span>
       </label>
       <div className="row wrap">
         <button type="button" data-testid={network === 'mainnet' ? 'es-test' : 'es-test-' + network} disabled={busy || !v} onClick={() => void run(async () => {

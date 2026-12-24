@@ -184,7 +184,15 @@ body.full .app-col {
 .page { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .screen { display: flex; flex-direction: column; min-height: 600px; }
 .page-header { display: flex; align-items: center; gap: 6px; padding: 10px 10px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 5; }
-.page-header h1 { flex: 1; text-align: center; font-size: 16px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-header h1 { flex: 1; text-align: center; font-size: 16px; margin: 0; overflow: visible; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 4px; }
+.help-tip-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
+.help-tip { border: none; background: none; color: var(--fg2); padding: 0 2px; font-size: 13px; line-height: 1; cursor: pointer; border-radius: 50%; }
+.help-tip:hover, .help-tip:focus-visible { color: var(--accent); outline: none; }
+.help-tip-pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: min(260px, 72vw); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: left; }
+.chain-id-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+[data-testid=receive-screen] .btn { white-space: nowrap; }
+.chain-id-note code { font-size: 12px; }
+.page-title-row { display: flex; align-items: center; gap: 4px; }
 .screen-body { padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
 .screen-body.flush { padding: 4px 0 20px; gap: 0; }
 /* top bar */

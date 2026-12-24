@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { Icon, PageHeader, TxSuccess } from './kit';
+import { HelpTip, Icon, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { NETWORKS } from '../lib/networks';
 import { TICKET_TYPES, buildFlashLoanPair, feeRatePercent, fundFeeAmount } from '../lib/defi-ops';
@@ -209,7 +209,7 @@ function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState;
             choices={tickets.map((tk) => ({
               id: tk.id,
               title: `${t(TICKET_TYPES.find((x) => x.id === tk.currentType)?.zh ?? '票', TICKET_TYPES.find((x) => x.id === tk.currentType)?.en ?? 'Ticket')} · ${formatAmount(tk.amount, 5)}`,
-              sub: tk.assetId,
+              sub: undefined,
             }))}
           />
         ) : null}
@@ -227,7 +227,7 @@ function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState;
           <input data-testid="lock-amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0" />
           <span className="hint">{t('可用', 'Available')} {formatAmount(asset.amount, asset.precision)} {asset.symbol}</span>
         </label>
-        <p className="small muted">{t('提前将锁仓改为活期需要等待解锁期。永久锁定无法再解锁。', 'Changing a lock back to liquid requires a waiting period. A forever lock cannot be unlocked.')}</p>
+        <p className="small muted page-title-row">{t('解锁说明', 'Unlock notes')}<HelpTip text={t('提前将锁仓改为活期需要等待解锁期。永久锁定无法再解锁。', 'Changing a lock back to liquid requires a waiting period. A forever lock cannot be unlocked.')} /></p>
         {propose.bar}
         <ErrorBox error={flow.previewRun.error} />
         <button className="primary big" data-testid="lock-continue" disabled={watchOnly || flow.previewRun.busy || (mode === 'create' && !amount) || (mode === 'update' && !ticketId.trim())} onClick={() => void submit().catch((e) => flow.previewRun.setError(shownError(e, t)))}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : t('继续', 'Continue')}</button>
@@ -343,13 +343,13 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
         {kind === 'create' || kind === 'update' || kind === 'borrow' ? (
           <label className="field"><span className="field-label">{kind === 'update' ? t('数量变化(可选)', 'Delta amount (optional)') : t('数量', 'Amount')}</span>
             <input data-testid="flash-amount" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="0" />
-            <span className="hint">{symbol} ({assetId})</span>
+            <span className="hint">{symbol}</span>
           </label>
         ) : null}
         {kind === 'create' || kind === 'update' || kind === 'borrow' ? (
           <label className="field"><span className="field-label">{t('费率(百万分比)', 'Fee rate (millionths)')}</span>
             <input data-testid="flash-fee-rate" value={feeRate} onChange={(e) => setFeeRate(e.target.value)} inputMode="numeric" />
-            <span className="hint">{t('10000 = 1%。借款时用于计算同一笔交易中的还款费用。', '10000 = 1%. Used to compute the repay fee in the same transaction.')}</span>
+            <span className="hint page-title-row">{t('费率单位', 'Fee units')}<HelpTip text={t('10000 = 1%。借款时用于计算同一笔交易中的还款费用。', '10000 = 1%. Used to compute the repay fee in the same transaction.')} /></span>
           </label>
         ) : null}
         {borrowFee != null ? <div className="small" data-testid="flash-fee-preview">{t('预计资金池费用', 'Estimated fund fee')} {formatAmount(borrowFee.toString(), precision)} {symbol}</div> : null}

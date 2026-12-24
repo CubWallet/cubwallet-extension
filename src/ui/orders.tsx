@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { AssetIcon, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
+import { AssetIcon, ChainIdNote, HelpTip, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
 import { AssetPicker, type AssetLite, type PriceMap } from './asset-picker';
 import { useWhitelist } from './whitelist-store';
 import { amountFromPrice, formatAmount, parseAmount, shownError } from '../lib/amount';
@@ -330,7 +330,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const title = allowCreate ? t('限价挂单', 'Limit orders') : t('我的挂单', 'My open orders');
   return (
     <div className="screen" data-testid="defi-orders">
-      {embedded ? null : <PageHeader title={title} onBack={onBack} />}
+      {embedded ? null : <PageHeader title={title} hint={allowCreate ? t('限价单不一定在价格到达时立即成交。挂单会冻结资产，直到成交、取消或过期。', 'Limit orders may not fill as soon as the price is reached. Funds stay locked until the order fills, is cancelled, or expires.') : t('新建限价挂单请到「兑换 → 限价」。这里可以查看、改单、撤单和全撤。', 'Place new limit orders from Swap → Limit. You can still review, update, cancel, or cancel all open orders here.')} onBack={onBack} />}
       <div className="screen-body">
         {allowCreate ? (
           <div className="limit-form" data-testid="limit-form">
@@ -420,7 +420,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
               </div>
             </div>
             <div className="swap-slip" data-testid="order-tp">
-              <span className="small muted">{t('止盈', 'Take profit')}</span>
+              <span className="small muted page-title-row">{t('止盈', 'Take profit')}<HelpTip text={t('成交后按更好的价格挂出止盈单。循环止盈会在止盈成交后再次挂回原方向。1 表示 1%。', 'After a fill, a take-profit order is placed at a better price. Repeating take profit places the original side again after the take-profit fill. 1 means 1%.')} /></span>
               <div className="chips">
                 <button type="button" className={`word-chip${tpMode === 'none' ? ' on' : ''}`} data-testid="order-tp-none" onClick={() => setTpMode('none')}>{t('不设止盈', 'None')}</button>
                 <button type="button" className={`word-chip${tpMode === 'once' ? ' on' : ''}`} data-testid="order-tp-once" onClick={() => setTpMode('once')}>{t('一次性止盈', 'One-time')}</button>
@@ -440,7 +440,6 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                       <input className="slip-input" data-testid="order-tp-days" value={DAY_CHIPS.includes(tpDays as typeof DAY_CHIPS[number]) || tpDays === 'forever' ? '' : tpDays} onChange={(e) => setTpDays(e.target.value.trim() || 'forever')} inputMode="numeric" placeholder={t('自定义天数', 'Custom days')} />
                     </div>
                   </div>
-                  <p className="small muted">{t('成交后按更好的价格挂出止盈单。循环止盈会在止盈成交后再次挂回原方向。1 表示 1%。', 'After a fill, a take-profit order is placed at a better price. Repeating take profit places the original side again after the take-profit fill. 1 means 1%.')}</p>
                 </div>
               ) : null}
             </div>
@@ -449,12 +448,11 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
             {watchOnly ? <div className="warn">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
             <ErrorBox error={formError || flow.previewRun.error} />
             <button type="button" className="primary limit-cta" data-testid="order-continue" disabled={!canPlace} onClick={go}>{flow.previewRun.busy ? t('准备中…', 'Preparing…') : watchOnly ? t('观察账户不能挂单', 'Watch-only accounts cannot place orders') : t('挂单', 'Place order')}</button>
-            <p className="limit-hint small muted">{t('限价单不一定在价格到达时立即成交。挂单会冻结资产，直到成交、取消或过期。', 'Limit orders may not fill as soon as the price is reached. Funds stay locked until the order fills, is cancelled, or expires.')}</p>
             <button type="button" className="link small limit-reset" onClick={resetForm}>{t('重置', 'Reset')}</button>
           </div>
         ) : (
           <>
-            <p className="small muted" data-testid="orders-manage-only">{t('新建限价挂单请到「兑换 → 限价」。这里可以查看、改单、撤单和全撤。', 'Place new limit orders from Swap → Limit. You can still review, update, cancel, or cancel all open orders here.')}</p>
+            <p className="small muted page-title-row" data-testid="orders-manage-only">{t('挂单管理', 'Open orders')}<HelpTip text={t('新建限价挂单请到「兑换 → 限价」。这里可以查看、改单、撤单和全撤。', 'Place new limit orders from Swap → Limit. You can still review, update, cancel, or cancel all open orders here.')} /></p>
             {watchOnly ? <div className="warn">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</div> : null}
             <ErrorBox error={formError || flow.previewRun.error} />
           </>
@@ -475,7 +473,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                 <div className="grow left">
                   <b>{t('卖出', 'Sell')} {formatAmount(o.forSale, o.sellAsset.precision)} {o.sellAsset.symbol}</b>
                   <span className="menu-sub">{t('至少买入', 'Min receive')} {formatAmount(o.minReceive, o.receiveAsset.precision)} {o.receiveAsset.symbol} · {o.priceText}</span>
-                  <span className="menu-sub">{t('过期', 'Expires')} {expirationLabel(o.expiration)} · {o.id}</span>
+                  <span className="menu-sub">{t('过期', 'Expires')} {expirationLabel(o.expiration)}</span>
                   {o.takeProfit ? <span className="menu-sub" data-testid="order-tp-label">{takeProfitSummary(o.takeProfit, lang === 'en' ? 'en' : 'zh')}</span> : null}
                 </div>
                 <div className="row">
@@ -488,6 +486,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                       <input data-testid="order-edit-price" value={editPrice} onChange={(e) => setEditPrice(e.target.value.trim())} inputMode="decimal" /></label>
                     <label className="field grow"><span className="field-label">{t('卖出数量', 'Amount for sale')}</span>
                       <input data-testid="order-edit-amount" value={editAmt} onChange={(e) => setEditAmt(e.target.value.trim())} inputMode="decimal" /></label>
+                    <ChainIdNote id={o.id} />
                     <OrderEditPreview o={o} price={editPrice} amount={editAmt} />
                     <button type="button" className="primary small-btn" data-testid="order-edit-go" onClick={() => { setFormError(null); void updateOrder(o).catch((e) => setFormError(shownError(e, t))); }}>{t('预览改单', 'Preview update')}</button>
                   </div>

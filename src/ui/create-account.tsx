@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { shownError } from '../lib/amount';
 import { useT } from './prefs';
-import { CopyChip, Modal, CountdownGate, CopyClearButton } from './kit';
+import { CopyChip, Modal, CountdownGate, CopyClearButton, HelpTip } from './kit';
 import { newBackupPhrase, phraseToPassword, quizIndices } from '../lib/backup';
 import { NAME_ERRORS } from '../lib/account-name';
 import { NETWORKS, NetworkId } from '../lib/networks';
@@ -77,7 +77,7 @@ function NameStep({ network, initial, onNext, onBack, onImportInstead }: { netwo
       <label className="field">
         <span className="field-label">{t('账户名', 'Account name')}</span>
         <input data-testid="ob-new-name" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} placeholder="my-name-2026" autoFocus autoComplete="off" spellCheck={false} />
-        {status ? <span className={`hint ${status.cls}`} data-testid="ob-name-status">{status.text}</span> : <span className="hint">{t('小写字母开头;可含数字、- 和 .;含数字或 - 的名称可免费注册。', 'Start with a letter; digits, "-" and "." allowed; names with a digit or "-" register for free.')}</span>}
+        {status ? <span className={`hint ${status.cls}`} data-testid="ob-name-status">{status.text}</span> : <span className="hint page-title-row">{t('名称规则', 'Name rules')}<HelpTip text={t('小写字母开头;可含数字、- 和 .;含数字或 - 的名称可免费注册。', 'Start with a letter; digits, "-" and "." allowed; names with a digit or "-" register for free.')} /></span>}
       </label>
       <div className="ob-actions col">
         <button className="primary big" type="submit" data-testid="ob-name-next" disabled={!ok}>{t('继续', 'Continue')}</button>
@@ -113,15 +113,13 @@ function PhraseStep({ words, name, onNext, onBack }: { words: string[]; name: st
             <button type="button" className="small-btn" data-testid="ob-phrase-hold" onMouseDown={startHold} onMouseUp={endHold} onMouseLeave={endHold} onTouchStart={startHold} onTouchEnd={endHold}>{t('按住显示', 'Hold to reveal')}</button>
             <CopyClearButton text={phrase} testid="ob-phrase-copy" label={t('复制短语', 'Copy phrase')} />
           </div>
-          <p className="small muted">{t('复制后约 30 秒会尝试清空剪贴板(浏览器可能不允许)。', 'The wallet will try to clear the clipboard after about 30 seconds (the browser may not allow it).')}</p>
+          <p className="small muted page-title-row">{t('剪贴板', 'Clipboard')}<HelpTip text={t('复制后约 30 秒会尝试清空剪贴板(浏览器可能不允许)。', 'The wallet will try to clear the clipboard after about 30 seconds (the browser may not allow it).')} /></p>
         </div>
       )}
       <p className="small muted" data-testid="ob-phrase-saved-note">{t(
         '账户加入钱包后,这 12 个单词会用钱包密码单独加密保存在本机,以后可在 设置 → 安全与密码 输入密码再次查看。仍请抄写在纸上:换电脑或删除扩展后只有纸上的备份能恢复账户。',
         'Once the account is in the wallet, the 12 words are stored on this device, encrypted separately with the wallet password, and can be viewed again in Settings → Security and password. Still write them down: after a new computer or removing the extension, only your paper backup restores the account.')}</p>
-      <div className="note small">{t(
-        '兼容性:按 BitShares 参考钱包的「账户名 + 密码」规则派生(sha256(账户名 + 角色 + 短语))。在小熊钱包或参考钱包里用「账户名 + 密码」登录时,把这 12 个单词用空格分隔作为密码。这不是 BIP44 助记词。',
-        'Compatibility: keys follow the BitShares reference-wallet "account + password" rule (sha256(name + role + phrase)). To restore, use "account name + password" login with these 12 words separated by single spaces. It is not a BIP44 seed.')}</div>
+      <p className="small muted page-title-row">{t('兼容性说明', 'Compatibility')}<HelpTip text={t('按 BitShares 参考钱包的「账户名 + 密码」规则派生。在小熊钱包或参考钱包里用「账户名 + 密码」登录时,把这 12 个单词用空格分隔作为密码。这不是 BIP44 助记词。', 'Keys follow the BitShares reference-wallet "account + password" rule. To restore, use "account name + password" login with these 12 words separated by single spaces. It is not a BIP44 seed.')} /></p>
       <div className="ob-actions col">
         <button className="primary big" data-testid="ob-phrase-next" disabled={!seen} onClick={onNext}>{t('我已抄写,继续', 'I wrote it down, continue')}</button>
       </div>

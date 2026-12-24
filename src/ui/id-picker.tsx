@@ -29,7 +29,7 @@ export function ObjectPicker({
             <li key={c.id}>
               <button type="button" className={value === c.id ? 'on' : ''} data-testid={`${testId}-item`} onClick={() => onPick(c.id)}>
                 <b className="break">{c.title}</b>
-                <span className="menu-sub break">{c.sub ? `${c.sub} · ` : ''}{c.id}</span>
+                {c.sub ? <span className="menu-sub break">{c.sub}</span> : null}
               </button>
             </li>
           ))}

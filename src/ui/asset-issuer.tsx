@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { ChainIdNote, HelpTip, PageHeader, TxSuccess } from './kit';
 import { formatAmount } from '../lib/amount';
 import { ASSET_FLAG_BITS } from '../lib/asset-info';
 import {
@@ -85,9 +85,8 @@ function CreateAsset({ state, accountId, watchOnly, onBack }: { state: WalletSta
   };
   return (
     <div className="screen" data-testid="asset-create">
-      <PageHeader title={t('创建资产', 'Create asset')} onBack={onBack} />
+      <PageHeader title={t('创建资产', 'Create asset')} hint={t('3 个字符的符号手续费很高,4 个字符次之,更长的符号更便宜。确认页会显示节点计算的实际手续费。', 'A 3-character symbol has a very high fee, 4 characters less so, and longer symbols are cheaper. The confirmation page shows the fee the node calculated.')} onBack={onBack} />
       <div className="screen-body">
-        <p className="small muted">{t('3 个字符的符号手续费很高,4 个字符次之,更长的符号更便宜。确认页会显示节点计算的实际手续费。', 'A 3-character symbol has a very high fee, 4 characters less so, and longer symbols are cheaper. The confirmation page shows the fee the node calculated.')}</p>
         <label className="field"><span className="field-label">{t('符号', 'Symbol')}</span>
           <input data-testid="asset-symbol" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="MY.COIN" spellCheck={false} /></label>
         <div className="field-row">
@@ -148,7 +147,8 @@ function ManageAsset({ state, accountId, watchOnly, assetId, onBack, onCreate }:
         {info && !info.youAreIssuer ? <div className="warn" data-testid="asset-not-issuer">{t('当前账户不是该资产的发行人。', 'This account is not the issuer of this asset.')}</div> : null}
         {info && info.youAreIssuer ? (
           <>
-            <p className="small muted">{info.symbol} · {info.id} · {t('手续费池', 'Fee pool')} {info.feePool} · {t('累计手续费', 'Accumulated fees')} {info.accumulatedFees}</p>
+            <p className="small muted">{info.symbol} · {t('手续费池', 'Fee pool')} {info.feePool} · {t('累计手续费', 'Accumulated fees')} {info.accumulatedFees}</p>
+            <ChainIdNote id={info.id} />
             <div className="seg-pills scroll" data-testid="asset-tabs">
               {(['update', 'issue', 'burn', 'fees', 'feed', 'issuer'] as const).filter((k) => k !== 'feed' || info.isBitasset).map((k) => (
                 <button type="button" key={k} className={tab === k ? 'pill on' : 'pill'} data-testid={`asset-tab-${k}`} onClick={() => setTab(k)}>{label(t, k)}</button>
@@ -161,7 +161,7 @@ function ManageAsset({ state, accountId, watchOnly, assetId, onBack, onCreate }:
             {tab === 'feed' && info.isBitasset ? <FeedForms info={info} accountId={accountId} onRun={run} /> : null}
             {tab === 'issuer' ? <IssuerForm onRun={(id) => run(buildAssetUpdateIssuer(accountId, info.id, id), 'asset_update_issuer')} /> : null}
             {propose.bar}
-            <p className="small muted">{t('确认页会显示这笔操作的手续费。转让发行人需要 owner 私钥。', 'The confirmation page shows this operation’s fee. Transferring the issuer requires the owner key.')}</p>
+            <p className="small muted page-title-row">{t('手续费与权限', 'Fee and authority')}<HelpTip text={t('确认页会显示这笔操作的手续费。转让发行人需要 owner 私钥。', 'The confirmation page shows this operation’s fee. Transferring the issuer requires the owner key.')} /></p>
           </>
         ) : null}
         <ErrorBox error={err || flow.previewRun.error} />
@@ -249,7 +249,7 @@ function UpdateForm({ info, lang, onRun }: { info: IssuerAssetView; lang: 'zh' |
       <label className="field"><span className="field-label">{t('市场手续费 %', 'Market fee %')}</span>
         <input data-testid="asset-update-fee" value={feePct} onChange={(e) => setFeePct(e.target.value.trim())} inputMode="decimal" /></label>
       <BitBoxes bits={bits} perms={perms} flags={flags} locked={locked} onPerm={(bit, on) => { setPerms(on ? perms | bit : perms & ~bit); if (!on) setFlags((f) => f & ~bit); }} onFlag={(bit, on) => setFlags(on ? flags | bit : flags & ~bit)} />
-      {info.isBitasset ? <p className="small muted">{t('智能资产的喂价和背书参数在「喂价」里修改。', 'Smartcoin feed and backing options are edited under Feeds.')}</p> : null}
+      {info.isBitasset ? <p className="small muted page-title-row">{t('智能资产', 'Smartcoin')}<HelpTip text={t('智能资产的喂价和背书参数在「喂价」里修改。', 'Smartcoin feed and backing options are edited under Feeds.')} /></p> : null}
       <ErrorBox error={err} />
       <button type="button" className="primary" data-testid="asset-update-go" onClick={() => { setErr(null); void Promise.resolve().then(submit).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('继续', 'Continue')}</button>
     </div>

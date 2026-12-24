@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { ChainIdNote, PageHeader, TxSuccess } from './kit';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { VESTING_KIND_LABEL } from '../lib/vesting';
@@ -46,9 +46,8 @@ export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: 
 
   return (
     <div className="screen" data-testid="defi-vesting">
-      <PageHeader title={t('锁仓余额', 'Vesting balances')} onBack={onBack} />
+      <PageHeader title={t('锁仓余额', 'Vesting balances')} hint={t('可提取数量按链上规则用当前时间计算。类型由锁仓策略推断:线性为预算项目,与手续费返还周期一致的为返还,一天的币天为见证人报酬。', 'Withdrawable amounts use chain time. The kind is inferred from the policy: linear is a worker, the cashback period is cashback, and a one-day coin-days balance is witness pay.')} onBack={onBack} />
       <div className="screen-body">
-        <p className="small muted">{t('可提取数量按链上规则用当前时间计算。类型由锁仓策略推断:线性为预算项目,与手续费返还周期一致的为返还,一天的币天为见证人报酬。', 'Withdrawable amounts use chain time. The kind is inferred from the policy: linear is a worker, the cashback period is cashback, and a one-day coin-days balance is witness pay.')}</p>
         <ErrorBox error={load.error} />
         {book?.note.unsupported ? <div className="warn" data-testid="vesting-unsupported">{t('当前节点没有锁仓余额接口。', 'This node has no vesting-balance API.')}</div> : null}
         {book?.note.error && !book.note.unsupported ? <div className="warn">{localizeError(book.note.error, lang)}</div> : null}
@@ -61,13 +60,13 @@ export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: 
               <li key={r.id} data-testid="vesting-row" className={open ? 'order-li selected' : undefined}>
                 <button type="button" className="card-hit" onClick={() => { setPick(r.id); setAmount(formatAmount(r.withdrawable, r.precision).replace(/,/g, '')); }}>
                   <b>{lab ? t(lab.zh, lab.en) : r.kind} · {r.symbol}</b>
-                  <span className="menu-sub">{r.id}</span>
                   <span className="menu-sub">{t('总额', 'Total')} {formatAmount(r.total, r.precision)} · {t('现在可取', 'Withdrawable now')} {formatAmount(r.withdrawable, r.precision)}</span>
                 </button>
               </li>
             );
           })}
         </ul>
+        {row ? <ChainIdNote id={row.id} /> : null}
         {row && BigInt(row.withdrawable) > 0n ? (
           <label className="field"><span className="field-label">{t('提取数量', 'Amount to withdraw')}</span>
             <div className="field-row">

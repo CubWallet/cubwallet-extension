@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { ChainIdNote, HelpTip, PageHeader, TxSuccess } from './kit';
 import { shownError } from '../lib/amount';
 import { NETWORKS } from '../lib/networks';
 import { buildWitnessCreate, buildWitnessUpdate } from '../lib/witness-ops';
@@ -124,26 +124,26 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
           <>
             {witness ? (
               <dl className="kv-list" data-testid="witness-current">
-                <dt>{t('见证人', 'Witness')}</dt><dd>{witness.id}</dd>
+                <dt>{t('见证人', 'Witness')}</dt><dd><ChainIdNote id={witness.id} /></dd>
                 <dt>{t('当前网址', 'Current URL')}</dt><dd>{witness.url || t('（空）', '(empty)')}</dd>
                 <dt>{t('当前出块签名公钥', 'Current block-signing key')}</dt><dd className="mono break">{witness.signingKey}</dd>
               </dl>
             ) : (
-              <p className="small muted">{t('这个账户还不是见证人。填写网址和见证人节点的出块签名公钥即可创建。', "This account is not a witness yet. Enter a URL and the witness node's block-signing public key to create one.")}</p>
+              <p className="small muted page-title-row">{t('尚未创建见证人', 'Not a witness yet')}<HelpTip text={t('填写网址和见证人节点的出块签名公钥即可创建。', "Enter a URL and the witness node's block-signing public key to create one.")} /></p>
             )}
             <label className="field">
               <span className="field-label">{t('网址', 'URL')}</span>
               <input data-testid="witness-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" spellCheck={false} autoComplete="off" />
-              <span className="hint">{witness ? t('与当前网址相同时,本次保持网址不变。最多 126 字节。', 'A URL equal to the current one stays as it is. 126 bytes maximum.') : t('链上最多 126 字节。', '126 bytes maximum on chain.')}</span>
+              <span className="hint page-title-row">{t('网址规则', 'URL rules')}<HelpTip text={witness ? t('与当前网址相同时,本次保持网址不变。最多 126 字节。', 'A URL equal to the current one stays as it is. 126 bytes maximum.') : t('链上最多 126 字节。', '126 bytes maximum on chain.')} /></span>
             </label>
             <label className="field">
               <span className="field-label">{t('出块签名公钥', 'Block-signing public key')}</span>
               <input data-testid="witness-key" value={signingKey} onChange={(e) => setSigningKey(e.target.value)} placeholder={`${prefix}…`} spellCheck={false} autoComplete="off" />
-              <span className="hint">{witness
+              <span className="hint page-title-row">{t('公钥规则', 'Key rules')}<HelpTip text={witness
                 ? t(`从见证人节点复制,前缀为 ${prefix}。与当前公钥相同时,本次保持公钥不变。`, `Copy it from the witness node. The prefix is ${prefix}. A key equal to the current one stays as it is.`)
-                : t(`从见证人节点复制,前缀为 ${prefix}。`, `Copy it from the witness node. The prefix is ${prefix}.`)}</span>
+                : t(`从见证人节点复制,前缀为 ${prefix}。`, `Copy it from the witness node. The prefix is ${prefix}.`)} /></span>
             </label>
-            <p className="small muted">{t('手续费由该账户的 active 权限支付,确认页会显示链上费用。', "The fee is paid with this account's active authority. The confirmation page shows the chain fee.")}</p>
+            <p className="small muted page-title-row">{t('手续费', 'Fee')}<HelpTip text={t('手续费由该账户的 active 权限支付,确认页会显示链上费用。', "The fee is paid with this account's active authority. The confirmation page shows the chain fee.")} /></p>
             {watchOnly ? <p className="small muted">{t('观察账户不能签名这些操作。', 'Watch-only accounts cannot sign these operations.')}</p> : null}
             <ErrorBox error={flow.previewRun.error} />
             {propose.bar}

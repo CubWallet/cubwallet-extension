@@ -308,7 +308,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
           <span className="field-label">{t('收款账户', 'To')}</span>
           <input className="send-to-input" data-testid="send-to" value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('输入账户名', 'Enter an account name')} autoComplete="off" spellCheck={false} autoFocus />
           {resolved && resolved !== 'missing' ? (
-            <div className="send-to-resolved ok" data-testid="send-to-resolved"><Avatar name={resolved.name} size={22} /> {resolved.name} · {resolved.id}</div>
+            <div className="send-to-resolved ok" data-testid="send-to-resolved"><Avatar name={resolved.name} size={22} /> {resolved.name}</div>
           ) : null}
           {resolved === 'missing' && to.trim() ? <div className="error" data-testid="send-to-missing">{t('账户不存在', 'Account does not exist')}</div> : null}
         </label>
@@ -320,7 +320,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
                 <li key={a.id}>
                   <button type="button" data-testid="send-your-account" onClick={() => setTo(a.name)}>
                     <Avatar name={a.name} size={32} />
-                    <span className="grow left send-chip-meta"><b>{a.label || a.name}</b><span className="muted small">{a.name} · {a.id}</span></span>
+                    <span className="grow left send-chip-meta"><b>{a.label || a.name}</b><span className="muted small">{a.name}</span></span>
                   </button>
                 </li>
               ))}
@@ -335,7 +335,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
                 <li key={r.name}>
                   <button type="button" data-testid="send-recent-row" onClick={() => setTo(r.name)}>
                     <Avatar name={r.name} size={32} />
-                    <span className="grow left send-chip-meta"><b>{r.name}</b><span className="muted small">{r.id}</span></span>
+                    <span className="grow left send-chip-meta"><b>{r.name}</b></span>
                   </button>
                 </li>
               ))}

@@ -73,12 +73,43 @@ export function Toggle({ checked, onChange, testid, label }: { checked: boolean;
   );
 }
 
-export function PageHeader({ title, onBack, right, testid }: { title: string; onBack?: () => void; right?: React.ReactNode; testid?: string }) {
+export function HelpTip({ text, testid }: { text: string; testid?: string }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); };
+  }, [open]);
+  return (
+    <span className="help-tip-wrap" ref={wrap}>
+      <button type="button" className="help-tip" title={text} aria-label={text} aria-expanded={open} data-testid={testid ?? 'help-tip'}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}>ⓘ</button>
+      {open ? <span className="help-tip-pop" role="tooltip">{text}</span> : null}
+    </span>
+  );
+}
+
+export function ChainIdNote({ id, label }: { id: string; label?: string }) {
+  const t = useT();
+  return (
+    <div className="chain-id-note" data-testid="chain-id-note">
+      <span className="muted small">{label ?? t('链上编号', 'On-chain id')}</span>
+      <code className="mono">{id}</code>
+      <CopyChip text={id} iconOnly testid="chain-id-copy" />
+    </div>
+  );
+}
+
+export function PageHeader({ title, hint, onBack, right, testid }: { title: string; hint?: string; onBack?: () => void; right?: React.ReactNode; testid?: string }) {
   const t = useT();
   return (
     <div className="page-header" data-testid={testid}>
       {onBack ? <IconButton icon="back" label={t('返回', 'Back')} onClick={onBack} testid="back" /> : <span className="icon-btn-space" />}
-      <h1>{title}</h1>
+      <h1>{title}{hint ? <HelpTip text={hint} /> : null}</h1>
       {right ?? <span className="icon-btn-space" />}
     </div>
   );

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { Avatar, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
+import { Avatar, ChainIdNote, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
 import { networkTitle } from '../lib/networks';
@@ -56,7 +56,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                   <button type="button" className="row-btn grow" data-testid="account-select" onClick={() => void run(async () => { nav.setState(await send({ type: 'selectAccount', id: a.id })); nav.back(); })}>
                     <WithConnDot site={site} accountId={a.id}><Avatar name={a.name} /></WithConnDot>
                     <span className="grow left"><b>{headerPrimaryName(a)}</b>
-                      <span className="menu-sub">{headerPrimaryName(a) !== a.name ? `${a.name} · ` : ''}{a.id}{a.watchOnly ? ` · ${t('观察', 'watch-only')}` : ''}</span></span>
+                      <span className="menu-sub">{headerPrimaryName(a) !== a.name ? `${a.name}` : ''}{a.watchOnly ? `${headerPrimaryName(a) !== a.name ? ' · ' : ''}${t('观察', 'watch-only')}` : ''}</span></span>
                     <span className="acct-fiat" data-testid="account-fiat">{formatDisplayTotal(fiat[a.id]?.amount ?? null, fiat[a.id]?.currency ?? currency)}</span>
                     {a.id === state.selectedAccountId ? <Icon name="check" /> : null}
                   </button>
@@ -67,6 +67,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                 <div className="popover" data-testid="account-popover">
                   <MenuRow icon="wrench" label={t('重命名(本地备注名)', 'Rename (local label)')} testid="acct-rename" right={<span />} onClick={() => { setMenu(null); setRenaming({ id: a.id, value: a.label ?? '' }); }} />
                   <MenuRow icon="copy" label={t('复制账户名', 'Copy account name')} right={<span />} onClick={() => { void navigator.clipboard.writeText(a.name); setMenu(null); }} />
+                  <MenuRow icon="copy" label={t('复制账户编号', 'Copy account id')} testid="acct-copy-id" right={<span />} onClick={() => { void navigator.clipboard.writeText(a.id); setMenu(null); }} />
                   {explorer('account', a.name) ? <MenuRow icon="external" label={t('在区块浏览器查看', 'View on explorer')} testid="acct-explorer" right={<span />} onClick={() => { window.open(explorer('account', a.name)!, '_blank', 'noopener'); setMenu(null); }} /> : null}
                   {!a.watchOnly ? <MenuRow icon="key" label={t('账户详情 / 导出私钥 / 备份短语', 'Details / private key / backup phrase')} testid="acct-details" right={<span />} onClick={() => { setMenu(null); nav.go('reveal', a.id); }} /> : null}
                   <MenuRow icon="close" danger label={t('从钱包移除', 'Remove from wallet')} testid="acct-remove" right={<span />} onClick={() => { setMenu(null); setRemoving(a.id); }} />
@@ -154,7 +155,8 @@ export function RevealScreen({ state, nav, accountId: arg }: { state: WalletStat
       <div className="screen-body">
         <div className="center-text">
           <Avatar name={a.name} size={48} />
-          <div data-testid="details-chain-name"><b>{a.name}</b> · {a.id}</div>
+          <div data-testid="details-chain-name"><b>{a.name}</b></div>
+          <ChainIdNote id={a.id} />
           {renaming ? (
             <form className="row" data-testid="details-rename-form" onSubmit={(e) => { e.preventDefault(); void renameRun.run(async () => { nav.setState(await send({ type: 'renameAccount', id: a.id, label: labelValue })); setRenaming(false); }); }}>
               <input data-testid="details-rename-input" autoFocus value={labelValue} maxLength={40} onChange={(e) => setLabelValue(e.target.value)} placeholder={nextDefaultAccountLabel(state.accounts.filter((x) => x.id !== a.id).map((x) => x.label))} />

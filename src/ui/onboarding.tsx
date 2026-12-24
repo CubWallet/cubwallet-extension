@@ -8,7 +8,7 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, LanguageSelect, usePrefs } from './prefs';
-import { BrandLogo, Toggle } from './kit';
+import { BrandLogo, HelpTip, Toggle } from './kit';
 import { passwordStrength } from '../lib/password';
 import { CreateAccountFlow } from './create-account';
 import { ImportAccountForm } from './import-account';
@@ -53,8 +53,7 @@ function Welcome({ onChoose }: { onChoose: (p: Path) => void }) {
   return (
     <div className="ob-step center-text" data-testid="ob-welcome">
       <div className="ob-hero"><BrandLogo size={144} /></div>
-      <h1 className="ob-title">{t('欢迎使用小熊钱包', 'Welcome to CubWallet')}</h1>
-      <p className="muted">{t('开源、自托管的 BitShares 浏览器钱包。私钥只加密保存在这台设备上。', 'An open-source, self-custody BitShares wallet. Your keys stay encrypted on this device.')}</p>
+      <h1 className="ob-title page-title-row">{t('欢迎使用小熊钱包', 'Welcome to CubWallet')}<HelpTip text={t('开源、自托管的 BitShares 浏览器钱包。私钥只加密保存在这台设备上。', 'An open-source, self-custody BitShares wallet. Your keys stay encrypted on this device.')} /></h1>
       <div className="ob-actions col">
         <button className="primary big" data-testid="ob-create" onClick={() => onChoose('create')}>{t('创建新钱包', 'Create a new wallet')}</button>
         <button className="big" data-testid="ob-import" onClick={() => onChoose('import')}>{t('我已有 BitShares 账户', 'I have an existing account')}</button>
@@ -80,8 +79,7 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
   return (
     <form className="ob-step" data-testid="ob-password" onSubmit={(e) => { e.preventDefault(); if (valid) void run(async () => { await send({ type: 'createWallet', password: pw }); const keep = pw; setPw(''); setPw2(''); onCreated(keep); }); }}>
       <button type="button" className="ob-back" data-testid="ob-back" aria-label={t('返回', 'Back')} onClick={onBack}>‹</button>
-      <h1 className="ob-title">{t('设置钱包密码', 'Create a wallet password')}</h1>
-      <p className="muted">{t('只用于在这台设备上解锁小熊钱包。', 'Unlocks CubWallet on this device only.')}{path === 'import' ? '' : ''}</p>
+      <h1 className="ob-title page-title-row">{t('设置钱包密码', 'Create a wallet password')}<HelpTip text={t('只用于在这台设备上解锁小熊钱包。', 'Unlocks CubWallet on this device only.')} /></h1>
       <label className="field">
         <span className="field-label">{t('新密码', 'New password')}</span>
         <input type={show ? 'text' : 'password'} data-testid="ob-pw" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" autoFocus />
@@ -137,12 +135,10 @@ function Defaults({ network, onNext }: { network: NetworkId; onNext: () => void 
   const es = settings?.networks.mainnet.es ?? '';
   return (
     <div className="ob-step" data-testid="ob-defaults">
-      <h1 className="ob-title">{t('默认设置', 'Default settings')}</h1>
-      <p className="muted">{t('这些设置以后都可以在「设置」里修改。', 'You can change these later in Settings.')}</p>
+      <h1 className="ob-title page-title-row">{t('默认设置', 'Default settings')}<HelpTip text={t('这些设置以后都可以在「设置」里修改。', 'You can change these later in Settings.')} /></h1>
       <div className="setting-row">
         <div>
-          <b>{t('用 Elasticsearch 查询账户历史', 'Use Elasticsearch for account history')}</b>
-          <div className="small muted">{t(`向 ${DEFAULT_ES.mainnet.replace('https://', '')} 发送你查询的账户 ID(只读、匿名)。关闭后只用节点 history API(较慢、条数有限)。`, `Sends the queried account id to ${DEFAULT_ES.mainnet.replace('https://', '')} (read-only, anonymous). Off = node history API only (slower, limited).`)}</div>
+          <b className="page-title-row">{t('用 Elasticsearch 查询账户历史', 'Use Elasticsearch for account history')}<HelpTip text={t(`向 ${DEFAULT_ES.mainnet.replace('https://', '')} 发送你查询的账户 ID(只读、匿名)。关闭后只用节点 history API(较慢、条数有限)。`, `Sends the queried account id to ${DEFAULT_ES.mainnet.replace('https://', '')} (read-only, anonymous). Off = node history API only (slower, limited).`)} /></b>
         </div>
         <Toggle label="ES" testid="ob-es-toggle" checked={!!es} onChange={(v) => void run(async () => apply(await send({ type: 'editNodes', network: 'mainnet', edit: { op: 'setEs', url: v ? DEFAULT_ES.mainnet : '' } })))} />
       </div>
