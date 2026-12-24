@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, nodeWebSocketUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, normalizeTransferAlertMin, DEFAULT_PREFERENCES, walletRpcNodeUrl,
+  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, nodeWebSocketUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, normalizeTransferAlertMin, DEFAULT_PREFERENCES, walletRpcNodeUrl, isLanRpcHost,
 } from '../src/lib/settings';
 
 describe('node settings', () => {
@@ -36,9 +36,25 @@ describe('node settings', () => {
     expect(() => validateNodeUrl('not a url')).toThrow();
     expect(validateNodeUrl('ws://127.0.0.1:8090')).toBe('ws://127.0.0.1:8090');
     expect(validateNodeUrl('ws://localhost:8090')).toBe('ws://localhost:8090');
+    expect(validateNodeUrl('ws://192.168.68.179:8090')).toBe('ws://192.168.68.179:8090');
+    expect(validateNodeUrl('ws://10.0.0.2:8090')).toBe('ws://10.0.0.2:8090');
+    expect(validateNodeUrl('ws://172.16.0.10:8090')).toBe('ws://172.16.0.10:8090');
+    expect(validateNodeUrl('ws://172.31.255.1:8090')).toBe('ws://172.31.255.1:8090');
+    expect(validateNodeUrl('ws://bitshares.local:8090')).toBe('ws://bitshares.local:8090');
+    expect(validateNodeUrl('ws://node.local:8090')).toBe('ws://node.local:8090');
     expect(validateNodeUrl('http://127.0.0.1:8090')).toBe('http://127.0.0.1:8090');
     expect(validateNodeUrl('http://localhost:8090')).toBe('http://localhost:8090');
     expect(validateNodeUrl('wss://localhost:8090')).toBe('wss://localhost:8090');
+    expect(() => validateNodeUrl('ws://8.8.8.8:8090')).toThrow(/局域网/);
+    expect(() => validateNodeUrl('ws://example.com:8090')).toThrow(/wss/);
+    expect(() => validateNodeUrl('http://192.168.1.10:8090')).toThrow(/wss/);
+    expect(() => validateNodeUrl('ftp://192.168.1.10:8090')).toThrow();
+    expect(isLanRpcHost('192.168.68.179')).toBe(true);
+    expect(isLanRpcHost('10.0.0.2')).toBe(true);
+    expect(isLanRpcHost('172.16.0.10')).toBe(true);
+    expect(isLanRpcHost('node.local')).toBe(true);
+    expect(isLanRpcHost('8.8.8.8')).toBe(false);
+    expect(isLanRpcHost('example.com')).toBe(false);
     expect(nodeWebSocketUrl('http://127.0.0.1:8090')).toBe('ws://127.0.0.1:8090');
     expect(nodeWebSocketUrl('http://localhost:8090')).toBe('ws://localhost:8090');
     expect(nodeWebSocketUrl('ws://127.0.0.1:8090')).toBe('ws://127.0.0.1:8090');
@@ -55,6 +71,10 @@ describe('node settings', () => {
     expect(() => applyNodeEdit(n, { op: 'add', url: 'ws://127.0.0.1:8090' }, 'mainnet')).toThrow(/已在/);
     n = applyNodeEdit(n, { op: 'add', url: 'ws://localhost:8090' }, 'mainnet');
     expect(n.nodes.at(-1)).toEqual({ url: 'ws://localhost:8090', label: undefined });
+    n = applyNodeEdit(n, { op: 'add', url: 'ws://192.168.68.179:8090', label: '局域网节点' }, 'mainnet');
+    expect(n.nodes.at(-1)).toEqual({ url: 'ws://192.168.68.179:8090', label: '局域网节点' });
+    n = applyNodeEdit(n, { op: 'setActive', url: 'ws://192.168.68.179:8090' }, 'mainnet');
+    expect(nodeOrder(n)[0]).toBe('ws://192.168.68.179:8090');
     n = applyNodeEdit(n, { op: 'add', url: 'http://localhost:8090', label: '本机 HTTP' }, 'mainnet');
     expect(n.nodes.at(-1)).toEqual({ url: 'http://localhost:8090', label: '本机 HTTP' });
     n = applyNodeEdit(n, { op: 'setActive', url: 'ws://127.0.0.1:8090' }, 'mainnet');

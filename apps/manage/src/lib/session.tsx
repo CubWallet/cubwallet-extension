@@ -10,7 +10,7 @@ import { loadProposalParams } from './proposal-data';
 import { persistCurrency, readStoredCurrency, resetTickerCache, type Fiat } from './valuation';
 import { LIVE_REFRESH_MS, isDocumentHidden, shouldAutoRefresh } from './live-refresh';
 import type { NodeProbe } from './chain';
-import { builtinNodes, readPinnedNode } from './node-pref';
+import { builtinNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, readPinnedNode } from './node-pref';
 
 interface Session {
   route: ManageRoute;
@@ -122,11 +122,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setChainError(null);
     void (async () => {
       const p = getProvider();
+      let mixedHint: string | null = null;
+      const pinned = readPinnedNode(network);
+      if (pinned && httpsPageBlocksPlainWs(pinned)) mixedHint = HTTPS_PLAIN_WS_HINT;
       if (p) {
         const info = await chainInfo(p).catch(() => null);
-        if (info) await chain.syncWalletNode(info.node ?? null, info.network);
+        if (info) {
+          if (info.node && httpsPageBlocksPlainWs(info.node) && !pinned) mixedHint = HTTPS_PLAIN_WS_HINT;
+          await chain.syncWalletNode(info.node ?? null, info.network);
+        }
       }
-      await chain.db('get_dynamic_global_properties').then(() => { setChainReady(true); setChainError(null); }, (e) => setChainError((e as Error).message));
+      await chain.db('get_dynamic_global_properties').then(() => { setChainReady(true); setChainError(mixedHint); }, (e) => setChainError((e as Error).message || mixedHint));
     })();
   }, [network]);
 
@@ -141,11 +147,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       const info = await chainInfo(p).catch(() => null);
       if (info && alive) {
         setWalletNetwork(info.network);
+        if (info.node && httpsPageBlocksPlainWs(info.node) && !readPinnedNode(info.network)) {
+          setChainError(HTTPS_PLAIN_WS_HINT);
+        }
         await chain.syncWalletNode(info.node ?? null, info.network);
       }
       const accs = await connectedAccounts(p).catch(() => [] as Account[]);
       if (alive && accs[0]) setConnected(accs[0]);
-      p.on('chainChanged', () => void chainInfo(p).then((i) => { setWalletNetwork(i.network); return chain.syncWalletNode(i.node ?? null, i.network); }).catch(() => {}));
+      p.on('chainChanged', () => void chainInfo(p).then((i) => {
+        setWalletNetwork(i.network);
+        if (i.node && httpsPageBlocksPlainWs(i.node) && !readPinnedNode(i.network)) setChainError(HTTPS_PLAIN_WS_HINT);
+        return chain.syncWalletNode(i.node ?? null, i.network);
+      }).catch(() => {}));
       p.on('accountsChanged', (d) => {
         const list = Array.isArray(d) ? d as Account[] : [];
         setConnected(list[0] ?? null);
@@ -215,6 +228,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setConnected(accs[0] ?? null);
       const info = await chainInfo(provider);
       setWalletNetwork(info.network);
+      if (info.node && httpsPageBlocksPlainWs(info.node) && !readPinnedNode(info.network)) {
+        setChainError(HTTPS_PLAIN_WS_HINT);
+      }
       await chain.syncWalletNode(info.node ?? null, info.network);
       const keepNetwork = route.network ?? network;
       if (accs[0] && !route.account) writeRoute({ ...route, account: accs[0].name, network: keepNetwork }, true);

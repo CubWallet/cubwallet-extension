@@ -2,7 +2,7 @@
 import { NETWORKS, type NetworkId } from '../../../../src/lib/networks';
 import { nodeWebSocketUrl } from '../../../../src/lib/settings';
 import { isDocumentHidden } from './live-refresh';
-import { builtinNodes, nodeBelongsToNetwork, readPinnedNode, writePinnedNode } from './node-pref';
+import { builtinNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, nodeBelongsToNetwork, normalizeManageNodeUrl, readPinnedNode, writePinnedNode } from './node-pref';
 import { RpcCache } from './rpc-cache';
 
 export const CONNECT_TIMEOUT_MS = 6000;
@@ -79,6 +79,7 @@ export class Chain {
   setWalletNode(url: string | null, walletNetwork?: NetworkId) {
     if (!url) { this.walletNode = null; return; }
     if (walletNetwork && walletNetwork !== this.network) { this.walletNode = null; return; }
+    if (httpsPageBlocksPlainWs(url)) { this.walletNode = null; return; }
     this.walletNode = nodeBelongsToNetwork(url, this.network) || this.isCustomCandidate(url) ? url : null;
   }
 
@@ -106,6 +107,10 @@ export class Chain {
   }
 
   async usePinnedNode(url: string | null) {
+    if (url) {
+      const normalized = normalizeManageNodeUrl(url);
+      if (httpsPageBlocksPlainWs(normalized)) throw new Error(HTTPS_PLAIN_WS_HINT);
+    }
     writePinnedNode(this.network, url);
     this.cache.clearAll();
     this.dropSocket();
@@ -288,6 +293,9 @@ export class Chain {
     if (this.opening) return this.opening;
     this.opening = (async () => {
       const pinned = this.pinnedNode();
+      if (pinned && httpsPageBlocksPlainWs(pinned)) {
+        throw new Error(HTTPS_PLAIN_WS_HINT);
+      }
       if (pinned) {
         const hit = await this.connectPreferred(pinned);
         if (hit) return hit;

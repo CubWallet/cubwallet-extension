@@ -111,9 +111,44 @@ export function isLocalRpcHost(hostname: string): boolean {
   return h === 'localhost' || h === '127.0.0.1' || h === '::1';
 }
 
+function ipv4Octets(hostname: string): [number, number, number, number] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+  if (!m) return null;
+  const oct = m.slice(1).map(Number) as [number, number, number, number];
+  if (oct.some((n) => n > 255)) return null;
+  return oct;
+}
+
+function isPrivateOrLinkLocalIpv4(hostname: string): boolean {
+  const oct = ipv4Octets(hostname);
+  if (!oct) return false;
+  const [a, b] = oct;
+  if (a === 10) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+function isPrivateOrLinkLocalIpv6(hostname: string): boolean {
+  if (!hostname.includes(':')) return false;
+  const h = hostname.toLowerCase();
+  if (h.startsWith('fc') || h.startsWith('fd')) return true;
+  return h.startsWith('fe8') || h.startsWith('fe9') || h.startsWith('fea') || h.startsWith('feb');
+}
+
+/** Loopback, RFC1918 / link-local addresses, and mDNS `.local` names. */
+export function isLanRpcHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (isLocalRpcHost(h)) return true;
+  if (h.endsWith('.local') && h.length > '.local'.length && !h.includes('..')) return true;
+  return isPrivateOrLinkLocalIpv4(h) || isPrivateOrLinkLocalIpv6(h);
+}
+
 /**
  * Public nodes: wss:// only.
- * Local nodes (localhost / 127.0.0.1 / ::1): also ws:// and http://.
+ * Local and LAN nodes: also ws://.
+ * Local nodes (localhost / 127.0.0.1 / ::1): also http://.
  * No credentials, no fragments, sane length. Returns the trimmed url.
  */
 export function validateNodeUrl(input: string): string {
@@ -126,8 +161,11 @@ export function validateNodeUrl(input: string): string {
     throw new Error(`节点地址格式不正确:${s}`);
   }
   const local = isLocalRpcHost(u.hostname);
-  const allowed = u.protocol === 'wss:' || (local && (u.protocol === 'ws:' || u.protocol === 'http:'));
-  if (!allowed) throw new Error('节点地址须为 wss://,或本机的 ws:// / http://(localhost 或 127.0.0.1)');
+  const lan = isLanRpcHost(u.hostname);
+  const allowed = u.protocol === 'wss:'
+    || (u.protocol === 'ws:' && lan)
+    || (u.protocol === 'http:' && local);
+  if (!allowed) throw new Error('节点地址须为 wss://,或本机/局域网的 ws://,或本机的 http://(localhost 或 127.0.0.1)');
   if (u.username || u.password) throw new Error('节点地址不能包含用户名或密码');
   if (u.hash) throw new Error('节点地址不能包含 #');
   return s;
