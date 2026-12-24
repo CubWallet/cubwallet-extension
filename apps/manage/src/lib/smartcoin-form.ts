@@ -99,16 +99,51 @@ export function multiplierFromRatioX1000(x1000: number | bigint): number {
   return n / RATIO_DENOM;
 }
 
-export function formatRatioMultiplier(x1000: number | bigint | null | undefined, digits = 2): string {
+/** Collateral ratio as a percent, matching overview `crText` (3000 → 300.0%). */
+export function formatRatioPercent(x1000: number | bigint | null | undefined, digits = 1): string {
   if (x1000 == null) return '--';
   const n = typeof x1000 === 'bigint' ? Number(x1000) : x1000;
   if (!Number.isFinite(n) || n <= 0) return '--';
-  return (n / RATIO_DENOM).toFixed(digits);
+  return `${(n / RATIO_DENOM * 100).toFixed(digits)}%`;
+}
+
+/** @deprecated Use formatRatioPercent. Kept as the manage-page display entry point. */
+export function formatRatioMultiplier(x1000: number | bigint | null | undefined, digits = 1): string {
+  return formatRatioPercent(x1000, digits);
 }
 
 export function formatInitialRatio(x1000: number | null | undefined): string {
-  if (x1000 == null || !Number.isFinite(x1000) || x1000 <= 0) return '--';
-  return (x1000 / RATIO_DENOM).toFixed(3);
+  return formatRatioPercent(x1000, 1);
+}
+
+export type CollateralRisk = 'safe' | 'warn' | 'danger' | 'unknown';
+
+/** Aave-style health bands: at/below MCR is danger; within 10% of MCR is warn. */
+export function classifyCollateralRisk(opts: {
+  crX1000: number | null | undefined;
+  mcr: number;
+  feedPrice?: number | null;
+  callPrice?: number | null;
+}): CollateralRisk {
+  const feed = opts.feedPrice;
+  const call = opts.callPrice;
+  if (feed != null && call != null && feed > 0 && call > 0) {
+    if (feed <= call) return 'danger';
+    if (feed <= call * 1.1) return 'warn';
+  }
+  const cr = opts.crX1000;
+  const mcr = opts.mcr;
+  if (cr == null || !Number.isFinite(cr) || cr <= 0 || !Number.isFinite(mcr) || mcr <= 0) return 'unknown';
+  if (cr <= mcr) return 'danger';
+  if (cr <= mcr * 1.1) return 'warn';
+  return 'safe';
+}
+
+export function collateralRiskLabel(level: CollateralRisk, zh: boolean): string {
+  if (level === 'danger') return zh ? '强平风险' : 'Liquidation risk';
+  if (level === 'warn') return zh ? '接近强平' : 'Near liquidation';
+  if (level === 'safe') return zh ? '安全' : 'Safe';
+  return zh ? '风险未知' : 'Unknown risk';
 }
 
 export function clampRatioX1000(x1000: number, minX1000: number, maxX1000 = RATIO_SLIDER_MAX_X1000): number {
@@ -138,17 +173,16 @@ export function debtPerCollateral(
   return debt / col;
 }
 
-export function formatDebtPerCollateral(value: number | null, digits = 4): string {
+export function formatDebtPerCollateral(value: number | null, digits = 6): string {
   if (value == null || !Number.isFinite(value) || value <= 0) return '--';
-  if (value >= 1) return value.toFixed(Math.min(digits, 6));
-  const mag = Math.floor(Math.log10(value));
-  const decimals = Math.min(12, Math.max(6, digits, mag >= 0 ? digits : -mag + 3));
-  const raw = value.toFixed(decimals);
-  if (Number(raw) === 0) return value.toExponential(4);
-  const trimmed = raw.replace(/0+$/, '').replace(/\.$/, '');
-  const frac = trimmed.split('.')[1] ?? '';
-  if (frac.length >= digits) return trimmed;
-  return value.toFixed(Math.max(digits, decimals));
+  const sig = Math.min(6, Math.max(4, digits));
+  const text = value.toPrecision(sig);
+  if (/e/i.test(text)) {
+    const exp = Math.floor(Math.log10(value));
+    const decimals = Math.min(12, Math.max(0, sig - 1 - exp));
+    return value.toFixed(decimals).replace(/0+$/, '').replace(/\.$/, '');
+  }
+  return text.replace(/0+$/, '').replace(/\.$/, '');
 }
 
 export function formatFeedPriceText(

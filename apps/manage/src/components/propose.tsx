@@ -10,6 +10,7 @@ export function ProposeBar() {
     if (s.viewed && !s.propose.payer) s.setPropose({ payer: s.viewed.id });
   }, [s.viewed?.id, s.propose.payer]);
   if (!s.viewed) return null;
+  if (s.walletStatus === 'none' || s.walletStatus === 'detecting' || !s.connected) return null;
   return (
     <section className="card" data-testid="propose-bar">
       <label className="check-line">

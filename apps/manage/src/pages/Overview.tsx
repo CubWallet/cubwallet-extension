@@ -6,7 +6,7 @@ import { loadAccountTickets } from '../../../../src/background/extra-data';
 import { manageChain } from '../lib/chain-client';
 import { countOpenProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
-import { applyTicketShare, overviewAssetHoldings, type TicketSlice } from '../lib/holdings';
+import { applyAccountTotalShare, applyTicketShare, formatSharePct, overviewAssetHoldings, type TicketSlice } from '../lib/holdings';
 import { loadAllocation, type AllocationSlice } from '../lib/allocation';
 import { formatPoolShareAmounts, loadPoolShareValuations, type PoolShareValuation } from '../lib/pool-value';
 import { useT } from '../lib/i18n';
@@ -44,6 +44,7 @@ export function OverviewPage() {
   const [ltmErr, setLtmErr] = useState<string | null>(null);
   const [alloc, setAlloc] = useState<AllocationSlice[]>([]);
   const [poolValues, setPoolValues] = useState<Record<string, PoolShareValuation>>({});
+  const [overviewReady, setOverviewReady] = useState(false);
   const viewedKey = `${s.viewed?.id ?? ''}:${s.network}`;
   useEffect(() => {
     if (s.route.mode !== 'ltm' || !data) return;
@@ -51,6 +52,7 @@ export function OverviewPage() {
   }, [s.route.mode, data]);
   useEffect(() => {
     setData(null); setLifetime(null); setAlloc([]); setPoolValues({});
+    setOverviewReady(false); setPriced([]); setTotal(null); setTicketFiat(null); setLockedBts('0');
   }, [viewedKey]);
   useEffect(() => {
     if (!s.viewed) return;
@@ -62,34 +64,35 @@ export function OverviewPage() {
     }).catch(() => { if (alive) setLifetime(null); });
     void loadOverview(s.viewed).then(async (d) => {
       if (!alive) return;
-      setData(d);
       const tickets = await loadAccountTickets(manageChain, s.viewed!.id).catch(() => ({ tickets: [] as Array<{ amount: string }> }));
       const locked = tickets.tickets.reduce((sum, tk) => sum + BigInt(tk.amount || '0'), 0n);
       if (!alive) return;
-      setLockedBts(locked.toString());
       const v = await loadFiatPrices(d.balances, currency).catch(() => null);
       if (!alive) return;
       const rows = v?.rows ?? d.balances.map((b) => ({ ...b, units: Number(b.amount) / 10 ** b.precision, fiat: null, share: 0 }));
       const ticketFiatNow = await ticketFiatFromLocked(locked.toString(), currency).catch(() => null);
       if (!alive) return;
       const aligned = applyTicketShare(rows, ticketFiatNow, locked.toString(), t('锁仓票', 'Tickets'));
-      setPriced(aligned.rows);
-      setTicketFiat(ticketFiatNow);
-      setTotal(aligned.total);
       const [funds, proposals] = await Promise.all([
         listSametFunds().catch(() => []),
         countOpenProposals(s.viewed!.id).catch(() => 0),
       ]);
       if (!alive) return;
-      setFlashCount(funds.filter((f) => f.owner === s.viewed!.id).length);
-      setProposalCount(typeof proposals === 'number' ? proposals : 0);
       const allocation = await loadAllocation(s.viewed!.id, d, currency, ticketFiatNow).catch(() => null);
       if (!alive) return;
-      setAlloc(allocation?.slices ?? []);
-      setTotal(allocation?.total ?? aligned.total);
+      const accountTotal = allocation?.total ?? aligned.total;
       const valuedPools = await loadPoolShareValuations(d.pools, currency).catch(() => [] as PoolShareValuation[]);
       if (!alive) return;
+      setData(d);
+      setLockedBts(locked.toString());
+      setPriced(applyAccountTotalShare(aligned.rows, accountTotal));
+      setTicketFiat(ticketFiatNow);
+      setTotal(accountTotal);
+      setFlashCount(funds.filter((f) => f.owner === s.viewed!.id).length);
+      setProposalCount(typeof proposals === 'number' ? proposals : 0);
+      setAlloc(allocation?.slices ?? []);
       setPoolValues(Object.fromEntries(valuedPools.map((row) => [row.poolId, row])));
+      setOverviewReady(true);
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);
@@ -105,11 +108,15 @@ export function OverviewPage() {
     const rest = valued.slice(5).reduce((s, r) => s + (r.fiat ?? 0), 0);
     const rows = top.map((r, i) => ({ label: r.symbol, value: r.fiat ?? 0, color: COLORS[i]! }));
     if (rest > 0) rows.push({ label: t('其他', 'Others'), value: rest, color: COLORS[6]! });
+    const shown = rows.reduce((sum, row) => sum + row.value, 0);
+    if (total != null && total > shown + 1e-8) {
+      rows.push({ label: t('其他仓位', 'Other positions'), value: total - shown, color: '#adb5bd' });
+    }
     return rows;
-  }, [priced, t, ticketFiat, lockedBts]);
+  }, [priced, t, ticketFiat, lockedBts, total]);
 
   if (err) return <div className="banner bad">{err}</div>;
-  if (!data) return <div className="card muted">{t('正在读取总览…', 'Loading overview…')}</div>;
+  if (!overviewReady || !data) return <OverviewSkeleton label={t('正在读取总览…', 'Loading overview…')} />;
   const core = data.balances.find((b) => b.id === '1.3.0');
   return (
     <div className="stack" data-testid="page-overview">
@@ -153,10 +160,10 @@ export function OverviewPage() {
           <div className="muted" data-testid="overview-core">{core ? `${formatAmount(core.amount, core.precision)} ${core.symbol}` : '0'}</div>
         </div>
         <div className="alloc">
-          <Donut slices={slices} />
+          <Donut slices={slices} total={total} />
           <div className="legend">
             {slices.length === 0 ? <span className="muted">{t('暂无估值', 'No valuation yet')}</span> : slices.map((s) => (
-              <div key={s.label} className="legend-row"><span className="dot" style={{ background: s.color }} /><span>{s.label}</span><b style={{ marginLeft: 'auto' }}>{total ? `${((s.value / total) * 100).toFixed(1)}%` : '—'}</b></div>
+              <div key={s.label} className="legend-row"><span className="dot" style={{ background: s.color }} /><span>{s.label}</span><b style={{ marginLeft: 'auto' }}>{formatSharePct(total ? s.value / total : 0)}</b></div>
             ))}
           </div>
         </div>
@@ -187,6 +194,7 @@ export function OverviewPage() {
           <h2>{t('持仓', 'Holdings')}</h2>
           <CapsuleTabs value={tab} onChange={setTab} items={[['assets', t('资产', 'Assets')], ['positions', t('仓位', 'Positions')]]} />
         </div>
+        <p className="small muted" data-testid="overview-share-basis">{t('占比按账户总资产估值计算，与环形图口径一致。资产页仅列出可用余额。', 'Shares use the account-wide valuation, matching the donut. The assets tab lists available balances only.')}</p>
         {tab === 'assets' ? (
           <div className="asset-list" data-testid="overview-balances">
             {assetRows.map((b) => (
@@ -199,7 +207,7 @@ export function OverviewPage() {
               }}>
                 <AssetIcon symbol={b.symbol} />
                 <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id}</div></div>
-                <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub" data-testid={`overview-share-${b.id}`}>{b.share ? `${(b.share * 100).toFixed(1)}%` : '—'}</div></div>
+                <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub" data-testid={`overview-share-${b.id}`}>{formatSharePct(b.share)}</div></div>
                 <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
               </button>
             ))}
@@ -210,7 +218,7 @@ export function OverviewPage() {
             {data.calls.length === 0 ? <p className="muted">{t('没有债仓', 'No debt positions')}</p> : data.calls.map((c) => (
               <button key={c.debt.id} type="button" className="pos-row" onClick={() => s.go('stablecoin', { asset: c.debt.id })}>
                 <AssetIcon symbol={c.debt.symbol} />
-                <div><div className="row-title">{c.debt.symbol}</div><div className="row-sub">{t('抵押率', 'Ratio')} {c.crText}</div></div>
+                <div><div className="row-title">{c.debt.symbol}</div><div className="row-sub">{t('抵押率', 'Ratio')} {c.crText} · MCR {(c.mcr / 10).toFixed(1)}%</div></div>
                 <span className="ghost">{t('管理', 'Manage')}</span>
               </button>
             ))}
@@ -272,6 +280,40 @@ export function OverviewPage() {
             ))}
           </div>
         )}
+      </section>
+    </div>
+  );
+}
+
+function OverviewSkeleton({ label }: { label: string }) {
+  return (
+    <div className="stack" data-testid="overview-skeleton" aria-busy="true" aria-label={label}>
+      <section className="card hero">
+        <div>
+          <div className="skel skel-title" />
+          <div className="skel skel-value" />
+          <div className="skel skel-line" />
+        </div>
+        <div className="alloc">
+          <div className="skel skel-donut" />
+          <div className="legend">
+            <div className="skel skel-line" />
+            <div className="skel skel-line" />
+            <div className="skel skel-line" />
+          </div>
+        </div>
+      </section>
+      <section className="card">
+        <div className="skel skel-title" />
+        <div className="alloc-grid">
+          {Array.from({ length: 6 }, (_, i) => <div key={i} className="skel skel-card" />)}
+        </div>
+      </section>
+      <section className="card">
+        <div className="skel skel-title" />
+        <div className="asset-list">
+          {Array.from({ length: 4 }, (_, i) => <div key={i} className="skel skel-row" />)}
+        </div>
       </section>
     </div>
   );

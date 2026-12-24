@@ -59,6 +59,9 @@ describe('overview valuation fixes', () => {
     expect(formatMoney(-0.01, 'USD')).toBe('-$0.01');
     expect(formatMoney(-0.01, 'CNY')).toBe('-¥0.01');
     expect(formatMoney(1.2, 'USD')).toBe('$1.20');
+    expect(formatMoney(0.004, 'USD')).toBe('<$0.01');
+    expect(formatMoney(0.004, 'CNY')).toBe('<¥0.01');
+    expect(formatMoney(0, 'USD')).toBe('$0.00');
   });
 
   it('prefers HONEST.CNY and only prices the selected quote 1:1', async () => {

@@ -2,7 +2,7 @@
 import { NETWORKS, type NetworkId } from '../../../../src/lib/networks';
 import { nodeWebSocketUrl } from '../../../../src/lib/settings';
 import { isDocumentHidden } from './live-refresh';
-import { builtinNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, nodeBelongsToNetwork, normalizeManageNodeUrl, readPinnedNode, writePinnedNode } from './node-pref';
+import { autoProbeNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, nodeBelongsToNetwork, normalizeManageNodeUrl, readPinnedNode, writePinnedNode } from './node-pref';
 import { RpcCache } from './rpc-cache';
 
 export const CONNECT_TIMEOUT_MS = 6000;
@@ -148,7 +148,7 @@ export class Chain {
 
   private candidateNodes(): string[] {
     const pinned = this.pinnedNode();
-    const builtin = builtinNodes(this.network);
+    const builtin = autoProbeNodes(this.network);
     const extra = [pinned, this.walletNode].filter((u): u is string => !!u);
     return [...new Set([...extra, ...builtin])];
   }
@@ -303,8 +303,8 @@ export class Chain {
         const hit = await this.connectPreferred(this.walletNode);
         if (hit) return hit;
       }
-      const nodes = builtinNodes(this.network).filter((url) => url !== pinned && url !== this.walletNode);
-      return this.raceNodes(nodes.length ? nodes : builtinNodes(this.network));
+      const nodes = autoProbeNodes(this.network).filter((url) => url !== pinned && url !== this.walletNode);
+      return this.raceNodes(nodes.length ? nodes : autoProbeNodes(this.network));
     })().finally(() => { this.opening = null; });
     return this.opening;
   }

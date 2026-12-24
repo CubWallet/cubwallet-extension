@@ -21,6 +21,7 @@ import { AmountField, AssetIcon, CapsuleTabs, EmptyState, TextField, confirmActi
 import { AssetBitBoxes } from '../components/asset-bits';
 import { buildAssetGlobalSettle, buildOverrideTransfer, chainIds } from '../lib/ops-build';
 import { shouldReloadDraft } from '../lib/draft-guard';
+import { formatGroupedNumber } from '../lib/display';
 
 type Tab = 'mine' | 'create' | 'create-mpa' | 'holder';
 type IssuerTab = 'update' | 'issue' | 'fees' | 'feed' | 'advanced' | 'issuer';
@@ -328,7 +329,7 @@ export function AssetsPage() {
             <div className="subcard">
               <h3>{t('供应', 'Supply')}</h3>
               <div className="two-col">
-                <AmountField label={t('最大供应量', 'Max supply')} value={supply} onChange={setSupply} />
+                <AmountField label={t('最大供应量', 'Max supply')} value={supply} onChange={setSupply} hint={supply ? formatGroupedNumber(supply) : undefined} />
                 <AmountField label={t('市场手续费 %', 'Market fee %')} value={marketFee} onChange={setMarketFee} />
               </div>
               <AmountField label={t('最大市场手续费（空则等于最大供应量）', 'Max market fee (blank = max supply)')} value={maxMarketFee} onChange={setMaxMarketFee} />
@@ -356,7 +357,7 @@ export function AssetsPage() {
               </div>
             </div>
             <p style={{ marginTop: 18 }}>{t('精度', 'Precision')} {precision || '—'}</p>
-            <p>{t('最大供应量', 'Max supply')} {supply || '—'}</p>
+            <p data-testid="asset-preview-supply">{t('最大供应量', 'Max supply')} {supply ? formatGroupedNumber(supply) : '—'}</p>
             <p className="muted">{desc || t('还没有描述', 'No description yet')}</p>
           </aside>
         </div>
@@ -402,7 +403,7 @@ export function AssetsPage() {
             {issuerOnly && issuerTab === 'update' && selectedId ? (
               <>
                 <TextField label={t('描述', 'Description')} value={editDesc} onChange={setEditDesc} />
-                <AmountField label={t('最大供应量', 'Max supply')} value={editSupply} onChange={setEditSupply} />
+                <AmountField label={t('最大供应量', 'Max supply')} value={editSupply} onChange={setEditSupply} hint={editSupply ? formatGroupedNumber(editSupply) : undefined} />
                 <div className="two-col">
                   <AmountField label={t('市场手续费 %', 'Market fee %')} value={editFee} onChange={setEditFee} testid="asset-update-fee" />
                   <AmountField label={t('最大市场手续费', 'Max market fee')} value={editMaxFee} onChange={setEditMaxFee} testid="asset-update-max-fee" />

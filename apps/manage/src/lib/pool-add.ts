@@ -36,17 +36,35 @@ function stripPriceZeros(text: string): string {
 }
 
 /** Compact read-only price text. Order placement still uses the full stored price. */
-export function formatDisplayPrice(price: string): string {
+export function formatDisplayPrice(price: string, significant = 6): string {
   const raw = String(price ?? '').trim();
   const n = Number(raw);
   if (!raw || !Number.isFinite(n) || n <= 0) return raw;
-  if (n >= 1000) return stripPriceZeros(n.toFixed(2));
-  if (n >= 100) return stripPriceZeros(n.toFixed(4));
-  if (n >= 1) return stripPriceZeros(n.toFixed(4));
-  if (n >= 0.01) return stripPriceZeros(n.toFixed(5));
-  const exp = Math.floor(Math.log10(n));
-  const decimals = Math.min(12, Math.max(0, 4 - exp));
-  return stripPriceZeros(n.toFixed(decimals));
+  const digits = Math.min(6, Math.max(4, Math.round(significant) || 6));
+  const text = n.toPrecision(digits);
+  if (/e/i.test(text)) {
+    const exp = Math.floor(Math.log10(n));
+    const decimals = Math.min(12, Math.max(0, digits - 1 - exp));
+    return stripPriceZeros(n.toFixed(decimals));
+  }
+  return stripPriceZeros(text);
+}
+
+/** `1 BTS = 0.03578 CNY` with a hover title carrying the full stored price. */
+export function formatQuotedPrice(price: string, baseSymbol: string, quoteSymbol: string): { text: string; title: string } {
+  const raw = String(price ?? '').trim();
+  if (!raw || !(Number(raw) > 0) || !baseSymbol || !quoteSymbol) {
+    return { text: '—', title: raw };
+  }
+  return {
+    text: `1 ${baseSymbol} = ${formatDisplayPrice(raw)} ${quoteSymbol}`,
+    title: `1 ${baseSymbol} = ${raw} ${quoteSymbol}`,
+  };
+}
+
+export function priceUnitLabel(baseSymbol: string, quoteSymbol: string): string {
+  if (!baseSymbol || !quoteSymbol) return '';
+  return `${quoteSymbol} / ${baseSymbol}`;
 }
 
 export function isIncompleteAmount(text: string): boolean {

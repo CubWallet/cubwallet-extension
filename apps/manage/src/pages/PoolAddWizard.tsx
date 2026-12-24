@@ -12,7 +12,7 @@ import {
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
 import {
-  amountInputHint, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair, formatDisplayPrice,
+  amountInputHint, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair, formatDisplayPrice, formatQuotedPrice, priceUnitLabel,
   gridSideCounts, gridSpread, listPoolsForPair, nudgePrice, offsetPercent, percentAmountText,
   presetRangeCanonical, priceToSlider, pricesFromOffsets, rangeFromPreset, reserveCoreFee, sliderToPrice, sliderWindow,
   v2ApplyPercent, v2DepositQuote, v2Insufficient, v2OtherAmount, v2PoolPrice, v2SyncAfterRefresh, v3ApplyPercent,
@@ -458,7 +458,7 @@ export function PoolAddWizard({
                       ) : null}
                       <div>{t('池 ID', 'Pool id')} {poolRow.pool.id}</div>
                       <div>{t('储备', 'Reserves')} {formatAmount(poolRow.pool.balance_a, poolRow.assetA.precision)} {poolRow.assetA.symbol} · {formatAmount(poolRow.pool.balance_b, poolRow.assetB.precision)} {poolRow.assetB.symbol}</div>
-                      <div>{t('当前池价', 'Pool price')} 1 {assetA.symbol} = {v2PoolPrice(poolRow.pool, assetA, assetB) || '—'} {assetB.symbol}</div>
+                      <div title={formatQuotedPrice(v2PoolPrice(poolRow.pool, assetA, assetB), assetA.symbol, assetB.symbol).title}>{t('当前池价', 'Pool price')} {formatQuotedPrice(v2PoolPrice(poolRow.pool, assetA, assetB), assetA.symbol, assetB.symbol).text} · {priceUnitLabel(assetA.symbol, assetB.symbol)}</div>
                       <div>{t('手续费率', 'Fee')} {hundredthsToPercent(poolRow.pool.taker_fee_percent)}%</div>
                     </div>
                   ) : (
@@ -475,7 +475,7 @@ export function PoolAddWizard({
               <button type="button" className={`protocol-card ${protocol === 'v3' ? 'on' : ''}`} data-testid="protocol-v3" onClick={() => setProtocol('v3')}>
                 <div className="row-title">{t('V3 · 自定义区间', 'V3 · Custom range')}</div>
                 <p className="muted">{t('用链上限价单网格模拟集中流动性，支持任意两个链上资产。', 'On-chain limit-order grids simulate concentrated liquidity for any two assets.')}</p>
-                {currentPrice && assetA && assetB ? <div className="small">{t('当前市价', 'Market')} 1 {assetA.symbol} = {currentPrice} {assetB.symbol}</div> : null}
+                {currentPrice && assetA && assetB ? <div className="small" title={formatQuotedPrice(currentPrice, assetA.symbol, assetB.symbol).title}>{t('参考市价', 'Reference market')} {formatQuotedPrice(currentPrice, assetA.symbol, assetB.symbol).text} · {priceUnitLabel(assetA.symbol, assetB.symbol)}</div> : null}
               </button>
             </div>
             <div className="actions">
@@ -493,7 +493,27 @@ export function PoolAddWizard({
                 </div>
               </div>
               <div className="uni-summary-price">
-                <span data-testid="wizard-live-price" title={displayPrice || undefined}>{assetA && assetB ? (inverted ? `1 ${assetB.symbol} = ${displayPrice ? formatDisplayPrice(displayPrice) : '—'} ${assetA.symbol}` : `1 ${assetA.symbol} = ${displayPrice ? formatDisplayPrice(displayPrice) : '—'} ${assetB.symbol}`) : '—'}</span>
+                <div className="price-stack" data-testid="wizard-price-stack">
+                  <div className="price-stack-row">
+                    <span className="muted">{t('参考市价', 'Reference market')}</span>
+                    <span data-testid="wizard-live-price" title={displayPrice || undefined}>{assetA && assetB ? (inverted ? formatQuotedPrice(displayPrice, assetB.symbol, assetA.symbol).text : formatQuotedPrice(displayPrice, assetA.symbol, assetB.symbol).text) : '—'}</span>
+                  </div>
+                  {protocol === 'v2' && poolRow && assetA && assetB ? (
+                    <div className="price-stack-row">
+                      <span className="muted">{t('当前池价', 'Pool price')}</span>
+                      <span data-testid="wizard-pool-price" title={v2PoolPrice(poolRow.pool, inverted ? assetB : assetA, inverted ? assetA : assetB) || undefined}>
+                        {formatQuotedPrice(v2PoolPrice(poolRow.pool, inverted ? assetB : assetA, inverted ? assetA : assetB), inverted ? assetB.symbol : assetA.symbol, inverted ? assetA.symbol : assetB.symbol).text}
+                      </span>
+                    </div>
+                  ) : protocol === 'v3' && poolRow && assetA && assetB ? (
+                    <div className="price-stack-row">
+                      <span className="muted">{t('当前池价', 'Pool price')}</span>
+                      <span data-testid="wizard-pool-price" title={v2PoolPrice(poolRow.pool, inverted ? assetB : assetA, inverted ? assetA : assetB) || undefined}>
+                        {formatQuotedPrice(v2PoolPrice(poolRow.pool, inverted ? assetB : assetA, inverted ? assetA : assetB), inverted ? assetB.symbol : assetA.symbol, inverted ? assetA.symbol : assetB.symbol).text}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
                 <button type="button" className="ghost" data-testid="price-invert" onClick={() => setInverted((v) => !v)}>{t('反转价格', 'Invert price')}</button>
                 <button type="button" className="ghost" data-testid="wizard-edit-step1" onClick={() => setStep(1)}>{t('编辑', 'Edit')}</button>
               </div>
@@ -502,7 +522,7 @@ export function PoolAddWizard({
             {protocol === 'v2' ? (
               <div className="stack" data-testid="v2-deposit-form">
                 {poolRow && assetA && assetB ? (
-                  <p className="muted">{t('实时储备比例', 'Live reserve ratio')} {formatAmount(userBal(poolRow.pool, assetA.id), assetA.precision)} {assetA.symbol} : {formatAmount(userBal(poolRow.pool, assetB.id), assetB.precision)} {assetB.symbol} · {t('当前池价', 'Pool price')} {v2PoolPrice(poolRow.pool, assetA, assetB) || '—'}</p>
+                  <p className="muted" title={v2PoolPrice(poolRow.pool, assetA, assetB) || undefined}>{t('实时储备比例', 'Live reserve ratio')} {formatAmount(userBal(poolRow.pool, assetA.id), assetA.precision)} {assetA.symbol} : {formatAmount(userBal(poolRow.pool, assetB.id), assetB.precision)} {assetB.symbol} · {t('当前池价', 'Pool price')} {formatQuotedPrice(v2PoolPrice(poolRow.pool, assetA, assetB), assetA.symbol, assetB.symbol).text} · {priceUnitLabel(assetA.symbol, assetB.symbol)}</p>
                 ) : <div className="banner">{t('该交易对还没有原生流动池。', 'This pair has no native pool yet.')}</div>}
                 <DepositCard
                   label={assetA?.symbol ?? 'A'} symbol={assetA?.symbol} value={amountA} onChange={onAmountA}
@@ -520,7 +540,7 @@ export function PoolAddWizard({
                 <div className="grid-stats" data-testid="v2-deposit-summary">
                   <div className="grid-stat"><span className="muted">{t('预计获得 LP 份额', 'Estimated LP shares')}</span><b>{quote && poolRow ? `${formatAmount(quote.shares, poolRow.share.precision)} ${poolRow.share.symbol}` : '—'}</b></div>
                   <div className="grid-stat"><span className="muted">{t('占池子比例', 'Pool share')}</span><b>{quote ? `${quote.poolSharePct}%` : '—'}</b></div>
-                  <div className="grid-stat"><span className="muted">{t('实时池价', 'Live pool price')}</span><b>{poolRow && assetA && assetB ? v2PoolPrice(poolRow.pool, assetA, assetB) || '—' : '—'}</b></div>
+                  <div className="grid-stat"><span className="muted">{t('实时池价', 'Live pool price')}</span><b title={poolRow && assetA && assetB ? v2PoolPrice(poolRow.pool, assetA, assetB) || undefined : undefined}>{poolRow && assetA && assetB ? `${formatDisplayPrice(v2PoolPrice(poolRow.pool, assetA, assetB)) || '—'} ${priceUnitLabel(assetA.symbol, assetB.symbol)}` : '—'}</b></div>
                 </div>
                 {err ? <div className="banner bad">{err}</div> : null}
                 <div className="actions">

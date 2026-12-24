@@ -117,12 +117,13 @@ describe('geometric grid spread', () => {
 
   it('formats long preview prices into compact display text without changing stored values', () => {
     expect(formatDisplayPrice('1234.56789')).toBe('1234.57');
-    expect(formatDisplayPrice('123.456789')).toBe('123.4568');
+    expect(formatDisplayPrice('123.456789')).toBe('123.457');
     expect(formatDisplayPrice('51.282051282051')).toBe('51.2821');
-    expect(formatDisplayPrice('0.052939667168')).toBe('0.05294');
+    expect(formatDisplayPrice('0.052939667168')).toBe('0.0529397');
     expect(formatDisplayPrice('0.039')).toBe('0.039');
-    expect(formatDisplayPrice('0.001234567')).toBe('0.0012346');
+    expect(formatDisplayPrice('0.001234567')).toBe('0.00123457');
     expect(formatDisplayPrice('0.0195')).toBe('0.0195');
+    expect(formatDisplayPrice('0.035783431126')).toBe('0.0357834');
     const plan = planGrid({
       base, quote, minPrice: '0.0195', maxPrice: '0.0585', currentPrice: '0.039',
       gridN: 12, quotePerGrid: '10', markBase: 4200000000,

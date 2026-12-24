@@ -1,4 +1,4 @@
-import { NETWORKS, type NetworkId } from '../../../../src/lib/networks';
+import { NETWORKS, nodesForAutoProbe, type NetworkId } from '../../../../src/lib/networks';
 import { isLocalRpcHost, nodeWebSocketUrl } from '../../../../src/lib/settings';
 
 export const NODE_PREF_PREFIX = 'bts-manage-node:';
@@ -9,6 +9,14 @@ export function nodePrefKey(network: NetworkId): string {
 
 export function builtinNodes(network: NetworkId): string[] {
   return [...NETWORKS[network].nodes];
+}
+
+/** Builtin nodes used for automatic racing / probing on the current page. */
+export function autoProbeNodes(
+  network: NetworkId,
+  loc: { hostname?: string; protocol?: string } | undefined = typeof location === 'undefined' ? undefined : location,
+): string[] {
+  return nodesForAutoProbe(builtinNodes(network), loc);
 }
 
 export function normalizeManageNodeUrl(input: string): string {
