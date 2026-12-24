@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { builtinNodes, normalizeManageNodeUrl, shortNodeLabel } from '../lib/node-pref';
+import { builtinNodes, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT, normalizeManageNodeUrl, shortNodeLabel } from '../lib/node-pref';
 import type { NodeProbe } from '../lib/chain';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -67,13 +67,17 @@ export function NodePicker() {
             e.preventDefault();
             try {
               const url = normalizeManageNodeUrl(custom);
+              if (httpsPageBlocksPlainWs(url)) {
+                setErr(t(HTTPS_PLAIN_WS_HINT, 'This HTTPS page cannot open a non-local plaintext ws:// node. Use the extension manage page, wss://, or a local port forward.'));
+                return;
+              }
               setErr(null);
               void pick(url);
             } catch (ex) {
               setErr((ex as Error).message);
             }
           }}>
-            <input data-testid="node-custom-input" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="wss://example.com/ws" />
+            <input data-testid="node-custom-input" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="wss://example.com/ws 或 ws://192.168.1.10:8090" />
             <button type="submit" className="primary" data-testid="node-custom-save">{t('使用自定义节点', 'Use custom node')}</button>
           </form>
           {err ? <div className="small bad">{err}</div> : null}

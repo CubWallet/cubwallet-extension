@@ -238,7 +238,7 @@ const EXACT: Record<string, string> = {
   "节点地址不能包含 #": "A node URL cannot contain #",
   "节点地址不能包含用户名或密码": "A node URL cannot contain a username or password",
   "节点地址必须以 wss:// 开头(只允许加密连接)": "A node URL must start with wss:// (encrypted connections only)",
-  "节点地址须为 wss://,或本机的 ws:// / http://(localhost 或 127.0.0.1)": "A node URL must be wss://, or a local ws:// / http:// address (localhost or 127.0.0.1)",
+  "节点地址须为 wss://,或本机/局域网的 ws://,或本机的 http://(localhost 或 127.0.0.1)": "A node URL must be wss://, a local or LAN ws:// address, or a local http:// address (localhost or 127.0.0.1)",
   "节点地址过长": "The node URL is too long",
   "见证人 ID 格式不正确": "The witness id is not valid",
   "见证人/理事会投票数量须与选票一致": "The witness and committee vote counts must match the votes",

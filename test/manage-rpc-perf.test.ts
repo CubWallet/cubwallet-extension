@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NETWORKS } from '../src/lib/networks';
 import { Chain } from '../apps/manage/src/lib/chain';
 import { RpcCache, STATIC_TTL_MS, TICKER_CACHE_TTL_MS } from '../apps/manage/src/lib/rpc-cache';
-import { nodePrefKey, readPinnedNode, writePinnedNode, normalizeManageNodeUrl } from '../apps/manage/src/lib/node-pref';
+import { nodePrefKey, readPinnedNode, writePinnedNode, normalizeManageNodeUrl, httpsPageBlocksPlainWs, HTTPS_PLAIN_WS_HINT } from '../apps/manage/src/lib/node-pref';
 import { chainInfo, type Provider } from '../apps/manage/src/lib/wallet';
 import { TICKER_TTL_MS } from '../apps/manage/src/lib/valuation';
 import { readFileSync } from 'node:fs';
@@ -87,7 +87,29 @@ describe('manage node preference', () => {
   it('accepts custom ws and wss node urls', () => {
     expect(normalizeManageNodeUrl('wss://example.com/ws')).toBe('wss://example.com/ws');
     expect(normalizeManageNodeUrl('ws://127.0.0.1:8090')).toBe('ws://127.0.0.1:8090');
+    expect(normalizeManageNodeUrl('ws://192.168.68.179:8090')).toBe('ws://192.168.68.179:8090');
+    expect(normalizeManageNodeUrl('ws://10.0.0.2:8090')).toBe('ws://10.0.0.2:8090');
+    expect(normalizeManageNodeUrl('ws://172.16.0.10:8090')).toBe('ws://172.16.0.10:8090');
+    expect(normalizeManageNodeUrl('ws://bitshares.local:8090')).toBe('ws://bitshares.local:8090');
+    expect(normalizeManageNodeUrl('ws://node.local:8090')).toBe('ws://node.local:8090');
     expect(() => normalizeManageNodeUrl('https://example.com')).toThrow(/ws/);
+    expect(() => normalizeManageNodeUrl('ftp://192.168.1.10:8090')).toThrow(/ws/);
+    expect(() => normalizeManageNodeUrl('ws://user:pass@192.168.1.10:8090')).toThrow(/用户名/);
+  });
+
+  it('warns when an HTTPS page tries a non-local plaintext ws:// node', () => {
+    expect(httpsPageBlocksPlainWs('ws://192.168.68.179:8090', { protocol: 'https:' })).toBe(true);
+    expect(httpsPageBlocksPlainWs('ws://10.0.0.2:8090', { protocol: 'https:' })).toBe(true);
+    expect(httpsPageBlocksPlainWs('ws://node.local:8090', { protocol: 'https:' })).toBe(true);
+    expect(httpsPageBlocksPlainWs('ws://127.0.0.1:8090', { protocol: 'https:' })).toBe(false);
+    expect(httpsPageBlocksPlainWs('ws://localhost:8090', { protocol: 'https:' })).toBe(false);
+    expect(httpsPageBlocksPlainWs('wss://api.bitshares.dev', { protocol: 'https:' })).toBe(false);
+    expect(httpsPageBlocksPlainWs('ws://192.168.68.179:8090', { protocol: 'chrome-extension:' })).toBe(false);
+    expect(httpsPageBlocksPlainWs('ws://192.168.68.179:8090', { protocol: 'moz-extension:' })).toBe(false);
+    expect(HTTPS_PLAIN_WS_HINT).toMatch(/HTTPS 网页无法直连非本机明文 ws:\/\//);
+    expect(HTTPS_PLAIN_WS_HINT).toMatch(/扩展内置管理页/);
+    expect(HTTPS_PLAIN_WS_HINT).toMatch(/wss:\/\//);
+    expect(HTTPS_PLAIN_WS_HINT).toMatch(/本机端口转发/);
   });
 
   it('reads an optional wallet node from chainInfo', async () => {
@@ -279,6 +301,29 @@ describe('manage chain connections', () => {
     await c.usePinnedNode(null);
     expect(readPinnedNode('mainnet')).toBeNull();
     expect(c.node).toBeTruthy();
+  });
+
+  it('connects to a LAN ws:// node on the extension manage page', async () => {
+    const lan = 'ws://192.168.68.179:8090';
+    const c = makeChain({ delay: { [lan]: 5, 'wss://api.bitshares.dev': 20 } });
+    await c.usePinnedNode(lan);
+    expect(readPinnedNode('mainnet')).toBe(lan);
+    expect(c.node).toBe(lan);
+    await c.syncWalletNode(lan, 'mainnet');
+    expect(c.node).toBe(lan);
+  });
+
+  it('refuses a non-local ws:// node on an HTTPS manage page with a clear hint', async () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { protocol: 'https:' } });
+    try {
+      const c = makeChain({ delay: { 'wss://api.bitshares.dev': 5 } });
+      await expect(c.usePinnedNode('ws://192.168.68.179:8090')).rejects.toThrow(HTTPS_PLAIN_WS_HINT);
+      expect(readPinnedNode('mainnet')).toBeNull();
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'location', previous);
+      else delete (globalThis as { location?: unknown }).location;
+    }
   });
 
   it('resets to the matching network node list after a network switch', async () => {

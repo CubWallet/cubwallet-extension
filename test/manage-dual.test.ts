@@ -122,7 +122,7 @@ describe('manage dual-mode build and background wiring', () => {
     expect(vite).toContain('MANAGE_OUT_DIR');
     expect(html).toContain('href="./favicon.png"');
     expect(html).toContain('wss:');
-    expect(html).toContain('ws://127.0.0.1:*');
+    expect(html).toMatch(/connect-src[^"]*\bws:/);
     expect(html).toContain('https://es.bitshares.dev');
     expect(html).toContain('src="./src/main.tsx"');
   });

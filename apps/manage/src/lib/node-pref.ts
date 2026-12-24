@@ -1,5 +1,5 @@
 import { NETWORKS, type NetworkId } from '../../../../src/lib/networks';
-import { nodeWebSocketUrl } from '../../../../src/lib/settings';
+import { isLocalRpcHost, nodeWebSocketUrl } from '../../../../src/lib/settings';
 
 export const NODE_PREF_PREFIX = 'bts-manage-node:';
 
@@ -25,6 +25,27 @@ export function normalizeManageNodeUrl(input: string): string {
   if (parsed.username || parsed.password) throw new Error('节点地址不能包含用户名或密码');
   if (parsed.hash) throw new Error('节点地址不能包含 #');
   return raw;
+}
+
+/** Shown on the public HTTPS manage page when a non-loopback ws:// node cannot be opened. */
+export const HTTPS_PLAIN_WS_HINT = 'HTTPS 网页无法直连非本机明文 ws://。请改用扩展内置管理页、wss:// 或本机端口转发。';
+
+/**
+ * Browsers block mixed-content ws:// from an HTTPS page, except loopback.
+ * Extension pages (chrome-extension: / moz-extension:) and local HTTP preview are not blocked here.
+ */
+export function httpsPageBlocksPlainWs(
+  url: string,
+  loc: { protocol?: string } | undefined = typeof location === 'undefined' ? undefined : location,
+): boolean {
+  if (loc?.protocol !== 'https:') return false;
+  try {
+    const parsed = new URL(nodeWebSocketUrl(url));
+    if (parsed.protocol !== 'ws:') return false;
+    return !isLocalRpcHost(parsed.hostname);
+  } catch {
+    return false;
+  }
 }
 
 export function readPinnedNode(network: NetworkId, storage: Pick<Storage, 'getItem'> | null = safeStorage()): string | null {

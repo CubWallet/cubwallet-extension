@@ -43,4 +43,15 @@ describe('Firefox manifest (derived from static/manifest.json)', () => {
     expect(ff.version).toBe(chrome.version);
     expect(ff.content_scripts.some((c: { world?: string }) => c.world === 'MAIN')).toBe(true);
   });
+
+  it('allows LAN ws:// in both Chrome and Firefox extension page CSP', () => {
+    const chromeCsp = String(chrome.content_security_policy.extension_pages);
+    const ffCsp = String(ff.content_security_policy.extension_pages);
+    expect(chromeCsp).toMatch(/connect-src[^;]*\bws:/);
+    expect(ffCsp).toMatch(/connect-src[^;]*\bws:/);
+    expect(chromeCsp).toContain('wss:');
+    expect(ffCsp).toBe(chromeCsp);
+    expect(chrome.permissions).toEqual(['storage', 'alarms', 'idle', 'notifications']);
+    expect(chrome.host_permissions).toEqual(['http://34.182.28.26/*']);
+  });
 });
