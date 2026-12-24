@@ -190,6 +190,16 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .gov-about { display: inline-flex; color: var(--accent); }
 .gov-vote-btn { width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid #b7c0ce; background: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; color: #fff; }
 .gov-vote-btn.on { background: var(--ink); border-color: var(--ink); }
+.alloc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.alloc-card { background: #f8f9fb; border-radius: 16px; padding: 14px 16px; text-align: left; }
+.alloc-card:hover { background: #eef2f8; }
+.json-input, .json-block { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: #f7f8fb; border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+.json-block { overflow: auto; white-space: pre-wrap; }
+.subcard { background: #f8f9fb; border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.pick-row[data-testid="credit-deal"] { grid-template-columns: 1fr auto; }
+.credit-deal-main { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: center; width: 100%; }
+.credit-auto-inline { display: flex; flex-direction: column; gap: 6px; min-width: 180px; }
+.credit-auto-inline select { border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; background: #fff; }
 @media (max-width: 960px) {
   .gov-head, .gov-proxy { grid-template-columns: 1fr; display: grid; }
 }
@@ -202,6 +212,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .top { grid-template-columns: 1fr; padding: 12px 16px; }
   .top-right { justify-self: stretch; justify-content: flex-end; overflow-x: auto; }
   .hero { grid-template-columns: 1fr; }
+  .alloc-grid { grid-template-columns: 1fr; }
   .content { padding: 8px 16px 28px; }
   .perm-add-row { grid-template-columns: 1fr; }
   .perm-memo-row { flex-wrap: wrap; }

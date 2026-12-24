@@ -1,0 +1,141 @@
+/**
+ * Open-order board: classify ordinary vs grid orders and build cancel / update ops.
+ * limit_order_update fields follow src/lib/ops.ts op 77.
+ */
+import { parseAmount } from '../../../../src/lib/amount';
+import { LIMIT_ORDER_EXPIRATION_MAX } from '../../../../src/lib/limit-order';
+import { GRID_MARK_ORIGIN } from './grid-v3';
+import { FEE } from './wallet';
+
+export type OrderKindFilter = 'all' | 'plain' | 'grid';
+
+export interface LiveOrder {
+  id: string;
+  seller: string;
+  forSale: string;
+  sellAsset: string;
+  sellSymbol: string;
+  sellPrecision: number;
+  receiveAsset: string;
+  receiveSymbol: string;
+  receivePrecision: number;
+  minReceive: string;
+  expiration: string;
+  pair: string;
+  grid: boolean;
+  onFill: unknown;
+}
+
+function onFillSeconds(order: { on_fill?: unknown; extensions?: { on_fill?: unknown } }): number | null {
+  const raw = order.on_fill ?? order.extensions?.on_fill;
+  if (!Array.isArray(raw) || !raw.length) return null;
+  const first = raw[0];
+  const data = Array.isArray(first) ? first[1] : first;
+  if (!data || typeof data !== 'object') return null;
+  const seconds = Number((data as { expiration_seconds?: unknown }).expiration_seconds);
+  return Number.isInteger(seconds) ? seconds : null;
+}
+
+/** Grid strategy orders use the wallet marker (expiration_seconds >= 4_200_000_000) or carry on_fill. */
+export function isGridStrategyOrder(order: { on_fill?: unknown; extensions?: { on_fill?: unknown } }): boolean {
+  const raw = order.on_fill ?? order.extensions?.on_fill;
+  if (Array.isArray(raw) && raw.length) return true;
+  const seconds = onFillSeconds(order);
+  return seconds != null && seconds >= GRID_MARK_ORIGIN;
+}
+
+export function orderPairKey(sellSymbol: string, receiveSymbol: string): string {
+  return `${sellSymbol}/${receiveSymbol}`;
+}
+
+export function filterOrders(rows: LiveOrder[], pair: string, kind: OrderKindFilter): LiveOrder[] {
+  return rows.filter((row) => {
+    if (pair && pair !== 'all' && row.pair !== pair) return false;
+    if (kind === 'plain' && row.grid) return false;
+    if (kind === 'grid' && !row.grid) return false;
+    return true;
+  });
+}
+
+export function uniquePairs(rows: LiveOrder[]): string[] {
+  return [...new Set(rows.map((r) => r.pair))].sort();
+}
+
+export function buildLimitOrderCancel(accountId: string, orderId: string): [string, Record<string, unknown>] {
+  if (!/^1\.2\.\d+$/.test(accountId)) throw new Error('撤单账户无效');
+  if (!/^1\.7\.\d+$/.test(orderId)) throw new Error('挂单 ID 无效');
+  return ['limit_order_cancel', { fee: FEE, fee_paying_account: accountId, order: orderId, extensions: [] }];
+}
+
+export function buildLimitOrderCancelBatch(accountId: string, orderIds: string[]): Array<[string, Record<string, unknown>]> {
+  if (!orderIds.length) throw new Error('请先勾选要撤销的挂单');
+  return orderIds.map((id) => buildLimitOrderCancel(accountId, id));
+}
+
+export interface LimitOrderUpdateInput {
+  seller: string;
+  order: string;
+  sellAsset: string;
+  sellPrecision: number;
+  receiveAsset: string;
+  receivePrecision: number;
+  /** Human amounts. Empty means leave the current price. */
+  newSell?: string;
+  newReceive?: string;
+  /** Signed human delta of the asset being sold. Empty means no change. */
+  deltaSell?: string;
+  newExpiration?: string;
+  onFill?: unknown;
+}
+
+function signedAmount(text: string, precision: number): bigint {
+  const raw = text.trim();
+  if (!raw) throw new Error('增减数量不能为空');
+  const neg = raw.startsWith('-');
+  const body = neg ? raw.slice(1) : raw.startsWith('+') ? raw.slice(1) : raw;
+  const value = parseAmount(body, precision);
+  if (value === 0n) throw new Error('增减数量不能为 0');
+  return neg ? -value : value;
+}
+
+export function buildLimitOrderUpdate(input: LimitOrderUpdateInput): [string, Record<string, unknown>] {
+  if (!/^1\.2\.\d+$/.test(input.seller)) throw new Error('挂单账户无效');
+  if (!/^1\.7\.\d+$/.test(input.order)) throw new Error('挂单 ID 无效');
+  if (!/^1\.3\.\d+$/.test(input.sellAsset) || !/^1\.3\.\d+$/.test(input.receiveAsset)) throw new Error('资产 ID 无效');
+  const body: Record<string, unknown> = {
+    fee: FEE,
+    seller: input.seller,
+    order: input.order,
+    extensions: [],
+  };
+  const sellText = (input.newSell ?? '').trim();
+  const recvText = (input.newReceive ?? '').trim();
+  if (sellText || recvText) {
+    if (!sellText || !recvText) throw new Error('改价时需要同时填写卖出数量和最少收到');
+    const sell = parseAmount(sellText, input.sellPrecision);
+    const recv = parseAmount(recvText, input.receivePrecision);
+    if (sell <= 0n || recv <= 0n) throw new Error('改价数量必须大于 0');
+    body.new_price = {
+      base: { amount: sell.toString(), asset_id: input.sellAsset },
+      quote: { amount: recv.toString(), asset_id: input.receiveAsset },
+    };
+  }
+  const deltaText = (input.deltaSell ?? '').trim();
+  if (deltaText) {
+    body.delta_amount_to_sell = { amount: signedAmount(deltaText, input.sellPrecision).toString(), asset_id: input.sellAsset };
+  }
+  const exp = (input.newExpiration ?? '').trim();
+  if (exp) {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(exp)) throw new Error('到期时间格式无效');
+    body.new_expiration = exp;
+  }
+  if (input.onFill !== undefined) body.on_fill = input.onFill;
+  if (!body.new_price && !body.delta_amount_to_sell && !body.new_expiration && body.on_fill === undefined) {
+    throw new Error('没有要修改的挂单字段');
+  }
+  return ['limit_order_update', body];
+}
+
+export function defaultOrderExpiration(): string {
+  return LIMIT_ORDER_EXPIRATION_MAX;
+}

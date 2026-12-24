@@ -1,0 +1,187 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { formatAmount } from '../../../../src/lib/amount';
+import { CapsuleTabs, DateTimeField, EmptyState, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { loadFull, assetsById } from '../lib/data';
+import { useT } from '../lib/i18n';
+import { localInputToChainTime, chainTimeToLocalInput } from '../lib/local-time';
+import {
+  buildLimitOrderCancel, buildLimitOrderCancelBatch, buildLimitOrderUpdate, filterOrders, isGridStrategyOrder,
+  orderPairKey, uniquePairs, type LiveOrder, type OrderKindFilter,
+} from '../lib/orders-board';
+import { useSession } from '../lib/session';
+
+export function OrdersPage() {
+  const t = useT();
+  const s = useSession();
+  const submitText = useSubmitText();
+  const [rows, setRows] = useState<LiveOrder[]>([]);
+  const [pair, setPair] = useState('all');
+  const [kind, setKind] = useState<OrderKindFilter>('all');
+  const [picked, setPicked] = useState<string[]>([]);
+  const [editId, setEditId] = useState('');
+  const [newSell, setNewSell] = useState('');
+  const [newReceive, setNewReceive] = useState('');
+  const [deltaSell, setDeltaSell] = useState('');
+  const [expiration, setExpiration] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reload = () => {
+    if (!s.viewed) { setRows([]); return; }
+    void loadFull(s.viewed.id).then(async (full) => {
+      const raw = (full.limit_orders as Array<Record<string, unknown>>) ?? [];
+      const ids = raw.flatMap((o) => {
+        const p = o.sell_price as { base?: { asset_id?: string }; quote?: { asset_id?: string } } | undefined;
+        return [String(p?.base?.asset_id ?? ''), String(p?.quote?.asset_id ?? '')];
+      });
+      const assets = await assetsById(ids);
+      setRows(raw.map((o) => {
+        const p = o.sell_price as { base?: { asset_id?: string; amount?: string }; quote?: { asset_id?: string; amount?: string } } | undefined;
+        const sellId = String(p?.base?.asset_id ?? '');
+        const recvId = String(p?.quote?.asset_id ?? '');
+        const sell = assets[sellId];
+        const recv = assets[recvId];
+        const sellSymbol = sell?.symbol ?? sellId;
+        const receiveSymbol = recv?.symbol ?? recvId;
+        return {
+          id: String(o.id ?? ''),
+          seller: String(o.seller ?? s.viewed!.id),
+          forSale: String(o.for_sale ?? p?.base?.amount ?? 0),
+          sellAsset: sellId,
+          sellSymbol,
+          sellPrecision: sell?.precision ?? 5,
+          receiveAsset: recvId,
+          receiveSymbol,
+          receivePrecision: recv?.precision ?? 5,
+          minReceive: String(p?.quote?.amount ?? 0),
+          expiration: String(o.expiration ?? ''),
+          pair: orderPairKey(sellSymbol, receiveSymbol),
+          grid: isGridStrategyOrder(o as { on_fill?: unknown }),
+          onFill: o.on_fill,
+        };
+      }));
+    }, (e) => setErr((e as Error).message));
+  };
+  useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
+
+  const shown = useMemo(() => filterOrders(rows, pair, kind), [rows, pair, kind]);
+  const pairs = uniquePairs(rows);
+  const editing = rows.find((r) => r.id === editId) ?? null;
+
+  const sign = async (ops: Array<[string, Record<string, unknown>]>) => {
+    if (!s.canSign) { setErr(s.signHint); return; }
+    setBusy(true); setErr(null);
+    try { await s.sign(ops); setPicked([]); setEditId(''); reload(); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="stack" data-testid="page-orders">
+      <section className="card stack">
+        <div className="page-head">
+          <div>
+            <h2>{t('挂单管理', 'Open orders')}</h2>
+            <p className="muted">{t('列出当前账户的活跃限价单。网格策略单带有链上 on_fill 标记，可跳到自定义区间仓位。', 'Lists this account’s live limit orders. Grid strategy orders carry an on-chain on_fill marker and can open the custom-range position.')}</p>
+          </div>
+        </div>
+        <div className="two-col">
+          <label className="amount-field">
+            <span className="amount-label">{t('交易对', 'Pair')}</span>
+            <span className="amount-box">
+              <select data-testid="orders-pair" value={pair} onChange={(e) => setPair(e.target.value)}>
+                <option value="all">{t('全部交易对', 'All pairs')}</option>
+                {pairs.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </span>
+          </label>
+          <div>
+            <div className="amount-label">{t('类型', 'Kind')}</div>
+            <CapsuleTabs value={kind} onChange={setKind} items={[['all', t('全部', 'All')], ['plain', t('仅普通挂单', 'Plain orders')], ['grid', t('仅网格单', 'Grid orders')]]} testid="orders-kind" />
+          </div>
+        </div>
+        {err ? <div className="banner bad">{err}</div> : null}
+        {shown.length === 0 ? <EmptyState text={t('没有符合筛选的挂单', 'No matching orders')} /> : (
+          <div className="gov-table-wrap">
+            <table className="gov-table" data-testid="orders-table">
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>{t('交易对', 'Pair')}</th>
+                  <th>{t('卖出', 'Sell')}</th>
+                  <th>{t('类型', 'Kind')}</th>
+                  <th>{t('到期', 'Expires')}</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((row) => (
+                  <tr key={row.id} data-testid="orders-row">
+                    <td><input type="checkbox" checked={picked.includes(row.id)} onChange={() => setPicked((cur) => cur.includes(row.id) ? cur.filter((id) => id !== row.id) : [...cur, row.id])} /></td>
+                    <td>{row.pair}<div className="small muted">{row.id}</div></td>
+                    <td>{formatAmount(row.forSale, row.sellPrecision)} {row.sellSymbol}</td>
+                    <td>
+                      {row.grid ? (
+                        <button type="button" className="ghost" data-testid="orders-grid-link" onClick={() => s.go('pools', { mode: 'custom' })}>{t('网格策略单', 'Grid order')}</button>
+                      ) : t('普通挂单', 'Plain order')}
+                    </td>
+                    <td>{row.expiration || '—'}</td>
+                    <td>
+                      <button type="button" className="ghost" data-testid="orders-edit" onClick={() => {
+                        setEditId(row.id);
+                        setNewSell(formatAmount(row.forSale, row.sellPrecision).replace(/,/g, ''));
+                        setNewReceive(formatAmount(row.minReceive, row.receivePrecision).replace(/,/g, ''));
+                        setDeltaSell('');
+                        setExpiration(row.expiration ? chainTimeToLocalInput(row.expiration) : '');
+                      }}>{t('修改', 'Edit')}</button>
+                      <button type="button" className="ghost" data-testid="orders-cancel" disabled={!s.canSign || busy} onClick={() => {
+                        if (!confirmAction(t('确认撤销这笔挂单？', 'Cancel this order?'))) return;
+                        void sign([buildLimitOrderCancel(s.viewed!.id, row.id)]);
+                      }}>{t('撤单', 'Cancel')}</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="actions">
+          <button type="button" className="primary" data-testid="orders-batch-cancel" disabled={!s.canSign || busy || !picked.length} onClick={() => {
+            if (!confirmAction(t(`确认撤销选中的 ${picked.length} 笔挂单？`, `Cancel ${picked.length} selected orders?`))) return;
+            void sign(buildLimitOrderCancelBatch(s.viewed!.id, picked));
+          }}>{s.propose.on ? submitText : t('批量撤单', 'Cancel selected')}</button>
+        </div>
+        <SubmitHint hint={!s.canSign ? s.signHint : null} />
+      </section>
+      {editing ? (
+        <section className="card stack" data-testid="orders-edit-form">
+          <h3>{t('修改挂单', 'Update order')} {editing.id}</h3>
+          <TextField label={t('新的卖出数量（改价）', 'New sell amount (price)')} value={newSell} onChange={setNewSell} testid="orders-new-sell" />
+          <TextField label={t('新的最少收到（改价）', 'New minimum receive (price)')} value={newReceive} onChange={setNewReceive} testid="orders-new-receive" />
+          <TextField label={t('增减卖出数量（可负）', 'Change sell amount (signed)')} value={deltaSell} onChange={setDeltaSell} testid="orders-delta" />
+          <DateTimeField label={t('新的到期时间', 'New expiration')} value={expiration} onChange={setExpiration} testid="orders-expiration" />
+          <div className="actions">
+            <button type="button" className="primary" data-testid="orders-update-go" disabled={!s.canSign || busy} onClick={() => {
+              try {
+                const op = buildLimitOrderUpdate({
+                  seller: s.viewed!.id,
+                  order: editing.id,
+                  sellAsset: editing.sellAsset,
+                  sellPrecision: editing.sellPrecision,
+                  receiveAsset: editing.receiveAsset,
+                  receivePrecision: editing.receivePrecision,
+                  newSell: newSell && newReceive ? newSell : '',
+                  newReceive: newSell && newReceive ? newReceive : '',
+                  deltaSell,
+                  newExpiration: expiration ? localInputToChainTime(expiration) : '',
+                });
+                void sign([op]);
+              } catch (e) { setErr((e as Error).message); }
+            }}>{submitText}</button>
+            <button type="button" className="ghost" onClick={() => setEditId('')}>{t('关闭', 'Close')}</button>
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
