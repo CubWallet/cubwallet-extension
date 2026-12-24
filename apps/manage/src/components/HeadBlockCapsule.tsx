@@ -18,8 +18,7 @@ import {
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 
-export function HeadBlockCapsule() {
-  const t = useT();
+export function useHeadBlock() {
   const { lang } = useLang();
   const s = useSession();
   const zh = lang !== 'en';
@@ -85,7 +84,13 @@ export function HeadBlockCapsule() {
   const label = formatHeadBlockLabel(shown.number, zh);
   const href = headBlockExplorerUrl(s.network, shown.number);
   const title = headBlockHoverTitle({ time: shown.time, stale: shown.stale || !s.chainReady, zh });
-  const className = `capsule head-block-capsule${shown.stale || !s.chainReady ? ' stale' : ''}`;
+  return { shown, label, href, title, stale: shown.stale || !s.chainReady };
+}
+
+export function HeadBlockCapsule() {
+  const t = useT();
+  const { shown, label, href, title, stale } = useHeadBlock();
+  const className = `capsule head-block-capsule${stale ? ' stale' : ''}`;
 
   if (href) {
     return (
@@ -109,3 +114,5 @@ export function HeadBlockCapsule() {
     </span>
   );
 }
+
+export { formatHeadBlockLabel };

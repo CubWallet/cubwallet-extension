@@ -49,8 +49,8 @@ describe('manage vesting board', () => {
     expect(page).toContain('data-testid="page-vesting"');
     expect(page).toContain("t('所需币天', 'Coin days required')");
     expect(page).toContain("t('提取', 'Claim')");
-    const app = readFileSync(join(__dirname, '../apps/manage/src/App.tsx'), 'utf8');
-    expect(app).toContain("id: 'vesting'");
+    const nav = readFileSync(join(__dirname, '../apps/manage/src/lib/nav.ts'), 'utf8');
+    expect(nav).toContain("id: 'vesting'");
     const overview = readFileSync(join(__dirname, '../apps/manage/src/pages/Overview.tsx'), 'utf8');
     expect(overview).toContain("s.go('vesting')");
   });

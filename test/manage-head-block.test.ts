@@ -147,11 +147,13 @@ describe('manage head block fetch', () => {
 });
 
 describe('manage head block UI wiring', () => {
-  it('places the capsule next to the node picker on both manage builds', () => {
+  it('places the merged chain capsule on both manage builds', () => {
     const app = read('../apps/manage/src/App.tsx');
-    expect(app).toContain('<NodePicker />');
-    expect(app).toContain('<HeadBlockCapsule />');
-    expect(app.indexOf('<HeadBlockCapsule />')).toBeGreaterThan(app.indexOf('<NodePicker />'));
+    expect(app).toContain('<ChainStatus />');
+    const chain = read('../apps/manage/src/components/ChainStatus.tsx');
+    expect(chain).toContain('data-testid="head-block"');
+    expect(chain).toContain('data-testid="chain-status"');
+    expect(chain).toContain('<NodePanel');
     const ui = read('../apps/manage/src/components/HeadBlockCapsule.tsx');
     expect(ui).toContain('data-testid="head-block"');
     expect(ui).toContain('fetchLatestHeadBlock');
@@ -161,12 +163,11 @@ describe('manage head block UI wiring', () => {
     expect(ui).toContain('chain.network === s.network');
     expect(ui).toContain('visibilitychange');
     const css = read('../apps/manage/src/styles.css');
-    expect(css).toContain('.head-block-capsule');
+    expect(css).toContain('.head-block-num');
     expect(css).toContain('tabular-nums');
     expect(css).toContain('var(--card)');
     expect(css).toContain('var(--ink)');
-    expect(css).toContain('flex-wrap: wrap');
-    expect(css).toContain('min-width: max-content');
+    expect(css).toContain('.chain-capsule');
     expect(css).toContain('max-width: 1360px');
   });
 });

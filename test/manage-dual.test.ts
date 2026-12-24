@@ -142,8 +142,10 @@ describe('manage dual-mode build and background wiring', () => {
     expect(wallet).toContain('MANAGE_RPC_TYPE');
     expect(wallet).toContain('window.bitshares');
     expect(wallet).not.toMatch(/privateKey|privHex|wif/i);
-    expect(app).toContain('copy-readonly-link');
-    expect(app).toContain('readonlyShareUrl');
+    expect(app).toContain('<PrefsMenu />');
+    const prefs = read('apps/manage/src/components/PrefsMenu.tsx');
+    expect(prefs).toContain('copy-readonly-link');
+    expect(prefs).toContain('readonlyShareUrl');
   });
 
   it('does not change extension permissions, host permissions, key or version', () => {
