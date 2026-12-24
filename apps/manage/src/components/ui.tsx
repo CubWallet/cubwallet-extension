@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { IdenticonMark } from '../../../../src/lib/identicon-mark';
+import { AssetIdenticonMark } from '../../../../src/lib/asset-identicon-mark';
 import { PATHS } from '../../../../src/ui/icon-paths';
-import { assetLogoUrl, letterColor } from '../lib/icons';
+import { assetLogoUrl } from '../lib/icons';
 import { searchAssets, type AssetRef } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { localTimeZoneLabel } from '../lib/local-time';
@@ -19,7 +20,7 @@ export function Icon({ name, size = 18 }: { name: string; size?: number }) {
 export function AssetIcon({ symbol, size = 36 }: { symbol: string; size?: number }) {
   const src = assetLogoUrl(symbol);
   if (src) return <img className="asset-icon" src={src} alt="" width={size} height={size} />;
-  return <span className="asset-icon letter" style={{ width: size, height: size, background: letterColor(symbol) }}>{(symbol || '?').slice(0, 1)}</span>;
+  return <AssetIdenticonMark symbol={symbol} size={size} />;
 }
 
 export function AccountAvatar({ name, size = 56 }: { name: string; size?: number }) {

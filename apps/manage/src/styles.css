@@ -211,7 +211,8 @@ a.head-block-capsule:hover { border-color: var(--accent); color: var(--accent); 
 .pos-row, .pick-row { grid-template-columns: auto 1fr auto; }
 .asset-row:hover, .pos-row:hover, .pick-row:hover, .pick-row.on { background: var(--hover); }
 .asset-icon { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: var(--card); }
-.asset-icon.letter { display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; }
+.asset-badge { display: inline-flex; flex: none; line-height: 0; border-radius: 28%; overflow: hidden; }
+.asset-badge svg, svg.asset-badge { display: block; border-radius: 28%; }
 .avatar { display: inline-flex; border-radius: 50%; overflow: hidden; flex: none; line-height: 0; }
 .avatar svg, svg.avatar { display: block; border-radius: 50%; }
 .row-title { font-weight: 650; }

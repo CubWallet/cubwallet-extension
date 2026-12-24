@@ -24,9 +24,3 @@ export function assetLogoUrl(symbol: string): string | null {
   }
   return null;
 }
-
-export function letterColor(symbol: string): string {
-  let hash = 0;
-  for (const ch of symbol) hash = (hash * 33 + ch.charCodeAt(0)) >>> 0;
-  return `hsl(${hash % 360} 52% 46%)`;
-}

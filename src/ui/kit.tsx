@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { IdenticonMark } from '../lib/identicon-mark';
+import { AssetIdenticonMark } from '../lib/asset-identicon-mark';
 import { assetIconUrl } from '../lib/asset-icons';
 import { useT } from './prefs';
 
@@ -27,11 +28,11 @@ export function Avatar({ name, size = 28 }: { name: string; size?: number }) {
   return <IdenticonMark name={name} size={size} testid="identicon" />;
 }
 
-/** Bundled logo by asset id/symbol, or a Jazzicon-style identicon of the symbol. */
+/** Bundled logo by asset id/symbol, or a squircle token badge of the symbol. */
 export function AssetIcon({ symbol, id, size = 28 }: { symbol: string; id?: string; size?: number }) {
   const src = assetIconUrl(symbol, id);
   if (src) return <img className="asset-logo" src={src} width={size} height={size} alt="" data-testid="asset-logo" data-symbol={symbol} />;
-  return <Avatar name={symbol} size={size} />;
+  return <AssetIdenticonMark symbol={symbol} size={size} testid="asset-identicon" />;
 }
 
 /** Same certified seal as CubWallet Trade (`Verified` in apps/trade). Used next to a whitelisted asset symbol. */
