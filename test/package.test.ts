@@ -15,9 +15,9 @@ const read = (p: string) => readFileSync(join(root, p), 'utf8');
 
 describe('release packaging names (MetaMask-style)', () => {
   it('builds chrome / firefox zip names from the version', () => {
-    expect(releaseZipNames('0.70.0')).toEqual({
-      chrome: 'cubwallet-chrome-0.70.0.zip',
-      firefox: 'cubwallet-firefox-0.70.0.zip',
+    expect(releaseZipNames('0.71.0')).toEqual({
+      chrome: 'cubwallet-chrome-0.71.0.zip',
+      firefox: 'cubwallet-firefox-0.71.0.zip',
     });
   });
 
@@ -25,9 +25,9 @@ describe('release packaging names (MetaMask-style)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cubwallet-pkg-'));
     const pkg = join(dir, 'package.json');
     const manifest = join(dir, 'manifest.json');
-    writeFileSync(pkg, JSON.stringify({ version: '0.70.0' }));
-    writeFileSync(manifest, JSON.stringify({ version: '0.70.0' }));
-    expect(resolveReleaseVersion({ packageJsonPath: pkg, distManifestPath: manifest })).toBe('0.70.0');
+    writeFileSync(pkg, JSON.stringify({ version: '0.71.0' }));
+    writeFileSync(manifest, JSON.stringify({ version: '0.71.0' }));
+    expect(resolveReleaseVersion({ packageJsonPath: pkg, distManifestPath: manifest })).toBe('0.71.0');
 
     writeFileSync(manifest, JSON.stringify({ version: '0.64.0' }));
     expect(() => resolveReleaseVersion({ packageJsonPath: pkg, distManifestPath: manifest })).toThrow(
@@ -37,12 +37,12 @@ describe('release packaging names (MetaMask-style)', () => {
 
   it('formats SHA256SUMS like sha256sum text mode', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cubwallet-sum-'));
-    const file = join(dir, 'cubwallet-chrome-0.70.0.zip');
+    const file = join(dir, 'cubwallet-chrome-0.71.0.zip');
     writeFileSync(file, 'zip-bytes');
     const hash = sha256File(file);
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    const sums = formatSha256Sums([{ hash, name: 'cubwallet-chrome-0.70.0.zip' }]);
-    expect(sums).toBe(`${hash}  cubwallet-chrome-0.70.0.zip\n`);
+    const sums = formatSha256Sums([{ hash, name: 'cubwallet-chrome-0.71.0.zip' }]);
+    expect(sums).toBe(`${hash}  cubwallet-chrome-0.71.0.zip\n`);
   });
 
   it('package script and current docs use versioned zip names and SHA256SUMS', () => {
