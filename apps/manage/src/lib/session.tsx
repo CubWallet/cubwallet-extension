@@ -31,6 +31,7 @@ interface Session {
   chainError: string | null;
   txNote: string | null;
   txPending: boolean;
+  txError: string | null;
   go: (section: Section, extra?: Partial<ManageRoute>) => void;
   setAccountQuery: (q: string) => Promise<void>;
   setNetwork: (n: NetworkId) => void;
@@ -69,6 +70,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [chainError, setChainError] = useState<string | null>(null);
   const [txNote, setTxNote] = useState<string | null>(null);
   const [txPending, setTxPending] = useState(false);
+  const [txError, setTxError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [autoRefresh, setAutoRefreshState] = useState(true);
@@ -254,6 +256,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     if (!viewed || connected.id !== viewed.id) throw new Error('当前查看的账户与已连接账户不一致，只能只读查看。');
     if (walletNetwork && walletNetwork !== network) throw new Error('钱包当前网络与本页不一致，请先在钱包中切换网络。');
     setTxNote(null);
+    setTxError(null);
     setTxPending(true);
     try {
       let toSend: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]> = ops;
@@ -280,6 +283,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       bump({ fresh: true });
       setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
       return r.txid;
+    } catch (e) {
+      setTxError((e as Error).message || String(e));
+      throw e;
     } finally {
       setTxPending(false);
     }
@@ -308,9 +314,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<Session>(() => ({
     route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork,
-    node, nodeLatencyMs, pinnedNode, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, probeNodes, switchNode, connect, sign,
+    node, nodeLatencyMs, pinnedNode, chainReady, chainError, txNote, txPending, txError, go, setAccountQuery, setNetwork, probeNodes, switchNode, connect, sign,
     refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency,
-  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, nodeLatencyMs, pinnedNode, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, probeNodes, switchNode, connect, sign, refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency]);
+  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, nodeLatencyMs, pinnedNode, chainReady, chainError, txNote, txPending, txError, go, setAccountQuery, setNetwork, probeNodes, switchNode, connect, sign, refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

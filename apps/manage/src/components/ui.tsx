@@ -41,7 +41,7 @@ export function Donut({ slices, size = 148 }: { slices: { label: string; value: 
   let offset = 0;
   return (
     <svg className="donut" width={size} height={size} viewBox="0 0 120 120" aria-hidden="true">
-      <circle cx="60" cy="60" r={r} fill="none" stroke="#eef1f6" strokeWidth="14" />
+      <circle cx="60" cy="60" r={r} fill="none" stroke="var(--line)" strokeWidth="14" />
       {total > 0 ? slices.filter((s) => s.value > 0).map((s) => {
         const len = (s.value / total) * c;
         const el = <circle key={s.label} cx="60" cy="60" r={r} fill="none" stroke={s.color} strokeWidth="14" strokeDasharray={`${len} ${c - len}`} strokeDashoffset={-offset} transform="rotate(-90 60 60)" />;

@@ -161,10 +161,11 @@ describe('manage flow pages', () => {
     expect(overview).not.toContain("t('锁仓票', 'Tickets')} ${formatAmount(lockedBts, 5)} BTS");
     expect(overview).not.toContain("t('总估值包含锁仓票中的 BTS。'");
     const app = read('../apps/manage/src/App.tsx');
-    expect(app).toContain('data-testid="currency-select"');
     expect(app).toContain('className="top-right"');
-    expect(app).toContain('<option value="USD">USD</option>');
-    expect(app).toContain('<option value="CNY">CNY</option>');
+    const prefs = read('../apps/manage/src/components/PrefsMenu.tsx');
+    expect(prefs).toContain('data-testid="currency-select"');
+    expect(prefs).toContain('USD');
+    expect(prefs).toContain('CNY');
     const session = read('../apps/manage/src/lib/session.tsx');
     expect(session).toContain('readStoredCurrency');
     expect(session).toContain('setCurrency');
