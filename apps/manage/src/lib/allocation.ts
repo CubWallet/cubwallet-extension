@@ -63,12 +63,21 @@ async function fiatOf(rows: Array<AssetRef & { amount: string }>, currency: Fiat
   return priced?.rows.reduce((s, r) => s + (r.fiat ?? 0), 0) ?? 0;
 }
 
-async function shareSupply(shareId: string): Promise<bigint> {
-  const [asset] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [shareId]);
-  const dynId = String(asset?.dynamic_asset_data_id ?? '');
-  if (!dynId) return 0n;
-  const [dyn] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [dynId]);
-  return BigInt(String(dyn?.current_supply ?? 0));
+async function shareSupplies(shareIds: string[]): Promise<Map<string, bigint>> {
+  const uniq = [...new Set(shareIds.filter((id) => /^1\.3\.\d+$/.test(id)))];
+  const out = new Map<string, bigint>();
+  if (!uniq.length) return out;
+  const assets = await chain.db<Array<Record<string, unknown> | null>>('get_assets', uniq);
+  const dynIds = (assets || []).map((a) => String(a?.dynamic_asset_data_id ?? '')).filter(Boolean);
+  const dyns = dynIds.length ? await chain.db<Array<Record<string, unknown> | null>>('get_objects', dynIds) : [];
+  (assets || []).forEach((asset) => {
+    if (!asset?.id) return;
+    const dynId = String(asset.dynamic_asset_data_id ?? '');
+    const dynIndex = dynIds.indexOf(dynId);
+    const dyn = dynIndex >= 0 ? dyns[dynIndex] : null;
+    out.set(String(asset.id), BigInt(String(dyn?.current_supply ?? 0)));
+  });
+  return out;
 }
 
 export async function loadAllocation(accountId: string, overview: OverviewData, currency: Fiat, ticketFiat: number | null): Promise<{ slices: AllocationSlice[]; total: number }> {
@@ -76,11 +85,7 @@ export async function loadAllocation(accountId: string, overview: OverviewData, 
   const availableRows = overview.balances.filter((b) => !shareIds.has(b.id));
   const availableFiat = await fiatOf(availableRows, currency);
 
-  const poolRows: Array<AssetRef & { amount: string }> = [];
-  for (const pool of overview.pools) {
-    const converted = await convertPool(pool);
-    poolRows.push(...converted);
-  }
+  const poolRows = await convertPools(overview.pools);
   const poolFiat = await fiatOf(poolRows, currency);
 
   const orderRows = overview.orders.map((o) => ({
@@ -123,20 +128,26 @@ export async function loadAllocation(accountId: string, overview: OverviewData, 
   return splitAllocation({ availableFiat, poolFiat, orderFiat, smartcoinFiat, vestingFiat, ticketFiat: tickets });
 }
 
-async function convertPool(pool: PoolShareRow): Promise<Array<AssetRef & { amount: string }>> {
+async function convertPools(pools: PoolShareRow[]): Promise<Array<AssetRef & { amount: string }>> {
+  if (!pools.length) return [];
   try {
-    const [obj] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [pool.poolId]);
-    const supply = await shareSupply(pool.share.id);
-    const converted = poolShareUnderlying({
-      shares: BigInt(pool.shares || '0'),
-      supply,
-      balanceA: BigInt(String(obj?.balance_a ?? 0)),
-      balanceB: BigInt(String(obj?.balance_b ?? 0)),
+    const objs = await chain.db<Array<Record<string, unknown> | null>>('get_objects', pools.map((p) => p.poolId));
+    const supplies = await shareSupplies(pools.map((p) => p.share.id));
+    const rows: Array<AssetRef & { amount: string }> = [];
+    pools.forEach((pool, i) => {
+      const obj = objs?.[i];
+      const converted = poolShareUnderlying({
+        shares: BigInt(pool.shares || '0'),
+        supply: supplies.get(pool.share.id) ?? 0n,
+        balanceA: BigInt(String(obj?.balance_a ?? 0)),
+        balanceB: BigInt(String(obj?.balance_b ?? 0)),
+      });
+      rows.push(
+        { ...pool.assetA, amount: converted.amountA.toString() },
+        { ...pool.assetB, amount: converted.amountB.toString() },
+      );
     });
-    return [
-      { ...pool.assetA, amount: converted.amountA.toString() },
-      { ...pool.assetB, amount: converted.amountB.toString() },
-    ];
+    return rows;
   } catch {
     return [];
   }

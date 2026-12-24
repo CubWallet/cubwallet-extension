@@ -3,12 +3,14 @@ import { NETWORKS, type NetworkId } from '../../../../src/lib/networks';
 import { chain } from './chain';
 import { lookupAccount, type AccountRef } from './data';
 import { manageHash, readRoute, writeRoute, type ManageRoute, type Section } from './router';
-import { chainInfo, connectedAccounts, requestAccounts, signAndBroadcast, waitForProvider, type Account, type NamedOp, type Provider } from './wallet';
+import { chainInfo, connectedAccounts, getProvider, requestAccounts, signAndBroadcast, waitForProvider, type Account, type NamedOp, type Provider } from './wallet';
 import type { Operation as ChainOp } from '../../../../src/lib/ops';
 import { EMPTY_PROPOSE, wrapAsProposal, type ProposeDraft } from './propose';
 import { loadProposalParams } from './proposal-data';
-import { persistCurrency, readStoredCurrency, type Fiat } from './valuation';
+import { persistCurrency, readStoredCurrency, resetTickerCache, type Fiat } from './valuation';
 import { LIVE_REFRESH_MS, isDocumentHidden, shouldAutoRefresh } from './live-refresh';
+import type { NodeProbe } from './chain';
+import { builtinNodes, readPinnedNode } from './node-pref';
 
 interface Session {
   route: ManageRoute;
@@ -23,6 +25,8 @@ interface Session {
   signHint: string | null;
   walletNetwork: NetworkId | null;
   node: string;
+  nodeLatencyMs: number | null;
+  pinnedNode: string | null;
   chainReady: boolean;
   chainError: string | null;
   txNote: string | null;
@@ -30,10 +34,12 @@ interface Session {
   go: (section: Section, extra?: Partial<ManageRoute>) => void;
   setAccountQuery: (q: string) => Promise<void>;
   setNetwork: (n: NetworkId) => void;
+  probeNodes: () => Promise<NodeProbe[]>;
+  switchNode: (url: string | null) => Promise<void>;
   connect: () => Promise<void>;
   sign: (ops: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]>) => Promise<string>;
   refreshKey: number;
-  bump: () => void;
+  bump: (opts?: { fresh?: boolean }) => void;
   lastUpdated: number | null;
   autoRefresh: boolean;
   setAutoRefresh: (on: boolean) => void;
@@ -57,6 +63,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [connecting, setConnecting] = useState(false);
   const [walletNetwork, setWalletNetwork] = useState<NetworkId | null>(null);
   const [node, setNode] = useState('');
+  const [nodeLatencyMs, setNodeLatencyMs] = useState<number | null>(null);
+  const [pinnedNode, setPinnedNode] = useState<string | null>(() => readPinnedNode(readRoute().network ?? 'mainnet'));
   const [chainReady, setChainReady] = useState(false);
   const [chainError, setChainError] = useState<string | null>(null);
   const [txNote, setTxNote] = useState<string | null>(null);
@@ -64,7 +72,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [refreshKey, setRefreshKey] = useState(0);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
   const [autoRefresh, setAutoRefreshState] = useState(true);
-  const bump = useCallback(() => {
+  const bump = useCallback((opts?: { fresh?: boolean }) => {
+    if (opts?.fresh) {
+      chain.invalidateVolatile();
+      resetTickerCache();
+    } else {
+      chain.invalidateDynamic();
+    }
     setRefreshKey((k) => k + 1);
     setLastUpdated(Date.now());
   }, []);
@@ -102,10 +116,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [route.network, network]);
 
   useEffect(() => {
-    chain.onStatus = (s) => { setNode(s.node); setChainReady(s.connected); };
+    chain.onStatus = (s) => { setNode(s.node); setNodeLatencyMs(s.latencyMs); setChainReady(s.connected); };
     chain.setNetwork(network);
+    setPinnedNode(readPinnedNode(network));
     setChainError(null);
-    void chain.db('get_dynamic_global_properties').then(() => { setChainReady(true); setChainError(null); }, (e) => setChainError((e as Error).message));
+    void (async () => {
+      const p = getProvider();
+      if (p) {
+        const info = await chainInfo(p).catch(() => null);
+        if (info) chain.setWalletNode(info.node ?? null, info.network);
+      }
+      await chain.db('get_dynamic_global_properties').then(() => { setChainReady(true); setChainError(null); }, (e) => setChainError((e as Error).message));
+    })();
   }, [network]);
 
   useEffect(() => {
@@ -117,10 +139,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setWalletStatus(p ? 'ready' : 'none');
       if (!p) return;
       const info = await chainInfo(p).catch(() => null);
-      if (info && alive) setWalletNetwork(info.network);
+      if (info && alive) {
+        setWalletNetwork(info.network);
+        chain.setWalletNode(info.node ?? null, info.network);
+      }
       const accs = await connectedAccounts(p).catch(() => [] as Account[]);
       if (alive && accs[0]) setConnected(accs[0]);
-      p.on('chainChanged', () => void chainInfo(p).then((i) => { setWalletNetwork(i.network); }).catch(() => {}));
+      p.on('chainChanged', () => void chainInfo(p).then((i) => { setWalletNetwork(i.network); chain.setWalletNode(i.node ?? null, i.network); }).catch(() => {}));
       p.on('accountsChanged', (d) => {
         const list = Array.isArray(d) ? d as Account[] : [];
         setConnected(list[0] ?? null);
@@ -160,8 +185,21 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const setNetwork = useCallback((n: NetworkId) => {
     setNetworkState(n);
+    setPinnedNode(readPinnedNode(n));
     writeRoute({ ...route, account: viewed?.name ?? route.account, network: n }, true);
   }, [route, viewed]);
+
+  const probeNodes = useCallback(() => chain.probeNodes([...new Set([...(pinnedNode ? [pinnedNode] : []), ...builtinNodes(network)])]), [network, pinnedNode]);
+  const switchNode = useCallback(async (url: string | null) => {
+    setChainError(null);
+    try {
+      await chain.usePinnedNode(url);
+      setPinnedNode(url);
+      bump({ fresh: true });
+    } catch (e) {
+      setChainError((e as Error).message);
+    }
+  }, [bump]);
 
   const connect = useCallback(async () => {
     if (!provider) return;
@@ -171,6 +209,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       setConnected(accs[0] ?? null);
       const info = await chainInfo(provider);
       setWalletNetwork(info.network);
+      chain.setWalletNode(info.node ?? null, info.network);
       const keepNetwork = route.network ?? network;
       if (accs[0] && !route.account) writeRoute({ ...route, account: accs[0].name, network: keepNetwork }, true);
     } finally { setConnecting(false); }
@@ -220,7 +259,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const now = await chain.db<Record<string, unknown>>('get_dynamic_global_properties').catch(() => null);
         if (Number(now?.head_block_number ?? 0) > startHead) break;
       }
-      bump();
+      bump({ fresh: true });
       setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
       return r.txid;
     } finally {
@@ -251,9 +290,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<Session>(() => ({
     route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork,
-    node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign,
+    node, nodeLatencyMs, pinnedNode, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, probeNodes, switchNode, connect, sign,
     refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency,
-  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency]);
+  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, nodeLatencyMs, pinnedNode, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, probeNodes, switchNode, connect, sign, refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

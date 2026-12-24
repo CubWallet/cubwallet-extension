@@ -28,10 +28,11 @@ export function waitForProvider(ms = 1500): Promise<Provider | null> {
   });
 }
 
-export async function chainInfo(p: Provider): Promise<{ chainId: string; network: NetworkId; mainnet: boolean }> {
-  const r = await p.request({ method: 'bts_chainId' }) as { chainId: string; network: string };
+export async function chainInfo(p: Provider): Promise<{ chainId: string; network: NetworkId; mainnet: boolean; node?: string }> {
+  const r = await p.request({ method: 'bts_chainId' }) as { chainId: string; network: string; node?: string; url?: string };
   const network: NetworkId = r.chainId === NETWORKS.testnet.chainId || r.network === 'testnet' ? 'testnet' : 'mainnet';
-  return { chainId: r.chainId, network, mainnet: network === 'mainnet' };
+  const node = typeof r.node === 'string' && r.node ? r.node : (typeof r.url === 'string' && r.url ? r.url : undefined);
+  return { chainId: r.chainId, network, mainnet: network === 'mainnet', ...(node ? { node } : {}) };
 }
 
 export const connectedAccounts = (p: Provider): Promise<Account[]> => p.request({ method: 'bts_accounts' }) as Promise<Account[]>;

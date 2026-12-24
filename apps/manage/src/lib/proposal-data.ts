@@ -49,6 +49,23 @@ export async function loadProposalParams(): Promise<{ maxLifetime: number; commi
   };
 }
 
+export async function countOpenProposals(accountId: string): Promise<number> {
+  const related = new Set<string>([accountId]);
+  try {
+    const refs = await chain.db<string[]>('get_account_references', accountId);
+    for (const id of (refs ?? []).slice(0, PROPOSAL_REF_LIMIT)) related.add(String(id));
+  } catch { /* optional */ }
+  const byId = new Set<string>();
+  await mapPool([...related], PROPOSAL_FETCH_CONCURRENCY, async (id) => {
+    try {
+      for (const p of await chain.db<Array<Record<string, unknown>>>('get_proposed_transactions', id)) {
+        if (p?.id) byId.add(String(p.id));
+      }
+    } catch { /* keep counting the rest */ }
+  });
+  return byId.size;
+}
+
 export async function loadProposals(accountId: string): Promise<{ items: ManageProposal[]; error?: string }> {
   const related = new Set<string>([accountId]);
   try {

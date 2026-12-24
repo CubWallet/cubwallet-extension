@@ -31,7 +31,7 @@ export function ProposalsPage() {
 
   const reload = () => {
     if (!s.viewed) { setItems([]); setLoading(false); return; }
-    setLoading(true);
+    if (!items.length) setLoading(true);
     void loadProposals(s.viewed.id).then((r) => { setItems(r.items); setWarn(r.error ?? null); }, (e) => setErr((e as Error).message)).finally(() => setLoading(false));
   };
   useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
