@@ -19,7 +19,7 @@ python3 -m http.server 8080      # 然后打开 http://localhost:8080/
 npx serve -l 8080 .              # 然后打开 http://localhost:8080/
 ```
 
-前提:桌面版 Chrome 已经加载了扩展(`dist/` 或解压后的 `release/cubwallet-extension.zip`),钱包已创建,并且添加了一个**带私钥**的账户(观察账户不能签名)。
+前提:桌面版 Chrome 已经加载了扩展(`dist/` 或解压后的 `release/cubwallet-chrome-<版本号>.zip`),钱包已创建,并且添加了一个**带私钥**的账户(观察账户不能签名)。
 
 ## 功能
 
