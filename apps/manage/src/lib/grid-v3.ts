@@ -20,12 +20,16 @@
 import { LIMIT_ORDER_EXPIRATION_MAX } from '../../../../src/lib/limit-order';
 
 export const GRID_CATALOG = 'cubwallet.grid.v1';
+/** Dedicated catalog key that stores the account's historical max position seq. */
+export const GRID_SEQ_KEY = 'last_seq';
 export const GRID_PRICE_PRECISION = 12;
 export const GRID_MIN_CELLS = 2;
 export const GRID_MAX_CELLS = 30;
 export const GRID_MARK_ORIGIN = 4_200_000_000;
 export const GRID_MARK_LIMIT = 4_294_000_000;
 export const GRID_SIZE_PERCENT = 10_000;
+/** On-chain `on_fill.spread_percent` is uint16. */
+export const GRID_MAX_SPREAD_BPS = 65_535;
 
 const TEXT = new TextEncoder();
 const TEXT_DEC = new TextDecoder('utf-8', { fatal: true });
@@ -113,6 +117,14 @@ export interface GridConfig {
   maxPrice?: string;
 }
 
+/** Persistent per-account counter. Survives 100% exits so seq never rewinds. */
+export interface GridSeqRecord {
+  v: 1;
+  app: 'cubwallet';
+  kind: 'grid_seq';
+  last_seq: number;
+}
+
 export interface GridPosition {
   id: string;
   seq: number;
@@ -164,11 +176,87 @@ export function formatPrice(scaled: bigint): string {
   return (neg ? '-' : '') + int + (frac ? `.${frac}` : '');
 }
 
-export function gridPrice(minScaled: bigint, maxScaled: bigint, gridN: number, index: number): bigint {
+function bigintPow(base: bigint, exp: number): bigint {
+  let result = 1n;
+  let b = base;
+  let e = exp;
+  while (e > 0) {
+    if (e & 1) result *= b;
+    b *= b;
+    e >>= 1;
+  }
+  return result;
+}
+
+/** Floor integer n-th root, then round to nearest. */
+function integerNthRoot(value: bigint, n: number): bigint {
+  if (n <= 1 || value < 2n) return value;
+  let bits = 0;
+  for (let v = value; v > 0n; v >>= 1n) bits += 1;
+  let x = 1n << BigInt(Math.ceil(bits / n));
+  if (x < 1n) x = 1n;
+  const nBig = BigInt(n);
+  const n1 = BigInt(n - 1);
+  for (;;) {
+    const denom = bigintPow(x, n - 1);
+    if (denom === 0n) break;
+    const y = (n1 * x + value / denom) / nBig;
+    if (y >= x) break;
+    x = y;
+  }
+  while (bigintPow(x + 1n, n) <= value) x += 1n;
+  while (x > 0n && bigintPow(x, n) > value) x -= 1n;
+  const lo = bigintPow(x, n);
+  const hi = bigintPow(x + 1n, n);
+  return hi - value < value - lo ? x + 1n : x;
+}
+
+/** Geometric ladder: index 0 = min, index gridN-1 = max, strictly increasing. */
+export function gridLadder(minScaled: bigint, maxScaled: bigint, gridN: number): bigint[] {
   if (gridN < GRID_MIN_CELLS || gridN > GRID_MAX_CELLS) throw new Error(`格数须在 ${GRID_MIN_CELLS} 到 ${GRID_MAX_CELLS} 之间`);
-  if (index < 0 || index >= gridN) throw new Error('格子编号超出范围');
   if (maxScaled <= minScaled) throw new Error('最高价必须高于最低价');
-  return minScaled + ((maxScaled - minScaled) * BigInt(index)) / BigInt(gridN);
+  const prices = Array.from({ length: gridN }, () => 0n);
+  prices[0] = minScaled;
+  prices[gridN - 1] = maxScaled;
+  const steps = gridN - 1;
+  for (let i = 1; i < steps; i++) {
+    const product = bigintPow(minScaled, steps - i) * bigintPow(maxScaled, i);
+    prices[i] = integerNthRoot(product, steps);
+  }
+  for (let i = 1; i < gridN; i++) {
+    if (prices[i]! <= prices[i - 1]!) prices[i] = prices[i - 1]! + 1n;
+  }
+  prices[gridN - 1] = maxScaled;
+  for (let i = gridN - 2; i >= 1; i--) {
+    if (prices[i]! >= prices[i + 1]!) prices[i] = prices[i + 1]! - 1n;
+  }
+  if (prices[1]! <= minScaled) {
+    throw new Error('价格区间太窄，无法按当前格数排出严格递增的等比网格');
+  }
+  return prices;
+}
+
+export function gridPrice(minScaled: bigint, maxScaled: bigint, gridN: number, index: number): bigint {
+  if (index < 0 || index >= gridN) throw new Error('格子编号超出范围');
+  return gridLadder(minScaled, maxScaled, gridN)[index]!;
+}
+
+/** Neighbor used for take-profit: adjacent cell, or one geometric step beyond a one-sided edge. */
+export function gridNeighborPrice(minScaled: bigint, maxScaled: bigint, gridN: number, index: number, side: 'sell' | 'buy'): bigint {
+  const prices = gridLadder(minScaled, maxScaled, gridN);
+  const price = prices[index]!;
+  if (side === 'sell') {
+    if (index > 0) return prices[index - 1]!;
+    const next = prices[1]!;
+    let below = next > 0n ? (price * minScaled) / next : 0n;
+    if (below <= 0n || below >= price) below = price > 1n ? price - 1n : 1n;
+    return below;
+  }
+  if (index < gridN - 1) return prices[index + 1]!;
+  const prev = prices[gridN - 2]!;
+  let above = prev > 0n ? (price * maxScaled) / prev : price + 1n;
+  if (above <= price) above = price + 1n;
+  return above;
 }
 
 /** Base raw amount sold or bought for one grid, given a constant quote amount. Price is quote per base. */
@@ -190,7 +278,7 @@ export function quoteForBase(baseRaw: bigint, priceScaled: bigint, basePrecision
 /** Chain take-profit: reverse min_to_receive after a full fill, size 100%. */
 export function takeProfitReceive(sellRaw: bigint, receiveRaw: bigint, spreadPercent: number): bigint {
   if (sellRaw <= 0n || receiveRaw <= 0n) throw new Error('挂单数量必须大于 0');
-  if (!Number.isInteger(spreadPercent) || spreadPercent <= 0 || spreadPercent > 0xffff) throw new Error('止盈价差必须大于 0');
+  if (!Number.isInteger(spreadPercent) || spreadPercent <= 0 || spreadPercent > GRID_MAX_SPREAD_BPS) throw new Error('止盈价差必须大于 0');
   // ~price has base=receiveRaw, quote=sellRaw. Multiplying by 10000/(10000+spread) scales base/quote.
   const base = receiveRaw * 10000n;
   const quote = sellRaw * BigInt(10000 + spreadPercent);
@@ -198,18 +286,44 @@ export function takeProfitReceive(sellRaw: bigint, receiveRaw: bigint, spreadPer
   return (receiveRaw * quote + base - 1n) / base;
 }
 
+function absDiff(a: bigint, b: bigint): bigint {
+  return a > b ? a - b : b - a;
+}
+
 export function spreadForNeighbor(sellRaw: bigint, receiveRaw: bigint, neighborSellRaw: bigint): number {
-  let best = 1;
-  let bestDiff: bigint | null = null;
-  for (let spread = 1; spread <= 5000; spread++) {
-    const got = takeProfitReceive(sellRaw, receiveRaw, spread);
-    const diff = got > neighborSellRaw ? got - neighborSellRaw : neighborSellRaw - got;
-    if (bestDiff == null || diff < bestDiff) {
-      best = spread;
-      bestDiff = diff;
-      if (diff === 0n) break;
+  if (sellRaw <= 0n || receiveRaw <= 0n) return 1;
+  const target = neighborSellRaw > 0n ? neighborSellRaw : 1n;
+  const estimate = Number((target * 10000n) / sellRaw) - 10000;
+  let lo = 1;
+  let hi = GRID_MAX_SPREAD_BPS;
+  if (Number.isFinite(estimate)) {
+    const mid = Math.min(GRID_MAX_SPREAD_BPS, Math.max(1, Math.round(estimate)));
+    lo = Math.max(1, mid - 8);
+    hi = Math.min(GRID_MAX_SPREAD_BPS, mid + 8);
+    const loGot = takeProfitReceive(sellRaw, receiveRaw, lo);
+    const hiGot = takeProfitReceive(sellRaw, receiveRaw, hi);
+    if (loGot > target) {
+      lo = 1;
     }
-    if (got < neighborSellRaw && bestDiff != null && diff > bestDiff) break;
+    if (hiGot < target) {
+      hi = GRID_MAX_SPREAD_BPS;
+    }
+  }
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const got = takeProfitReceive(sellRaw, receiveRaw, mid);
+    if (got < target) lo = mid + 1;
+    else hi = mid;
+  }
+  let best = lo;
+  let bestDiff = absDiff(takeProfitReceive(sellRaw, receiveRaw, best), target);
+  for (const cand of [lo - 1, lo + 1]) {
+    if (cand < 1 || cand > GRID_MAX_SPREAD_BPS) continue;
+    const diff = absDiff(takeProfitReceive(sellRaw, receiveRaw, cand), target);
+    if (diff < bestDiff) {
+      best = cand;
+      bestDiff = diff;
+    }
   }
   return best;
 }
@@ -225,13 +339,62 @@ export function shortGridId(id: string): string {
   return (hex.slice(0, 6) || '000000').toLowerCase();
 }
 
-export function nextGridSeq(configs: Array<{ seq?: number }>): number {
+export function formatGridNftLabel(accountName: string | null | undefined, seq: number): string {
+  const name = String(accountName ?? '').trim();
+  const n = Number.isInteger(Number(seq)) && Number(seq) > 0 ? Number(seq) : 1;
+  return name ? `${name} #${n}` : `#${n}`;
+}
+
+export function parseGridSeqValue(value: unknown): number {
+  if (value == null) return 0;
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isInteger(n) && n > 0 ? n : 0;
+    }
+    try { parsed = JSON.parse(trimmed); } catch { return 0; }
+  }
+  if (typeof parsed === 'number' && Number.isInteger(parsed) && parsed > 0) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    const n = Number((parsed as { last_seq?: unknown }).last_seq);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+export function maxGridSeq(values: Iterable<number | string | undefined | null>): number {
   let max = 0;
-  for (const row of configs) {
-    const n = Number(row.seq);
+  for (const value of values) {
+    const n = Number(value);
     if (Number.isInteger(n) && n > max) max = n;
   }
-  return max + 1;
+  return max;
+}
+
+export function resolveGridLastSeq(input: {
+  counter?: number;
+  historicalSeqs?: Array<number | undefined | null>;
+  activeSeqs?: Array<number | undefined | null>;
+}): number {
+  return maxGridSeq([
+    input.counter,
+    ...(input.historicalSeqs ?? []),
+    ...(input.activeSeqs ?? []),
+  ]);
+}
+
+export function nextGridSeq(configs: Array<{ seq?: number }>, lastSeq = 0): number {
+  return resolveGridLastSeq({
+    counter: lastSeq,
+    activeSeqs: configs.map((row) => row.seq),
+  }) + 1;
+}
+
+export function buildGridSeqRecord(lastSeq: number): GridSeqRecord {
+  const n = Number.isInteger(lastSeq) && lastSeq > 0 ? lastSeq : 1;
+  return { v: 1, app: 'cubwallet', kind: 'grid_seq', last_seq: n };
 }
 
 function rawOr(value: unknown, fallback: string): string {
@@ -387,13 +550,13 @@ export function planGrid(input: {
     if (price > current) side = 'sell';
     else if (price < current) side = 'buy';
     else if (emptyIndex < 0) emptyIndex = i;
-    const neighborIndex = side === 'sell' ? Math.max(0, i - 1) : side === 'buy' ? Math.min(gridN - 1, i + 1) : i;
-    const neighborPrice = gridPrice(minScaled, maxScaled, gridN, neighborIndex);
     let spread = 1;
     if (side === 'sell') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'sell');
       const neighborBase = baseForQuote(quoteRaw, neighborPrice, input.base.precision, input.quote.precision);
       spread = spreadForNeighbor(baseRaw, quoteRaw, neighborBase);
     } else if (side === 'buy') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'buy');
       const neighborQuote = quoteForBase(baseRaw, neighborPrice, input.base.precision, input.quote.precision);
       spread = spreadForNeighbor(quoteRaw, baseRaw, neighborQuote > quoteRaw ? neighborQuote : quoteRaw + 1n);
     }
@@ -493,12 +656,11 @@ export function planGridFromDeposits(input: {
   for (let i = 0; i < gridN; i++) {
     const price = gridPrice(minScaled, maxScaled, gridN, i);
     const side = sides[i]!;
-    const neighborIndex = side === 'sell' ? Math.max(0, i - 1) : side === 'buy' ? Math.min(gridN - 1, i + 1) : i;
-    const neighborPrice = gridPrice(minScaled, maxScaled, gridN, neighborIndex);
     let sellAmount = 0n;
     let receiveAmount = 0n;
     let spread = 1;
     if (side === 'sell') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'sell');
       sellAmount = sellShares[sellCursor++]!;
       receiveAmount = quoteForBase(sellAmount, price, input.base.precision, input.quote.precision);
       let neighborBase = sellAmount;
@@ -506,6 +668,7 @@ export function planGridFromDeposits(input: {
       spread = spreadForNeighbor(sellAmount, receiveAmount, neighborBase > 0n ? neighborBase : 1n);
       needBase += sellAmount;
     } else if (side === 'buy') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'buy');
       sellAmount = buyShares[buyCursor++]!;
       receiveAmount = baseForQuote(sellAmount, price, input.base.precision, input.quote.precision);
       let neighborQuote = sellAmount;
@@ -587,27 +750,54 @@ export function buildGridConfig(plan: GridPlan, id: string, created = Math.floor
   };
 }
 
-export function encodeGridStorage(config: GridConfig, remove = false): string {
+export function encodeGridStorage(config: GridConfig, remove = false, extra?: { lastSeq?: number }): string {
+  const entries: Array<{ key: string; value: string | null }> = [
+    { key: config.id, value: remove ? null : JSON.stringify(config) },
+  ];
+  const lastSeq = extra?.lastSeq;
+  if (!remove && Number.isInteger(lastSeq) && (lastSeq as number) > 0) {
+    entries.push({ key: GRID_SEQ_KEY, value: JSON.stringify(buildGridSeqRecord(lastSeq as number)) });
+  }
   return bytesToHex(packStorage({
     remove,
     catalog: GRID_CATALOG,
-    entries: [{ key: config.id, value: remove ? null : JSON.stringify(config) }],
+    entries,
   }));
 }
 
-export function decodeGridStorage(hex: string): { catalog: string; remove: boolean; id: string; config: GridConfig | null } | null {
+export function decodeGridStorage(hex: string): {
+  catalog: string;
+  remove: boolean;
+  id: string;
+  config: GridConfig | null;
+  lastSeq: number;
+  entries: Array<{ key: string; value: string | null }>;
+} | null {
   try {
     const map = unpackStorage(hexToBytes(hex));
-    const entry = map.entries[0];
-    if (!entry) return null;
+    if (!map.entries.length) return null;
+    let id = map.entries[0]!.key;
     let config: GridConfig | null = null;
-    if (entry.value) {
-      const parsed = JSON.parse(entry.value) as GridConfig;
-      if (parsed?.kind === 'grid' && parsed.app === 'cubwallet' && parsed.id === entry.key) {
-        config = normalizeGridConfig(parsed).config;
+    let lastSeq = 0;
+    for (const entry of map.entries) {
+      if (entry.key === GRID_SEQ_KEY) {
+        lastSeq = Math.max(lastSeq, parseGridSeqValue(entry.value));
+        continue;
       }
+      if (!entry.value) {
+        if (!config) id = entry.key;
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(entry.value) as GridConfig;
+        if (parsed?.kind === 'grid' && parsed.app === 'cubwallet' && parsed.id === entry.key) {
+          config = normalizeGridConfig(parsed).config;
+          id = entry.key;
+          lastSeq = Math.max(lastSeq, Number(config.seq) || 0);
+        }
+      } catch { /* skip unrelated values */ }
     }
-    return { catalog: map.catalog, remove: map.remove, id: entry.key, config };
+    return { catalog: map.catalog, remove: map.remove, id, config, lastSeq, entries: map.entries };
   } catch {
     return null;
   }
@@ -642,7 +832,7 @@ export function buildGridOperations(plan: GridPlan, accountId: string, config: G
     payer: accountId,
     required_auths: [],
     id: 0,
-    data: encodeGridStorage(config),
+    data: encodeGridStorage(config, false, { lastSeq: config.seq ?? 1 }),
   }]);
   return ops;
 }

@@ -1,18 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, plainAmount } from '../../../../src/lib/amount';
+import { GridOrderBook } from '../components/grid-order-book';
 import { AmountField, AssetPickerField, CapsuleTabs, EmptyState, SubmitHint, confirmAction, useSubmitText } from '../components/ui';
 import { lookupAsset, type AssetRef } from '../lib/data';
-import { estimateGridFees, loadAccountAssetBalances, loadGridConfigs, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { estimateGridFees, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
 import { gridNftDataUri } from '../lib/grid-nft';
-import { isGridNftPreview, previewGridPositions } from '../lib/grid-preview';
+import { GRID_PREVIEW_ACCOUNT, isGridNftPreview, previewGridPositions } from '../lib/grid-preview';
 import {
-  GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, buildGridConfig, buildGridOperations,
-  computeGridEarnings, decreaseGridOperations, deleteGridOperations, groupOrdersByGrid,
+  GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, averageSpreadBps, buildGridConfig, buildGridOperations,
+  computeGridEarnings, decreaseGridOperations, deleteGridOperations, formatGridNftLabel, groupOrdersByGrid,
   inPriceRange, increaseGridOperations, lockedFromOrders, newGridId, nextGridSeq,
   normalizeGridConfig, planGridFromDeposits, planRemainingGrid, previewDecrease, rangeRatio,
   scaledPriceText, type GridConfig, type GridPlan, type GridPosition, type LiveGridOrder,
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
+import { formatDisplayPrice } from '../lib/pool-add';
 import { useSession } from '../lib/session';
 import { formatMoney, loadFiatPrices } from '../lib/valuation';
 
@@ -25,6 +27,7 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
   const creating = s.route.mode === 'custom-create';
   const detailId = /^[0-9a-f]{32}$/.test(s.route.pool) ? s.route.pool : '';
   const [configs, setConfigs] = useState<GridConfig[]>([]);
+  const [lastSeq, setLastSeq] = useState(0);
   const [orders, setOrders] = useState<LiveGridOrder[]>([]);
   const [symbols, setSymbols] = useState<Record<string, AssetRef>>({});
   const [prices, setPrices] = useState<Record<string, string>>({});
@@ -36,6 +39,7 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
     if (preview) {
       const mock = previewGridPositions();
       setConfigs(mock.positions.map((p) => p.config));
+      setLastSeq(mock.lastSeq);
       setOrders(mock.orders);
       setBalances(mock.balances);
       setPrices({ '1.3.0/1.3.113': mock.price });
@@ -45,12 +49,13 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
       });
       return;
     }
-    if (!s.viewed) { setConfigs([]); setOrders([]); setBalances({}); return; }
-    void Promise.all([loadGridConfigs(s.viewed.id), loadLiveGridOrders(s.viewed.id), loadAccountAssetBalances(s.viewed.id)]).then(([c, o, b]) => {
-      setConfigs(c);
+    if (!s.viewed) { setConfigs([]); setLastSeq(0); setOrders([]); setBalances({}); return; }
+    void Promise.all([loadGridAccountState(s.viewed.id), loadLiveGridOrders(s.viewed.id), loadAccountAssetBalances(s.viewed.id)]).then(([state, o, b]) => {
+      setConfigs(state.configs);
+      setLastSeq(state.lastSeq);
       setOrders(o);
       setBalances(b);
-    }).catch(() => { setConfigs([]); setOrders([]); setBalances({}); });
+    }).catch(() => { setConfigs([]); setLastSeq(0); setOrders([]); setBalances({}); });
   }, [s.viewed?.id, s.network, s.refreshKey, preview]);
 
   useEffect(() => {
@@ -105,9 +110,10 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
   const openList = () => s.go('pools', { mode: 'custom', pool: '' });
   const openCreate = () => s.go('pools', { mode: 'custom-create', pool: '' });
   const openDetail = (id: string) => s.go('pools', { mode: 'custom', pool: id });
+  const accountName = preview ? GRID_PREVIEW_ACCOUNT : (s.viewed?.name ?? '');
 
   if (creating) {
-    return <CreatePositionForm usedMarks={[...orders.map((o) => o.mark), ...configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i))]} nextSeq={nextGridSeq(configs)} balances={balances} onBack={openList} preview={preview} />;
+    return <CreatePositionForm usedMarks={[...orders.map((o) => o.mark), ...configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i))]} nextSeq={nextGridSeq(configs, lastSeq)} accountName={accountName} balances={balances} onBack={openList} preview={preview} />;
   }
 
   const selected = positions.find((p) => p.id === detailId) ?? null;
@@ -121,6 +127,7 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
         price={prices[`${selected.pair.assetA}/${selected.pair.assetB}`] ?? ''}
         balances={balances}
         fiat={fiat}
+        accountName={accountName}
         onBack={openList}
         preview={preview}
         err={err}
@@ -167,13 +174,13 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
             return (
               <button key={position.id} type="button" className="nft-card" data-testid="grid-nft-card" onClick={() => openDetail(position.id)}>
                 <img className="nft-art" alt="" src={gridNftDataUri({
-                  seq: position.seq, shortId: position.shortId,
+                  seq: position.seq, shortId: position.shortId, accountName,
                   pair: `${base?.symbol ?? position.pair.assetA}/${quote?.symbol ?? position.pair.assetB}`,
                   minPrice: position.minPrice, maxPrice: position.maxPrice,
                   gridCount: position.gridCount, spreadBps: position.spreadBps, inRange,
                 })} />
                 <div className="nft-meta">
-                  <div className="row-title">{base?.symbol ?? position.pair.assetA}/{quote?.symbol ?? position.pair.assetB} · #{position.seq}</div>
+                  <div className="row-title" data-testid="grid-nft-seq">{base?.symbol ?? position.pair.assetA}/{quote?.symbol ?? position.pair.assetB} · {formatGridNftLabel(accountName, position.seq)}</div>
                   <div className="row-sub">{t('总估值', 'Value')} {formatMoney(value, s.currency)}</div>
                   <div className="row-sub">{t('锁定', 'Locked')} {formatAmount(locked.amountA, base?.precision ?? 5)} {base?.symbol ?? ''} · {formatAmount(locked.amountB, quote?.precision ?? 4)} {quote?.symbol ?? ''}</div>
                   <div className="row-sub">{t('网格收益', 'Grid PnL')} {excess || '—'}</div>
@@ -188,8 +195,8 @@ export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
   );
 }
 
-function CreatePositionForm({ usedMarks, nextSeq, balances, onBack, preview }: {
-  usedMarks: number[]; nextSeq: number; balances: Record<string, string>; onBack: () => void; preview: boolean;
+function CreatePositionForm({ usedMarks, nextSeq, accountName, balances, onBack, preview }: {
+  usedMarks: number[]; nextSeq: number; accountName: string; balances: Record<string, string>; onBack: () => void; preview: boolean;
 }) {
   const t = useT();
   const s = useSession();
@@ -209,15 +216,30 @@ function CreatePositionForm({ usedMarks, nextSeq, balances, onBack, preview }: {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (preview) {
+      setBase({ id: '1.3.0', symbol: 'BTS', precision: 5 });
+      setQuote({ id: '1.3.113', symbol: 'CNY', precision: 4 });
+      return;
+    }
     void Promise.all([lookupAsset('BTS'), lookupAsset('CNY')]).then(([a, b]) => {
       if (a) setBase({ id: a.id, symbol: a.symbol, precision: a.precision });
       if (b) setQuote({ id: b.id, symbol: b.symbol, precision: b.precision });
     }).catch(() => {});
-  }, [s.network]);
+  }, [s.network, preview]);
 
   useEffect(() => {
     if (!base || !quote) return;
     setCurrentPrice('');
+    if (preview) {
+      const price = previewGridPositions().price;
+      setCurrentPrice(price);
+      const n = Number(price);
+      if (n > 0) {
+        setMinPrice(trim(n * 0.8));
+        setMaxPrice(trim(n * 1.2));
+      }
+      return;
+    }
     void loadPairPrice(base, quote).then((price) => {
       if (!price) return;
       setCurrentPrice(price);
@@ -227,7 +249,7 @@ function CreatePositionForm({ usedMarks, nextSeq, balances, onBack, preview }: {
         setMaxPrice(trim(n * 1.2));
       }
     }).catch(() => {});
-  }, [base?.id, quote?.id, s.network]);
+  }, [base?.id, quote?.id, s.network, preview]);
 
   useEffect(() => {
     setPlan(null);
@@ -270,7 +292,8 @@ function CreatePositionForm({ usedMarks, nextSeq, balances, onBack, preview }: {
           <AssetPickerField label={t('资产 A', 'Asset A')} value={base} onChange={setBase} testid="grid-base" exclude={quote?.id} />
           <AssetPickerField label={t('资产 B', 'Asset B')} value={quote} onChange={setQuote} testid="grid-quote" exclude={base?.id} />
         </div>
-        <p className="muted" data-testid="grid-current-price">{base && quote ? t(`当前价格：1 ${base.symbol} = ${currentPrice || '—'} ${quote.symbol}`, `Current price: 1 ${base.symbol} = ${currentPrice || '—'} ${quote.symbol}`) : t('请选择交易对', 'Choose a pair')}</p>
+        <p className="muted" data-testid="grid-current-price" title={currentPrice || undefined}>{base && quote ? t(`当前价格：1 ${base.symbol} = ${currentPrice ? formatDisplayPrice(currentPrice) : '—'} ${quote.symbol}`, `Current price: 1 ${base.symbol} = ${currentPrice ? formatDisplayPrice(currentPrice) : '—'} ${quote.symbol}`) : t('请选择交易对', 'Choose a pair')}</p>
+        <p className="nft-seq" data-testid="grid-nft-preview-seq">{t('仓位编号', 'Position id')} {formatGridNftLabel(accountName, nextSeq)}</p>
         <div className="two-col">
           <AmountField label={t('最低价', 'Min price')} value={minPrice} onChange={setMinPrice} testid="grid-min" />
           <AmountField label={t('最高价', 'Max price')} value={maxPrice} onChange={setMaxPrice} testid="grid-max" />
@@ -284,27 +307,31 @@ function CreatePositionForm({ usedMarks, nextSeq, balances, onBack, preview }: {
         {planErr ? <div className="banner bad">{planErr}</div> : null}
         {plan ? (
           <>
+            <div className="nft-detail-hero" data-testid="grid-nft-create-preview">
+              <img className="nft-art" alt="" src={gridNftDataUri({
+                seq: nextSeq, shortId: 'preview', accountName,
+                pair: `${plan.base.symbol}/${plan.quote.symbol}`,
+                minPrice: plan.minPrice, maxPrice: plan.maxPrice,
+                gridCount: plan.gridN, spreadBps: averageSpreadBps(plan), inRange: true,
+              })} />
+              <div className="stack">
+                <div className="row-title">{formatGridNftLabel(accountName, nextSeq)}</div>
+                <p className="muted" title={`${plan.minPrice} – ${plan.maxPrice}`}>{plan.base.symbol}/{plan.quote.symbol} · {formatDisplayPrice(plan.minPrice)} – {formatDisplayPrice(plan.maxPrice)}</p>
+              </div>
+            </div>
             <div className="grid-stats" data-testid="grid-preview-stats">
               <div className="grid-stat"><span className="muted">{t('需要', 'Need')} {plan.base.symbol}</span><b>{formatAmount(plan.needBase, plan.base.precision)}</b></div>
               <div className="grid-stat"><span className="muted">{t('需要', 'Need')} {plan.quote.symbol}</span><b>{formatAmount(plan.needQuote, plan.quote.precision)}</b></div>
               <div className="grid-stat"><span className="muted">{t('预估手续费', 'Estimated fee')}</span><b>{feeRaw ? `${formatAmount(feeRaw, 5)} BTS` : t('计算中', 'Calculating')}</b></div>
             </div>
             <div className="pool-table-wrap">
-              <table className="grid-preview" data-testid="grid-preview">
-                <thead><tr><th>#</th><th>{t('价格', 'Price')}</th><th>{t('方向', 'Side')}</th><th>{t('卖出', 'Sell')}</th><th>{t('买入', 'Receive')}</th><th>{t('价差', 'Spread')}</th></tr></thead>
-                <tbody>
-                  {plan.cells.map((cell) => (
-                    <tr key={cell.index}>
-                      <td>{cell.index + 1}</td>
-                      <td>{shortPrice(cell.price)}</td>
-                      <td className={cell.side === 'sell' ? 'grid-side-sell' : cell.side === 'buy' ? 'grid-side-buy' : ''}>{cell.side === 'sell' ? t('卖出', 'Sell') : cell.side === 'buy' ? t('买入', 'Buy') : t('空档', 'Empty')}</td>
-                      <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.sellAmount, cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
-                      <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.receiveAmount, cell.side === 'buy' ? plan.base.precision : plan.quote.precision)} ${cell.side === 'buy' ? plan.base.symbol : plan.quote.symbol}`}</td>
-                      <td>{cell.side === 'empty' ? '—' : `${cell.spreadPercent} bps`}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <GridOrderBook
+                plan={plan}
+                currentPrice={currentPrice}
+                inverted={false}
+                unit={quote?.symbol ?? ''}
+                t={t}
+              />
             </div>
           </>
         ) : null}
@@ -318,9 +345,9 @@ function CreatePositionForm({ usedMarks, nextSeq, balances, onBack, preview }: {
   );
 }
 
-function PositionDetail({ position, orders, symbols, price, balances, fiat, onBack, preview, err, setErr }: {
+function PositionDetail({ position, orders, symbols, price, balances, fiat, accountName, onBack, preview, err, setErr }: {
   position: GridPosition; orders: LiveGridOrder[]; symbols: Record<string, AssetRef>; price: string;
-  balances: Record<string, string>; fiat: Record<string, number | null>; onBack: () => void; preview: boolean;
+  balances: Record<string, string>; fiat: Record<string, number | null>; accountName: string; onBack: () => void; preview: boolean;
   err: string | null; setErr: (v: string | null) => void;
 }) {
   const t = useT();
@@ -414,12 +441,12 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
     <div className="stack" data-testid="grid-nft-detail">
       <section className="card">
         <div className="page-head">
-          <h3>{t('仓位 NFT', 'Position NFT')} #{position.seq}</h3>
+          <h3 data-testid="grid-nft-detail-title">{t('仓位 NFT', 'Position NFT')} {formatGridNftLabel(accountName, position.seq)}</h3>
           <button type="button" className="ghost" data-testid="grid-nft-back" onClick={onBack}>{t('返回列表', 'Back to list')}</button>
         </div>
         <div className="nft-detail-hero">
           <img className="nft-art large" alt="" data-testid="grid-nft-art" src={gridNftDataUri({
-            seq: position.seq, shortId: position.shortId,
+            seq: position.seq, shortId: position.shortId, accountName,
             pair: `${base?.symbol ?? ''}/${quote?.symbol ?? ''}`,
             minPrice: position.minPrice, maxPrice: position.maxPrice,
             gridCount: position.gridCount, spreadBps: position.spreadBps, inRange,
@@ -431,7 +458,7 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
               <div className="range-fill" style={{ width: `${Math.round(ratio * 100)}%` }} />
               <span className="range-marker" style={{ left: `${Math.round(ratio * 100)}%` }} />
             </div>
-            <div className="row-sub">{scaledPriceText(position.config.min_price)} – {scaledPriceText(position.config.max_price)} · {position.gridCount} {t('格', 'cells')} · {position.spreadBps} bps</div>
+            <div className="row-sub nft-seq" data-testid="grid-nft-detail-seq">{formatGridNftLabel(accountName, position.seq)} · {scaledPriceText(position.config.min_price)} – {scaledPriceText(position.config.max_price)} · {position.gridCount} {t('格', 'cells')} · {position.spreadBps} bps</div>
             <div className="grid-stats">
               <div className="grid-stat"><span className="muted">{t('当前估值', 'Current value')}</span><b>{formatMoney(value, s.currency)}</b></div>
               <div className="grid-stat"><span className="muted">{t('锁定', 'Locked')} {base?.symbol}</span><b>{formatAmount(locked.amountA, base?.precision ?? 5)}</b></div>
@@ -467,22 +494,14 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
                 <table className="grid-preview">
                   <thead><tr><th>ID</th><th>{t('方向', 'Side')}</th><th>{t('价格', 'Price')}</th><th>{t('数量', 'Amount')}</th></tr></thead>
                   <tbody>
-                    {orders.map((o) => {
-                      const sellBase = o.sellAsset === position.pair.assetA;
-                      const sellPrec = sellBase ? (base?.precision ?? 5) : (quote?.precision ?? 4);
-                      const recvPrec = sellBase ? (quote?.precision ?? 4) : (base?.precision ?? 5);
-                      const px = Number(o.sellAmount) > 0 ? (sellBase
-                        ? (Number(o.receiveAmount) / 10 ** recvPrec) / (Number(o.sellAmount) / 10 ** sellPrec)
-                        : (Number(o.sellAmount) / 10 ** sellPrec) / (Number(o.receiveAmount) / 10 ** recvPrec)) : 0;
-                      return (
-                        <tr key={o.id}>
-                          <td>{o.id}</td>
-                          <td>{sellBase ? t('卖出 A', 'Sell A') : t('买入 A', 'Buy A')}</td>
-                          <td>{px ? shortPrice(String(px)) : '—'}</td>
-                          <td>{formatAmount(o.sellAmount, sellPrec)} {sellBase ? base?.symbol : quote?.symbol}</td>
-                        </tr>
-                      );
-                    })}
+                    <LiveOrderRows
+                      orders={orders}
+                      assetA={position.pair.assetA}
+                      base={base}
+                      quote={quote}
+                      price={price}
+                      t={t}
+                    />
                   </tbody>
                 </table>
               </div>
@@ -539,6 +558,54 @@ function fiatValue(amountA: string, base: AssetRef | undefined, amountB: string,
   return (pa ?? 0) * a + (pb ?? 0) * b;
 }
 
+function LiveOrderRows({ orders, assetA, base, quote, price, t }: {
+  orders: LiveGridOrder[];
+  assetA: string;
+  base?: AssetRef;
+  quote?: AssetRef;
+  price: string;
+  t: (zh: string, en: string) => string;
+}) {
+  const rows = orders.map((o) => {
+    const sellBase = o.sellAsset === assetA;
+    const sellPrec = sellBase ? (base?.precision ?? 5) : (quote?.precision ?? 4);
+    const recvPrec = sellBase ? (quote?.precision ?? 4) : (base?.precision ?? 5);
+    const px = Number(o.sellAmount) > 0 ? (sellBase
+      ? (Number(o.receiveAmount) / 10 ** recvPrec) / (Number(o.sellAmount) / 10 ** sellPrec)
+      : (Number(o.sellAmount) / 10 ** sellPrec) / (Number(o.receiveAmount) / 10 ** recvPrec)) : 0;
+    return { o, sellBase, sellPrec, px };
+  }).sort((a, b) => b.px - a.px);
+  const market = Number(price);
+  const out: React.ReactNode[] = [];
+  let placed = false;
+  for (const row of rows) {
+    if (!placed && Number.isFinite(market) && row.px > 0 && row.px < market) {
+      out.push(
+        <tr key="market" className="grid-market" data-testid="grid-market-row">
+          <td colSpan={4} title={price}>{t('当前市价', 'Market')} {formatDisplayPrice(price)} {quote?.symbol ?? ''}</td>
+        </tr>,
+      );
+      placed = true;
+    }
+    out.push(
+      <tr key={row.o.id} className={row.sellBase ? 'grid-row-sell' : 'grid-row-buy'}>
+        <td>{row.o.id}</td>
+        <td className={row.sellBase ? 'grid-side-sell' : 'grid-side-buy'}>{row.sellBase ? t('卖出 A', 'Sell A') : t('买入 A', 'Buy A')}</td>
+        <td title={row.px ? String(row.px) : undefined}>{row.px ? formatDisplayPrice(String(row.px)) : '—'}</td>
+        <td>{formatAmount(row.o.sellAmount, row.sellPrec)} {row.sellBase ? base?.symbol : quote?.symbol}</td>
+      </tr>,
+    );
+  }
+  if (!placed && price) {
+    out.push(
+      <tr key="market" className="grid-market" data-testid="grid-market-row">
+        <td colSpan={4} title={price}>{t('当前市价', 'Market')} {formatDisplayPrice(price)} {quote?.symbol ?? ''}</td>
+      </tr>,
+    );
+  }
+  return <>{out}</>;
+}
+
 function parseMaybe(text: string, precision: number): bigint {
   const t = text.trim();
   if (!t) return 0n;
@@ -556,10 +623,4 @@ function signedAmount(raw: string, precision: number): string {
 
 function trim(n: number): string {
   return n.toFixed(8).replace(/0+$/, '').replace(/\.$/, '');
-}
-
-function shortPrice(price: string): string {
-  const n = Number(price);
-  if (!Number.isFinite(n)) return price;
-  return trim(n);
 }

@@ -1,17 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { quoteDeposit } from '../../../../src/lib/swap';
+import { GridOrderBook } from '../components/grid-order-book';
 import { AmountField, AssetIcon, AssetPickerField, SubmitHint, useSubmitText } from '../components/ui';
 import { loadPool, lookupAsset, type AssetRef, type PoolChoice } from '../lib/data';
-import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridConfigs, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { GRID_PREVIEW_ACCOUNT, isGridNftPreview, previewGridPositions } from '../lib/grid-preview';
 import {
   GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, buildGridConfig, buildGridOperations,
-  newGridId, nextGridSeq, planGridFromDeposits, type GridPlan,
+  formatGridNftLabel, newGridId, nextGridSeq, planGridFromDeposits, type GridPlan,
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
 import {
-  amountInputHint, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair,
-  gridSideCounts, gridSpread, invertPriceText, listPoolsForPair, nudgePrice, offsetPercent, percentAmountText,
+  amountInputHint, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair, formatDisplayPrice,
+  gridSideCounts, gridSpread, listPoolsForPair, nudgePrice, offsetPercent, percentAmountText,
   presetRangeCanonical, priceToSlider, pricesFromOffsets, rangeFromPreset, reserveCoreFee, sliderToPrice, sliderWindow,
   v2ApplyPercent, v2DepositQuote, v2Insufficient, v2OtherAmount, v2PoolPrice, v2SyncAfterRefresh, v3ApplyPercent,
   v3LinkedDeposit, v3SyncAfterRefresh, type ExactField,
@@ -75,6 +77,8 @@ export function PoolAddWizard({
   const [feeReserved, setFeeReserved] = useState(false);
   const [v2FeeRaw, setV2FeeRaw] = useState<string | null>(null);
   const sliderWinRef = useRef<{ min: number; max: number } | null>(null);
+  const preview = isGridNftPreview();
+  const accountName = preview ? GRID_PREVIEW_ACCOUNT : (s.viewed?.name ?? '');
 
   const pairPools = useMemo(() => (assetA && assetB ? listPoolsForPair(pools, assetA.id, assetB.id) : []), [pools, assetA, assetB]);
   const native = useMemo(() => {
@@ -89,24 +93,37 @@ export function PoolAddWizard({
 
   useEffect(() => {
     if (initialA || initialB) return;
+    if (preview) {
+      setAssetA({ id: '1.3.0', symbol: 'BTS', precision: 5 });
+      setAssetB({ id: '1.3.113', symbol: 'CNY', precision: 4 });
+      return;
+    }
     void Promise.all([lookupAsset('BTS'), lookupAsset('CNY')]).then(([a, b]) => {
       if (a) setAssetA({ id: a.id, symbol: a.symbol, precision: a.precision });
       if (b) setAssetB({ id: b.id, symbol: b.symbol, precision: b.precision });
     }).catch(() => {});
-  }, [s.network, initialA, initialB]);
+  }, [s.network, initialA, initialB, preview]);
 
   useEffect(() => {
+    if (preview) { setBalances(previewGridPositions().balances); return; }
     if (!s.viewed) { setBalances({}); return; }
     void loadAccountAssetBalances(s.viewed.id).then(setBalances).catch(() => setBalances({}));
-  }, [s.viewed?.id, s.network, s.refreshKey]);
+  }, [s.viewed?.id, s.network, s.refreshKey, preview]);
 
   useEffect(() => {
+    if (preview) {
+      const mock = previewGridPositions();
+      setUsedMarks([...mock.orders.map((o) => o.mark), ...mock.positions.flatMap((p) => Array.from({ length: p.gridCount }, (_, i) => p.markerBase + i))]);
+      setNextSeq(nextGridSeq(mock.positions.map((p) => p.config), mock.lastSeq));
+      setBalances(mock.balances);
+      return;
+    }
     if (!s.viewed) { setUsedMarks([]); setNextSeq(1); return; }
-    void Promise.all([loadGridConfigs(s.viewed.id), loadLiveGridOrders(s.viewed.id)]).then(([configs, orders]) => {
-      setUsedMarks([...orders.map((o) => o.mark), ...configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i))]);
-      setNextSeq(nextGridSeq(configs));
+    void Promise.all([loadGridAccountState(s.viewed.id), loadLiveGridOrders(s.viewed.id)]).then(([state, orders]) => {
+      setUsedMarks([...orders.map((o) => o.mark), ...state.configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i))]);
+      setNextSeq(nextGridSeq(state.configs, state.lastSeq));
     }).catch(() => { setUsedMarks([]); setNextSeq(1); });
-  }, [s.viewed?.id, s.network, s.refreshKey]);
+  }, [s.viewed?.id, s.network, s.refreshKey, preview]);
 
   useEffect(() => {
     if (!native || !s.viewed) { setPoolRow(null); return; }
@@ -125,13 +142,17 @@ export function PoolAddWizard({
 
   useEffect(() => {
     if (!assetA || !assetB) { setCurrentPrice(''); return; }
+    if (preview) {
+      setCurrentPrice(previewGridPositions().price);
+      return;
+    }
     void loadPairPrice(assetA, assetB).then((price) => {
       if (price) setCurrentPrice(price);
       else if (poolRow) setCurrentPrice(v2PoolPrice(poolRow.pool, assetA, assetB));
     }).catch(() => {
       if (poolRow && assetA && assetB) setCurrentPrice(v2PoolPrice(poolRow.pool, assetA, assetB));
     });
-  }, [assetA?.id, assetB?.id, s.network, s.refreshKey, poolRow]);
+  }, [assetA?.id, assetB?.id, s.network, s.refreshKey, poolRow, preview]);
 
   useEffect(() => {
     if (rangeTouched || !currentPrice || protocol !== 'v3') return;
@@ -468,11 +489,11 @@ export function PoolAddWizard({
                 <span className="icons"><AssetIcon symbol={assetA?.symbol ?? ''} size={28} /><AssetIcon symbol={assetB?.symbol ?? ''} size={28} /></span>
                 <div>
                   <div className="row-title">{assetA?.symbol}/{assetB?.symbol}</div>
-                  <div className="row-sub">{protocol === 'v2' ? t('V2 全区间', 'V2 full range') : t('V3 自定义区间', 'V3 custom range')}</div>
+                  <div className="row-sub">{protocol === 'v2' ? t('V2 全区间', 'V2 full range') : `${t('V3 自定义区间', 'V3 custom range')} · ${formatGridNftLabel(accountName, nextSeq)}`}</div>
                 </div>
               </div>
               <div className="uni-summary-price">
-                <span data-testid="wizard-live-price">{assetA && assetB ? (inverted ? `1 ${assetB.symbol} = ${displayPrice || '—'} ${assetA.symbol}` : `1 ${assetA.symbol} = ${displayPrice || '—'} ${assetB.symbol}`) : '—'}</span>
+                <span data-testid="wizard-live-price" title={displayPrice || undefined}>{assetA && assetB ? (inverted ? `1 ${assetB.symbol} = ${displayPrice ? formatDisplayPrice(displayPrice) : '—'} ${assetA.symbol}` : `1 ${assetA.symbol} = ${displayPrice ? formatDisplayPrice(displayPrice) : '—'} ${assetB.symbol}`) : '—'}</span>
                 <button type="button" className="ghost" data-testid="price-invert" onClick={() => setInverted((v) => !v)}>{t('反转价格', 'Invert price')}</button>
                 <button type="button" className="ghost" data-testid="wizard-edit-step1" onClick={() => setStep(1)}>{t('编辑', 'Edit')}</button>
               </div>
@@ -583,20 +604,13 @@ export function PoolAddWizard({
                     </button>
                     {showOrders ? (
                       <div className="pool-table-wrap">
-                        <table className="grid-preview" data-testid="grid-preview">
-                          <thead><tr><th>#</th><th>{t('价格', 'Price')}</th><th>{t('方向', 'Side')}</th><th>{t('数量', 'Amount')}</th><th>{t('价差', 'Spread')}</th></tr></thead>
-                          <tbody>
-                            {plan.cells.map((cell) => (
-                              <tr key={cell.index}>
-                                <td>{cell.index + 1}</td>
-                                <td>{inverted ? invertPriceText(cell.price) : cell.price}</td>
-                                <td>{cell.side === 'sell' ? t('卖出', 'Sell') : cell.side === 'buy' ? t('买入', 'Buy') : t('空档', 'Empty')}</td>
-                                <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.sellAmount, cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
-                                <td>{cell.side === 'empty' ? '—' : `${cell.spreadPercent} bps`}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                        <GridOrderBook
+                          plan={plan}
+                          currentPrice={currentPrice}
+                          inverted={inverted}
+                          unit={inverted ? (assetA?.symbol ?? '') : (assetB?.symbol ?? '')}
+                          t={t}
+                        />
                       </div>
                     ) : null}
                     <p className="small muted">{t('预估手续费', 'Estimated fee')} {feeRaw ? `${formatAmount(feeRaw, 5)} BTS` : t('计算中', 'Calculating')}</p>
@@ -644,18 +658,27 @@ function DepositCard({ label, symbol, value, onChange, balance, onPct, testid, s
 function PriceCard({ title, value, unit, offset, onChange, onNudge, testid }: {
   title: string; value: string; unit: string; offset: string; onChange: (v: string) => void; onNudge: (d: 1 | -1) => void; testid: string;
 }) {
-  const [draft, setDraft] = useState(value);
+  const [draft, setDraft] = useState(value ? formatDisplayPrice(value) : value);
+  const [focused, setFocused] = useState(false);
   const incomplete = draft === '' || draft === '.' || /^-?\d*\.$/.test(draft) || !(Number(draft) > 0);
   useEffect(() => {
-    if (!incomplete) setDraft(value);
-    else if (!draft) setDraft(value);
-  }, [value]);
+    if (focused) return;
+    if (!incomplete) setDraft(value ? formatDisplayPrice(value) : value);
+    else if (!draft) setDraft(value ? formatDisplayPrice(value) : value);
+  }, [value, focused]);
   return (
     <div className="price-card">
       <div className="deposit-head"><span>{title}</span><span className="muted">{offset || '—'}</span></div>
       <div className="price-nudge">
         <button type="button" className="ghost" data-testid={`${testid}-minus`} onClick={() => onNudge(-1)}>−</button>
-        <input data-testid={testid} value={draft} onChange={(e) => {
+        <input data-testid={testid} title={value || undefined} value={draft} onFocus={(e) => {
+          setFocused(true);
+          setDraft(value);
+          e.currentTarget.select();
+        }} onBlur={() => {
+          setFocused(false);
+          if (Number(draft) > 0) setDraft(formatDisplayPrice(draft));
+        }} onChange={(e) => {
           const next = e.target.value.trim();
           setDraft(next);
           if (Number(next) > 0) onChange(next);

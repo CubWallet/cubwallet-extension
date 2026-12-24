@@ -198,12 +198,13 @@ describe('refresh guards and grid storage', () => {
       .toEqual(['1.11.3', '1.11.2', '1.11.1']);
   });
 
-  it('does not scan account history when get_storage_info returns an empty list', async () => {
+  it('returns no live configs when storage is empty, and still scans history for seq recovery', async () => {
     call.mockImplementation(async (api: string, method: string) => {
       if (api === 'custom_operations' && method === 'get_storage_info') return [];
+      if (api === 'history' && method === 'get_account_history') return [];
       throw new Error(`unexpected ${api}.${method}`);
     });
     await expect(loadGridConfigs('1.2.9')).resolves.toEqual([]);
-    expect(call.mock.calls.some((c) => c[1] === 'get_account_history')).toBe(false);
+    expect(call.mock.calls.some((c) => c[1] === 'get_account_history')).toBe(true);
   });
 });

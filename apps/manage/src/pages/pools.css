@@ -20,6 +20,52 @@
 .grid-preview th, .grid-preview td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; }
 .grid-side-sell { color: var(--down); font-weight: 650; }
 .grid-side-buy { color: var(--up); font-weight: 650; }
+.grid-preview tr.grid-row-sell td { background: color-mix(in srgb, var(--down) 10%, transparent); }
+.grid-preview tr.grid-row-buy td { background: color-mix(in srgb, var(--up) 10%, transparent); }
+.grid-preview tr.grid-market td {
+  text-align: center;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--accent-soft);
+  border-top: 1px dashed var(--line);
+  border-bottom: 1px dashed var(--line);
+  letter-spacing: 0.01em;
+}
+.grid-book { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; font-size: 12px; }
+.grid-book th, .grid-book td { padding: 4px 8px; border-bottom: 0; }
+.grid-book th { color: var(--muted); font-size: 11px; font-weight: 650; }
+.grid-book .book-price { text-align: left; }
+.grid-book .book-num { text-align: right; font-variant-numeric: tabular-nums; }
+.grid-book tr.grid-row-sell,
+.grid-book tr.grid-row-buy { background-repeat: no-repeat; background-position: right center; }
+.grid-book tr.grid-row-sell {
+  background-image: linear-gradient(to left, color-mix(in srgb, var(--down) 18%, transparent), color-mix(in srgb, var(--down) 18%, transparent));
+  background-size: var(--depth, 0%) 100%;
+}
+.grid-book tr.grid-row-buy {
+  background-image: linear-gradient(to left, color-mix(in srgb, var(--up) 18%, transparent), color-mix(in srgb, var(--up) 18%, transparent));
+  background-size: var(--depth, 0%) 100%;
+}
+.grid-book tr.grid-row-sell td,
+.grid-book tr.grid-row-buy td { background: transparent; }
+.grid-book .book-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  margin-right: 6px;
+  font-size: 11px;
+  font-weight: 750;
+}
+.grid-book tr.grid-market td {
+  padding: 7px 8px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.grid-book .book-mid-label { color: var(--muted); font-weight: 650; margin-right: 8px; }
+.grid-book .book-mid-price { font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.grid-book .book-mid-unit { color: var(--muted); font-weight: 650; margin-left: 6px; }
 .grid-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .grid-stat { background: var(--surface-2); border-radius: 16px; padding: 12px; }
 .grid-stat b { display: block; margin-top: 4px; }
@@ -29,6 +75,7 @@
 .nft-art { width: 100%; height: auto; border-radius: 18px; background: #1d4dff; }
 .nft-art.large { max-width: 280px; }
 .nft-meta { display: flex; flex-direction: column; gap: 4px; }
+.nft-meta .row-title, .nft-seq { overflow-wrap: anywhere; word-break: break-word; }
 .nft-detail-hero { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 18px; align-items: start; }
 .nft-status { display: inline-flex; align-self: start; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
 .nft-status.in { background: var(--ok-soft); color: var(--up); }

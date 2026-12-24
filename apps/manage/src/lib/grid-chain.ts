@@ -2,7 +2,8 @@
 import { chain } from './chain';
 import { assetsById, loadFull, type AssetRef } from './data';
 import {
-  GRID_CATALOG, decodeGridStorage, markOfOrder, normalizeGridConfig,
+  GRID_CATALOG, GRID_SEQ_KEY, decodeGridStorage, markOfOrder, normalizeGridConfig,
+  parseGridSeqValue, resolveGridLastSeq,
   type GridConfig, type LiveGridOrder,
 } from './grid-v3';
 
@@ -78,9 +79,19 @@ const HISTORY_MAX_PAGES = 40;
 const STORAGE_PAGE = 100;
 const STORAGE_MAX_PAGES = 20;
 
+export interface GridAccountState {
+  configs: GridConfig[];
+  lastSeq: number;
+}
+
 export async function loadGridConfigs(accountId: string): Promise<GridConfig[]> {
+  return (await loadGridAccountState(accountId)).configs;
+}
+
+export async function loadGridAccountState(accountId: string): Promise<GridAccountState> {
   const found = new Map<string, GridConfig>();
   let storageSupported = false;
+  let counter = 0;
   try {
     let start: string | null = null;
     for (let page = 0; page < STORAGE_MAX_PAGES; page++) {
@@ -89,6 +100,10 @@ export async function loadGridConfigs(accountId: string): Promise<GridConfig[]> 
       if (!Array.isArray(rows) || rows.length === 0) break;
       for (const row of rows) {
         if (start && row.id === start) continue;
+        if (row.key === GRID_SEQ_KEY) {
+          counter = Math.max(counter, parseGridSeqValue(row.value));
+          continue;
+        }
         const config = asConfig(row.value, row.key);
         if (config) found.set(config.id, config);
       }
@@ -98,31 +113,67 @@ export async function loadGridConfigs(accountId: string): Promise<GridConfig[]> 
       start = nextObjectId(last);
     }
   } catch { /* plugin may be absent; history still has the custom operation */ }
-  if (storageSupported) return [...found.values()];
-  try {
-    const events: Array<{ remove: boolean; id: string; config: GridConfig | null }> = [];
-    let start = '1.11.0';
-    for (let page = 0; page < HISTORY_MAX_PAGES; page++) {
-      const history = await chain.call<Array<{ id?: string; op?: [number, Record<string, unknown>] }>>('history', 'get_account_history', [accountId, '1.11.0', HISTORY_PAGE, start]);
-      if (!Array.isArray(history) || history.length === 0) break;
-      for (const item of history) {
-        if (item?.op?.[0] !== 35) continue;
-        const decoded = decodeGridStorage(String(item.op[1]?.data ?? ''));
-        if (!decoded || decoded.catalog !== GRID_CATALOG) continue;
-        events.push({ remove: decoded.remove, id: decoded.id, config: decoded.config });
+
+  const history = await scanGridHistory();
+  if (!storageSupported) {
+    for (const [id, config] of history.live) found.set(id, config);
+    counter = Math.max(counter, history.counter);
+  }
+  const configs = [...found.values()];
+  return {
+    configs,
+    lastSeq: resolveGridLastSeq({
+      counter: Math.max(counter, history.counter),
+      historicalSeqs: history.seqs,
+      activeSeqs: configs.map((row) => row.seq),
+    }),
+  };
+
+  async function scanGridHistory(): Promise<{ live: Map<string, GridConfig>; seqs: number[]; counter: number }> {
+    const live = new Map<string, GridConfig>();
+    const seqs: number[] = [];
+    let histCounter = 0;
+    try {
+      const events: Array<{ remove: boolean; entries: Array<{ key: string; value: string | null }> }> = [];
+      let start = '1.11.0';
+      for (let page = 0; page < HISTORY_MAX_PAGES; page++) {
+        const rows = await chain.call<Array<{ id?: string; op?: [number, Record<string, unknown>] }>>('history', 'get_account_history', [accountId, '1.11.0', HISTORY_PAGE, start]);
+        if (!Array.isArray(rows) || rows.length === 0) break;
+        for (const item of rows) {
+          if (item?.op?.[0] !== 35) continue;
+          const decoded = decodeGridStorage(String(item.op[1]?.data ?? ''));
+          if (!decoded || decoded.catalog !== GRID_CATALOG) continue;
+          events.push({ remove: decoded.remove, entries: decoded.entries });
+          histCounter = Math.max(histCounter, decoded.lastSeq);
+          if (decoded.config?.seq) seqs.push(decoded.config.seq);
+        }
+        if (rows.length < HISTORY_PAGE) break;
+        const oldest = rows[rows.length - 1]?.id;
+        const n = Number(String(oldest ?? '').split('.')[2]);
+        if (!Number.isInteger(n) || n <= 1) break;
+        start = `1.11.${n - 1}`;
       }
-      if (history.length < HISTORY_PAGE) break;
-      const oldest = history[history.length - 1]?.id;
-      const n = Number(String(oldest ?? '').split('.')[2]);
-      if (!Number.isInteger(n) || n <= 1) break;
-      start = `1.11.${n - 1}`;
-    }
-    for (const event of events.reverse()) {
-      if (event.remove) found.delete(event.id);
-      else if (event.config) found.set(event.config.id, event.config);
-    }
-  } catch { /* read-only listing can still group live orders by marker */ }
-  return [...found.values()];
+      for (const event of events.reverse()) {
+        for (const entry of event.entries) {
+          if (entry.key === GRID_SEQ_KEY) {
+            if (event.remove || entry.value == null) continue;
+            histCounter = Math.max(histCounter, parseGridSeqValue(entry.value));
+            continue;
+          }
+          if (event.remove || entry.value == null) {
+            live.delete(entry.key);
+            continue;
+          }
+          const config = asConfig(entry.value, entry.key);
+          if (config) {
+            live.set(config.id, config);
+            if (config.seq) seqs.push(config.seq);
+          }
+        }
+      }
+    } catch { /* history plugin may be absent; counter and live storage still apply */ }
+    return { live, seqs, counter: histCounter };
+  }
 }
 
 function nextObjectId(id: string): string {
@@ -156,6 +207,7 @@ export async function loadLiveGridOrders(accountId: string): Promise<LiveGridOrd
 }
 
 function asConfig(value: unknown, key?: string): GridConfig | null {
+  if (key === GRID_SEQ_KEY) return null;
   let parsed: unknown = value;
   if (typeof value === 'string') {
     try { parsed = JSON.parse(value); } catch { return null; }
