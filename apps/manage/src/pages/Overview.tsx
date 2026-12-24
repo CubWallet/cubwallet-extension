@@ -46,14 +46,18 @@ export function OverviewPage() {
   const [ltmBusy, setLtmBusy] = useState(false);
   const [ltmErr, setLtmErr] = useState<string | null>(null);
   const [alloc, setAlloc] = useState<AllocationSlice[]>([]);
+  const viewedKey = `${s.viewed?.id ?? ''}:${s.network}`;
   useEffect(() => {
     if (s.route.mode !== 'ltm' || !data) return;
     document.getElementById('overview-ltm')?.scrollIntoView({ block: 'start' });
   }, [s.route.mode, data]);
   useEffect(() => {
+    setData(null); setLifetime(null); setAlloc([]);
+  }, [viewedKey]);
+  useEffect(() => {
     if (!s.viewed) return;
     let alive = true;
-    setData(null); setErr(null); setLifetime(null); setLtmErr(null);
+    setErr(null); setLtmErr(null);
     void loadAccountObject(s.viewed.id).then((a) => {
       if (!alive) return;
       setLifetime(isLifetimeMember({ id: String(a.id), lifetime_referrer: String(a.lifetime_referrer ?? ''), membership_expiration_date: String(a.membership_expiration_date ?? '') }));

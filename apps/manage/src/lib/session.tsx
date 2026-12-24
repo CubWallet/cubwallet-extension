@@ -8,6 +8,7 @@ import type { Operation as ChainOp } from '../../../../src/lib/ops';
 import { EMPTY_PROPOSE, wrapAsProposal, type ProposeDraft } from './propose';
 import { loadProposalParams } from './proposal-data';
 import { persistCurrency, readStoredCurrency, type Fiat } from './valuation';
+import { LIVE_REFRESH_MS, isDocumentHidden, shouldAutoRefresh } from './live-refresh';
 
 interface Session {
   route: ManageRoute;
@@ -33,6 +34,9 @@ interface Session {
   sign: (ops: Array<ChainOp | NamedOp | readonly [number, Record<string, unknown>]>) => Promise<string>;
   refreshKey: number;
   bump: () => void;
+  lastUpdated: number | null;
+  autoRefresh: boolean;
+  setAutoRefresh: (on: boolean) => void;
   propose: ProposeDraft;
   setPropose: (patch: Partial<ProposeDraft>) => void;
   currency: Fiat;
@@ -58,6 +62,13 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [txNote, setTxNote] = useState<string | null>(null);
   const [txPending, setTxPending] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [autoRefresh, setAutoRefreshState] = useState(true);
+  const bump = useCallback(() => {
+    setRefreshKey((k) => k + 1);
+    setLastUpdated(Date.now());
+  }, []);
+  const setAutoRefresh = useCallback((on: boolean) => setAutoRefreshState(on), []);
   const [propose, setProposeState] = useState<ProposeDraft>(EMPTY_PROPOSE);
   const setPropose = useCallback((patch: Partial<ProposeDraft>) => setProposeState((cur) => ({ ...cur, ...patch })), []);
   const [currency, setCurrencyState] = useState<Fiat>(() => readStoredCurrency());
@@ -209,19 +220,39 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         const now = await chain.db<Record<string, unknown>>('get_dynamic_global_properties').catch(() => null);
         if (Number(now?.head_block_number ?? 0) > startHead) break;
       }
-      setRefreshKey((k) => k + 1);
+      bump();
       setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
       return r.txid;
     } finally {
       setTxPending(false);
     }
-  }, [provider, connected, viewed, walletNetwork, network, propose]);
+  }, [provider, connected, viewed, walletNetwork, network, propose, bump]);
+
+  useEffect(() => {
+    if (chainReady && lastUpdated == null) setLastUpdated(Date.now());
+  }, [chainReady, lastUpdated]);
+
+  useEffect(() => {
+    const tick = () => {
+      if (!shouldAutoRefresh({ enabled: autoRefresh, hidden: isDocumentHidden() })) return;
+      bump();
+    };
+    const id = window.setInterval(tick, LIVE_REFRESH_MS);
+    const onVis = () => {
+      if (!isDocumentHidden()) bump();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [autoRefresh, bump]);
 
   const value = useMemo<Session>(() => ({
     route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork,
     node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign,
-    refreshKey, bump: () => setRefreshKey((k) => k + 1), propose, setPropose, currency, setCurrency,
-  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey, propose, setPropose, currency, setCurrency]);
+    refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency,
+  }), [route, network, viewed, lookupError, provider, walletStatus, connected, connecting, canSign, signHint, walletNetwork, node, chainReady, chainError, txNote, txPending, go, setAccountQuery, setNetwork, connect, sign, refreshKey, bump, lastUpdated, autoRefresh, setAutoRefresh, propose, setPropose, currency, setCurrency]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

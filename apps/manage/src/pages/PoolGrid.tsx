@@ -18,7 +18,7 @@ import { formatMoney, loadFiatPrices } from '../lib/valuation';
 
 type DetailTab = 'earn' | 'increase' | 'decrease' | 'delete';
 
-export function PoolGridPanel() {
+export function PoolGridPanel({ hideCreate }: { hideCreate?: boolean } = {}) {
   const t = useT();
   const s = useSession();
   const preview = isGridNftPreview();
@@ -90,7 +90,7 @@ export function PoolGridPanel() {
     })).then((rows) => {
       setPrices((cur) => ({ ...cur, ...Object.fromEntries(rows.filter((r) => r[1])) }));
     }).catch(() => {});
-  }, [positions, symbols, preview, s.network]);
+  }, [positions, symbols, preview, s.network, s.refreshKey]);
 
   useEffect(() => {
     const rows = Object.values(symbols).map((a) => ({ ...a, amount: String(10 ** a.precision) }));
@@ -137,11 +137,11 @@ export function PoolGridPanel() {
             <h3>{t('自定义区间 · 仓位 NFT', 'Custom range · Position NFTs')}</h3>
             <p className="muted">{t('1 个仓位 NFT 对应 1 个网格策略。底层用限价单网格模拟 Uniswap V3 自定义区间，仓位元数据写在链上 custom 记录里。', 'One position NFT is one grid strategy. Limit orders simulate a Uniswap V3 custom range, and position metadata is stored in an on-chain custom record.')}</p>
           </div>
-          <button type="button" className="primary" data-testid="grid-nft-create" onClick={openCreate}>{t('新建仓位 NFT', 'New position NFT')}</button>
+          {hideCreate ? null : <button type="button" className="primary" data-testid="grid-nft-create" onClick={openCreate}>{t('新建仓位 NFT', 'New position NFT')}</button>}
         </div>
         <p className="pool-note">{t('现价下方挂买单，上方挂卖单。一格成交后，链上自动止盈会挂出反向单。价格跑出区间时，仓位会变成单边资产。', 'Bids sit below the current price and asks sit above it. After a cell fills, the chain places the reverse order. If price leaves the range, the position becomes one-sided.')}</p>
       </section>
-      {positions.length === 0 ? <section className="card"><EmptyState text={t('当前账户还没有自定义区间仓位。', 'This account has no custom-range positions yet.')} action={t('新建仓位 NFT', 'New position NFT')} onAction={openCreate} testid="grid-empty" /></section> : (
+      {positions.length === 0 ? <section className="card"><EmptyState text={t('当前账户还没有自定义区间仓位。', 'This account has no custom-range positions yet.')} action={hideCreate ? undefined : t('新建仓位 NFT', 'New position NFT')} onAction={hideCreate ? undefined : openCreate} testid="grid-empty" /></section> : (
         <div className="nft-grid" data-testid="grid-nft-list">
           {positions.map((position) => {
             const group = groups.find((g) => g.config?.id === position.id);
@@ -488,11 +488,11 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, onBa
             <h3>{t('增加资金', 'Increase liquidity')}</h3>
             <AmountField label={t('追加资产 A', 'Add asset A')} value={addA} onChange={setAddA} unit={base?.symbol} icon={base?.symbol} testid="grid-add-a" />
             <div className="pct-row">
-              {[25, 50, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-a-${n}`} onClick={() => base && fillPct(balances[base.id] ?? '0', base.precision, n, setAddA)}>{n === 100 ? 'MAX' : `${n}%`}</button>)}
+              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-a-${n}`} onClick={() => base && fillPct(balances[base.id] ?? '0', base.precision, n, setAddA)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
             <AmountField label={t('追加资产 B', 'Add asset B')} value={addB} onChange={setAddB} unit={quote?.symbol} icon={quote?.symbol} testid="grid-add-b" />
             <div className="pct-row">
-              {[25, 50, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} onClick={() => quote && fillPct(balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? 'MAX' : `${n}%`}</button>)}
+              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} onClick={() => quote && fillPct(balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
             <p className="small muted">{t('将撤销当前活跃挂单，把剩余资产与本次追加合并后，按原区间和格数重新挂出。', 'Open orders are cancelled, remaining assets are combined with the new deposit, and the same range and cell count are placed again.')}</p>
             <div className="actions">
