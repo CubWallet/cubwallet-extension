@@ -218,6 +218,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       await chain.syncWalletNode(info.node ?? null, info.network);
       const keepNetwork = route.network ?? network;
       if (accs[0] && !route.account) writeRoute({ ...route, account: accs[0].name, network: keepNetwork }, true);
+    } catch (e) {
+      setChainError((e as Error).message);
     } finally { setConnecting(false); }
   }, [provider, route, network]);
 

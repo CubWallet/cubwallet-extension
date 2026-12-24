@@ -1,4 +1,5 @@
 const path = require('path');
+const { spawnSync } = require('child_process');
 const CopyPlugin = require('copy-webpack-plugin');
 const { DefinePlugin } = require('webpack');
 const LavaMoatPlugin = require('@lavamoat/webpack');
@@ -6,6 +7,20 @@ const LavaMoatPlugin = require('@lavamoat/webpack');
 const SMOKE = process.env.SMOKE === '1';
 const LAVAMOAT = process.env.LAVAMOAT !== '0';
 const outDir = path.resolve(__dirname, SMOKE ? 'dist-smoke' : 'dist');
+
+function buildManageExtension() {
+  return {
+    apply(compiler) {
+      compiler.hooks.afterEmit.tapPromise('BuildManageExtension', async () => {
+        const r = spawnSync(process.execPath, [path.resolve(__dirname, 'scripts/build-manage-extension.mjs'), outDir], {
+          cwd: __dirname,
+          stdio: 'inherit',
+        });
+        if (r.status) throw new Error('扩展本地管理页构建失败');
+      });
+    },
+  };
+}
 
 const common = (argv) => ({
   mode: argv.mode || 'production',
@@ -56,5 +71,6 @@ module.exports = (env, argv) => [
     entry: { contentscript: './src/content/contentscript.ts', inpage: './src/content/inpage.ts' },
     output: { path: outDir, filename: '[name].js', clean: false },
     dependencies: ['extension'],
+    plugins: [buildManageExtension()],
   },
 ];

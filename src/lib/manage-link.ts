@@ -1,9 +1,18 @@
-/** Links from the wallet to the CubWallet Manage web app. Mainnet and testnet both have a manage site. */
+/** Links from the wallet to the CubWallet Manage app. Extension entries open the bundled local page. */
 import type { NetworkId } from './networks';
+import {
+  MANAGE_SITE,
+  extensionTabsCreate,
+  localManageUrl,
+  manageEntryUrl,
+  manageHashQuery,
+  onlineManageUrl,
+  type ManageLinkOpts,
+  type ManageSection,
+} from './manage-bridge';
 
-export const MANAGE_SITE = 'https://cubwallet.github.io/manage/';
-
-export type ManageSection = 'overview' | 'stablecoin' | 'pools' | 'assets' | 'flash' | 'credit' | 'htlc' | 'proposals' | 'governance' | 'vesting' | 'permissions';
+export { MANAGE_SITE };
+export type { ManageSection };
 
 export function manageUrl(opts: {
   account?: string;
@@ -13,15 +22,11 @@ export function manageUrl(opts: {
   pool?: string;
   mode?: string;
 }): string {
-  const section = opts.section ?? 'overview';
-  const account = (opts.account ?? '').trim();
-  const path = account ? `#/${section}/${encodeURIComponent(account)}` : `#/${section}`;
-  const q = new URLSearchParams();
-  q.set('network', opts.network === 'testnet' ? 'testnet' : 'mainnet');
-  if (opts.asset) q.set('asset', opts.asset);
-  if (opts.pool) q.set('pool', opts.pool);
-  if (opts.mode) q.set('mode', opts.mode);
-  return `${MANAGE_SITE}${path}?${q.toString()}`;
+  return onlineManageUrl(opts);
+}
+
+export function localManageEntryUrl(opts: ManageLinkOpts): string | null {
+  return localManageUrl(opts);
 }
 
 /** Open in a new browser tab (works from the popup and the full-page view). */
@@ -33,8 +38,10 @@ export function openManage(opts: {
   pool?: string;
   mode?: string;
 }): void {
-  const url = manageUrl(opts);
-  const c = (globalThis as { chrome?: { tabs?: { create?: (o: { url: string }) => void } } }).chrome;
-  if (c?.tabs?.create) c.tabs.create({ url });
+  const url = manageEntryUrl(opts);
+  const create = extensionTabsCreate();
+  if (create) create({ url });
   else window.open(url, '_blank', 'noopener,noreferrer');
 }
+
+export { manageHashQuery };

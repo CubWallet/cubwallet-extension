@@ -41,6 +41,7 @@ import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
 import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
 import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/full-site';
+import { MANAGE_EVENT_TYPE, MANAGE_ORIGIN, isManageOrigin, isManagePageUrl, isManageRpcMethod, isManageRpcRequest } from '../lib/manage-bridge';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
 import {
   assertSpecialAccount, buildHolderAccountUpdate, buildRekeyAccountUpdate, controlBroadcastBrief,
@@ -3686,6 +3687,20 @@ function isExtensionPage(sender: chrome.runtime.MessageSender) {
   return sender.id === chrome.runtime.id && typeof sender.url === 'string' && sender.url.startsWith(chrome.runtime.getURL(''));
 }
 
+function isWalletUiSender(sender: chrome.runtime.MessageSender) {
+  if (!isExtensionPage(sender) || typeof sender.url !== 'string') return false;
+  try {
+    const path = new URL(sender.url).pathname;
+    return path.endsWith('/popup.html') || path.endsWith('/home.html') || path.endsWith('/approval.html');
+  } catch {
+    return false;
+  }
+}
+
+function isManagePageSender(sender: chrome.runtime.MessageSender) {
+  return isExtensionPage(sender) && isManagePageUrl(sender.url);
+}
+
 declare const __SMOKE__: boolean;
 
 async function handleUi(req: UiRequest): Promise<unknown> {
@@ -4085,6 +4100,32 @@ chrome.runtime.onMessage.addListener((req: UiRequest, sender, sendResponse: (r: 
     sendResponse({ ok: false, error: 'forbidden' });
     return false;
   }
+  const incoming: unknown = req;
+  if (isManageRpcRequest(incoming)) {
+    if (!isManagePageSender(sender) || !isManageRpcMethod(incoming.method)) {
+      sendResponse({ ok: false, error: 'forbidden' });
+      return false;
+    }
+    void touch();
+    ensureSettings().then(() => handleDapp(MANAGE_ORIGIN, incoming.method, incoming.params)).then(
+      (result) => sendResponse({ ok: true, result }),
+      (e) => {
+        const err = e as { message?: string; en?: string };
+        const zh = err.message || String(e);
+        const en = err.en || errorEnOf(zh);
+        void dappLanguage().then((lang) => {
+          sendResponse({ ok: false, error: lang === 'en' && en ? en : zh });
+        }, () => {
+          sendResponse({ ok: false, error: zh });
+        });
+      },
+    );
+    return true;
+  }
+  if (!isWalletUiSender(sender)) {
+    sendResponse({ ok: false, error: 'forbidden' });
+    return false;
+  }
   // passive background polls (the popup's 15 s state refresh, the approval window's keep-alive ping)
   // must not count as activity, or an open popup would keep the wallet unlocked forever
   if (!(req.type === 'ping' || (req.type === 'getState' && req.passive))) void touch();
@@ -4102,6 +4143,15 @@ chrome.runtime.onMessage.addListener((req: UiRequest, sender, sendResponse: (r: 
 // ---------------- dApp provider (content-script ports) ----------------
 const dappPorts = new Set<chrome.runtime.Port>();
 
+function notifyManagePages(msg: { event: string; data?: unknown }) {
+  try {
+    const pending = chrome.runtime.sendMessage({ type: MANAGE_EVENT_TYPE, event: msg.event, data: msg.data });
+    if (pending && typeof (pending as Promise<unknown>).catch === 'function') (pending as Promise<unknown>).catch(() => { /* no manage page listening */ });
+  } catch {
+    /* ignore */
+  }
+}
+
 function broadcastToDapps(msg: { event: string; data?: unknown }) {
   for (const p of dappPorts) {
     try {
@@ -4110,6 +4160,7 @@ function broadcastToDapps(msg: { event: string; data?: unknown }) {
       /* ignore */
     }
   }
+  notifyManagePages(msg);
 }
 
 function allowedOrigin(origin: string | undefined): origin is string {
@@ -4117,7 +4168,14 @@ function allowedOrigin(origin: string | undefined): origin is string {
   return /^https:\/\/[^/]+$/.test(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 }
 
+async function walletNetworkAccounts(n: NetworkId): Promise<{ id: string; name: string }[]> {
+  const meta = await store.getMeta();
+  const ids = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
+  return orderedPermitted(meta.accounts, ids, n, activeAccountId(meta, n));
+}
+
 async function permittedAccounts(origin: string, n: NetworkId): Promise<{ id: string; name: string }[]> {
+  if (isManageOrigin(origin)) return walletNetworkAccounts(n);
   const perms = await store.getPermissions();
   const meta = await store.getMeta();
   return orderedPermitted(meta.accounts, perms[origin]?.[n], n, activeAccountId(meta, n));
@@ -4143,6 +4201,7 @@ async function pokeDapps() {
       chrome.tabs.sendMessage(t.id, { type: 'bts-wallet:poke' }, { frameId: 0 }).catch(() => { /* no content script in that tab */ });
     }
   } catch { /* ignore */ }
+  notifyManagePages({ event: 'accountsChanged' });
 }
 
 const KNOWN_CHAIN_IDS = [NETWORKS.mainnet.chainId, NETWORKS.testnet.chainId];
@@ -4384,6 +4443,12 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
     case 'bts_accounts':
       return (await isUnlocked()) ? permittedAccounts(origin, n) : [];
     case 'bts_requestAccounts': {
+      if (isManageOrigin(origin)) {
+        if (!(await isUnlocked())) throw new Error('钱包已锁定');
+        const own = await permittedAccounts(origin, n);
+        if (!own.length) throw new Error('钱包中没有当前网络的账户');
+        return own;
+      }
       const existing = await permittedAccounts(origin, n);
       if (existing.length && (await isUnlocked())) return existing;
       const view: ApprovalView = {

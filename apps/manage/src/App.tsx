@@ -22,6 +22,7 @@ import { CustomStoragePage } from './pages/CustomStorage';
 import { TxBuilderPage } from './pages/TxBuilder';
 import { ProposeBar } from './components/propose';
 import { NodePicker } from './components/NodePicker';
+import { readonlyShareUrl } from '../../../src/lib/manage-bridge';
 
 type NavGroup = 'portfolio' | 'trade' | 'defi' | 'account' | 'advanced';
 
@@ -58,6 +59,16 @@ export function App() {
   const { lang, setLang } = useLang();
   const s = useSession();
   const [q, setQ] = useState('');
+  const [shareNote, setShareNote] = useState('');
+  const copyReadonlyLink = async () => {
+    const url = readonlyShareUrl(location.hash);
+    try {
+      await navigator.clipboard.writeText(url);
+      setShareNote(t('已复制只读链接', 'Read-only link copied'));
+    } catch {
+      window.prompt(t('复制只读链接', 'Copy read-only link'), url);
+    }
+  };
   const page = s.route.section === 'stablecoin' ? <StablecoinPage />
     : s.route.section === 'activity' ? <ActivityPage />
     : s.route.section === 'pools' ? <PoolsPage />
@@ -119,6 +130,7 @@ export function App() {
                 <option value="CNY">CNY</option>
               </select>
             </label>
+            <button type="button" className="share-btn" data-testid="copy-readonly-link" onClick={() => void copyReadonlyLink()}>{shareNote || t('复制只读链接', 'Copy read-only link')}</button>
             <button type="button" className="icon-btn" data-testid="lang-toggle" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>{lang === 'zh' ? 'EN' : '中'}</button>
             {s.connected ? <span className="capsule" data-testid="connected-account">{s.connected.name}</span> : (
               <button type="button" className="connect" data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>
