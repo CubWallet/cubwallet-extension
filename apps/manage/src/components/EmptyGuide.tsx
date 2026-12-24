@@ -15,7 +15,7 @@ export function EmptyGuide({ onSearch }: { onSearch: () => void }) {
     <div className="card empty-guide" data-testid="empty-guide">
       <div className="empty-guide-icon"><Icon name="search" size={22} /></div>
       <h2>{t('先选择一个账户', 'Choose an account first')}</h2>
-      <p className="muted">{t('在顶部搜索账户名或 1.2.x，也可以按快捷键打开命令面板。', 'Search an account name or 1.2.x above, or open the command palette with the shortcut.')}</p>
+      <p className="muted">{t('点顶部搜索，或按快捷键打开命令面板，输入账户名即可查看。', 'Use search at the top, or open the command palette with the shortcut, then enter an account name.')}</p>
       <div className="actions">
         <button type="button" className="primary" data-testid="empty-search" onClick={onSearch}>{t('搜索账户', 'Search accounts')}</button>
       </div>

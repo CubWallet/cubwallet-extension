@@ -191,7 +191,6 @@ export function PermissionsPage() {
         <div className="page-head">
           <div>
             <h2>{t('账户权限', 'Account permissions')}</h2>
-            <p className="muted">{t('修改 owner 或高风险操作时，扩展会要求再次输入钱包密码。本页不收集助记词或私钥。', 'Changing owner or other high-risk actions makes the extension ask for the wallet password again. This page never asks for a phrase or private key.')}</p>
           </div>
         </div>
         <div className="perm-tabbar">
@@ -333,7 +332,7 @@ export function PermissionsPage() {
                     <div className="stack" data-testid="custom-edit-form">
                       <p className="small muted">{t('操作类型', 'Operation type')}：{ALL_OPS[c.operationType]?.label ?? c.operationType}。{t('操作类型创建后不可修改，如需更换请新建或删除。', 'The operation type cannot be changed after creation. Create a new authority or delete this one to switch.')}</p>
                       <label className="check-line"><input type="checkbox" checked={editEnabled} onChange={(e) => setEditEnabled(e.target.checked)} /> {t('启用', 'Enabled')}</label>
-                      <TextField label={t('授权账户（账户名或 1.2.x）', 'Authorized account (name or 1.2.x)')} value={editWho} onChange={setEditWho} testid="custom-edit-who" />
+                      <TextField label={t('授权账户', 'Authorized account')} value={editWho} onChange={setEditWho} testid="custom-edit-who" placeholder={t('输入账户名', 'Enter an account name')} />
                       <DateTimeField label={t('开始时间', 'Valid from')} value={editFrom} onChange={setEditFrom} testid="custom-edit-from" />
                       <DateTimeField label={t('结束时间', 'Valid to')} value={editTo} onChange={setEditTo} testid="custom-edit-to" />
                       <div className="actions"><button type="button" className="primary" data-testid="custom-edit-go" disabled={!s.canSign || busy} onClick={() => void (async () => {

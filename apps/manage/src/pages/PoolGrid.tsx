@@ -442,7 +442,7 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
 
   const remove = async () => {
     if (!s.viewed) return;
-    if (!confirmAction(t('确认删除这个仓位 NFT？将撤销本仓位全部活跃限价单，资金全额退回账户余额，并删除链上仓位配置。', 'Delete this position NFT? Every open order will be cancelled, funds return to the account, and the on-chain position record is removed.'))) return;
+    if (!(await confirmAction(t('确认删除这个仓位 NFT？将撤销本仓位全部活跃限价单，资金全额退回账户余额，并删除链上仓位配置。', 'Delete this position NFT? Every open order will be cancelled, funds return to the account, and the on-chain position record is removed.'), { danger: true }))) return;
     await run(deleteGridOperations(s.viewed.id, orders.map((o) => o.id), position.config));
     onBack();
   };

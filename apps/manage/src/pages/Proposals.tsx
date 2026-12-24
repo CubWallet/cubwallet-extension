@@ -93,7 +93,7 @@ export function ProposalsPage() {
                   <AccountAvatar name={p.proposerName} size={40} />
                   <div>
                     <div className="row-title">{p.id}</div>
-                    <div className="row-sub">{t('发起人', 'Proposer')} {p.proposerName} · {p.proposer} · {t('过期', 'Expires')} {formatProposalExpiration(p.expiration).local}</div>
+                    <div className="row-sub">{t('发起人', 'Proposer')} {p.proposerName} · {t('过期', 'Expires')} {formatProposalExpiration(p.expiration).local}</div>
                   </div>
                   <span className="weight-pill" data-testid={`proposal-status-${p.listStatus}`}>{p.listStatus === 'failed' ? proposalFailLabel(p.failReason, lang !== 'en') : proposalStatusLabel(p.listStatus, lang !== 'en')}{p.open && p.inReview ? ` · ${t('审核期', 'In review')}` : ''}</span>
                 </div>
@@ -113,12 +113,16 @@ export function ProposalsPage() {
                   {p.approvedActive ? <button type="button" className="ghost" data-testid="proposal-revoke" disabled={!s.canSign || busy} onClick={() => update(p, { active_approvals_to_remove: [s.viewed!.id] })}>{t('撤销批准', 'Revoke')}</button> : null}
                   {p.approvedOwner ? <button type="button" className="ghost" data-testid="proposal-revoke-owner" disabled={!s.canSign || busy} onClick={() => update(p, { owner_approvals_to_remove: [s.viewed!.id] })}>{t('撤销 owner 批准', 'Revoke owner')}</button> : null}
                   {p.canDelete ? <button type="button" className="danger" data-testid="proposal-delete" disabled={!s.canSign || busy} onClick={() => {
-                    if (!confirmAction(t('确认删除提案？', 'Delete this proposal?'))) return;
-                    void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: false, proposal: p.id, extensions: [] }]]);
+                    void (async () => {
+                      if (!(await confirmAction(t('确认删除提案？', 'Delete this proposal?'), { danger: true }))) return;
+                      void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: false, proposal: p.id, extensions: [] }]]);
+                    })();
                   }}>{t('删除', 'Delete')}</button> : null}
                   {p.canDeleteOwner ? <button type="button" className="danger" data-testid="proposal-delete-owner" disabled={!s.canSign || busy} onClick={() => {
-                    if (!confirmAction(t('确认以所有者权限删除提案？', 'Delete this proposal with owner authority?'))) return;
-                    void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: true, proposal: p.id, extensions: [] }]]);
+                    void (async () => {
+                      if (!(await confirmAction(t('确认以所有者权限删除提案？', 'Delete this proposal with owner authority?'), { danger: true }))) return;
+                      void run([['proposal_delete', { fee: FEE, fee_paying_account: s.viewed!.id, using_owner_authority: true, proposal: p.id, extensions: [] }]]);
+                    })();
                   }}>{t('以所有者删除', 'Delete as owner')}</button> : null}
                 </div>
                 ) : null}

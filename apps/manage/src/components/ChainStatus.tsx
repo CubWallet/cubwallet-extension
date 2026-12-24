@@ -35,20 +35,21 @@ export function ChainStatus() {
     <div className="chain-status" ref={rootRef}>
       <button
         type="button"
-        className={`capsule chain-capsule${stale ? ' stale' : ''}`}
+        className={`chain-dot-btn${stale ? ' stale' : ''}`}
         data-testid="chain-status"
-        title={title}
+        title={title || t('网络状态', 'Network status')}
+        aria-label={t('网络状态', 'Network status')}
         onClick={() => setOpen((v) => !v)}
       >
         <span className={`live-dot ${s.chainReady ? 'on' : ''}`} aria-hidden="true" />
-        <span data-testid="chain-network">{networkLabel(s.network, zh)}</span>
-        <span className="head-block-num" data-testid="head-block">{block}</span>
-        {latency ? <span className="muted node-latency" data-testid="node-latency">{latency}</span> : null}
+        <span className="sr-only" data-testid="chain-network">{networkLabel(s.network, zh)}</span>
+        <span className="sr-only" data-testid="head-block">{block}</span>
+        {latency ? <span className="sr-only" data-testid="node-latency">{latency}</span> : null}
       </button>
       {open ? (
         <div className="chain-panel" data-testid="chain-panel">
           <div className="chain-panel-head">
-            <b>{t('链状态', 'Chain status')}</b>
+            <b>{t('网络状态', 'Network status')}</b>
             <div className="seg" data-testid="network-select">
               <button type="button" className={s.network === 'mainnet' ? 'on' : ''} onClick={() => s.setNetwork('mainnet')}>{networkLabel('mainnet', zh)}</button>
               <button type="button" className={s.network === 'testnet' ? 'on' : ''} onClick={() => s.setNetwork('testnet')}>{networkLabel('testnet', zh)}</button>
@@ -65,6 +66,10 @@ export function ChainStatus() {
                 {t('区块浏览器', 'Explorer')}
               </a>
             ) : null}
+          </div>
+          <div className="chain-meta-row">
+            <span className="muted small">{t('节点延迟', 'Node latency')}</span>
+            <b>{latency || '—'}</b>
           </div>
           <NodePanel />
         </div>

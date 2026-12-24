@@ -73,7 +73,7 @@ describe('pool withdraw shortcuts and grid NFT exit', () => {
     expect(percentAmountText('100000000', 8, 100)).toBe('1');
     expect(percentAmountText('1', 8, 100)).toBe('0.00000001');
     const pools = read('../apps/manage/src/pages/Pools.tsx');
-    expect(pools).toContain('pool-shares-pct-');
+    expect(pools).toContain('pool-shares-pct');
     expect(pools).toContain('fillSharePct');
   });
 

@@ -105,11 +105,12 @@ describe('manage overview vesting card', () => {
     expect(card).toContain('overview-vesting-max');
     expect(card).toContain('overview-vesting-submit');
     expect(card).toContain('ProposeToggle');
-    expect(card).toContain('s.canSign');
-    expect(card).toContain('s.signHint');
+    expect(card).toContain('ConnectSubmit');
+    expect(card).toContain('ActionDrawer');
     expect(card).toContain('buildVestingWithdrawOp');
     expect(card).toContain('vestingSubmitDisabled');
-    expect(card).toContain("t('最大', 'Max')");
+    expect(card).toContain('PercentRow');
+    expect(card).toContain('overview-vesting-max');
     expect(card).toContain('s.refreshKey');
     const helper = read('../apps/manage/src/lib/vesting-ui.ts');
     expect(helper).toContain('parseVestingPolicy');

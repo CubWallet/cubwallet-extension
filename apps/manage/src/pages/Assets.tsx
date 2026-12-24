@@ -383,13 +383,13 @@ export function AssetsPage() {
                   <AssetIcon symbol={assetLabel(a.symbol, a.id)} />
                   <div>
                     <div className="row-title">{assetLabel(a.symbol, a.id)}</div>
-                    <div className="row-sub">{a.id}{tab === 'holder' && 'amount' in a ? ` · ${t('可用余额', 'Available')} ${formatAmount(String((a as BalanceRow).amount), a.precision)}` : ''}</div>
+                    {tab === 'holder' && 'amount' in a ? <div className="row-sub">{t('可用余额', 'Available')} {formatAmount(String((a as BalanceRow).amount), a.precision)}</div> : null}
                   </div>
                 </button>
               ))}
             </div>
             ) : null}
-            {info ? <div className="hero-id"><AssetIcon symbol={assetLabel(info.symbol, String(info.id))} /><div><div className="row-title">{assetLabel(info.symbol, String(info.id))}</div><div className="row-sub">{String(info.id)} · {t('发行人', 'Issuer')} {issuer?.name ?? t('正在读取…', 'Loading…')} · {t('可用余额', 'Available')} {holderBal}</div></div></div> : null}
+            {info ? <div className="hero-id"><AssetIcon symbol={assetLabel(info.symbol, String(info.id))} /><div><div className="row-title">{assetLabel(info.symbol, String(info.id))}</div><div className="row-sub">{t('发行人', 'Issuer')} {issuer?.name ?? t('正在读取…', 'Loading…')} · {t('可用余额', 'Available')} {holderBal}</div></div></div> : null}
             {tab === 'mine' && info && !isIssuer ? <div className="banner" data-testid="asset-not-issuer">{t('当前账户不是该资产的发行人。下面的发行人操作会失败，只能查看。', 'This account is not the issuer of this asset. Issuer actions below will fail; you can only view.')}</div> : null}
             {tab === 'mine' && selectedId ? (
               <CapsuleTabs value={issuerTab} onChange={setIssuerTab} items={[
@@ -473,7 +473,7 @@ export function AssetsPage() {
                 <div className="actions"><button type="button" className="danger" data-testid="blackhole-go" disabled={!s.canSign || busy} onClick={() => void run(async () => {
                   const a = needAsset();
                   if (confirmSym.trim().toUpperCase() !== String(a.symbol).toUpperCase()) throw new Error(t('请输入资产符号确认。此操作不可恢复。', 'Type the asset symbol to confirm. This cannot be undone.'));
-                  if (!confirmAction(t('确认将这些资产转入黑洞？此操作不可恢复。', 'Send these tokens to the black hole? This cannot be undone.'))) return;
+                  if (!(await confirmAction(t('确认将这些资产转入黑洞？此操作不可恢复。', 'Send these tokens to the black hole? This cannot be undone.'), { danger: true }))) return;
                   await s.sign([buildBlackholeTransfer(s.viewed!.id, String(a.id), parseAmount(amount, Number(a.precision)))]);
                 })}>{s.propose.on ? submitText : t('转入黑洞', 'Send to black hole')}</button></div>
               </>
@@ -569,10 +569,10 @@ export function AssetsPage() {
               <>
                 <div className="subcard">
                   <h3>{t('白名单与黑名单', 'Whitelist and blacklist')}</h3>
-                  <TextField label={t('白名单账户（账户名或 1.2.x，逗号分隔）', 'Whitelist accounts (name or 1.2.x, comma-separated)')} value={wlAuth} onChange={setWlAuth} testid="asset-wl-auth" />
-                  <TextField label={t('黑名单账户（账户名或 1.2.x，逗号分隔）', 'Blacklist accounts (name or 1.2.x, comma-separated)')} value={blAuth} onChange={setBlAuth} testid="asset-bl-auth" />
-                  <TextField label={t('白名单市场（资产符号或 1.3.x，逗号分隔）', 'Whitelist markets (symbol or 1.3.x, comma-separated)')} value={wlMkt} onChange={setWlMkt} testid="asset-wl-mkt" />
-                  <TextField label={t('黑名单市场（资产符号或 1.3.x，逗号分隔）', 'Blacklist markets (symbol or 1.3.x, comma-separated)')} value={blMkt} onChange={setBlMkt} testid="asset-bl-mkt" />
+                  <TextField label={t('白名单账户（账户名，逗号分隔）', 'Whitelist accounts (names, comma-separated)')} value={wlAuth} onChange={setWlAuth} testid="asset-wl-auth" />
+                  <TextField label={t('黑名单账户（账户名，逗号分隔）', 'Blacklist accounts (names, comma-separated)')} value={blAuth} onChange={setBlAuth} testid="asset-bl-auth" />
+                  <TextField label={t('白名单市场（资产名称，逗号分隔）', 'Whitelist markets (asset names, comma-separated)')} value={wlMkt} onChange={setWlMkt} testid="asset-wl-mkt" />
+                  <TextField label={t('黑名单市场（资产名称，逗号分隔）', 'Blacklist markets (asset names, comma-separated)')} value={blMkt} onChange={setBlMkt} testid="asset-bl-mkt" />
                   <p className="small muted">{t('可填写账户名或资产符号。保存前会解析成链上 ID；找不到时会提示具体名称。', 'Enter account names or asset symbols. They are resolved to chain ids before submit.')}</p>
                   <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                     const a = needAsset();
@@ -606,7 +606,7 @@ export function AssetsPage() {
                     const from = await lookupAccount(ovFrom);
                     const toAcc = await lookupAccount(ovTo);
                     if (!from || !toAcc) throw new Error(t('找不到账户', 'Account not found'));
-                    if (!confirmAction(t('确认强制转移他人资产？', 'Force-transfer someone else’s tokens?'))) return;
+                    if (!(await confirmAction(t('确认强制转移他人资产？', 'Force-transfer someone else’s tokens?'), { danger: true }))) return;
                     await s.sign([buildOverrideTransfer(String(a.issuer), from.id, toAcc.id, String(a.id), parseAmount(ovAmt, Number(a.precision)))]);
                   })}>{s.propose.on ? submitText : t('强制转移', 'Override transfer')}</button></div>
                 </div>
@@ -621,7 +621,7 @@ export function AssetsPage() {
                       const a = needAsset();
                       if (!backing) throw new Error(t('找不到背书资产', 'Backing asset not found'));
                       if (confirmSym.trim().toUpperCase() !== String(a.symbol).toUpperCase()) throw new Error(t('请输入资产符号确认', 'Type the asset symbol to confirm'));
-                      if (!confirmAction(t('确认全局清算？', 'Confirm global settlement?'))) return;
+                      if (!(await confirmAction(t('确认全局清算？', 'Confirm global settlement?'), { danger: true }))) return;
                       const price = settlementPrice(String(a.id), Number(a.precision), backing.id, backing.precision, gsQuote);
                       if (gsBase.trim() && gsBase.trim() !== '1') {
                         price.base.amount = parseAmount(gsBase, Number(a.precision)).toString();

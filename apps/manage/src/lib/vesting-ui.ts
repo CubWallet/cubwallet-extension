@@ -104,6 +104,17 @@ export function maxVestingAmountText(withdrawable: string, precision: number): s
   try { return plainAmount(withdrawable, precision); } catch { return '0'; }
 }
 
+export function vestingPercentAmountText(withdrawable: string, precision: number, percent: number): string {
+  try {
+    const raw = BigInt(withdrawable || '0');
+    const pct = Math.max(0, Math.min(100, Math.round(percent)));
+    const slice = pct >= 100 ? raw : (raw * BigInt(pct)) / 100n;
+    return plainAmount(slice.toString(), precision);
+  } catch {
+    return '0';
+  }
+}
+
 export function parseVestingWithdrawAmount(input: string, precision: number, withdrawable: bigint): bigint {
   const raw = parseAmount(input, precision);
   if (raw > withdrawable) throw biError('超过当前可提取数量', 'Above the amount withdrawable now');

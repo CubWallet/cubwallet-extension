@@ -12,7 +12,7 @@ import { formatPoolShareAmounts, loadPoolShareValuations, type PoolShareValuatio
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, useSubmitText } from '../components/ui';
+import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, HelpTip, useSubmitText } from '../components/ui';
 import { VestingBalancesCard } from '../components/VestingBalances';
 
 const ALLOC_LABEL: Record<AllocationSlice['id'], [string, string]> = {
@@ -157,7 +157,7 @@ export function OverviewPage() {
                   )}
                 </div>
               </div>
-              <div className="muted">{data.account.id}</div>
+              <div className="muted">{t('公开账户', 'Public account')}</div>
               {ltmErr ? <div className="small bad" data-testid="ltm-error">{ltmErr}</div> : null}
             </div>
           </div>
@@ -201,10 +201,10 @@ export function OverviewPage() {
       <VestingBalancesCard />
       <section className="card">
         <div className="page-head">
-          <h2>{t('持仓', 'Holdings')}</h2>
+          <h2 className="page-title-row">{t('持仓', 'Holdings')}<HelpTip text={t('占比按账户总资产估值计算，与环形图口径一致。资产页仅列出可用余额。', 'Shares use the account-wide valuation, matching the donut. The assets tab lists available balances only.')} /></h2>
           <CapsuleTabs value={tab} onChange={setTab} items={[['assets', t('资产', 'Assets')], ['positions', t('仓位', 'Positions')]]} />
         </div>
-        <p className="small muted" data-testid="overview-share-basis">{t('占比按账户总资产估值计算，与环形图口径一致。资产页仅列出可用余额。', 'Shares use the account-wide valuation, matching the donut. The assets tab lists available balances only.')}</p>
+        <span className="sr-only" data-testid="overview-share-basis">{t('占比按账户总资产估值计算，与环形图口径一致。资产页仅列出可用余额。', 'Shares use the account-wide valuation, matching the donut. The assets tab lists available balances only.')}</span>
         {tab === 'assets' ? (
           <div className="asset-list" data-testid="overview-balances">
             {shownAssets.map((b) => (
@@ -216,7 +216,7 @@ export function OverviewPage() {
                 }).catch(() => {});
               }}>
                 <AssetIcon symbol={b.symbol} />
-                <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id}</div></div>
+                <div><div className="row-title">{b.symbol}</div></div>
                 <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub" data-testid={`overview-share-${b.id}`}>{formatSharePct(b.share)}</div></div>
                 <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
               </button>
@@ -273,7 +273,7 @@ export function OverviewPage() {
             ) : data.credit.map((c) => (
               <button key={c.id} type="button" className="pos-row" data-testid="overview-credit-row" onClick={() => s.go('credit', { mode: c.kind === 'offer' ? 'mine' : 'deals' })}>
                 <AssetIcon symbol={c.symbol || 'BTS'} />
-                <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')} · {formatAmount(c.amount, c.precision)} {c.symbol}</div><div className="row-sub">{c.detail} · {c.id}</div></div>
+                <div><div className="row-title">{c.kind === 'offer' ? t('报价', 'Offer') : t('合约', 'Deal')} · {formatAmount(c.amount, c.precision)} {c.symbol}</div><div className="row-sub">{c.detail}</div></div>
                 <span className="ghost">{t('管理', 'Manage')}</span>
               </button>
             ))}
@@ -291,7 +291,7 @@ export function OverviewPage() {
             </button>
             <h3>{t('挂单', 'Open orders')}</h3>
             {data.orders.length === 0 ? <p className="muted">{t('没有挂单', 'No open orders')}</p> : data.orders.map((o) => (
-              <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{formatAmount(o.sell, o.sellPrecision)} {o.sellSymbol} · {o.id}</div></div></div>
+              <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{formatAmount(o.sell, o.sellPrecision)} {o.sellSymbol}</div></div></div>
             ))}
           </div>
         )}

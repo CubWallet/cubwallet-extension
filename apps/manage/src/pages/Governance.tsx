@@ -135,9 +135,7 @@ export function GovernancePage() {
       <section className="card stack" data-testid="gov-header">
         <div className="gov-head">
           <div>
-            <h2>{t('治理 / 投票', 'Governance / Voting')}</h2>
-            <p className="muted">{t('BTS 持币人可以投票选举出块见证人、理事会成员，并决定预算项目是否获得拨款。', 'BTS holders can vote for block-producing witnesses, committee members, and budget workers.')}</p>
-            <p className="small muted">{t('锁仓核心资产 BTS 获取投票权。', 'Lock the core asset BTS to obtain voting power.')}</p>
+            <h2 className="page-title-row">{t('治理 / 投票', 'Governance / Voting')}</h2>
             {info ? (
               <p className="small muted" data-testid="vote-power">
                 {t('投票权（含锁仓票）', 'Voting power (incl. tickets)')} {formatAmount(info.power.total, 5)} BTS

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
-import { CapsuleTabs, DateTimeField, EmptyState, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { CapsuleTabs, ChainIdNote, ConnectSubmit, DateTimeField, EmptyState, HelpTip, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { ProposeToggle } from '../components/propose';
+import { ActionDrawer } from '../components/ActionDrawer';
 import { loadFull, assetsById } from '../lib/data';
 import { loadPairPrice } from '../lib/grid-chain';
 import { useT } from '../lib/i18n';
@@ -112,8 +113,7 @@ export function OrdersPage() {
       <section className="card stack">
         <div className="page-head">
           <div>
-            <h2>{t('挂单管理', 'Open orders')}</h2>
-            <p className="muted">{t('列出当前账户的活跃限价单。网格策略单带有链上 on_fill 标记，可跳到自定义区间仓位。', 'Lists this account’s live limit orders. Grid strategy orders carry an on-chain on_fill marker and can open the custom-range position.')}</p>
+            <h2 className="page-title-row">{t('挂单管理', 'Open orders')}<HelpTip text={t('列出当前账户的活跃限价单。网格策略单可跳到自定义区间仓位。', 'Lists this account’s live limit orders. Grid strategy orders can open the custom-range position.')} /></h2>
           </div>
         </div>
         <div className="two-col">
@@ -149,9 +149,18 @@ export function OrdersPage() {
               </thead>
               <tbody>
                 {shown.map((row) => (
-                  <tr key={row.id} data-testid="orders-row">
-                    <td><input type="checkbox" checked={picked.includes(row.id)} onChange={() => setPicked((cur) => cur.includes(row.id) ? cur.filter((id) => id !== row.id) : [...cur, row.id])} /></td>
-                    <td>{row.pair}<div className="small muted">{row.id}</div></td>
+                  <tr key={row.id} data-testid="orders-row" onClick={() => {
+                        setEditId(row.id);
+                        const sellText = formatAmount(row.forSale, row.sellPrecision).replace(/,/g, '');
+                        const price = orderUnitPrice(row);
+                        setNewSell(sellText);
+                        setTargetPrice(price != null ? String(price) : '');
+                        setNewReceive(price != null ? linkedReceive(sellText, String(price), row) : '');
+                        setDeltaSell('');
+                        setExpiration(row.expiration ? chainTimeToLocalInput(row.expiration) : '');
+                      }}>
+                    <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={picked.includes(row.id)} onChange={() => setPicked((cur) => cur.includes(row.id) ? cur.filter((id) => id !== row.id) : [...cur, row.id])} /></td>
+                    <td>{row.pair}</td>
                     <td>{formatAmount(row.forSale, row.sellPrecision)} {row.sellSymbol}</td>
                     <td data-testid="orders-price">{orderUnitPrice(row) != null ? `${orderUnitPrice(row)!.toPrecision(6)} ${row.receiveSymbol}/${row.sellSymbol}` : '—'}</td>
                     <td data-testid="orders-receive">{formatAmount(orderExpectedReceiveRaw(row), row.receivePrecision)} {row.receiveSymbol}</td>
@@ -161,8 +170,8 @@ export function OrdersPage() {
                       ) : t('普通挂单', 'Plain order')}
                     </td>
                     <td>{row.expiration ? formatLocalTime(row.expiration) : '—'}</td>
-                    <td>
-                      <button type="button" className="ghost" data-testid="orders-edit" onClick={() => {
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <button type="button" className="row-action" data-testid="orders-edit" onClick={() => {
                         setEditId(row.id);
                         const sellText = formatAmount(row.forSale, row.sellPrecision).replace(/,/g, '');
                         const price = orderUnitPrice(row);
@@ -172,9 +181,11 @@ export function OrdersPage() {
                         setDeltaSell('');
                         setExpiration(row.expiration ? chainTimeToLocalInput(row.expiration) : '');
                       }}>{t('修改', 'Edit')}</button>
-                      <button type="button" className="ghost" data-testid="orders-cancel" disabled={!s.canSign || busy} onClick={() => {
-                        if (!confirmAction(t('确认撤销这笔挂单？', 'Cancel this order?'))) return;
-                        void sign([buildLimitOrderCancel(s.viewed!.id, row.id)]);
+                      <button type="button" className="row-action" data-testid="orders-cancel" disabled={!s.canSign || busy} onClick={() => {
+                        void (async () => {
+                          if (!(await confirmAction(t('确认撤销这笔挂单？', 'Cancel this order?'), { danger: true }))) return;
+                          void sign([buildLimitOrderCancel(s.viewed!.id, row.id)]);
+                        })();
                       }}>{t('撤单', 'Cancel')}</button>
                     </td>
                   </tr>
@@ -186,57 +197,65 @@ export function OrdersPage() {
         <ProposeToggle />
         <div className="actions">
           <button type="button" className="primary" data-testid="orders-batch-cancel" disabled={!s.canSign || busy || !picked.length} onClick={() => {
-            if (!confirmAction(t(`确认撤销选中的 ${picked.length} 笔挂单？`, `Cancel ${picked.length} selected orders?`))) return;
-            void sign(buildLimitOrderCancelBatch(s.viewed!.id, picked));
+            void (async () => {
+              if (!(await confirmAction(t(`确认撤销选中的 ${picked.length} 笔挂单？`, `Cancel ${picked.length} selected orders?`), { danger: true }))) return;
+              void sign(buildLimitOrderCancelBatch(s.viewed!.id, picked));
+            })();
           }}>{s.propose.on ? submitText : t('批量撤单', 'Cancel selected')}</button>
         </div>
         <SubmitHint hint={!s.canSign ? s.signHint : null} />
       </section>
-      {editing ? (
-        <section className="card stack" data-testid="orders-edit-form">
-          <h3>{t('修改挂单', 'Update order')} {editing.id}</h3>
-          <p className="muted" data-testid="orders-current-price">
-            {t('当前单价', 'Current price')} {orderUnitPrice(editing) != null ? `${orderUnitPrice(editing)!.toPrecision(6)} ${editing.receiveSymbol}/${editing.sellSymbol}` : '—'}
-            {' · '}{t('卖出', 'Sell')} {formatAmount(editing.forSale, editing.sellPrecision)} {editing.sellSymbol}
-            {' / '}{t('接收', 'Receive')} {formatAmount(orderExpectedReceiveRaw(editing), editing.receivePrecision)} {editing.receiveSymbol}
-          </p>
-          <p className="small muted" data-testid="orders-market-price" title={marketPrice || undefined}>
-            {t('当前参考市价', 'Reference market price')} {marketPrice ? `${formatDisplayPrice(marketPrice)} ${editing.receiveSymbol}/${editing.sellSymbol}` : t('暂无市价', 'No market price')}
-            {targetPrice && marketPrice ? ` · ${t('目标价相对市价', 'Target vs market')} ${(((Number(targetPrice) - Number(marketPrice)) / Number(marketPrice)) * 100).toFixed(2)}%` : ''}
-          </p>
-          <TextField label={t('目标价格', 'Target price')} value={targetPrice} onChange={(v) => applyLinkedPrice(newSell || formatAmount(editing.forSale, editing.sellPrecision).replace(/,/g, ''), v, editing)} testid="orders-target-price" />
-          <TextField label={t('卖出数量', 'Sell amount')} value={newSell} onChange={(v) => applyLinkedPrice(v, targetPrice, editing)} testid="orders-new-sell" />
-          <p className="small" data-testid="orders-new-receive">{t('按目标价格预计收到', 'Expected receive at target price')} {newReceive || '—'} {editing.receiveSymbol}</p>
-          <TextField label={t('增减卖出数量（可负）', 'Change sell amount (signed)')} value={deltaSell} onChange={setDeltaSell} testid="orders-delta" />
-          <DateTimeField label={t('新的到期时间', 'New expiration')} value={expiration} onChange={setExpiration} testid="orders-expiration" />
-          <ProposeToggle />
-          <div className="actions">
-            <button type="button" className="primary" data-testid="orders-update-go" disabled={!s.canSign || busy} onClick={() => {
-              try {
-                const priceChanged = orderPriceMoved(orderUnitPrice(editing), targetPrice) || (newSell.trim() !== '' && newSell.trim() !== formatAmount(editing.forSale, editing.sellPrecision).replace(/,/g, ''));
-                const sellForPrice = priceChanged ? newSell : '';
-                const recvForPrice = priceChanged ? newReceive : '';
-                const priceErr = orderPriceEditError(sellForPrice, recvForPrice);
-                if (priceErr) throw new Error(priceErr);
-                const op = buildLimitOrderUpdate({
-                  seller: s.viewed!.id,
-                  order: editing.id,
-                  sellAsset: editing.sellAsset,
-                  sellPrecision: editing.sellPrecision,
-                  receiveAsset: editing.receiveAsset,
-                  receivePrecision: editing.receivePrecision,
-                  newSell: sellForPrice,
-                  newReceive: recvForPrice,
-                  deltaSell,
-                  newExpiration: expiration ? localInputToChainTime(expiration) : '',
-                });
-                void sign([op]);
-              } catch (e) { setErr((e as Error).message); }
-            }}>{submitText}</button>
-            <button type="button" className="ghost" onClick={() => setEditId('')}>{t('关闭', 'Close')}</button>
+      <ActionDrawer
+        open={!!editing}
+        title={t('修改挂单', 'Update order')}
+        onClose={() => setEditId('')}
+        testid="orders-edit-drawer"
+        footer={editing ? (
+          <ConnectSubmit testid="orders-update-go" disabled={busy} busy={busy} onClick={() => {
+            try {
+              const priceChanged = orderPriceMoved(orderUnitPrice(editing), targetPrice) || (newSell.trim() !== '' && newSell.trim() !== formatAmount(editing.forSale, editing.sellPrecision).replace(/,/g, ''));
+              const sellForPrice = priceChanged ? newSell : '';
+              const recvForPrice = priceChanged ? newReceive : '';
+              const priceErr = orderPriceEditError(sellForPrice, recvForPrice);
+              if (priceErr) throw new Error(priceErr);
+              const op = buildLimitOrderUpdate({
+                seller: s.viewed!.id,
+                order: editing.id,
+                sellAsset: editing.sellAsset,
+                sellPrecision: editing.sellPrecision,
+                receiveAsset: editing.receiveAsset,
+                receivePrecision: editing.receivePrecision,
+                newSell: sellForPrice,
+                newReceive: recvForPrice,
+                deltaSell,
+                newExpiration: expiration ? localInputToChainTime(expiration) : '',
+              });
+              void sign([op]);
+            } catch (e) { setErr((e as Error).message); }
+          }}>{submitText}</ConnectSubmit>
+        ) : null}
+      >
+        {editing ? (
+          <div className="stack" data-testid="orders-edit-form">
+            <p className="muted" data-testid="orders-current-price">
+              {t('当前单价', 'Current price')} {orderUnitPrice(editing) != null ? `${orderUnitPrice(editing)!.toPrecision(6)} ${editing.receiveSymbol}/${editing.sellSymbol}` : '—'}
+              {' · '}{t('卖出', 'Sell')} {formatAmount(editing.forSale, editing.sellPrecision)} {editing.sellSymbol}
+              {' / '}{t('接收', 'Receive')} {formatAmount(orderExpectedReceiveRaw(editing), editing.receivePrecision)} {editing.receiveSymbol}
+            </p>
+            <p className="small muted" data-testid="orders-market-price" title={marketPrice || undefined}>
+              {t('当前参考市价', 'Reference market price')} {marketPrice ? `${formatDisplayPrice(marketPrice)} ${editing.receiveSymbol}/${editing.sellSymbol}` : t('暂无市价', 'No market price')}
+              {targetPrice && marketPrice ? ` · ${t('目标价相对市价', 'Target vs market')} ${(((Number(targetPrice) - Number(marketPrice)) / Number(marketPrice)) * 100).toFixed(2)}%` : ''}
+            </p>
+            <TextField label={t('目标价格', 'Target price')} value={targetPrice} onChange={(v) => applyLinkedPrice(newSell || formatAmount(editing.forSale, editing.sellPrecision).replace(/,/g, ''), v, editing)} testid="orders-target-price" />
+            <TextField label={t('卖出数量', 'Sell amount')} value={newSell} onChange={(v) => applyLinkedPrice(v, targetPrice, editing)} testid="orders-new-sell" />
+            <p className="small" data-testid="orders-new-receive">{t('按目标价格预计收到', 'Expected receive at target price')} {newReceive || '—'} {editing.receiveSymbol}</p>
+            <TextField label={t('增减卖出数量（可负）', 'Change sell amount (signed)')} value={deltaSell} onChange={setDeltaSell} testid="orders-delta" />
+            <DateTimeField label={t('新的到期时间', 'New expiration')} value={expiration} onChange={setExpiration} testid="orders-expiration" />
+            <ProposeToggle />
+            <ChainIdNote id={editing.id} />
           </div>
-        </section>
-      ) : null}
+        ) : null}
+      </ActionDrawer>
     </div>
   );
 }

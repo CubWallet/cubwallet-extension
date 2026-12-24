@@ -201,7 +201,7 @@ describe('manage UI upgrade wiring', () => {
     expect(empty).toContain('sample-account');
     const toast = read('../apps/manage/src/components/ToastHost.tsx');
     expect(toast).toContain('toast-copy-txid');
-    expect(toast).toContain('等待扩展确认');
+    expect(toast).toContain('等待签名');
     const session = read('../apps/manage/src/lib/session.tsx');
     expect(session).toContain('txError');
     const node = read('../apps/manage/src/components/NodePicker.tsx');

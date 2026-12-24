@@ -10,8 +10,9 @@ import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import {
   loadCreditDeals, loadCreditOffers, loadUnpaidOnOffer, type CreditDealView, type CreditOfferView,
 } from '../../../../src/background/extra-data';
-import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, CheckRow, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, ChainIdNote, CheckRow, ConnectSubmit, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { ProposeToggle } from '../components/propose';
+import { ActionDrawer } from '../components/ActionDrawer';
 import { manageChain } from '../lib/chain-client';
 import { loadMarketCreditOffers, loadOverview, lookupAccount, type AssetRef } from '../lib/data';
 import { millionthsToPercent, percentToMillionths } from '../lib/feed';
@@ -132,20 +133,22 @@ export function CreditPage() {
             <div className="picker" data-testid="credit-offers" style={{ maxHeight: 'none', marginTop: 12 }}>
               {pageSlice(browse, clampPage(page, browse.length)).length === 0 ? <p className="muted">{t('没有进行中的报价', 'No open offers')}</p> : pageSlice(browse, clampPage(page, browse.length)).map((o) => (
                 <React.Fragment key={o.id}>
-                <div className={`pick-row ${offer?.id === o.id ? 'on' : ''}`} data-testid="credit-offer">
+                <div className={`pick-row ${offer?.id === o.id ? 'on' : ''}`} data-testid="credit-offer" onClick={() => { if (o.enabled) setOffer(o); }}>
                   <AssetIcon symbol={o.symbol || 'BTS'} />
                   <div>
                     <div className="row-title">{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}{isHighCreditFee(o.feeRate) ? <span className={`fee-risk ${creditFeeRiskTone(o.feeRate) ?? 'warn'}`} data-testid="credit-high-fee">{t('高费率', 'High fee')} {feeRatePercent(o.feeRate)}</span> : null}</div>
-                    <div className="row-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {feeRatePercent(o.feeRate)} · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, zh)} · {t('抵押', 'Collateral')} {o.collateral.map((c) => c.symbol || c.assetId).join(', ') || '—'} · {o.id}</div>
+                    <div className="row-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {feeRatePercent(o.feeRate)} · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, zh)} · {t('抵押', 'Collateral')} {o.collateral.map((c) => c.symbol || c.assetId).join(', ') || '—'}</div>
                   </div>
-                  <button type="button" className="ghost" disabled={!o.enabled} onClick={() => { setOffer(offer?.id === o.id ? null : o); }}>{offer?.id === o.id ? t('收起', 'Hide') : t('借入', 'Borrow')}</button>
+                  <button type="button" className="row-action" disabled={!o.enabled} onClick={(e) => { e.stopPropagation(); setOffer(o); }}>{t('借入', 'Borrow')}</button>
                 </div>
-                {offer?.id === o.id ? <BorrowForm offers={offers.filter((row) => row.owner !== s.viewed?.id && !creditOfferIdle(row))} offer={offer} setOffer={setOffer} busy={busy} onSign={sign} compact /> : null}
                 </React.Fragment>
               ))}
             </div>
             <Pager page={clampPage(page, browse.length)} pages={pageCount(browse.length)} onChange={setPage} />
           </section>
+          <ActionDrawer open={!!offer && tab === 'browse'} title={t('借入', 'Borrow')} onClose={() => setOffer(null)} testid="credit-borrow-drawer">
+            {offer ? <BorrowForm offers={offers.filter((row) => row.owner !== s.viewed?.id && !creditOfferIdle(row))} offer={offer} setOffer={setOffer} busy={busy} onSign={sign} compact /> : null}
+          </ActionDrawer>
         </>
       ) : null}
       {tab === 'mine' ? (
@@ -287,7 +290,7 @@ function MineOffers({ offers, query, setQuery, page, setPage, busy, onSign }: {
               <AssetIcon symbol={o.symbol || 'BTS'} />
               <div>
                 <div className="row-title">{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}</div>
-                <div className="row-sub">{o.id} · {o.enabled ? t('启用', 'on') : t('关闭', 'off')} · {feeRatePercent(o.feeRate)} · {t('最长', 'Max')} {Math.round(o.maxDurationSeconds / 86400)} {t('天', 'days')} · {t('抵押', 'Collateral')} {o.collateral.map((c) => c.symbol || c.assetId).join(', ') || '—'}</div>
+                <div className="row-sub">{o.enabled ? t('启用', 'on') : t('关闭', 'off')} · {feeRatePercent(o.feeRate)} · {t('最长', 'Max')} {Math.round(o.maxDurationSeconds / 86400)} {t('天', 'days')} · {t('抵押', 'Collateral')} {o.collateral.map((c) => c.symbol || c.assetId).join(', ') || '—'}</div>
               </div>
             </div>
             {BigInt(o.balance) !== BigInt(o.currentBalance) ? <p className="warn">{t('该报价仍有未还借款，须等全部还清后才能删除。', 'This offer still has unpaid loans. It can be deleted only after every deal is repaid.')}</p> : null}
@@ -306,8 +309,10 @@ function MineOffers({ offers, query, setQuery, page, setPage, busy, onSign }: {
                 setBorrowers(nextBorrowers); setLoadedBorrowers(nextBorrowers);
               }}>{t('修改', 'Edit')}</button>
               <button type="button" className="danger" data-testid="credit-delete" disabled={!s.canSign || busy || BigInt(o.balance) !== BigInt(o.currentBalance)} onClick={() => {
-                if (!confirmAction(t('确认删除这个借贷报价？', 'Delete this credit offer?'))) return;
-                void onSign([['credit_offer_delete', { fee: FEE, owner_account: s.viewed!.id, offer_id: o.id, extensions: [] }]]);
+                void (async () => {
+                  if (!(await confirmAction(t('确认删除这个借贷报价？', 'Delete this credit offer?'), { danger: true }))) return;
+                  void onSign([['credit_offer_delete', { fee: FEE, owner_account: s.viewed!.id, offer_id: o.id, extensions: [] }]]);
+                })();
               }}>{t('删除', 'Delete')}</button>
             </div>
             {edit === o.id ? (
@@ -500,8 +505,8 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
   };
 
   return (
-    <section className="card stack" data-testid="credit-borrow" id={offer ? `credit-borrow-${offer.id}` : undefined}>
-      {compact ? <h3>{t('填写抵押和借入数量', 'Enter collateral and borrow amount')}{offer && isHighCreditFee(offer.feeRate) ? <span className={`fee-risk ${creditFeeRiskTone(offer.feeRate) ?? 'warn'}`} data-testid="credit-high-fee">{t('高费率风险', 'High fee risk')} {feeRatePercent(offer.feeRate)}</span> : null}</h3> : (
+    <section className="stack" data-testid="credit-borrow" id={offer ? `credit-borrow-${offer.id}` : undefined}>
+      {compact ? <h3>{offer ? `${offer.symbol} · ${offer.ownerName || t('报价', 'Offer')}` : t('填写抵押和借入数量', 'Enter collateral and borrow amount')}{offer && isHighCreditFee(offer.feeRate) ? <span className={`fee-risk ${creditFeeRiskTone(offer.feeRate) ?? 'warn'}`} data-testid="credit-high-fee">{t('高费率风险', 'High fee risk')} {feeRatePercent(offer.feeRate)}</span> : null}</h3> : (
         <>
           <TextField label={t('搜索报价', 'Search offers')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} />
           <div className="picker" style={{ maxHeight: 'none' }}>
@@ -509,7 +514,7 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
             {pageSlice(shown, clampPage(page, shown.length)).map((o) => (
               <button key={o.id} type="button" className={`pick-row ${offer?.id === o.id ? 'on' : ''}`} onClick={() => { setOffer(o); setColIdx(0); }}>
                 <AssetIcon symbol={o.symbol || 'BTS'} />
-                <div><div className="row-title">{o.symbol} {formatAmount(o.currentBalance, o.precision)}</div><div className="row-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {feeRatePercent(o.feeRate)} · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, zh)} · {t('抵押', 'Collateral')} {o.collateral.map((c) => c.symbol || c.assetId).join(', ') || '—'} · {o.id}</div></div>
+                <div><div className="row-title">{o.symbol} {formatAmount(o.currentBalance, o.precision)}</div><div className="row-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {feeRatePercent(o.feeRate)} · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, zh)} · {t('抵押', 'Collateral')} {o.collateral.map((c) => c.symbol || c.assetId).join(', ') || '—'}</div></div>
               </button>
             ))}
           </div>
@@ -552,8 +557,8 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
           <CapsuleTabs value={String(autoRepay)} onChange={(v) => setAutoRepay(Number(v))} items={AUTO_REPAY.map((a) => [String(a.id), zh ? a.zh : a.en])} />
           {err ? <div className="banner bad">{err}</div> : null}
           <ProposeToggle />
-          <div className="actions"><button type="button" className="primary" data-testid="credit-borrow-go" disabled={!s.canSign || busy} onClick={() => void submit()}>{submitText}</button></div>
-          <SubmitHint hint={!s.canSign ? s.signHint : null} />
+          <ConnectSubmit testid="credit-borrow-go" disabled={busy} busy={busy} onClick={() => void submit()}>{submitText}</ConnectSubmit>
+          {offer ? <ChainIdNote id={offer.id} /> : null}
         </>
       ) : null}
     </section>
@@ -590,7 +595,7 @@ function Deals({ deals, role, setRole, query, setQuery, page, setPage, busy, onS
                 <AssetIcon symbol={d.debtSymbol || 'BTS'} />
                 <div>
                   <div className="row-title">{formatAmount(d.debtAmount, d.debtPrecision)} {d.debtSymbol || d.debtAsset}</div>
-                  <div className="row-sub">{role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {d.id} · {t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? when.local : d.latestRepayTime}</div>
+                  <div className="row-sub">{role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? when.local : d.latestRepayTime}</div>
                   <HealthBar
                     model={mapCreditDealHealthBar(d.latestRepayTime)}
                     zh={lang !== 'en'}
@@ -616,26 +621,36 @@ function Deals({ deals, role, setRole, query, setQuery, page, setPage, busy, onS
         })}
       </div>
       <Pager page={clampPage(page, deals.length)} pages={pageCount(deals.length)} onChange={setPage} />
-      {role === 'borrower' && deal ? (
-        <>
-          <AmountField label={t('还款数量', 'Repay amount')} value={repayAmt} onChange={setRepayAmt} unit={deal.debtSymbol} icon={deal.debtSymbol} testid="credit-repay-amt" />
-          {fee != null ? <p className="small">{t('借贷费', 'Credit fee')} {formatAmount(fee.toString(), deal.debtPrecision)} {deal.debtSymbol}{released != null ? ` · ${t('退回抵押', 'Collateral back')} ${formatAmount(released.toString(), deal.collateralPrecision)} ${deal.collateralSymbol}` : ''}</p> : null}
-          <CapsuleTabs value={String(autoRepay)} onChange={(v) => setAutoRepay(Number(v))} items={AUTO_REPAY.map((a) => [String(a.id), lang === 'en' ? a.en : a.zh])} />
-          {err ? <div className="banner bad">{err}</div> : null}
-          <ProposeToggle />
-          <div className="actions">
-            <button type="button" className="primary" data-testid="credit-repay-go" disabled={!s.canSign || busy || fee == null} onClick={() => {
+      <ActionDrawer
+        open={role === 'borrower' && !!deal}
+        title={t('还款', 'Repay')}
+        onClose={() => setRepayId('')}
+        testid="credit-repay-drawer"
+        footer={deal ? (
+          <>
+            <ConnectSubmit testid="credit-repay-go" disabled={busy || fee == null} busy={busy} onClick={() => {
               if (fee == null) return;
               void onSign([['credit_deal_repay', {
                 fee: FEE, account: s.viewed!.id, deal_id: deal.id,
                 repay_amount: { amount: parseAmount(repayAmt, deal.debtPrecision).toString(), asset_id: deal.debtAsset },
                 credit_fee: { amount: fee.toString(), asset_id: deal.debtAsset }, extensions: [],
               }]]).catch((e) => setErr((e as Error).message));
-            }}>{s.propose.on ? submitText : t('还款', 'Repay')}</button>
+            }}>{s.propose.on ? submitText : t('还款', 'Repay')}</ConnectSubmit>
             <button type="button" className="ghost" data-testid="credit-autorepay-go" disabled={!s.canSign || busy} onClick={() => void onSign([buildCreditDealUpdate(s.viewed!.id, deal.id, autoRepay)])}>{s.propose.on ? submitText : t('设置自动还款', 'Set auto-repay')}</button>
-          </div>
-        </>
-      ) : null}
+          </>
+        ) : null}
+      >
+        {deal ? (
+          <>
+            <AmountField label={t('还款数量', 'Repay amount')} value={repayAmt} onChange={setRepayAmt} unit={deal.debtSymbol} icon={deal.debtSymbol} testid="credit-repay-amt" />
+            {fee != null ? <p className="small">{t('借贷费', 'Credit fee')} {formatAmount(fee.toString(), deal.debtPrecision)} {deal.debtSymbol}{released != null ? ` · ${t('退回抵押', 'Collateral back')} ${formatAmount(released.toString(), deal.collateralPrecision)} ${deal.collateralSymbol}` : ''}</p> : null}
+            <CapsuleTabs value={String(autoRepay)} onChange={(v) => setAutoRepay(Number(v))} items={AUTO_REPAY.map((a) => [String(a.id), lang === 'en' ? a.en : a.zh])} />
+            {err ? <div className="banner bad">{err}</div> : null}
+            <ProposeToggle />
+            <ChainIdNote id={deal.id} />
+          </>
+        ) : null}
+      </ActionDrawer>
     </section>
   );
 }
