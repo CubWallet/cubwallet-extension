@@ -1,10 +1,13 @@
 # CubWallet 管理页
 
-宽屏网页，用来管理扩展弹窗里放不下的复杂功能。目标地址是 `https://cubwallet.github.io/manage/`。
+宽屏页面，用来管理扩展弹窗里放不下的复杂功能。同一份 `apps/manage` 代码产出两份：
 
-页面不保存私钥。它读取公开链上数据，构造交易后交给小熊钱包（`window.bitshares`）签名。每一笔都要在扩展确认窗里确认。需要 owner 的操作仍由扩展要求再次输入钱包密码。
+- 官网线上版：`https://cubwallet.github.io/manage/`。未安装扩展时可按网址中的账户只读查看；安装后通过注入的 `window.bitshares` 连接和签名。
+- 扩展本地版：打包进 Chrome / Firefox 扩展的 `manage/index.html`，通过 hash 路由访问，例如 `chrome-extension://<id>/manage/index.html#/...`。浏览器不会向扩展页注入 content script，因此本地页走扩展内部消息通道，不经过第三方站点授权弹窗。
 
-未安装扩展时，可以按网址里的账户只读查看。主网和测试网都支持。网址中的 network 参数优先；若钱包当前网络不同，页面保持该网络并暂停签名。
+页面不保存私钥。它读取公开链上数据，构造交易后交给小熊钱包签名。每一笔都要在扩展确认窗里确认。需要 owner 的操作仍由扩展要求再次输入钱包密码。
+
+扩展弹窗和首页的「管理」入口默认打开本地页。页头可复制官网只读分享链接。主网和测试网都支持。网址中的 network 参数优先；若钱包当前网络不同，页面保持该网络并暂停签名。本地页会复用钱包当前活跃节点（`bts_chainId` 返回的 `node`）。
 
 ## 本地
 
@@ -16,10 +19,13 @@ npx vite --config apps/manage/vite.config.ts
 # http://127.0.0.1:5210/manage/
 
 node scripts/build-manage.mjs
-# 产物在 apps/manage/dist
+# 官网产物在 apps/manage/dist
+
+npm run build
+# 扩展产物 dist/manage/index.html，资源路径为相对路径 ./
 ```
 
-部署到 `/manage/` 时设置 `MANAGE_BASE=/manage/`。
+部署到 `/manage/` 时设置 `MANAGE_BASE=/manage/`。扩展构建使用 `MANAGE_BASE=./`。
 
 ## 第一版范围
 

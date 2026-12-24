@@ -36,12 +36,31 @@ describe('manage site links', () => {
     const open = vi.fn();
     (globalThis as { window?: { open: typeof open } }).window = { open };
     delete (globalThis as { chrome?: unknown }).chrome;
+    delete (globalThis as { browser?: unknown }).browser;
     openManage({ account: 'alice', network: 'mainnet', section: 'pools' });
     expect(open).toHaveBeenCalledWith('https://cubwallet.github.io/manage/#/pools/alice?network=mainnet', '_blank', 'noopener,noreferrer');
     const create = vi.fn();
     (globalThis as { chrome?: { tabs: { create: typeof create } } }).chrome = { tabs: { create } };
     openManage({ account: 'alice', network: 'testnet', section: 'flash' });
     expect(create).toHaveBeenCalledWith({ url: 'https://cubwallet.github.io/manage/#/flash/alice?network=testnet' });
+  });
+
+  it('opens the bundled extension manage page and keeps the hash route', () => {
+    const create = vi.fn();
+    (globalThis as { chrome?: { runtime: { getURL: (p: string) => string }; tabs: { create: typeof create } } }).chrome = {
+      runtime: { getURL: (p: string) => `chrome-extension://testid/${p}` },
+      tabs: { create },
+    };
+    openManage({ account: 'alice', network: 'mainnet', section: 'pools', pool: '1.19.1' });
+    expect(create).toHaveBeenCalledWith({ url: 'chrome-extension://testid/manage/index.html#/pools/alice?network=mainnet&pool=1.19.1' });
+    const ffCreate = vi.fn();
+    delete (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { browser?: { runtime: { getURL: (p: string) => string }; tabs: { create: typeof ffCreate } } }).browser = {
+      runtime: { getURL: (p: string) => `moz-extension://uuid/${p}` },
+      tabs: { create: ffCreate },
+    };
+    openManage({ account: 'bob', network: 'testnet', section: 'flash' });
+    expect(ffCreate).toHaveBeenCalledWith({ url: 'moz-extension://uuid/manage/index.html#/flash/bob?network=testnet' });
   });
 });
 
@@ -195,4 +214,5 @@ describe('extension manage entries', () => {
 
 afterEach(() => {
   delete (globalThis as { chrome?: unknown }).chrome;
+  delete (globalThis as { browser?: unknown }).browser;
 });

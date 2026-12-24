@@ -319,6 +319,7 @@ const EXACT: Record<string, string> = {
   "钱包密码至少 8 位": "The wallet password must be at least 8 characters",
   "钱包已存在": "A wallet already exists",
   "钱包已锁定": "The wallet is locked",
+  "钱包中没有当前网络的账户": "This wallet has no account on the current network",
   "账户未授权给此站点": "This account is not permitted for this site",
   "钱包未创建": "No wallet has been created",
   "链上不存在该账户": "This account does not exist on chain",
