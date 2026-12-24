@@ -22,6 +22,7 @@ import { CustomStoragePage } from './pages/CustomStorage';
 import { TxBuilderPage } from './pages/TxBuilder';
 import { ProposeBar } from './components/propose';
 import { NodePicker } from './components/NodePicker';
+import { HeadBlockCapsule } from './components/HeadBlockCapsule';
 import { readonlyShareUrl } from '../../../src/lib/manage-bridge';
 
 type NavGroup = 'portfolio' | 'trade' | 'defi' | 'account' | 'advanced';
@@ -110,13 +111,14 @@ export function App() {
       </aside>
       <div className="main">
         <header className="top">
-          <div />
+          <div className="top-spacer" />
           <form className="search" onSubmit={(e) => { e.preventDefault(); void s.setAccountQuery(q); }}>
             <Icon name="search" size={16} />
             <input data-testid="account-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('搜索账户名或 1.2.x', 'Search account name or 1.2.x')} />
           </form>
           <div className="top-right">
             <NodePicker />
+            <HeadBlockCapsule />
             <label className="capsule">
               <Icon name="globe" size={15} />
               <select data-testid="network-select" value={s.network} onChange={(e) => s.setNetwork(e.target.value === 'testnet' ? 'testnet' : 'mainnet')}>

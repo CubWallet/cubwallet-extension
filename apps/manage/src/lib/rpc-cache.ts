@@ -117,6 +117,23 @@ export class RpcCache {
     return hit.value;
   }
 
+  /** Age of a still-valid cache entry, or null when missing / expired. */
+  entryAge(api: string, method: string, params: unknown[]): number | null {
+    const key = rpcCacheKey(api, method, params);
+    const hit = this.store.get(key);
+    if (!hit) return null;
+    const age = this.now() - hit.at;
+    if (age >= hit.ttl) {
+      this.store.delete(key);
+      return null;
+    }
+    return age;
+  }
+
+  drop(api: string, method: string, params: unknown[]) {
+    this.store.delete(rpcCacheKey(api, method, params));
+  }
+
   rememberObjects(rows: unknown) {
     if (!Array.isArray(rows)) return;
     const at = this.now();
