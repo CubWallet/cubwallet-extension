@@ -38,7 +38,7 @@ export function FlashPage() {
   }, [s.route.mode]);
 
   useEffect(() => {
-    setLoading(true);
+    if (!funds.length) setLoading(true);
     void listSametFunds().then(async (rows) => {
       setFunds(rows);
       const names = await accountsById(rows.map((f) => f.owner)).catch(() => ({}));

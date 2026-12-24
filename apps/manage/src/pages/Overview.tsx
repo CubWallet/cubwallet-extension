@@ -6,7 +6,7 @@ import { loadAccountTickets, loadHtlcs } from '../../../../src/background/extra-
 import { manageChain } from '../lib/chain-client';
 import { listSametFunds } from '../lib/data';
 import { loadWithdrawPermissions } from '../lib/account-lists';
-import { loadProposals } from '../lib/proposal-data';
+import { countOpenProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
 import { applyTicketShare, type TicketSlice } from '../lib/holdings';
 import { loadAllocation, type AllocationSlice } from '../lib/allocation';
@@ -81,13 +81,13 @@ export function OverviewPage() {
       const [funds, htlcs, proposals, withdraws] = await Promise.all([
         listSametFunds().catch(() => []),
         loadHtlcs(manageChain, s.viewed!.id).catch(() => ({ rows: [] as Array<{ id: string }> })),
-        loadProposals(s.viewed!.id).catch(() => ({ items: [] as Array<{ id: string }> })),
+        countOpenProposals(s.viewed!.id).catch(() => 0),
         loadWithdrawPermissions(s.viewed!.id).catch(() => ({ given: [], received: [] })),
       ]);
       if (!alive) return;
       setFlashCount(funds.filter((f) => f.owner === s.viewed!.id).length);
       setHtlcCount(htlcs.rows.length);
-      setProposalCount(proposals.items.length);
+      setProposalCount(typeof proposals === 'number' ? proposals : 0);
       setWithdrawCount((withdraws.given?.length ?? 0) + (withdraws.received?.length ?? 0));
       const allocation = await loadAllocation(s.viewed!.id, d, currency, ticketFiatNow).catch(() => null);
       if (!alive) return;

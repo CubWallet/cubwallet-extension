@@ -31,7 +31,8 @@ const result = await window.bitshares.request({ method, params });
 ```json
 {
   "chainId": "4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8",
-  "network": "mainnet"
+  "network": "mainnet",
+  "node": "wss://api.bitshares.dev"
 }
 ```
 
@@ -39,6 +40,7 @@ const result = await window.bitshares.request({ method, params });
 | --- | --- | --- |
 | `chainId` | `string` | 64 位十六进制 chain id（不加 `0x`） |
 | `network` | `"mainnet"` \| `"testnet"` | 钱包内部网络 id |
+| `node` | `string`（可选） | 钱包当前网络正在使用或已配置的节点。仅在地址为合法 `ws://` 或 `wss://` 时返回 |
 
 主网和测试网的具体数值见 [主网与测试网](networks.html)。不需要先连接账户就可以调用。
 

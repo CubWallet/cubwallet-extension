@@ -110,6 +110,9 @@ export async function loadFiatPrices(balances: BalanceRow[], currency: Fiat): Pr
   }
   const priced = await mapPool(balances, TICKER_CONCURRENCY, async (b) => {
     const units = Number(b.amount) / 10 ** b.precision;
+    if (!(units > 0)) {
+      return { ...b, units: Number.isFinite(units) ? units : 0, fiat: 0, share: 0 } satisfies PricedBalance;
+    }
     if (quote && b.symbol === quote.symbol && Number.isFinite(units)) {
       return { ...b, units, fiat: units, share: 0 } satisfies PricedBalance;
     }

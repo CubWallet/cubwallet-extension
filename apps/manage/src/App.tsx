@@ -21,6 +21,7 @@ import { BatchTransferPage } from './pages/BatchTransfer';
 import { CustomStoragePage } from './pages/CustomStorage';
 import { TxBuilderPage } from './pages/TxBuilder';
 import { ProposeBar } from './components/propose';
+import { NodePicker } from './components/NodePicker';
 
 type NavGroup = 'portfolio' | 'trade' | 'defi' | 'account' | 'advanced';
 
@@ -104,6 +105,7 @@ export function App() {
             <input data-testid="account-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('搜索账户名或 1.2.x', 'Search account name or 1.2.x')} />
           </form>
           <div className="top-right">
+            <NodePicker />
             <label className="capsule">
               <Icon name="globe" size={15} />
               <select data-testid="network-select" value={s.network} onChange={(e) => s.setNetwork(e.target.value === 'testnet' ? 'testnet' : 'mainnet')}>

@@ -6,7 +6,7 @@ import '../lib/hardening';
  */
 import { errorEnOf, presentError } from '../lib/error-en';
 import { ChainClient, probeNode } from '../lib/chain';
-import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, RETIRED_NODE_URLS, Settings, validateEsUrl, validateNodeUrl } from '../lib/settings';
+import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, RETIRED_NODE_URLS, Settings, validateEsUrl, validateNodeUrl, walletRpcNodeUrl } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
 import { deriveAccountKeys, randomPrivateKey, parsePublicKey, parsePublicKeyAllowNull, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
@@ -4376,8 +4376,11 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
   const meta = await store.getMeta();
   const n = meta.network;
   switch (method) {
-    case 'bts_chainId':
-      return { chainId: NETWORKS[n].chainId, network: n };
+    case 'bts_chainId': {
+      const settings = await ensureSettings();
+      const node = walletRpcNodeUrl(clients[n]?.connectedUrl ?? null, settings.networks[n]);
+      return node ? { chainId: NETWORKS[n].chainId, network: n, node } : { chainId: NETWORKS[n].chainId, network: n };
+    }
     case 'bts_accounts':
       return (await isUnlocked()) ? permittedAccounts(origin, n) : [];
     case 'bts_requestAccounts': {

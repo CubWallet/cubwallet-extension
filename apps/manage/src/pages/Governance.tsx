@@ -397,7 +397,7 @@ function WitnessForm({ prefer, onClose }: { prefer: 'join' | 'update'; onClose: 
   const forceReloadRef = React.useRef(true);
   const reload = (syncDraft: boolean) => {
     if (!s.viewed) { setView(null); setLoading(false); return; }
-    setLoading(true); setErr(null);
+    if (!view) setLoading(true); setErr(null);
     void loadWitnessAccount(manageChain, s.viewed.id).then((v) => {
       setView(v);
       const nextUrl = v.witness?.url ?? '';
@@ -485,7 +485,7 @@ function CommitteeForm({ onClose }: { onClose: () => void }) {
     const accountChanged = viewedRef.current !== s.viewed.id;
     viewedRef.current = s.viewed.id;
     const syncDraft = shouldReloadDraft({ dirty: dirtyRef.current, accountChanged });
-    setLoading(true);
+    if (!member) setLoading(true);
     void loadCommitteeMember(s.viewed.id).then((row) => {
       setMember(row);
       const next = row?.url ?? '';

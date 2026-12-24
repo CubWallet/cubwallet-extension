@@ -15,6 +15,8 @@ export type CubNetworkId = 'mainnet' | 'testnet';
 export interface CubChainIdResult {
   chainId: string;
   network: CubNetworkId;
+  /** Current wallet node (`ws://` or `wss://`) when the extension has a legal URL. */
+  node?: string;
 }
 
 export interface CubAccount {
