@@ -313,13 +313,52 @@ export function gridSideCounts(minPrice: string, maxPrice: string, currentPrice:
   return { buy, sell, empty, side };
 }
 
-export function gridSpread(minPrice: string, maxPrice: string, gridN: number, currentPrice: string): { percent: string; bps: number } {
+export function gridSpread(minPrice: string, maxPrice: string, gridN: number, _currentPrice?: string): { percent: string; bps: number } {
   const min = Number(minPrice);
   const max = Number(maxPrice);
-  const cur = Number(currentPrice) || ((min + max) / 2);
-  if (!(max > min) || gridN <= 0 || !(cur > 0)) return { percent: '0.00', bps: 1 };
-  const pct = ((max - min) / gridN / cur) * 100;
+  const n = Math.floor(Number(gridN));
+  if (!(max > min) || !(min > 0) || n < 2) return { percent: '0.00', bps: 1 };
+  const ratio = (max / min) ** (1 / (n - 1)) - 1;
+  const pct = ratio * 100;
   return { percent: pct.toFixed(2), bps: Math.max(1, Math.round(pct * 100)) };
+}
+
+export type GridPreviewCell = {
+  index: number;
+  price: string;
+  side: 'sell' | 'buy' | 'empty';
+};
+
+export type GridPreviewRow<T extends GridPreviewCell = GridPreviewCell> =
+  | { kind: 'order'; cell: T; displayPrice: string }
+  | { kind: 'market'; displayPrice: string };
+
+/** Order-book preview: display price high to low, with a current-market separator. */
+export function buildGridPreviewRows<T extends GridPreviewCell>(
+  cells: T[],
+  currentPrice: string,
+  inverted: boolean,
+): Array<GridPreviewRow<T>> {
+  const displayCurrent = displayFromCanonical(currentPrice, inverted) || currentPrice;
+  const market = Number(displayCurrent);
+  const orders = cells
+    .filter((cell) => cell.side !== 'empty')
+    .map((cell) => {
+      const displayPrice = inverted ? invertPriceText(cell.price) : cell.price;
+      return { cell, displayPrice, n: Number(displayPrice) };
+    })
+    .sort((a, b) => (b.n - a.n) || (Number(b.cell.price) - Number(a.cell.price)));
+  const rows: Array<GridPreviewRow<T>> = [];
+  let placed = false;
+  for (const row of orders) {
+    if (!placed && Number.isFinite(market) && Number.isFinite(row.n) && row.n < market) {
+      rows.push({ kind: 'market', displayPrice: displayCurrent });
+      placed = true;
+    }
+    rows.push({ kind: 'order', cell: row.cell, displayPrice: row.displayPrice });
+  }
+  if (!placed) rows.push({ kind: 'market', displayPrice: displayCurrent });
+  return rows;
 }
 
 function quoteFromBase(amountA: bigint, price: string, precA: number, precB: number, buy: number, sell: number): bigint {

@@ -78,7 +78,9 @@ describe('grid v3 simulation', () => {
     const sellReverseBase = takeProfitReceive(BigInt(sell.sellAmount), BigInt(sell.receiveAmount), sell.spreadPercent);
     const sellReversePrice = (Number(sell.receiveAmount) / 1e4) / (Number(sellReverseBase) / 1e5);
     expect(sell.side).toBe('sell');
-    expect(sell.price).toBe('0.0429');
+    expect(Number(sell.price)).toBeGreaterThan(Number(plan.cells[5]!.price));
+    expect(Number(sell.price)).toBeLessThan(Number(plan.maxPrice));
+    expect(plan.cells[7]!.price).toBe(plan.maxPrice);
     expect(sellReversePrice).toBeCloseTo(Number(plan.cells[5]!.price), 4);
   });
 
@@ -87,7 +89,9 @@ describe('grid v3 simulation', () => {
       base, quote, minPrice: '0.02', maxPrice: '0.06', currentPrice: '0.04',
       gridN: 4, quotePerGrid: '10', markBase: 4200000000,
     });
-    expect(plan.cells.map((c) => c.side)).toEqual(['buy', 'buy', 'empty', 'sell']);
+    expect(plan.cells.map((c) => c.side)).toEqual(['buy', 'buy', 'sell', 'sell']);
+    expect(plan.cells[0]!.price).toBe('0.02');
+    expect(plan.cells[3]!.price).toBe('0.06');
     expect(BigInt(plan.needBase)).toBeGreaterThan(0n);
     expect(BigInt(plan.needQuote)).toBeGreaterThan(0n);
     expect(plan.cells.every((c) => c.side === 'empty' || (BigInt(c.sellAmount) > 0n && BigInt(c.receiveAmount) > 0n))).toBe(true);

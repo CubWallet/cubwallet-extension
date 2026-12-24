@@ -11,8 +11,8 @@ import {
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
 import {
-  amountInputHint, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair,
-  gridSideCounts, gridSpread, invertPriceText, listPoolsForPair, nudgePrice, offsetPercent, percentAmountText,
+  amountInputHint, buildGridPreviewRows, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair,
+  gridSideCounts, gridSpread, listPoolsForPair, nudgePrice, offsetPercent, percentAmountText,
   presetRangeCanonical, priceToSlider, pricesFromOffsets, rangeFromPreset, reserveCoreFee, sliderToPrice, sliderWindow,
   v2ApplyPercent, v2DepositQuote, v2Insufficient, v2OtherAmount, v2PoolPrice, v2SyncAfterRefresh, v3ApplyPercent,
   v3LinkedDeposit, v3SyncAfterRefresh, type ExactField,
@@ -92,22 +92,29 @@ export function PoolAddWizard({
 
   useEffect(() => {
     if (initialA || initialB) return;
+    if (preview) {
+      setAssetA({ id: '1.3.0', symbol: 'BTS', precision: 5 });
+      setAssetB({ id: '1.3.113', symbol: 'CNY', precision: 4 });
+      return;
+    }
     void Promise.all([lookupAsset('BTS'), lookupAsset('CNY')]).then(([a, b]) => {
       if (a) setAssetA({ id: a.id, symbol: a.symbol, precision: a.precision });
       if (b) setAssetB({ id: b.id, symbol: b.symbol, precision: b.precision });
     }).catch(() => {});
-  }, [s.network, initialA, initialB]);
+  }, [s.network, initialA, initialB, preview]);
 
   useEffect(() => {
+    if (preview) { setBalances(previewGridPositions().balances); return; }
     if (!s.viewed) { setBalances({}); return; }
     void loadAccountAssetBalances(s.viewed.id).then(setBalances).catch(() => setBalances({}));
-  }, [s.viewed?.id, s.network, s.refreshKey]);
+  }, [s.viewed?.id, s.network, s.refreshKey, preview]);
 
   useEffect(() => {
     if (preview) {
       const mock = previewGridPositions();
       setUsedMarks([...mock.orders.map((o) => o.mark), ...mock.positions.flatMap((p) => Array.from({ length: p.gridCount }, (_, i) => p.markerBase + i))]);
       setNextSeq(nextGridSeq(mock.positions.map((p) => p.config), mock.lastSeq));
+      setBalances(mock.balances);
       return;
     }
     if (!s.viewed) { setUsedMarks([]); setNextSeq(1); return; }
@@ -134,13 +141,17 @@ export function PoolAddWizard({
 
   useEffect(() => {
     if (!assetA || !assetB) { setCurrentPrice(''); return; }
+    if (preview) {
+      setCurrentPrice(previewGridPositions().price);
+      return;
+    }
     void loadPairPrice(assetA, assetB).then((price) => {
       if (price) setCurrentPrice(price);
       else if (poolRow) setCurrentPrice(v2PoolPrice(poolRow.pool, assetA, assetB));
     }).catch(() => {
       if (poolRow && assetA && assetB) setCurrentPrice(v2PoolPrice(poolRow.pool, assetA, assetB));
     });
-  }, [assetA?.id, assetB?.id, s.network, s.refreshKey, poolRow]);
+  }, [assetA?.id, assetB?.id, s.network, s.refreshKey, poolRow, preview]);
 
   useEffect(() => {
     if (rangeTouched || !currentPrice || protocol !== 'v3') return;
@@ -595,14 +606,20 @@ export function PoolAddWizard({
                         <table className="grid-preview" data-testid="grid-preview">
                           <thead><tr><th>#</th><th>{t('价格', 'Price')}</th><th>{t('方向', 'Side')}</th><th>{t('数量', 'Amount')}</th><th>{t('价差', 'Spread')}</th></tr></thead>
                           <tbody>
-                            {plan.cells.map((cell) => (
-                              <tr key={cell.index}>
-                                <td>{cell.index + 1}</td>
-                                <td>{inverted ? invertPriceText(cell.price) : cell.price}</td>
-                                <td>{cell.side === 'sell' ? t('卖出', 'Sell') : cell.side === 'buy' ? t('买入', 'Buy') : t('空档', 'Empty')}</td>
-                                <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.sellAmount, cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
-                                <td>{cell.side === 'empty' ? '—' : `${cell.spreadPercent} bps`}</td>
-                              </tr>
+                            {buildGridPreviewRows(plan.cells, currentPrice, inverted).map((row) => (
+                              row.kind === 'market' ? (
+                                <tr key="market" className="grid-market" data-testid="grid-market-row">
+                                  <td colSpan={5}>{t('当前市价', 'Market')} {row.displayPrice}</td>
+                                </tr>
+                              ) : (
+                                <tr key={row.cell.index} className={row.cell.side === 'sell' ? 'grid-row-sell' : 'grid-row-buy'}>
+                                  <td>{row.cell.index + 1}</td>
+                                  <td>{row.displayPrice}</td>
+                                  <td className={row.cell.side === 'sell' ? 'grid-side-sell' : 'grid-side-buy'}>{row.cell.side === 'sell' ? t('卖出', 'Sell') : t('买入', 'Buy')}</td>
+                                  <td>{`${formatAmount(row.cell.sellAmount, row.cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${row.cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
+                                  <td>{`${row.cell.spreadPercent} bps`}</td>
+                                </tr>
+                              )
                             ))}
                           </tbody>
                         </table>

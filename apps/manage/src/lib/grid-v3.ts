@@ -28,6 +28,8 @@ export const GRID_MAX_CELLS = 30;
 export const GRID_MARK_ORIGIN = 4_200_000_000;
 export const GRID_MARK_LIMIT = 4_294_000_000;
 export const GRID_SIZE_PERCENT = 10_000;
+/** On-chain `on_fill.spread_percent` is uint16. */
+export const GRID_MAX_SPREAD_BPS = 65_535;
 
 const TEXT = new TextEncoder();
 const TEXT_DEC = new TextDecoder('utf-8', { fatal: true });
@@ -174,11 +176,87 @@ export function formatPrice(scaled: bigint): string {
   return (neg ? '-' : '') + int + (frac ? `.${frac}` : '');
 }
 
-export function gridPrice(minScaled: bigint, maxScaled: bigint, gridN: number, index: number): bigint {
+function bigintPow(base: bigint, exp: number): bigint {
+  let result = 1n;
+  let b = base;
+  let e = exp;
+  while (e > 0) {
+    if (e & 1) result *= b;
+    b *= b;
+    e >>= 1;
+  }
+  return result;
+}
+
+/** Floor integer n-th root, then round to nearest. */
+function integerNthRoot(value: bigint, n: number): bigint {
+  if (n <= 1 || value < 2n) return value;
+  let bits = 0;
+  for (let v = value; v > 0n; v >>= 1n) bits += 1;
+  let x = 1n << BigInt(Math.ceil(bits / n));
+  if (x < 1n) x = 1n;
+  const nBig = BigInt(n);
+  const n1 = BigInt(n - 1);
+  for (;;) {
+    const denom = bigintPow(x, n - 1);
+    if (denom === 0n) break;
+    const y = (n1 * x + value / denom) / nBig;
+    if (y >= x) break;
+    x = y;
+  }
+  while (bigintPow(x + 1n, n) <= value) x += 1n;
+  while (x > 0n && bigintPow(x, n) > value) x -= 1n;
+  const lo = bigintPow(x, n);
+  const hi = bigintPow(x + 1n, n);
+  return hi - value < value - lo ? x + 1n : x;
+}
+
+/** Geometric ladder: index 0 = min, index gridN-1 = max, strictly increasing. */
+export function gridLadder(minScaled: bigint, maxScaled: bigint, gridN: number): bigint[] {
   if (gridN < GRID_MIN_CELLS || gridN > GRID_MAX_CELLS) throw new Error(`格数须在 ${GRID_MIN_CELLS} 到 ${GRID_MAX_CELLS} 之间`);
-  if (index < 0 || index >= gridN) throw new Error('格子编号超出范围');
   if (maxScaled <= minScaled) throw new Error('最高价必须高于最低价');
-  return minScaled + ((maxScaled - minScaled) * BigInt(index)) / BigInt(gridN);
+  const prices = Array.from({ length: gridN }, () => 0n);
+  prices[0] = minScaled;
+  prices[gridN - 1] = maxScaled;
+  const steps = gridN - 1;
+  for (let i = 1; i < steps; i++) {
+    const product = bigintPow(minScaled, steps - i) * bigintPow(maxScaled, i);
+    prices[i] = integerNthRoot(product, steps);
+  }
+  for (let i = 1; i < gridN; i++) {
+    if (prices[i]! <= prices[i - 1]!) prices[i] = prices[i - 1]! + 1n;
+  }
+  prices[gridN - 1] = maxScaled;
+  for (let i = gridN - 2; i >= 1; i--) {
+    if (prices[i]! >= prices[i + 1]!) prices[i] = prices[i + 1]! - 1n;
+  }
+  if (prices[1]! <= minScaled) {
+    throw new Error('价格区间太窄，无法按当前格数排出严格递增的等比网格');
+  }
+  return prices;
+}
+
+export function gridPrice(minScaled: bigint, maxScaled: bigint, gridN: number, index: number): bigint {
+  if (index < 0 || index >= gridN) throw new Error('格子编号超出范围');
+  return gridLadder(minScaled, maxScaled, gridN)[index]!;
+}
+
+/** Neighbor used for take-profit: adjacent cell, or one geometric step beyond a one-sided edge. */
+export function gridNeighborPrice(minScaled: bigint, maxScaled: bigint, gridN: number, index: number, side: 'sell' | 'buy'): bigint {
+  const prices = gridLadder(minScaled, maxScaled, gridN);
+  const price = prices[index]!;
+  if (side === 'sell') {
+    if (index > 0) return prices[index - 1]!;
+    const next = prices[1]!;
+    let below = next > 0n ? (price * minScaled) / next : 0n;
+    if (below <= 0n || below >= price) below = price > 1n ? price - 1n : 1n;
+    return below;
+  }
+  if (index < gridN - 1) return prices[index + 1]!;
+  const prev = prices[gridN - 2]!;
+  let above = prev > 0n ? (price * maxScaled) / prev : price + 1n;
+  if (above <= price) above = price + 1n;
+  return above;
 }
 
 /** Base raw amount sold or bought for one grid, given a constant quote amount. Price is quote per base. */
@@ -200,7 +278,7 @@ export function quoteForBase(baseRaw: bigint, priceScaled: bigint, basePrecision
 /** Chain take-profit: reverse min_to_receive after a full fill, size 100%. */
 export function takeProfitReceive(sellRaw: bigint, receiveRaw: bigint, spreadPercent: number): bigint {
   if (sellRaw <= 0n || receiveRaw <= 0n) throw new Error('挂单数量必须大于 0');
-  if (!Number.isInteger(spreadPercent) || spreadPercent <= 0 || spreadPercent > 0xffff) throw new Error('止盈价差必须大于 0');
+  if (!Number.isInteger(spreadPercent) || spreadPercent <= 0 || spreadPercent > GRID_MAX_SPREAD_BPS) throw new Error('止盈价差必须大于 0');
   // ~price has base=receiveRaw, quote=sellRaw. Multiplying by 10000/(10000+spread) scales base/quote.
   const base = receiveRaw * 10000n;
   const quote = sellRaw * BigInt(10000 + spreadPercent);
@@ -208,18 +286,44 @@ export function takeProfitReceive(sellRaw: bigint, receiveRaw: bigint, spreadPer
   return (receiveRaw * quote + base - 1n) / base;
 }
 
+function absDiff(a: bigint, b: bigint): bigint {
+  return a > b ? a - b : b - a;
+}
+
 export function spreadForNeighbor(sellRaw: bigint, receiveRaw: bigint, neighborSellRaw: bigint): number {
-  let best = 1;
-  let bestDiff: bigint | null = null;
-  for (let spread = 1; spread <= 5000; spread++) {
-    const got = takeProfitReceive(sellRaw, receiveRaw, spread);
-    const diff = got > neighborSellRaw ? got - neighborSellRaw : neighborSellRaw - got;
-    if (bestDiff == null || diff < bestDiff) {
-      best = spread;
-      bestDiff = diff;
-      if (diff === 0n) break;
+  if (sellRaw <= 0n || receiveRaw <= 0n) return 1;
+  const target = neighborSellRaw > 0n ? neighborSellRaw : 1n;
+  const estimate = Number((target * 10000n) / sellRaw) - 10000;
+  let lo = 1;
+  let hi = GRID_MAX_SPREAD_BPS;
+  if (Number.isFinite(estimate)) {
+    const mid = Math.min(GRID_MAX_SPREAD_BPS, Math.max(1, Math.round(estimate)));
+    lo = Math.max(1, mid - 8);
+    hi = Math.min(GRID_MAX_SPREAD_BPS, mid + 8);
+    const loGot = takeProfitReceive(sellRaw, receiveRaw, lo);
+    const hiGot = takeProfitReceive(sellRaw, receiveRaw, hi);
+    if (loGot > target) {
+      lo = 1;
     }
-    if (got < neighborSellRaw && bestDiff != null && diff > bestDiff) break;
+    if (hiGot < target) {
+      hi = GRID_MAX_SPREAD_BPS;
+    }
+  }
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const got = takeProfitReceive(sellRaw, receiveRaw, mid);
+    if (got < target) lo = mid + 1;
+    else hi = mid;
+  }
+  let best = lo;
+  let bestDiff = absDiff(takeProfitReceive(sellRaw, receiveRaw, best), target);
+  for (const cand of [lo - 1, lo + 1]) {
+    if (cand < 1 || cand > GRID_MAX_SPREAD_BPS) continue;
+    const diff = absDiff(takeProfitReceive(sellRaw, receiveRaw, cand), target);
+    if (diff < bestDiff) {
+      best = cand;
+      bestDiff = diff;
+    }
   }
   return best;
 }
@@ -446,13 +550,13 @@ export function planGrid(input: {
     if (price > current) side = 'sell';
     else if (price < current) side = 'buy';
     else if (emptyIndex < 0) emptyIndex = i;
-    const neighborIndex = side === 'sell' ? Math.max(0, i - 1) : side === 'buy' ? Math.min(gridN - 1, i + 1) : i;
-    const neighborPrice = gridPrice(minScaled, maxScaled, gridN, neighborIndex);
     let spread = 1;
     if (side === 'sell') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'sell');
       const neighborBase = baseForQuote(quoteRaw, neighborPrice, input.base.precision, input.quote.precision);
       spread = spreadForNeighbor(baseRaw, quoteRaw, neighborBase);
     } else if (side === 'buy') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'buy');
       const neighborQuote = quoteForBase(baseRaw, neighborPrice, input.base.precision, input.quote.precision);
       spread = spreadForNeighbor(quoteRaw, baseRaw, neighborQuote > quoteRaw ? neighborQuote : quoteRaw + 1n);
     }
@@ -552,12 +656,11 @@ export function planGridFromDeposits(input: {
   for (let i = 0; i < gridN; i++) {
     const price = gridPrice(minScaled, maxScaled, gridN, i);
     const side = sides[i]!;
-    const neighborIndex = side === 'sell' ? Math.max(0, i - 1) : side === 'buy' ? Math.min(gridN - 1, i + 1) : i;
-    const neighborPrice = gridPrice(minScaled, maxScaled, gridN, neighborIndex);
     let sellAmount = 0n;
     let receiveAmount = 0n;
     let spread = 1;
     if (side === 'sell') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'sell');
       sellAmount = sellShares[sellCursor++]!;
       receiveAmount = quoteForBase(sellAmount, price, input.base.precision, input.quote.precision);
       let neighborBase = sellAmount;
@@ -565,6 +668,7 @@ export function planGridFromDeposits(input: {
       spread = spreadForNeighbor(sellAmount, receiveAmount, neighborBase > 0n ? neighborBase : 1n);
       needBase += sellAmount;
     } else if (side === 'buy') {
+      const neighborPrice = gridNeighborPrice(minScaled, maxScaled, gridN, i, 'buy');
       sellAmount = buyShares[buyCursor++]!;
       receiveAmount = baseForQuote(sellAmount, price, input.base.precision, input.quote.precision);
       let neighborQuote = sellAmount;

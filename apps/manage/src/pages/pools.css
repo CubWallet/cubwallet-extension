@@ -20,6 +20,17 @@
 .grid-preview th, .grid-preview td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; }
 .grid-side-sell { color: var(--down); font-weight: 650; }
 .grid-side-buy { color: var(--up); font-weight: 650; }
+.grid-preview tr.grid-row-sell td { background: color-mix(in srgb, var(--down) 10%, transparent); }
+.grid-preview tr.grid-row-buy td { background: color-mix(in srgb, var(--up) 10%, transparent); }
+.grid-preview tr.grid-market td {
+  text-align: center;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--accent-soft);
+  border-top: 1px dashed var(--line);
+  border-bottom: 1px dashed var(--line);
+  letter-spacing: 0.01em;
+}
 .grid-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .grid-stat { background: var(--surface-2); border-radius: 16px; padding: 12px; }
 .grid-stat b { display: block; margin-top: 4px; }
