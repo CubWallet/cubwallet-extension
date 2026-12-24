@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  attachPoolMarketMetrics, estimatePoolApr, filterEmptyPools, formatPoolApr, isEmptyPool,
-  parsePoolStats24h, poolFeeFraction, poolReserveTvl, poolVolumeFiat, sortPoolMarketRows,
+  attachPoolMarketMetrics, estimatePoolApr, filterEmptyPools, formatPoolApr, isAnchorAsset, isEmptyPool,
+  parsePoolStats24h, poolFeeFraction, poolReserveTvl, poolVolumeFiat, resolvePoolUnitPrices, sortPoolMarketRows,
   type PoolMarketRow,
 } from '../apps/manage/src/lib/pool-metrics';
 import {
@@ -51,9 +51,11 @@ describe('manage DeFi batch 3 pool metrics', () => {
   it('values both reserves, estimates one priced side, and blanks empty or unpriced pools', () => {
     expect(poolReserveTvl({
       balanceA: '10000000', balanceB: '400000', precisionA: 5, precisionB: 4, unitPriceA: 0.02, unitPriceB: 0.14,
+      anchorA: true, anchorB: true, reliableA: true, reliableB: true,
     })).toEqual({ tvl: 100 * 0.02 + 40 * 0.14, estimatedFromOneSide: false });
     expect(poolReserveTvl({
       balanceA: '10000000', balanceB: '400000', precisionA: 5, precisionB: 4, unitPriceA: 0.02, unitPriceB: null,
+      anchorA: true, reliableA: true,
     })).toEqual({ tvl: 4, estimatedFromOneSide: true });
     expect(poolReserveTvl({
       balanceA: '0', balanceB: '0', precisionA: 5, precisionB: 4, unitPriceA: 0.02, unitPriceB: 0.14,
@@ -113,6 +115,113 @@ describe('manage DeFi batch 3 pool metrics', () => {
     expect(poolsPage).toContain('loadPoolMarketRows');
     const wizard = read('../apps/manage/src/pages/PoolAddWizard.tsx');
     expect(wizard).toContain('filterEmptyPools');
+  });
+
+  it('anchors BTS/NIUSHI TVL to the BTS side when the NIUSHI ticker is stale', () => {
+    expect(isAnchorAsset({ id: '1.3.0', symbol: 'BTS' })).toBe(true);
+    expect(isAnchorAsset({ id: '1.3.113', symbol: 'CNY' })).toBe(true);
+    expect(isAnchorAsset({ id: '1.3.6009', symbol: 'NIUSHI' })).toBe(false);
+    const btsUsd = 0.00025;
+    const niushiTicker = 0.000015 * btsUsd;
+    const btsNiushi = pool({
+      id: '1.19.118',
+      assetA: { id: '1.3.0', symbol: 'BTS', precision: 5 },
+      assetB: { id: '1.3.6009', symbol: 'NIUSHI', precision: 1 },
+      balanceA: '495307477',
+      balanceB: '283379623926148',
+    });
+    const niushiUnits = 283379623926148 / 10;
+    const btsUnits = 495307477 / 1e5;
+    expect(btsUnits * btsUsd).toBeCloseTo(1.238, 2);
+    expect(niushiUnits * niushiTicker).toBeGreaterThan(100000);
+    const distorted = poolReserveTvl({
+      balanceA: btsNiushi.balanceA!, balanceB: btsNiushi.balanceB!,
+      precisionA: 5, precisionB: 1,
+      unitPriceA: btsUsd, unitPriceB: niushiTicker,
+      anchorA: true, anchorB: false, reliableA: true, reliableB: false,
+    });
+    expect(distorted.tvl).toBeCloseTo(btsUnits * btsUsd * 2, 5);
+    expect(distorted.tvl!).toBeLessThan(10);
+    expect(distorted.estimatedFromOneSide).toBe(true);
+
+    const rows = attachPoolMarketMetrics([btsNiushi], new Map([
+      ['1.3.0', btsUsd],
+      ['1.3.6009', niushiTicker],
+    ]));
+    expect(rows[0]?.tvl).toBeCloseTo(btsUnits * btsUsd * 2, 5);
+    const resolved = resolvePoolUnitPrices([btsNiushi], new Map([['1.3.0', btsUsd], ['1.3.6009', niushiTicker]]));
+    expect(resolved.get('1.3.6009')?.reliable).toBe(true);
+    expect(resolved.get('1.3.6009')!.price!).toBeLessThan(niushiTicker / 1000);
+  });
+
+  it('does not let NIUSHI/NSNFT inherit a stale ticker TVL of $120k', () => {
+    const btsUsd = 0.00025;
+    const niushiTicker = 0.000015 * btsUsd;
+    const nsnftTicker = 8;
+    const btsNiushi = pool({
+      id: '1.19.118',
+      assetA: { id: '1.3.0', symbol: 'BTS', precision: 5 },
+      assetB: { id: '1.3.6009', symbol: 'NIUSHI', precision: 1 },
+      balanceA: '495307477',
+      balanceB: '283379623926148',
+    });
+    const niushiNsnft = pool({
+      id: '1.19.127',
+      assetA: { id: '1.3.6009', symbol: 'NIUSHI', precision: 1 },
+      assetB: { id: '1.3.6018', symbol: 'NSNFT', precision: 0 },
+      balanceA: '160160886243647',
+      balanceB: '6203064',
+    });
+    const naiveNiushi = (160160886243647 / 10) * niushiTicker;
+    const naiveNsnft = 6203064 * nsnftTicker;
+    expect(naiveNiushi + naiveNsnft).toBeGreaterThan(100000);
+
+    const rows = attachPoolMarketMetrics([btsNiushi, niushiNsnft], new Map([
+      ['1.3.0', btsUsd],
+      ['1.3.6009', niushiTicker],
+      ['1.3.6018', nsnftTicker],
+    ]));
+    const meme = rows.find((r) => r.id === '1.19.127')!;
+    expect(meme.tvl == null || meme.tvl < 10).toBe(true);
+    expect(meme.tvl ?? 0).toBeLessThan(1000);
+  });
+
+  it('keeps a balanced BTS/CNY pool on top of distorted meme pools', () => {
+    const btsUsd = 0.00025;
+    const cnyUsd = 0.14;
+    const niushiTicker = 0.000015 * btsUsd;
+    const main = pool({
+      id: '1.19.10',
+      assetA: { id: '1.3.0', symbol: 'BTS', precision: 5 },
+      assetB: { id: '1.3.113', symbol: 'CNY', precision: 4 },
+      balanceA: '20000000000',
+      balanceB: '3571400',
+    });
+    const meme = pool({
+      id: '1.19.118',
+      assetA: { id: '1.3.0', symbol: 'BTS', precision: 5 },
+      assetB: { id: '1.3.6009', symbol: 'NIUSHI', precision: 1 },
+      balanceA: '495307477',
+      balanceB: '283379623926148',
+    });
+    const rows = attachPoolMarketMetrics([meme, main], new Map([
+      ['1.3.0', btsUsd],
+      ['1.3.113', cnyUsd],
+      ['1.3.6009', niushiTicker],
+    ]));
+    const ranked = sortPoolMarketRows(rows, 'tvl', 'desc');
+    expect(ranked[0]?.id).toBe('1.19.10');
+    expect(ranked[0]?.tvl).toBeGreaterThan(50);
+    expect(ranked[1]?.id).toBe('1.19.118');
+    expect(ranked[1]?.tvl!).toBeLessThan(10);
+    const mainTvl = poolReserveTvl({
+      balanceA: main.balanceA!, balanceB: main.balanceB!,
+      precisionA: 5, precisionB: 4,
+      unitPriceA: btsUsd, unitPriceB: cnyUsd,
+      anchorA: true, anchorB: true, reliableA: true, reliableB: true,
+    });
+    expect(mainTvl.estimatedFromOneSide).toBe(false);
+    expect(mainTvl.tvl).toBeCloseTo((20000000000 / 1e5) * btsUsd + (3571400 / 1e4) * cnyUsd, 6);
   });
 });
 

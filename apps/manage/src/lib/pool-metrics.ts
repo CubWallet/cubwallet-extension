@@ -3,7 +3,6 @@
  * estimated APR, and multi-key sorting. Volume comes from on-chain
  * liquidity-pool statistics; missing or zero volume stays blank.
  */
-import { combineLpFiat } from './pool-value';
 import { loadFiatPrices, type Fiat } from './valuation';
 import type { AssetRef, PoolChoice } from './data';
 
@@ -30,8 +29,23 @@ export const POOL_APR_TOOLTIP_ZH = '基于过去 24h 链上池内兑换手续费
 export const POOL_APR_TOOLTIP_EN = 'Annualized from the last 24h of on-chain pool swap fees';
 export const POOL_VOLUME_TOOLTIP_ZH = '过去 24h 链上池内兑换成交量，按当前估值折算';
 export const POOL_VOLUME_TOOLTIP_EN = 'Last 24h on-chain pool swap volume, valued at current prices';
-export const POOL_TVL_TOOLTIP_ZH = '双边储备按当前估值合计；仅一侧有价格时按 50/50 估算';
-export const POOL_TVL_TOOLTIP_EN = 'Both reserves valued at current prices; one priced side is estimated 50/50';
+export const POOL_TVL_TOOLTIP_ZH = '优先用基准资产与池内储备比例估值；盘口价失真时按基准侧 50/50 估算';
+export const POOL_TVL_TOOLTIP_EN = 'Values reserves from anchor assets and pool ratios; distorted tickers fall back to 50/50 from the trusted side';
+export const PRICE_DIVERGENCE_RATIO = 3;
+
+const ANCHOR_SYMBOLS = new Set([
+  'BTS', 'CNY', 'USD', 'EUR', 'USDT', 'USDC', 'BTC', 'ETH',
+  'HONEST.USD', 'HONEST.CNY', 'HONEST.EUR',
+  'XBTSX.USDT', 'XBTSX.USDC', 'XBTSX.BTC', 'XBTSX.ETH',
+  'GDEX.USDT', 'GDEX.USDC', 'GDEX.BTC', 'GDEX.ETH',
+]);
+const ANCHOR_SYMBOL_RE = /^(HONEST|XBTSX|GDEX|OPEN|BRIDGE)\.(USD|CNY|EUR|USDT|USDC|BTC|ETH)$/;
+
+export interface ResolvedUnitPrice {
+  price: number | null;
+  reliable: boolean;
+  anchor: boolean;
+}
 
 function rawAmount(value: unknown): bigint {
   try { return BigInt(String(value ?? 0)); } catch { return 0n; }
@@ -82,6 +96,24 @@ export function fiatFromUnits(units: number, unitPrice: number | null): number |
   return units * unitPrice;
 }
 
+export function isAnchorAsset(asset: { id?: string; symbol?: string } | null | undefined): boolean {
+  if (!asset) return false;
+  if (asset.id === '1.3.0') return true;
+  const symbol = String(asset.symbol ?? '').trim().toUpperCase();
+  return ANCHOR_SYMBOLS.has(symbol) || ANCHOR_SYMBOL_RE.test(symbol);
+}
+
+export function pricesDiverge(a: number | null | undefined, b: number | null | undefined, ratio = PRICE_DIVERGENCE_RATIO): boolean {
+  if (a == null || b == null || !(a > 0) || !(b > 0) || !Number.isFinite(a) || !Number.isFinite(b)) return false;
+  return Math.max(a, b) / Math.min(a, b) > ratio;
+}
+
+function conservativePrice(ticker: number | null, implied: number | null): number | null {
+  if (implied != null && ticker != null && pricesDiverge(ticker, implied)) return Math.min(ticker, implied);
+  if (implied != null) return implied;
+  return ticker;
+}
+
 /** TVL of both reserves. Empty reserves or two unpriced sides return null. */
 export function poolReserveTvl(input: {
   balanceA: string;
@@ -90,14 +122,45 @@ export function poolReserveTvl(input: {
   precisionB: number;
   unitPriceA: number | null;
   unitPriceB: number | null;
+  anchorA?: boolean;
+  anchorB?: boolean;
+  reliableA?: boolean;
+  reliableB?: boolean;
 }): { tvl: number | null; estimatedFromOneSide: boolean } {
   const amountA = rawAmount(input.balanceA);
   const amountB = rawAmount(input.balanceB);
   if (amountA === 0n && amountB === 0n) return { tvl: null, estimatedFromOneSide: false };
   const fiatA = fiatFromUnits(unitsOf(amountA, input.precisionA), input.unitPriceA);
   const fiatB = fiatFromUnits(unitsOf(amountB, input.precisionB), input.unitPriceB);
-  const combined = combineLpFiat({ fiatA, fiatB, amountA, amountB });
-  return { tvl: combined.fiat, estimatedFromOneSide: combined.estimatedFromOneSide };
+  const pricedA = fiatA != null && (amountA === 0n || fiatA > 0 || input.unitPriceA === 0);
+  const pricedB = fiatB != null && (amountB === 0n || fiatB > 0 || input.unitPriceB === 0);
+  const anchorA = !!input.anchorA;
+  const anchorB = !!input.anchorB;
+  const reliableA = input.reliableA ?? (input.unitPriceA != null);
+  const reliableB = input.reliableB ?? (input.unitPriceB != null);
+
+  if (amountA > 0n && amountB > 0n && fiatA != null && fiatB != null && fiatA > 0 && fiatB > 0) {
+    if (pricesDiverge(fiatA, fiatB)) {
+      if (anchorA && !anchorB) return { tvl: fiatA * 2, estimatedFromOneSide: true };
+      if (anchorB && !anchorA) return { tvl: fiatB * 2, estimatedFromOneSide: true };
+      if (anchorA && anchorB) return { tvl: Math.min(fiatA, fiatB) * 2, estimatedFromOneSide: true };
+      return { tvl: Math.min(fiatA, fiatB) * 2, estimatedFromOneSide: true };
+    }
+    return { tvl: fiatA + fiatB, estimatedFromOneSide: false };
+  }
+
+  if (amountA > 0n && fiatA != null && fiatA > 0 && (amountB === 0n || fiatB == null || fiatB === 0)) {
+    if (amountB === 0n) return { tvl: fiatA, estimatedFromOneSide: false };
+    if (anchorA || reliableA) return { tvl: fiatA * 2, estimatedFromOneSide: true };
+    return { tvl: null, estimatedFromOneSide: false };
+  }
+  if (amountB > 0n && fiatB != null && fiatB > 0 && (amountA === 0n || fiatA == null || fiatA === 0)) {
+    if (amountA === 0n) return { tvl: fiatB, estimatedFromOneSide: false };
+    if (anchorB || reliableB) return { tvl: fiatB * 2, estimatedFromOneSide: true };
+    return { tvl: null, estimatedFromOneSide: false };
+  }
+  if (pricedA && pricedB) return { tvl: (fiatA ?? 0) + (fiatB ?? 0), estimatedFromOneSide: false };
+  return { tvl: null, estimatedFromOneSide: false };
 }
 
 /**
@@ -116,10 +179,68 @@ export function poolVolumeFiat(input: {
   if (moved.amountA === 0n && moved.amountB === 0n) return { volume: null, estimatedFromOneSide: false };
   const fiatA = fiatFromUnits(unitsOf(moved.amountA, input.precisionA), input.unitPriceA);
   const fiatB = fiatFromUnits(unitsOf(moved.amountB, input.precisionB), input.unitPriceB);
-  if (fiatA != null && fiatB != null) return { volume: (fiatA + fiatB) / 2, estimatedFromOneSide: false };
-  if (fiatA != null) return { volume: fiatA, estimatedFromOneSide: true };
-  if (fiatB != null) return { volume: fiatB, estimatedFromOneSide: true };
+  if (fiatA != null && fiatB != null && fiatA > 0 && fiatB > 0) {
+    if (pricesDiverge(fiatA, fiatB)) return { volume: Math.min(fiatA, fiatB), estimatedFromOneSide: true };
+    return { volume: (fiatA + fiatB) / 2, estimatedFromOneSide: false };
+  }
+  if (fiatA != null && fiatA > 0) return { volume: fiatA, estimatedFromOneSide: true };
+  if (fiatB != null && fiatB > 0) return { volume: fiatB, estimatedFromOneSide: true };
   return { volume: null, estimatedFromOneSide: false };
+}
+
+export function impliedAnchorPrices(
+  pools: PoolChoice[],
+  tickerPrices: Map<string, number | null>,
+): Map<string, number> {
+  const best = new Map<string, { depth: number; price: number }>();
+  for (const pool of pools) {
+    const aAnchor = isAnchorAsset(pool.assetA);
+    const bAnchor = isAnchorAsset(pool.assetB);
+    if (aAnchor === bAnchor) continue;
+    const anchor = aAnchor ? pool.assetA : pool.assetB;
+    const other = aAnchor ? pool.assetB : pool.assetA;
+    const anchorRaw = aAnchor ? (pool.balanceA ?? '0') : (pool.balanceB ?? '0');
+    const otherRaw = aAnchor ? (pool.balanceB ?? '0') : (pool.balanceA ?? '0');
+    const anchorUnits = unitsOf(anchorRaw, anchor.precision);
+    const otherUnits = unitsOf(otherRaw, other.precision);
+    const anchorPrice = tickerPrices.get(anchor.id) ?? null;
+    if (!(anchorUnits > 0) || !(otherUnits > 0) || anchorPrice == null || !(anchorPrice > 0)) continue;
+    const depth = anchorUnits * anchorPrice;
+    const implied = depth / otherUnits;
+    if (!(implied > 0) || !Number.isFinite(implied)) continue;
+    const prev = best.get(other.id);
+    if (!prev || depth > prev.depth) best.set(other.id, { depth, price: implied });
+  }
+  return new Map([...best.entries()].map(([id, row]) => [id, row.price]));
+}
+
+export function resolvePoolUnitPrices(
+  pools: PoolChoice[],
+  tickerPrices: Map<string, number | null>,
+): Map<string, ResolvedUnitPrice> {
+  const implied = impliedAnchorPrices(pools, tickerPrices);
+  const assets = new Map<string, AssetRef>();
+  for (const pool of pools) {
+    assets.set(pool.assetA.id, pool.assetA);
+    assets.set(pool.assetB.id, pool.assetB);
+  }
+  const out = new Map<string, ResolvedUnitPrice>();
+  for (const asset of assets.values()) {
+    const anchor = isAnchorAsset(asset);
+    const ticker = tickerPrices.has(asset.id) ? tickerPrices.get(asset.id)! : null;
+    const poolPrice = implied.get(asset.id) ?? null;
+    if (anchor) {
+      out.set(asset.id, { price: ticker != null && ticker > 0 ? ticker : null, reliable: ticker != null && ticker > 0, anchor: true });
+      continue;
+    }
+    const price = conservativePrice(ticker != null && ticker > 0 ? ticker : null, poolPrice);
+    out.set(asset.id, {
+      price,
+      reliable: poolPrice != null && poolPrice > 0,
+      anchor: false,
+    });
+  }
+  return out;
 }
 
 /** Pool taker fee is hundredths of a percent: 20 = 0.20%. */
@@ -177,24 +298,29 @@ export function attachPoolMarketMetrics(
   pools: PoolChoice[],
   unitPrices: Map<string, number | null>,
 ): PoolMarketRow[] {
+  const resolved = resolvePoolUnitPrices(pools, unitPrices);
   return pools.map((pool) => {
-    const unitPriceA = unitPrices.has(pool.assetA.id) ? unitPrices.get(pool.assetA.id)! : null;
-    const unitPriceB = unitPrices.has(pool.assetB.id) ? unitPrices.get(pool.assetB.id)! : null;
+    const priceA = resolved.get(pool.assetA.id) ?? { price: unitPrices.get(pool.assetA.id) ?? null, reliable: false, anchor: isAnchorAsset(pool.assetA) };
+    const priceB = resolved.get(pool.assetB.id) ?? { price: unitPrices.get(pool.assetB.id) ?? null, reliable: false, anchor: isAnchorAsset(pool.assetB) };
     const tvl = poolReserveTvl({
       balanceA: pool.balanceA ?? '0',
       balanceB: pool.balanceB ?? '0',
       precisionA: pool.assetA.precision,
       precisionB: pool.assetB.precision,
-      unitPriceA,
-      unitPriceB,
+      unitPriceA: priceA.price,
+      unitPriceB: priceB.price,
+      anchorA: priceA.anchor,
+      anchorB: priceB.anchor,
+      reliableA: priceA.reliable,
+      reliableB: priceB.reliable,
     });
     const stats = pool.stats24h ?? null;
     const volume = poolVolumeFiat({
       stats,
       precisionA: pool.assetA.precision,
       precisionB: pool.assetB.precision,
-      unitPriceA,
-      unitPriceB,
+      unitPriceA: priceA.price,
+      unitPriceB: priceB.price,
     });
     return {
       ...pool,
