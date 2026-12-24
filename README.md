@@ -56,7 +56,7 @@ CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：�
 
 ### Chrome
 
-1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-extension.zip` 并解压（根目录应为 `manifest.json`）。
+1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-chrome-<版本号>.zip`（例如 `cubwallet-chrome-0.63.0.zip`）并解压（根目录应为 `manifest.json`）。可用同页的 `SHA256SUMS` 核对安装包：把 zip 与 `SHA256SUMS` 放在同一目录后运行 `sha256sum -c SHA256SUMS`。
 2. 打开 Chrome 的 `chrome://extensions`，打开右上角「开发者模式」。
 3. 点击「加载已解压的扩展程序」，选中解压后的目录。
 4. 首次安装会自动打开创建 / 导入钱包页面。
@@ -65,11 +65,11 @@ CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：�
 
 ### Firefox
 
-Firefox 使用单独的安装包 `cubwallet-extension-firefox.zip`（需要桌面版 Firefox 128 或更高版本），钱包功能与 Chrome 版相同。这个安装包还没有经过 Mozilla 签名，也没有上架 Firefox 扩展商店（AMO），所以普通版 Firefox 只能「临时加载」：
+Firefox 使用单独的安装包 `cubwallet-firefox-<版本号>.zip`（例如 `cubwallet-firefox-0.63.0.zip`；需要桌面版 Firefox 128 或更高版本），钱包功能与 Chrome 版相同。这个安装包还没有经过 Mozilla 签名，也没有上架 Firefox 扩展商店（AMO），所以普通版 Firefox 只能「临时加载」：
 
-1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-extension-firefox.zip`，不用解压。
+1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-firefox-<版本号>.zip`，不用解压。同样可用 `SHA256SUMS` 核对。
 2. 在 Firefox 地址栏打开 `about:debugging#/runtime/this-firefox`。
-3. 点击「临时载入附加组件…」（Load Temporary Add-on…），选中下载的 `cubwallet-extension-firefox.zip`。
+3. 点击「临时载入附加组件…」（Load Temporary Add-on…），选中下载的 `cubwallet-firefox-<版本号>.zip`。
 4. 首次安装会自动打开创建 / 导入钱包页面。可在工具栏的扩展菜单里把小熊钱包固定到工具栏。
 
 **注意：** 临时加载的扩展在 Firefox 重启后会被移除，**默认连同钱包数据一起删除**。每次重启后需要按上面的步骤重新载入。想在重新载入后保留钱包，请先在 `about:config` 里把下面两项设为 `true`，再载入扩展：
@@ -79,7 +79,7 @@ Firefox 使用单独的安装包 `cubwallet-extension-firefox.zip`（需要桌�
 
 无论如何，请先备份好备份短语或私钥。
 
-**长期安装：** Firefox 开发者版（Developer Edition）、Nightly 或 ESR 可以永久安装未签名扩展：在 `about:config` 中把 `xpinstall.signatures.required` 设为 `false`，然后在 `about:addons` 右上角齿轮菜单选「从文件安装附加组件…」，选中 `cubwallet-extension-firefox.zip`。普通版 Firefox 不允许这样安装。
+**长期安装：** Firefox 开发者版（Developer Edition）、Nightly 或 ESR 可以永久安装未签名扩展：在 `about:config` 中把 `xpinstall.signatures.required` 设为 `false`，然后在 `about:addons` 右上角齿轮菜单选「从文件安装附加组件…」，选中 `cubwallet-firefox-<版本号>.zip`。普通版 Firefox 不允许这样安装。
 
 Firefox 版的附加组件 ID 为 `cubwallet@cubwallet.github.io`。Firefox 和 Chrome 的钱包数据互不相通，在 Firefox 中需要重新创建或导入账户。
 
@@ -90,7 +90,7 @@ Firefox 版的附加组件 ID 为 `cubwallet@cubwallet.github.io`。Firefox 和 
 ```bash
 npm ci
 npm run build      # 类型检查 + 生产构建（LavaMoat + SES）→ dist/
-npm run package    # 打包为 release/cubwallet-extension.zip（Chrome）和 release/cubwallet-extension-firefox.zip（Firefox）
+npm run package    # 打包为 release/cubwallet-chrome-<版本号>.zip（Chrome）、release/cubwallet-firefox-<版本号>.zip（Firefox），并写入 release/SHA256SUMS
 ```
 
 然后在 `chrome://extensions` 中加载 `dist/` 目录。Firefox 版由同一份构建生成：`npm run build:firefox` 输出到 `dist-firefox/`，在 `about:debugging` 中选中其中的 `manifest.json` 即可临时加载。Firefox 版只在 manifest 上与 Chrome 版不同（后台脚本、附加组件 ID、最低 Firefox 版本），见 `scripts/firefox-manifest.mjs`。常用检查：`npm test`、`npm run typecheck`。
