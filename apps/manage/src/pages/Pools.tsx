@@ -74,10 +74,15 @@ export function PoolsPage() {
     else if (s.route.mode === 'deposit' || s.route.mode === 'held' || /^1\.19\.\d+$/.test(s.route.pool)) setView('positions');
     else if (!s.route.mode && !s.route.pool) setView((cur) => (wizardOpen || nftDetail ? cur : 'positions'));
   }, [s.route.mode, s.route.pool, wizardOpen, nftDetail]);
-  useEffect(() => {
+  const reloadPoolList = () => {
     if (!choices.length) setLoadingPools(true);
     void listPools().then(setChoices, () => setChoices([])).finally(() => setLoadingPools(false));
-  }, [s.network, s.refreshKey]);
+  };
+  useEffect(() => {
+    reloadPoolList();
+    const id = window.setInterval(reloadPoolList, 60000);
+    return () => window.clearInterval(id);
+  }, [s.network]);
   useEffect(() => {
     void Promise.all([lookupAsset('BTS'), lookupAsset('CNY')]).then(([a, b]) => {
       if (a) setAssetA({ id: a.id, symbol: a.symbol, precision: a.precision });
@@ -324,6 +329,7 @@ export function PoolsPage() {
           </div>
           <div className="pool-head-actions">
             <LiveRefreshBar />
+            <button type="button" className="ghost" data-testid="pool-list-refresh" onClick={() => reloadPoolList()}>{t('刷新池子列表', 'Refresh pool list')}</button>
             <button type="button" className="primary" data-testid="pool-new-position" onClick={() => openWizard()}>{t('+ 新建仓位', '+ New position')}</button>
           </div>
         </div>

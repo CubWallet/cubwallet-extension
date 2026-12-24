@@ -137,9 +137,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       if (!alive) return;
       setViewed(a);
       setLookupError(a ? null : '找不到该账户');
-    }, (e) => { if (alive) { setViewed(null); setLookupError((e as Error).message); } });
+    }, (e) => { if (alive) { setLookupError((e as Error).message); } });
     return () => { alive = false; };
-  }, [route.account, connected?.id, network, refreshKey]);
+  }, [route.account, connected?.id, network]);
 
   useEffect(() => {
     setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur));
@@ -239,7 +239,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     };
     const id = window.setInterval(tick, LIVE_REFRESH_MS);
     const onVis = () => {
-      if (!isDocumentHidden()) bump();
+      if (!shouldAutoRefresh({ enabled: autoRefresh, hidden: isDocumentHidden() })) return;
+      bump();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {

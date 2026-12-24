@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CapsuleTabs, EmptyState } from '../components/ui';
 import {
   ACTIVITY_FILTERS, activityCsv, downloadText, explorerBlockUrl, explorerTxUrl, filterActivity,
-  loadActivityPage, type ActivityKind, type ActivityRow,
+  loadActivityPage, mergeActivityRefresh, type ActivityKind, type ActivityRow,
 } from '../lib/activity';
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -17,6 +17,8 @@ export function ActivityPage() {
   const [kind, setKind] = useState<ActivityKind>('all');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const pagedRef = useRef(false);
+  const viewedRef = useRef('');
 
   const reload = (before: number | null, append: boolean) => {
     if (!s.viewed) { setRows([]); setNext(null); return; }
@@ -27,7 +29,19 @@ export function ActivityPage() {
     }, (e) => setErr((e as Error).message)).finally(() => setBusy(false));
   };
 
-  useEffect(() => { reload(null, false); }, [s.viewed?.id, s.network, s.refreshKey]);
+  useEffect(() => {
+    const accountChanged = viewedRef.current !== (s.viewed?.id ?? '');
+    viewedRef.current = s.viewed?.id ?? '';
+    if (accountChanged) pagedRef.current = false;
+    if (!s.viewed) { setRows([]); setNext(null); return; }
+    if (pagedRef.current && !accountChanged) {
+      void loadActivityPage(s.viewed.id, null).then((page) => {
+        setRows((cur) => mergeActivityRefresh(cur, page.rows));
+      }, (e) => setErr((e as Error).message));
+      return;
+    }
+    reload(null, false);
+  }, [s.viewed?.id, s.network, s.refreshKey]);
 
   const shown = useMemo(() => filterActivity(rows, kind), [rows, kind]);
 
@@ -82,7 +96,7 @@ export function ActivityPage() {
         )}
         {next != null ? (
           <div className="actions">
-            <button type="button" className="ghost" data-testid="activity-more" disabled={busy} onClick={() => reload(next, true)}>{t('加载更多', 'Load more')}</button>
+            <button type="button" className="ghost" data-testid="activity-more" disabled={busy} onClick={() => { pagedRef.current = true; reload(next, true); }}>{t('加载更多', 'Load more')}</button>
           </div>
         ) : null}
       </section>

@@ -26,6 +26,7 @@ import {
   type CandidateSortKey, type SortDir, type WorkerPhaseFilter, type WorkerSortKey,
 } from '../lib/governance';
 import { CommitteeParamsPanel } from './CommitteeParams';
+import { shouldReloadDraft } from '../lib/draft-guard';
 
 type Tab = 'witnesses' | 'committee' | 'workers' | 'tickets';
 
@@ -52,28 +53,40 @@ export function GovernancePage() {
   const [savedVotes, setSavedVotes] = useState<string[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const dirtyRef = React.useRef(false);
+  const viewedRef = React.useRef('');
+  const forceReloadRef = React.useRef(true);
 
   useEffect(() => {
     if (s.route.mode === 'vesting') { s.go('vesting'); return; }
     setTab(tabFromMode(s.route.mode));
   }, [s.route.mode]);
 
-  const reloadVotes = () => {
+  const reloadVotes = (syncDraft: boolean) => {
     if (!s.viewed) { setInfo(null); return; }
     void loadGovernanceBoard(s.viewed.id).then((v) => {
       setInfo(v);
       const nextVotes = [...(v.options.votes ?? [])];
       const nextProxy = savedProxyName(v.options.voting_account, s.viewed!.id, v.proxyName);
-      setVotes(nextVotes);
       setSavedVotes(nextVotes);
-      setProxy(nextProxy);
       setSavedProxy(nextProxy);
+      if (syncDraft) {
+        setVotes(nextVotes);
+        setProxy(nextProxy);
+      }
       setErr(null);
     }, (e) => setErr((e as Error).message));
   };
-  useEffect(() => { reloadVotes(); }, [s.viewed?.id, s.network, s.refreshKey]);
+  useEffect(() => {
+    const accountChanged = viewedRef.current !== (s.viewed?.id ?? '');
+    viewedRef.current = s.viewed?.id ?? '';
+    const syncDraft = shouldReloadDraft({ dirty: dirtyRef.current, accountChanged, force: forceReloadRef.current });
+    forceReloadRef.current = false;
+    reloadVotes(syncDraft);
+  }, [s.viewed?.id, s.network, s.refreshKey]);
 
   const dirty = votingDraftDirty({ savedProxy, draftProxy: proxy, savedVotes, draftVotes: votes });
+  dirtyRef.current = dirty;
   const notice = proxyNotice(!isSelfVoting(info?.options.voting_account ?? '', s.viewed?.id ?? ''), proxy, savedProxy);
 
   const changeTab = (next: Tab) => {
@@ -101,6 +114,7 @@ export function GovernancePage() {
       }
       const votingAccount = resolveVotingAccount(proxy, proxyId, s.viewed.id);
       await s.sign([buildVoteAccountUpdate(s.viewed.id, info.options, votingAccount, votes)]);
+      forceReloadRef.current = true;
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -374,16 +388,35 @@ function WitnessForm({ prefer, onClose }: { prefer: 'join' | 'update'; onClose: 
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const reload = () => {
+  const [loadedUrl, setLoadedUrl] = useState('');
+  const [loadedKey, setLoadedKey] = useState('');
+  const dirtyForm = url !== loadedUrl || signingKey !== loadedKey;
+  const dirtyRef = React.useRef(false);
+  dirtyRef.current = dirtyForm;
+  const viewedRef = React.useRef('');
+  const forceReloadRef = React.useRef(true);
+  const reload = (syncDraft: boolean) => {
     if (!s.viewed) { setView(null); setLoading(false); return; }
     setLoading(true); setErr(null);
     void loadWitnessAccount(manageChain, s.viewed.id).then((v) => {
       setView(v);
-      setUrl(v.witness?.url ?? '');
-      setSigningKey(v.witness?.signingKey ?? '');
+      const nextUrl = v.witness?.url ?? '';
+      const nextKey = v.witness?.signingKey ?? '';
+      setLoadedUrl(nextUrl);
+      setLoadedKey(nextKey);
+      if (syncDraft) {
+        setUrl(nextUrl);
+        setSigningKey(nextKey);
+      }
     }, (e) => { setView(null); setErr((e as Error).message); }).finally(() => setLoading(false));
   };
-  useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
+  useEffect(() => {
+    const accountChanged = viewedRef.current !== (s.viewed?.id ?? '');
+    viewedRef.current = s.viewed?.id ?? '';
+    const syncDraft = shouldReloadDraft({ dirty: dirtyRef.current, accountChanged, force: forceReloadRef.current });
+    forceReloadRef.current = false;
+    reload(syncDraft);
+  }, [s.viewed?.id, s.network, s.refreshKey]);
   const witness = view?.witness ?? null;
   const submit = async () => {
     if (!s.viewed || !view) return;
@@ -393,7 +426,8 @@ function WitnessForm({ prefer, onClose }: { prefer: 'join' | 'update'; onClose: 
         ? buildWitnessUpdate({ accountId: s.viewed.id, witnessId: witness.id, currentUrl: witness.url, currentSigningKey: witness.signingKey, url, signingKey, prefix })
         : buildWitnessCreate({ accountId: s.viewed.id, url, signingKey, prefix });
       await s.sign([op]);
-      reload();
+      forceReloadRef.current = true;
+      reload(true);
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -442,12 +476,21 @@ function CommitteeForm({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadedUrl, setLoadedUrl] = useState('');
+  const dirtyRef = React.useRef(false);
+  dirtyRef.current = url !== loadedUrl;
+  const viewedRef = React.useRef('');
   useEffect(() => {
     if (!s.viewed) { setMember(null); setLoading(false); return; }
+    const accountChanged = viewedRef.current !== s.viewed.id;
+    viewedRef.current = s.viewed.id;
+    const syncDraft = shouldReloadDraft({ dirty: dirtyRef.current, accountChanged });
     setLoading(true);
     void loadCommitteeMember(s.viewed.id).then((row) => {
       setMember(row);
-      setUrl(row?.url ?? '');
+      const next = row?.url ?? '';
+      setLoadedUrl(next);
+      if (syncDraft) setUrl(next);
     }, () => setMember(null)).finally(() => setLoading(false));
   }, [s.viewed?.id, s.network, s.refreshKey]);
   return (

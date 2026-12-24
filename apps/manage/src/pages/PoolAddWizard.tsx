@@ -1,19 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { quoteDeposit } from '../../../../src/lib/swap';
 import { AmountField, AssetIcon, AssetPickerField, SubmitHint, useSubmitText } from '../components/ui';
 import { loadPool, lookupAsset, type AssetRef, type PoolChoice } from '../lib/data';
-import { estimateGridFees, loadAccountAssetBalances, loadGridConfigs, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridConfigs, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
 import {
   GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, buildGridConfig, buildGridOperations,
   newGridId, nextGridSeq, planGridFromDeposits, type GridPlan,
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
 import {
-  canonicalFromDisplay, displayFromCanonical, exceedsBalance, findPoolForPair, gridSideCounts, gridSpread,
-  invertPriceText, nudgePrice, offsetPercent, percentAmountText, priceToSlider, pricesFromOffsets,
-  rangeFromPreset, sliderToPrice, v2ApplyPercent, v2DepositQuote, v2Insufficient, v2OtherAmount, v2PoolPrice,
-  v2SyncAfterRefresh, v3ApplyPercent, v3LinkedDeposit, v3SyncAfterRefresh, type ExactField,
+  amountInputHint, canonicalFromDisplay, corePercentBalance, displayFromCanonical, exceedsBalance, findPoolForPair,
+  gridSideCounts, gridSpread, invertPriceText, listPoolsForPair, nudgePrice, offsetPercent, percentAmountText,
+  presetRangeCanonical, priceToSlider, pricesFromOffsets, rangeFromPreset, reserveCoreFee, sliderToPrice, sliderWindow,
+  v2ApplyPercent, v2DepositQuote, v2Insufficient, v2OtherAmount, v2PoolPrice, v2SyncAfterRefresh, v3ApplyPercent,
+  v3LinkedDeposit, v3SyncAfterRefresh, type ExactField,
 } from '../lib/pool-add';
 import { hundredthsToPercent } from '../lib/fees';
 import { useSession } from '../lib/session';
@@ -69,8 +70,22 @@ export function PoolAddWizard({
   const [nextSeq, setNextSeq] = useState(1);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedPoolId, setSelectedPoolId] = useState('');
+  const [amountHint, setAmountHint] = useState<string | null>(null);
+  const [feeReserved, setFeeReserved] = useState(false);
+  const [v2FeeRaw, setV2FeeRaw] = useState<string | null>(null);
+  const sliderWinRef = useRef<{ min: number; max: number } | null>(null);
 
-  const native = useMemo(() => (assetA && assetB ? findPoolForPair(pools, assetA.id, assetB.id) : null), [pools, assetA, assetB]);
+  const pairPools = useMemo(() => (assetA && assetB ? listPoolsForPair(pools, assetA.id, assetB.id) : []), [pools, assetA, assetB]);
+  const native = useMemo(() => {
+    if (!assetA || !assetB) return null;
+    return pairPools.find((p) => p.id === selectedPoolId) ?? findPoolForPair(pairPools, assetA.id, assetB.id);
+  }, [pairPools, selectedPoolId, assetA, assetB]);
+
+  useEffect(() => {
+    if (!pairPools.length) { setSelectedPoolId(''); return; }
+    if (!pairPools.some((p) => p.id === selectedPoolId)) setSelectedPoolId(pairPools[0]!.id);
+  }, [pairPools, selectedPoolId]);
 
   useEffect(() => {
     if (initialA || initialB) return;
@@ -99,6 +114,16 @@ export function PoolAddWizard({
   }, [native?.id, s.viewed?.id, s.refreshKey]);
 
   useEffect(() => {
+    if (!s.viewed || !poolRow) { setV2FeeRaw(null); return; }
+    void estimateRequiredBtsFee([['liquidity_pool_deposit', {
+      fee: FEE, account: s.viewed.id, pool: poolRow.pool.id,
+      amount_a: { amount: '1', asset_id: poolRow.pool.asset_a },
+      amount_b: { amount: '1', asset_id: poolRow.pool.asset_b },
+      extensions: [],
+    }]]).then(setV2FeeRaw);
+  }, [s.viewed?.id, poolRow?.pool.id]);
+
+  useEffect(() => {
     if (!assetA || !assetB) { setCurrentPrice(''); return; }
     void loadPairPrice(assetA, assetB).then((price) => {
       if (price) setCurrentPrice(price);
@@ -119,23 +144,33 @@ export function PoolAddWizard({
 
   useEffect(() => {
     if (protocol !== 'v2' || !poolRow || !assetA || !assetB) return;
-    const next = v2SyncAfterRefresh({
-      pool: poolRow.pool, userA: assetA, userB: assetB, amountA, amountB, exactField,
-    });
-    if (exactField === 'A' && next.amountB !== amountB) setAmountB(next.amountB);
-    if (exactField === 'B' && next.amountA !== amountA) setAmountA(next.amountA);
+    try {
+      const next = v2SyncAfterRefresh({
+        pool: poolRow.pool, userA: assetA, userB: assetB, amountA, amountB, exactField,
+      });
+      if (exactField === 'A' && next.amountB !== amountB) setAmountB(next.amountB);
+      if (exactField === 'B' && next.amountA !== amountA) setAmountA(next.amountA);
+      setAmountHint(null);
+    } catch (e) {
+      setAmountHint((e as Error).message);
+    }
   }, [protocol, poolRow, assetA, assetB, s.refreshKey]);
 
   useEffect(() => {
     if (protocol !== 'v3' || !assetA || !assetB || !minPrice || !maxPrice || !currentPrice) return;
     const exactAmount = exactField === 'A' ? amountA : amountB;
     if (!exactAmount) return;
-    const next = v3SyncAfterRefresh({
-      minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12,
-      amountA, amountB, exactField, assetA, assetB, linked,
-    });
-    if (next.amountA !== amountA) setAmountA(next.amountA);
-    if (next.amountB !== amountB) setAmountB(next.amountB);
+    try {
+      const next = v3SyncAfterRefresh({
+        minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12,
+        amountA, amountB, exactField, assetA, assetB, linked,
+      });
+      if (next.amountA !== amountA) setAmountA(next.amountA);
+      if (next.amountB !== amountB) setAmountB(next.amountB);
+      setAmountHint(null);
+    } catch (e) {
+      setAmountHint((e as Error).message);
+    }
   }, [protocol, currentPrice, s.refreshKey]);
 
   const counts = useMemo(() => {
@@ -200,7 +235,7 @@ export function PoolAddWizard({
 
   const applyPreset = (pct: number) => {
     if (!currentPrice) return;
-    const next = rangeFromPreset(currentPrice, pct);
+    const next = presetRangeCanonical(currentPrice, pct, inverted);
     setCanonicalRange(next.min, next.max);
     setMinOff(String(-pct));
     setMaxOff(String(pct));
@@ -228,56 +263,79 @@ export function PoolAddWizard({
   const onAmountA = (v: string) => {
     setExactField('A');
     setAmountA(v);
-    if (protocol === 'v2' && poolRow && assetA && assetB) {
-      setAmountB(v ? v2OtherAmount({ pool: poolRow.pool, userA: assetA, userB: assetB, exactField: 'A', exactAmount: v }) : '');
-      return;
-    }
-    if (protocol === 'v3' && assetA && assetB && minPrice && maxPrice && currentPrice) {
-      const next = v3LinkedDeposit({
-        minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12, exactField: 'A', exactAmount: v,
-        assetA, assetB, linked,
-      });
-      if (next.side !== 'inside' || linked) setAmountB(next.amountB);
+    const hint = assetA ? amountInputHint(v, assetA.precision) : null;
+    setAmountHint(hint);
+    if (hint) return;
+    try {
+      if (protocol === 'v2' && poolRow && assetA && assetB) {
+        setAmountB(v ? v2OtherAmount({ pool: poolRow.pool, userA: assetA, userB: assetB, exactField: 'A', exactAmount: v }) : '');
+        return;
+      }
+      if (protocol === 'v3' && assetA && assetB && minPrice && maxPrice && currentPrice) {
+        const next = v3LinkedDeposit({
+          minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12, exactField: 'A', exactAmount: v,
+          assetA, assetB, linked,
+        });
+        if (next.side !== 'inside' || linked) setAmountB(next.amountB);
+      }
+    } catch (e) {
+      setAmountHint((e as Error).message);
     }
   };
 
   const onAmountB = (v: string) => {
     setExactField('B');
     setAmountB(v);
-    if (protocol === 'v2' && poolRow && assetA && assetB) {
-      setAmountA(v ? v2OtherAmount({ pool: poolRow.pool, userA: assetA, userB: assetB, exactField: 'B', exactAmount: v }) : '');
-      return;
-    }
-    if (protocol === 'v3' && assetA && assetB && minPrice && maxPrice && currentPrice) {
-      const next = v3LinkedDeposit({
-        minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12, exactField: 'B', exactAmount: v,
-        assetA, assetB, linked,
-      });
-      if (next.side !== 'inside' || linked) setAmountA(next.amountA);
+    const hint = assetB ? amountInputHint(v, assetB.precision) : null;
+    setAmountHint(hint);
+    if (hint) return;
+    try {
+      if (protocol === 'v2' && poolRow && assetA && assetB) {
+        setAmountA(v ? v2OtherAmount({ pool: poolRow.pool, userA: assetA, userB: assetB, exactField: 'B', exactAmount: v }) : '');
+        return;
+      }
+      if (protocol === 'v3' && assetA && assetB && minPrice && maxPrice && currentPrice) {
+        const next = v3LinkedDeposit({
+          minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12, exactField: 'B', exactAmount: v,
+          assetA, assetB, linked,
+        });
+        if (next.side !== 'inside' || linked) setAmountA(next.amountA);
+      }
+    } catch (e) {
+      setAmountHint((e as Error).message);
     }
   };
 
   const applyPct = (field: ExactField, percent: number) => {
     if (!assetA || !assetB) return;
-    if (protocol === 'v2' && poolRow) {
-      const next = v2ApplyPercent({
-        pool: poolRow.pool, userA: assetA, userB: assetB, field, percent,
-        balanceA: String(balA), balanceB: String(balB),
-      });
-      setAmountA(next.amountA); setAmountB(next.amountB); setExactField(next.exactField);
-      return;
-    }
-    if (protocol === 'v3' && minPrice && maxPrice && currentPrice) {
-      const next = v3ApplyPercent({
-        minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12, field, percent,
-        balanceA: String(balA), balanceB: String(balB), assetA, assetB, linked,
-      });
-      setAmountA(next.amountA); setAmountB(next.amountB); setExactField(next.exactField);
-    } else {
-      const asset = field === 'A' ? assetA : assetB;
-      const raw = field === 'A' ? String(balA) : String(balB);
-      const text = percentAmountText(raw, asset.precision, percent);
-      if (field === 'A') onAmountA(text); else onAmountB(text);
+    const fee = protocol === 'v3' ? feeRaw : v2FeeRaw;
+    const nextBalA = corePercentBalance(assetA.id, String(balA), percent, fee);
+    const nextBalB = corePercentBalance(assetB.id, String(balB), percent, fee);
+    const reserved = (field === 'A' && assetA.id === '1.3.0' && percent === 100) || (field === 'B' && assetB.id === '1.3.0' && percent === 100);
+    setFeeReserved(!!reserved && reserveCoreFee(field === 'A' ? String(balA) : String(balB), fee).reserved);
+    try {
+      if (protocol === 'v2' && poolRow) {
+        const next = v2ApplyPercent({
+          pool: poolRow.pool, userA: assetA, userB: assetB, field, percent,
+          balanceA: nextBalA, balanceB: nextBalB,
+        });
+        setAmountA(next.amountA); setAmountB(next.amountB); setExactField(next.exactField);
+        return;
+      }
+      if (protocol === 'v3' && minPrice && maxPrice && currentPrice) {
+        const next = v3ApplyPercent({
+          minPrice, maxPrice, currentPrice, gridN: Number(gridN) || 12, field, percent,
+          balanceA: nextBalA, balanceB: nextBalB, assetA, assetB, linked, amountA, amountB,
+        });
+        setAmountA(next.amountA); setAmountB(next.amountB); setExactField(next.exactField);
+      } else {
+        const asset = field === 'A' ? assetA : assetB;
+        const raw = field === 'A' ? nextBalA : nextBalB;
+        const text = percentAmountText(raw, asset.precision, percent);
+        if (field === 'A') onAmountA(text); else onAmountB(text);
+      }
+    } catch (e) {
+      setAmountHint((e as Error).message);
     }
   };
 
@@ -363,6 +421,21 @@ export function PoolAddWizard({
                 {assetA && assetB ? (
                   native && poolRow ? (
                     <div className="small" data-testid="v2-pool-live">
+                      {pairPools.length > 1 ? (
+                        <label className="amount-field" data-testid="v2-pool-picker">
+                          <span className="amount-label">{t('选择流动池', 'Choose pool')}</span>
+                          <span className="amount-box">
+                            <select data-testid="v2-pool-select" value={native.id} onClick={(e) => e.stopPropagation()} onChange={(e) => { e.stopPropagation(); setSelectedPoolId(e.target.value); }}>
+                              {pairPools.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.id} · {formatAmount(p.balanceA ?? '0', p.assetA.precision)} {p.assetA.symbol} / {formatAmount(p.balanceB ?? '0', p.assetB.precision)} {p.assetB.symbol} · {hundredthsToPercent(p.takerFeePercent ?? 0)}%
+                                </option>
+                              ))}
+                            </select>
+                          </span>
+                        </label>
+                      ) : null}
+                      <div>{t('池 ID', 'Pool id')} {poolRow.pool.id}</div>
                       <div>{t('储备', 'Reserves')} {formatAmount(poolRow.pool.balance_a, poolRow.assetA.precision)} {poolRow.assetA.symbol} · {formatAmount(poolRow.pool.balance_b, poolRow.assetB.precision)} {poolRow.assetB.symbol}</div>
                       <div>{t('当前池价', 'Pool price')} 1 {assetA.symbol} = {v2PoolPrice(poolRow.pool, assetA, assetB) || '—'} {assetB.symbol}</div>
                       <div>{t('手续费率', 'Fee')} {hundredthsToPercent(poolRow.pool.taker_fee_percent)}%</div>
@@ -420,6 +493,8 @@ export function PoolAddWizard({
                   balance={assetB ? formatAmount(String(balB), assetB.precision) : '—'}
                   onPct={(n) => applyPct('B', n)} testid="pool-amount-b" short={shortB}
                 />
+                {amountHint ? <div className="banner" data-testid="amount-hint">{amountHint}</div> : null}
+                {feeReserved ? <p className="small muted" data-testid="fee-reserved">{t('已预留预估手续费', 'Estimated fee reserved')}</p> : null}
                 {v2Short ? <div className="banner bad" data-testid="balance-short">{t('余额不足', 'Insufficient balance')}</div> : null}
                 <div className="grid-stats" data-testid="v2-deposit-summary">
                   <div className="grid-stat"><span className="muted">{t('预计获得 LP 份额', 'Estimated LP shares')}</span><b>{quote && poolRow ? `${formatAmount(quote.shares, poolRow.share.precision)} ${poolRow.share.symbol}` : '—'}</b></div>
@@ -446,7 +521,7 @@ export function PoolAddWizard({
                   <button type="button" className={`ghost ${inputMode === 'price' ? 'on' : ''}`} data-testid="input-mode-price" onClick={() => setInputMode('price')}>{t('按价格输入', 'Enter prices')}</button>
                   <button type="button" className={`ghost ${inputMode === 'percent' ? 'on' : ''}`} data-testid="input-mode-percent" onClick={() => setInputMode('percent')}>{t('按百分比偏移', 'Enter offsets')}</button>
                 </div>
-                <RangeChart current={currentPrice} min={minPrice} max={maxPrice} gridN={Number(gridN) || 12} onMin={(p) => setCanonicalRange(p, maxPrice)} onMax={(p) => setCanonicalRange(minPrice, p)} />
+                <RangeChart current={currentPrice} min={minPrice} max={maxPrice} gridN={Number(gridN) || 12} winRef={sliderWinRef} onMin={(p) => setCanonicalRange(p, maxPrice)} onMax={(p) => setCanonicalRange(minPrice, p)} />
                 {inputMode === 'percent' ? (
                   <div className="two-col">
                     <AmountField label={t('最低价偏移（%）', 'Min offset (%)')} value={minOff} onChange={(v) => {
@@ -496,6 +571,8 @@ export function PoolAddWizard({
                     onPct={(n) => applyPct('B', n)} testid="grid-amount-b" short={shortB}
                   />
                 ) : null}
+                {amountHint ? <div className="banner" data-testid="amount-hint">{amountHint}</div> : null}
+                {feeReserved ? <p className="small muted" data-testid="fee-reserved">{t('已预留预估手续费', 'Estimated fee reserved')}</p> : null}
                 {shortA || shortB ? <div className="banner bad" data-testid="balance-short">{t('余额不足', 'Insufficient balance')}</div> : null}
 
                 {planErr ? <div className="banner bad">{planErr}</div> : null}
@@ -512,9 +589,9 @@ export function PoolAddWizard({
                             {plan.cells.map((cell) => (
                               <tr key={cell.index}>
                                 <td>{cell.index + 1}</td>
-                                <td>{cell.price}</td>
+                                <td>{inverted ? invertPriceText(cell.price) : cell.price}</td>
                                 <td>{cell.side === 'sell' ? t('卖出', 'Sell') : cell.side === 'buy' ? t('买入', 'Buy') : t('空档', 'Empty')}</td>
-                                <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.sellAmount, cell.side === 'buy' ? plan.quote.precision : plan.base.precision)}`}</td>
+                                <td>{cell.side === 'empty' ? '—' : `${formatAmount(cell.sellAmount, cell.side === 'buy' ? plan.quote.precision : plan.base.precision)} ${cell.side === 'buy' ? plan.quote.symbol : plan.base.symbol}`}</td>
                                 <td>{cell.side === 'empty' ? '—' : `${cell.spreadPercent} bps`}</td>
                               </tr>
                             ))}
@@ -567,12 +644,22 @@ function DepositCard({ label, symbol, value, onChange, balance, onPct, testid, s
 function PriceCard({ title, value, unit, offset, onChange, onNudge, testid }: {
   title: string; value: string; unit: string; offset: string; onChange: (v: string) => void; onNudge: (d: 1 | -1) => void; testid: string;
 }) {
+  const [draft, setDraft] = useState(value);
+  const incomplete = draft === '' || draft === '.' || /^-?\d*\.$/.test(draft) || !(Number(draft) > 0);
+  useEffect(() => {
+    if (!incomplete) setDraft(value);
+    else if (!draft) setDraft(value);
+  }, [value]);
   return (
     <div className="price-card">
       <div className="deposit-head"><span>{title}</span><span className="muted">{offset || '—'}</span></div>
       <div className="price-nudge">
         <button type="button" className="ghost" data-testid={`${testid}-minus`} onClick={() => onNudge(-1)}>−</button>
-        <input data-testid={testid} value={value} onChange={(e) => onChange(e.target.value.trim())} inputMode="decimal" />
+        <input data-testid={testid} value={draft} onChange={(e) => {
+          const next = e.target.value.trim();
+          setDraft(next);
+          if (Number(next) > 0) onChange(next);
+        }} inputMode="decimal" />
         <button type="button" className="ghost" data-testid={`${testid}-plus`} onClick={() => onNudge(1)}>+</button>
       </div>
       <div className="small muted">{unit}</div>
@@ -580,12 +667,14 @@ function PriceCard({ title, value, unit, offset, onChange, onNudge, testid }: {
   );
 }
 
-function RangeChart({ current, min, max, gridN, onMin, onMax }: {
-  current: string; min: string; max: string; gridN: number; onMin: (p: string) => void; onMax: (p: string) => void;
+function RangeChart({ current, min, max, gridN, winRef, onMin, onMax }: {
+  current: string; min: string; max: string; gridN: number; winRef: React.MutableRefObject<{ min: number; max: number } | null>; onMin: (p: string) => void; onMax: (p: string) => void;
 }) {
-  const left = priceToSlider(min || current, current || '1', min, max);
-  const right = priceToSlider(max || current, current || '1', min, max);
-  const now = priceToSlider(current || '1', current || '1', min, max);
+  const win = sliderWindow(current || '1', min, max, winRef.current);
+  winRef.current = win;
+  const left = priceToSlider(min || current, current || '1', min, max, win);
+  const right = priceToSlider(max || current, current || '1', min, max, win);
+  const now = priceToSlider(current || '1', current || '1', min, max, win);
   const ticks = Array.from({ length: Math.max(2, Math.min(gridN, 20)) }, (_, i) => left + ((right - left) * i) / Math.max(1, gridN - 1));
   return (
     <div className="range-chart" data-testid="range-chart">
@@ -595,8 +684,8 @@ function RangeChart({ current, min, max, gridN, onMin, onMax }: {
         {ticks.map((x, i) => <line key={i} x1={x} x2={x} y1="12" y2="24" stroke="#9db4ff" strokeWidth="0.4" />)}
         <line x1={now} x2={now} y1="4" y2="32" stroke="#12141a" strokeWidth="0.8" />
       </svg>
-      <input className="range-handle" type="range" min={0} max={100} step={0.2} value={left} data-testid="range-slider-min" onChange={(e) => onMin(sliderToPrice(Number(e.target.value), current || '1', min, max))} />
-      <input className="range-handle max" type="range" min={0} max={100} step={0.2} value={right} data-testid="range-slider-max" onChange={(e) => onMax(sliderToPrice(Number(e.target.value), current || '1', min, max))} />
+      <input className="range-handle" type="range" min={0} max={100} step={0.2} value={left} data-testid="range-slider-min" onChange={(e) => onMin(sliderToPrice(Number(e.target.value), current || '1', min, max, win))} />
+      <input className="range-handle max" type="range" min={0} max={100} step={0.2} value={right} data-testid="range-slider-max" onChange={(e) => onMax(sliderToPrice(Number(e.target.value), current || '1', min, max, win))} />
     </div>
   );
 }

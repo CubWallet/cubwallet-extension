@@ -2,6 +2,10 @@ import { collectIds, describeOperation } from '../../../../src/lib/describe';
 import { OPS_BY_ID, type Operation } from '../../../../src/lib/ops';
 import { chain } from './chain';
 import { accountsById, assetsById } from './data';
+import { mapPool } from './valuation';
+
+export const PROPOSAL_REF_LIMIT = 40;
+export const PROPOSAL_FETCH_CONCURRENCY = 6;
 
 export interface ManageProposal {
   id: string;
@@ -48,11 +52,12 @@ export async function loadProposalParams(): Promise<{ maxLifetime: number; commi
 export async function loadProposals(accountId: string): Promise<{ items: ManageProposal[]; error?: string }> {
   const related = new Set<string>([accountId]);
   try {
-    for (const id of await chain.db<string[]>('get_account_references', accountId)) related.add(String(id));
+    const refs = await chain.db<string[]>('get_account_references', accountId);
+    for (const id of (refs ?? []).slice(0, PROPOSAL_REF_LIMIT)) related.add(String(id));
   } catch { /* optional */ }
   const byId = new Map<string, Record<string, unknown>>();
   let error: string | undefined;
-  for (const id of related) {
+  await mapPool([...related], PROPOSAL_FETCH_CONCURRENCY, async (id) => {
     try {
       for (const p of await chain.db<Array<Record<string, unknown>>>('get_proposed_transactions', id)) {
         if (p?.id) byId.set(String(p.id), p);
@@ -60,7 +65,7 @@ export async function loadProposals(accountId: string): Promise<{ items: ManageP
     } catch (e) {
       error = (e as Error).message;
     }
-  }
+  });
   const props = [...byId.values()].sort((a, b) => Number(String(b.id).split('.')[2]) - Number(String(a.id).split('.')[2]));
   if (!props.length) return { items: [], error: related.size && error ? error : undefined };
   const dgp = await chain.db<Record<string, unknown>>('get_dynamic_global_properties');

@@ -14,6 +14,7 @@ import { chainTimeToLocalInput, localInputToChainTime, nowLocalInput, plusDaysLo
 import { ALL_OPS } from '../../../../src/lib/ops';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { buildPermissionUpdateBody, loadRecentAccountUpdates, memoKeyStatus, permissionDraftDirty, type AccountUpdateHistoryRow } from '../lib/permissions';
+import { shouldReloadDraft } from '../lib/draft-guard';
 
 const COMMON_OPS = [0, 1, 2, 3, 6, 10, 11, 14, 15, 16, 17, 22, 23, 24, 25, 32, 33, 49, 50, 51, 52, 67, 68, 72, 73];
 
@@ -68,9 +69,16 @@ export function PermissionsPage() {
   const [loadedActive, setLoadedActive] = useState<Authority | null>(null);
   const [loadedMemo, setLoadedMemo] = useState('');
   const [history, setHistory] = useState<AccountUpdateHistoryRow[] | null>(null);
+  const dirtyRef = React.useRef(false);
+  const viewedRef = React.useRef<string>('');
+  const forceReloadRef = React.useRef(true);
 
   useEffect(() => {
     if (!s.viewed) return;
+    const accountChanged = viewedRef.current !== s.viewed.id;
+    viewedRef.current = s.viewed.id;
+    if (!shouldReloadDraft({ dirty: dirtyRef.current, accountChanged, force: forceReloadRef.current })) return;
+    forceReloadRef.current = false;
     void loadAccountObject(s.viewed.id).then((a) => {
       setAcc(a);
       const nextOwner = cloneAuthority(a.owner as Authority);
@@ -115,6 +123,7 @@ export function PermissionsPage() {
   }, [opQuery]);
 
   const dirty = permissionDraftDirty({ owner, loadedOwner, active, loadedActive, memo, loadedMemo });
+  dirtyRef.current = dirty;
   const editingAuth = tab === 'active' || tab === 'owner' || tab === 'memo';
   const prefix = s.network === 'testnet' ? 'TEST' : 'BTS';
   const memoStatus = memoKeyStatus(memo, prefix);
@@ -139,6 +148,7 @@ export function PermissionsPage() {
         prefix,
       });
       await s.sign([['account_update', body]]);
+      forceReloadRef.current = true;
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };

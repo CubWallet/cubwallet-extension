@@ -55,6 +55,11 @@ export function filterActivity<T extends { kind: ActivityKind }>(rows: T[], kind
   return rows.filter((row) => row.kind === kind);
 }
 
+export function mergeActivityRefresh<T extends { id: string }>(loaded: T[], latest: T[]): T[] {
+  const seen = new Set(loaded.map((row) => row.id));
+  return [...latest.filter((row) => !seen.has(row.id)), ...loaded];
+}
+
 export function formatLocalTime(chainTime: string | undefined, timeZone?: string): string {
   const raw = String(chainTime ?? '').trim();
   if (!raw) return '—';
