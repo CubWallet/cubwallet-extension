@@ -9,10 +9,20 @@ import { loadWithdrawPermissions } from '../lib/account-lists';
 import { loadProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, type PricedBalance } from '../lib/valuation';
 import { applyTicketShare, type TicketSlice } from '../lib/holdings';
+import { loadAllocation, type AllocationSlice } from '../lib/allocation';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, useSubmitText } from '../components/ui';
+
+const ALLOC_LABEL: Record<AllocationSlice['id'], [string, string]> = {
+  available: ['可用余额', 'Available'],
+  pools: ['流动池份额', 'Pool shares'],
+  orders: ['挂单与网格锁定', 'Orders and grids'],
+  smartcoin: ['智能币净抵押', 'Smartcoin net collateral'],
+  vesting: ['锁仓余额', 'Vesting'],
+  tickets: ['锁仓票', 'Tickets'],
+};
 
 const COLORS = ['#3d6bff', '#12b886', '#f59f00', '#f06595', '#845ef7', '#15aabf', '#868e96'];
 
@@ -35,6 +45,7 @@ export function OverviewPage() {
   const [lifetime, setLifetime] = useState<boolean | null>(null);
   const [ltmBusy, setLtmBusy] = useState(false);
   const [ltmErr, setLtmErr] = useState<string | null>(null);
+  const [alloc, setAlloc] = useState<AllocationSlice[]>([]);
   useEffect(() => {
     if (s.route.mode !== 'ltm' || !data) return;
     document.getElementById('overview-ltm')?.scrollIntoView({ block: 'start' });
@@ -75,6 +86,9 @@ export function OverviewPage() {
       setHtlcCount(htlcs.rows.length);
       setProposalCount(proposals.items.length);
       setWithdrawCount((withdraws.given?.length ?? 0) + (withdraws.received?.length ?? 0));
+      const allocation = await loadAllocation(s.viewed!.id, d, currency, ticketFiatNow).catch(() => null);
+      if (!alive) return;
+      setAlloc(allocation?.slices ?? []);
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);
@@ -140,6 +154,28 @@ export function OverviewPage() {
               <div key={s.label} className="legend-row"><span className="dot" style={{ background: s.color }} /><span>{s.label}</span><b style={{ marginLeft: 'auto' }}>{total ? `${((s.value / total) * 100).toFixed(1)}%` : '—'}</b></div>
             ))}
           </div>
+        </div>
+      </section>
+      <section className="card" data-testid="overview-allocation">
+        <div className="page-head">
+          <h2>{t('资产分布', 'Asset allocation')}</h2>
+          <span className="muted">{currency}</span>
+        </div>
+        <div className="alloc-grid">
+          {alloc.map((row) => (
+            <button key={row.id} type="button" className="alloc-card" data-testid={`overview-alloc-${row.id}`} onClick={() => {
+              if (row.id === 'available') setTab('assets');
+              else if (row.id === 'pools') s.go('pools', { mode: 'held' });
+              else if (row.id === 'orders') s.go('orders');
+              else if (row.id === 'smartcoin') s.go('stablecoin');
+              else if (row.id === 'vesting') s.go('vesting');
+              else s.go('governance', { mode: 'tickets' });
+            }}>
+              <div className="row-title">{t(...ALLOC_LABEL[row.id])}</div>
+              <div className="hero-value" style={{ fontSize: 22 }}>{formatMoney(row.fiat, currency)}</div>
+              <div className="muted">{(row.share * 100).toFixed(1)}%</div>
+            </button>
+          ))}
         </div>
       </section>
       <section className="card">

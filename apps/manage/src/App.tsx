@@ -15,10 +15,16 @@ import { GovernancePage } from './pages/Governance';
 import { VestingPage } from './pages/Vesting';
 import { PermissionsPage } from './pages/Permissions';
 import { WithdrawPage } from './pages/Withdraw';
+import { ActivityPage } from './pages/Activity';
+import { OrdersPage } from './pages/Orders';
+import { BatchTransferPage } from './pages/BatchTransfer';
+import { CustomStoragePage } from './pages/CustomStorage';
+import { TxBuilderPage } from './pages/TxBuilder';
 import { ProposeBar } from './components/propose';
 
 const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfolio' | 'manage' }[] = [
   { id: 'overview', zh: '总览', en: 'Overview', icon: 'home', group: 'portfolio' },
+  { id: 'activity', zh: '交易记录', en: 'Activity', icon: 'history', group: 'portfolio' },
   { id: 'stablecoin', zh: '智能币', en: 'Smartcoins', icon: 'shield', group: 'manage' },
   { id: 'pools', zh: '流动池', en: 'Pools', icon: 'swap', group: 'manage' },
   { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'manage' },
@@ -30,6 +36,10 @@ const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfoli
   { id: 'vesting', zh: '锁仓余额', en: 'Vesting balances', icon: 'lock', group: 'manage' },
   { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'manage' },
   { id: 'withdraw', zh: '定期提款', en: 'Withdrawals', icon: 'history', group: 'manage' },
+  { id: 'orders', zh: '挂单管理', en: 'Open orders', icon: 'order', group: 'manage' },
+  { id: 'batch-transfer', zh: '批量转账', en: 'Batch transfer', icon: 'send', group: 'manage' },
+  { id: 'custom-storage', zh: '自定义存储', en: 'Custom storage', icon: 'list', group: 'manage' },
+  { id: 'tx-builder', zh: '交易构建器', en: 'Tx builder', icon: 'sliders', group: 'manage' },
 ];
 
 export function App() {
@@ -38,6 +48,7 @@ export function App() {
   const s = useSession();
   const [q, setQ] = useState('');
   const page = s.route.section === 'stablecoin' ? <StablecoinPage />
+    : s.route.section === 'activity' ? <ActivityPage />
     : s.route.section === 'pools' ? <PoolsPage />
     : s.route.section === 'assets' ? <AssetsPage />
     : s.route.section === 'flash' ? <FlashPage />
@@ -48,6 +59,10 @@ export function App() {
     : s.route.section === 'vesting' ? <VestingPage />
     : s.route.section === 'permissions' ? <PermissionsPage />
     : s.route.section === 'withdraw' ? <WithdrawPage />
+    : s.route.section === 'orders' ? <OrdersPage />
+    : s.route.section === 'batch-transfer' ? <BatchTransferPage />
+    : s.route.section === 'custom-storage' ? <CustomStoragePage />
+    : s.route.section === 'tx-builder' ? <TxBuilderPage />
     : <OverviewPage />;
 
   const nav = (group: 'portfolio' | 'manage') => NAV.filter((item) => item.group === group).map((item) => (
@@ -106,7 +121,7 @@ export function App() {
           {!s.txPending && s.txNote ? <div className="banner ok" data-testid="tx-note">{t('交易已提交', 'Transaction submitted')} {s.txNote}</div> : null}
           {!s.viewed ? <div className="card"><p>{t('请在上方搜索账户，或从钱包打开本页。', 'Search for an account above, or open this page from the wallet.')}</p></div> : (
             <>
-              {s.route.section !== 'overview' && s.route.section !== 'proposals' ? <ProposeBar /> : null}
+              {s.route.section !== 'overview' && s.route.section !== 'proposals' && s.route.section !== 'activity' ? <ProposeBar /> : null}
               {page}
             </>
           )}

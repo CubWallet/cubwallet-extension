@@ -25,6 +25,7 @@ import {
   sortCandidates, sortWorkers, toggleVoteId, votingDraftDirty, workerNetVotes,
   type CandidateSortKey, type SortDir, type WorkerPhaseFilter, type WorkerSortKey,
 } from '../lib/governance';
+import { CommitteeParamsPanel } from './CommitteeParams';
 
 type Tab = 'witnesses' | 'committee' | 'workers' | 'tickets';
 
@@ -233,6 +234,7 @@ function CommitteeTab({ info, votes, onToggle }: { info: GovernanceBoard | null;
         <CandidateTable rows={shown} start={clampPage(page, rows.length, GOV_PAGE_SIZE) * GOV_PAGE_SIZE} votes={votes} sort={sort} onSort={(key) => { setSort((cur) => nextSort(cur, key, key === 'name' ? 'asc' : 'desc')); setPage(0); }} onToggle={onToggle} kind="committee" />
       )}
       <Pager page={clampPage(page, rows.length, GOV_PAGE_SIZE)} pages={pageCount(rows.length, GOV_PAGE_SIZE)} onChange={setPage} />
+      <CommitteeParamsPanel />
     </section>
   );
 }

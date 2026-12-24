@@ -18,6 +18,7 @@ import { clampPage, matchesQuery, pageCount, pageSlice } from '../lib/list';
 import { useSession } from '../lib/session';
 import { parseSignedAmount } from '../lib/signed-amount';
 import { FEE } from '../lib/wallet';
+import { buildCreditDealUpdate } from '../lib/credit-update';
 
 const CREDIT_MAX_DAYS = 380;
 
@@ -542,13 +543,26 @@ function Deals({ deals, role, setRole, query, setQuery, page, setPage, busy, onS
         {shown.length === 0 ? <p className="muted">{t('没有合约', 'No deals')}</p> : shown.map((d) => {
           const when = d.latestRepayTime ? formatProposalExpiration(d.latestRepayTime) : null;
           return (
-            <button key={d.id} type="button" className={`pick-row ${repayId === d.id ? 'on' : ''}`} data-testid="credit-deal" onClick={() => { setRepayId(d.id); setRepayAmt(formatAmount(d.debtAmount, d.debtPrecision).replace(/,/g, '')); setAutoRepay(d.autoRepay); }}>
-              <AssetIcon symbol={d.debtSymbol || 'BTS'} />
-              <div>
-                <div className="row-title">{formatAmount(d.debtAmount, d.debtPrecision)} {d.debtSymbol || d.debtAsset}</div>
-                <div className="row-sub">{role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {d.id} · {t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? when.local : d.latestRepayTime}</div>
-              </div>
-            </button>
+            <div key={d.id} className={`pick-row ${repayId === d.id ? 'on' : ''}`} data-testid="credit-deal">
+              <button type="button" className="credit-deal-main" onClick={() => { setRepayId(d.id); setRepayAmt(formatAmount(d.debtAmount, d.debtPrecision).replace(/,/g, '')); setAutoRepay(d.autoRepay); }}>
+                <AssetIcon symbol={d.debtSymbol || 'BTS'} />
+                <div>
+                  <div className="row-title">{formatAmount(d.debtAmount, d.debtPrecision)} {d.debtSymbol || d.debtAsset}</div>
+                  <div className="row-sub">{role === 'borrower' ? (d.offerOwnerName || d.offerOwner) : (d.borrowerName || d.borrower)} · {d.id} · {t('抵押', 'Collateral')} {formatAmount(d.collateralAmount, d.collateralPrecision)} {d.collateralSymbol || d.collateralAsset} · {t('最晚还', 'Repay by')} {when ? when.local : d.latestRepayTime}</div>
+                </div>
+              </button>
+              {role === 'borrower' ? (
+                <div className="credit-auto-inline" data-testid="credit-auto-inline">
+                  <span className="small muted">{t('自动还款', 'Auto-repay')}: {(AUTO_REPAY.find((a) => a.id === d.autoRepay) ?? AUTO_REPAY[0])![lang === 'en' ? 'en' : 'zh']}</span>
+                  <select data-testid={`credit-auto-${d.id}`} value={d.autoRepay} disabled={!s.canSign || busy} onChange={(e) => {
+                    const next = Number(e.target.value);
+                    void onSign([buildCreditDealUpdate(s.viewed!.id, d.id, next)]).catch((err) => setErr((err as Error).message));
+                  }}>
+                    {AUTO_REPAY.map((a) => <option key={a.id} value={a.id}>{lang === 'en' ? a.en : a.zh}</option>)}
+                  </select>
+                </div>
+              ) : null}
+            </div>
           );
         })}
       </div>
@@ -568,7 +582,7 @@ function Deals({ deals, role, setRole, query, setQuery, page, setPage, busy, onS
                 credit_fee: { amount: fee.toString(), asset_id: deal.debtAsset }, extensions: [],
               }]]).catch((e) => setErr((e as Error).message));
             }}>{s.propose.on ? submitText : t('还款', 'Repay')}</button>
-            <button type="button" className="ghost" data-testid="credit-autorepay-go" disabled={!s.canSign || busy} onClick={() => void onSign([['credit_deal_update', { fee: FEE, account: s.viewed!.id, deal_id: deal.id, auto_repay: autoRepay, extensions: [] }]])}>{s.propose.on ? submitText : t('设置自动还款', 'Set auto-repay')}</button>
+            <button type="button" className="ghost" data-testid="credit-autorepay-go" disabled={!s.canSign || busy} onClick={() => void onSign([buildCreditDealUpdate(s.viewed!.id, deal.id, autoRepay)])}>{s.propose.on ? submitText : t('设置自动还款', 'Set auto-repay')}</button>
           </div>
         </>
       ) : null}
