@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { borrowerCapText, collateralPerUnitText, sameBorrowerRows, sameCollateralRows, type BorrowerEditRow, type CollateralEditRow } from '../lib/credit-lists';
+import { creditBorrowSlice, creditFeeRiskTone, isHighCreditFee } from '../lib/credit-borrow';
 import {
-  AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, creditOfferIdle, sortCreditOffers,
+  AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, creditOfferIdle, requiredCollateral, sortCreditOffers,
 } from '../../../../src/lib/credit';
 import { feeRatePercent } from '../../../../src/lib/defi-ops';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
@@ -10,6 +11,7 @@ import {
   loadCreditDeals, loadCreditOffers, loadUnpaidOnOffer, type CreditDealView, type CreditOfferView,
 } from '../../../../src/background/extra-data';
 import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, CheckRow, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { ProposeToggle } from '../components/propose';
 import { manageChain } from '../lib/chain-client';
 import { loadMarketCreditOffers, loadOverview, lookupAccount, type AssetRef } from '../lib/data';
 import { millionthsToPercent, percentToMillionths } from '../lib/feed';
@@ -127,19 +129,21 @@ export function CreditPage() {
             <CheckRow checked={showIdle} onChange={() => setShowIdle((v) => !v)} title={t('显示已关闭或余额为 0 的报价', 'Show disabled or empty offers')} testid="credit-show-idle" />
             <div className="picker" data-testid="credit-offers" style={{ maxHeight: 'none', marginTop: 12 }}>
               {pageSlice(browse, clampPage(page, browse.length)).length === 0 ? <p className="muted">{t('没有进行中的报价', 'No open offers')}</p> : pageSlice(browse, clampPage(page, browse.length)).map((o) => (
-                <div key={o.id} className="pick-row" data-testid="credit-offer">
+                <React.Fragment key={o.id}>
+                <div className={`pick-row ${offer?.id === o.id ? 'on' : ''}`} data-testid="credit-offer">
                   <AssetIcon symbol={o.symbol || 'BTS'} />
                   <div>
-                    <div className="row-title">{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}</div>
+                    <div className="row-title">{formatAmount(o.currentBalance, o.precision)} {o.symbol || o.assetId}{isHighCreditFee(o.feeRate) ? <span className={`fee-risk ${creditFeeRiskTone(o.feeRate) ?? 'warn'}`} data-testid="credit-high-fee">{t('高费率', 'High fee')} {feeRatePercent(o.feeRate)}</span> : null}</div>
                     <div className="row-sub">{o.ownerName || o.owner} · {t('费率', 'Fee')} {feeRatePercent(o.feeRate)} · {t('最长', 'Max')} {fmtDur(o.maxDurationSeconds, zh)} · {t('抵押', 'Collateral')} {o.collateral.map((c) => c.symbol || c.assetId).join(', ') || '—'} · {o.id}</div>
                   </div>
-                  <button type="button" className="ghost" disabled={!o.enabled} onClick={() => { setOffer(o); }}>{t('借入', 'Borrow')}</button>
+                  <button type="button" className="ghost" disabled={!o.enabled} onClick={() => { setOffer(offer?.id === o.id ? null : o); }}>{offer?.id === o.id ? t('收起', 'Hide') : t('借入', 'Borrow')}</button>
                 </div>
+                {offer?.id === o.id ? <BorrowForm offers={offers.filter((row) => row.owner !== s.viewed?.id && !creditOfferIdle(row))} offer={offer} setOffer={setOffer} busy={busy} onSign={sign} compact /> : null}
+                </React.Fragment>
               ))}
             </div>
             <Pager page={clampPage(page, browse.length)} pages={pageCount(browse.length)} onChange={setPage} />
           </section>
-          {offer ? <BorrowForm offers={offers.filter((o) => o.owner !== s.viewed?.id && !creditOfferIdle(o))} offer={offer} setOffer={setOffer} busy={busy} onSign={sign} compact /> : null}
         </>
       ) : null}
       {tab === 'mine' ? (
@@ -244,6 +248,7 @@ function CreateOffer({ asset, busy, onSign }: { asset: AssetRef | null; busy: bo
       ))}
       <div className="actions"><button type="button" className="ghost" onClick={() => setBorrowers((cur) => [...cur, { name: '', max: '' }])}>{t('添加借款人', 'Add borrower')}</button></div>
       {err ? <div className="banner bad">{err}</div> : null}
+      <ProposeToggle />
       <div className="actions"><button type="button" className="primary" data-testid="credit-create-go" disabled={!s.canSign || busy || !amount} onClick={() => void submit()}>{submitText}</button></div>
       <SubmitHint hint={!s.canSign ? s.signHint : !amount ? t('请填写借出数量。', 'Enter the amount to lend.') : null} />
     </section>
@@ -332,6 +337,7 @@ function MineOffers({ offers, query, setQuery, page, setPage, busy, onSign }: {
                   ))}
                   <div className="actions"><button type="button" className="ghost" onClick={() => setBorrowers((cur) => [...cur, { name: '', max: '' }])}>{t('添加借款人', 'Add borrower')}</button></div>
                 </div>
+                <ProposeToggle />
                 <div className="actions"><button type="button" className="primary" data-testid="credit-update-go" disabled={!s.canSign || busy} onClick={() => {
                   void (async () => {
                     try {
@@ -458,6 +464,23 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
     } catch (e) { return { error: (e as Error).message } as const; }
   }, [offer, col, colAmt, borrowAmt, minHours, s.viewed, unpaid]);
 
+  useEffect(() => {
+    if (!offer || !compact) return;
+    document.getElementById(`credit-borrow-${offer.id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [offer?.id, compact]);
+
+  const fillBorrowPct = (pct: number) => {
+    if (!offer || !col) return;
+    const cap = BigInt(offer.currentBalance || '0');
+    const slice = creditBorrowSlice(cap, pct);
+    const text = formatAmount(slice.toString(), offer.precision).replace(/,/g, '');
+    setBorrowAmt(text);
+    try {
+      const need = requiredCollateral(slice, BigInt(col.baseAmount), BigInt(col.quoteAmount));
+      setColAmt(formatAmount(need.toString(), col.precision).replace(/,/g, ''));
+    } catch { /* keep collateral */ }
+  };
+
   const submit = async () => {
     if (!s.viewed || !offer || !col || !plan || 'error' in plan) return;
     setErr(null);
@@ -475,8 +498,8 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
   };
 
   return (
-    <section className="card stack" data-testid="credit-borrow">
-      {compact ? <h3>{t('填写抵押和借入数量', 'Enter collateral and borrow amount')}</h3> : (
+    <section className="card stack" data-testid="credit-borrow" id={offer ? `credit-borrow-${offer.id}` : undefined}>
+      {compact ? <h3>{t('填写抵押和借入数量', 'Enter collateral and borrow amount')}{offer && isHighCreditFee(offer.feeRate) ? <span className={`fee-risk ${creditFeeRiskTone(offer.feeRate) ?? 'warn'}`} data-testid="credit-high-fee">{t('高费率风险', 'High fee risk')} {feeRatePercent(offer.feeRate)}</span> : null}</h3> : (
         <>
           <TextField label={t('搜索报价', 'Search offers')} value={query} onChange={(v) => { setQuery(v); setPage(0); }} />
           <div className="picker" style={{ maxHeight: 'none' }}>
@@ -507,9 +530,14 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
           {plan && 'error' in plan ? <div className="banner bad">{plan.error}</div> : null}
           {plan && !('error' in plan) && plan.problems.length ? <div className="banner">{plan.problems.map((p) => zh ? p.zh : p.en).join(' · ')}</div> : null}
           <AmountField label={t('借款数量', 'Amount to borrow')} value={borrowAmt} onChange={setBorrowAmt} unit={offer.symbol} icon={offer.symbol} testid="credit-borrow-amt" />
+          <div className="pct-row" data-testid="credit-borrow-pct">{[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`credit-borrow-pct-${n}`} onClick={() => fillBorrowPct(n)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}</div>
+          {plan && !('error' in plan) && borrowAmt ? (
+            <p className="small" data-testid="credit-borrow-preview">{t('预计抵押', 'Estimated collateral')} {formatAmount(plan.requiredCollateral.toString(), col.precision)} {col.symbol} · {t('利息费用', 'Fee')} {formatAmount(plan.fee.toString(), offer.precision)} {offer.symbol}</p>
+          ) : null}
           <AmountField label={t('可接受的最短期限（小时，默认为报价最长）', 'Minimum duration you accept (hours)')} value={minHours} onChange={setMinHours} testid="credit-min-hours" />
           <CapsuleTabs value={String(autoRepay)} onChange={(v) => setAutoRepay(Number(v))} items={AUTO_REPAY.map((a) => [String(a.id), zh ? a.zh : a.en])} />
           {err ? <div className="banner bad">{err}</div> : null}
+          <ProposeToggle />
           <div className="actions"><button type="button" className="primary" data-testid="credit-borrow-go" disabled={!s.canSign || busy} onClick={() => void submit()}>{submitText}</button></div>
           <SubmitHint hint={!s.canSign ? s.signHint : null} />
         </>
@@ -573,6 +601,7 @@ function Deals({ deals, role, setRole, query, setQuery, page, setPage, busy, onS
           {fee != null ? <p className="small">{t('借贷费', 'Credit fee')} {formatAmount(fee.toString(), deal.debtPrecision)} {deal.debtSymbol}{released != null ? ` · ${t('退回抵押', 'Collateral back')} ${formatAmount(released.toString(), deal.collateralPrecision)} ${deal.collateralSymbol}` : ''}</p> : null}
           <CapsuleTabs value={String(autoRepay)} onChange={(v) => setAutoRepay(Number(v))} items={AUTO_REPAY.map((a) => [String(a.id), lang === 'en' ? a.en : a.zh])} />
           {err ? <div className="banner bad">{err}</div> : null}
+          <ProposeToggle />
           <div className="actions">
             <button type="button" className="primary" data-testid="credit-repay-go" disabled={!s.canSign || busy || fee == null} onClick={() => {
               if (fee == null) return;

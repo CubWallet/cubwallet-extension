@@ -64,3 +64,20 @@ export function formatSharePct(share: number | null | undefined): string {
   if (share == null || !Number.isFinite(share) || share <= 0) return '—';
   return `${(share * 100).toFixed(1)}%`;
 }
+
+/** Holdings below one cent, including true zero and unpriced rows, count as dust. */
+export const DUST_FIAT_USD = 0.01;
+
+export function isDustHolding(fiat: number | null | undefined): boolean {
+  return fiat == null || !Number.isFinite(fiat) || fiat < DUST_FIAT_USD;
+}
+
+export function splitDustHoldings<T extends { fiat: number | null }>(rows: T[]): { visible: T[]; dust: T[] } {
+  const visible: T[] = [];
+  const dust: T[] = [];
+  for (const row of rows) {
+    if (isDustHolding(row.fiat)) dust.push(row);
+    else visible.push(row);
+  }
+  return { visible, dust };
+}

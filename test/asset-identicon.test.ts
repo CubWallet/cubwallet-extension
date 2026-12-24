@@ -41,6 +41,11 @@ describe('asset token badge', () => {
     expect(assetMonogram('GDEX.ETH')).toMatchObject({ text: 'ET', gateway: true });
     expect(assetMonogram('RUDEX.USDT')).toMatchObject({ text: 'US', gateway: true });
     expect(assetMonogram('  goldmine ').text).toBe('GO');
+    expect(assetMonogram('CNY1.0').text).toBe('CN');
+    expect(assetMonogram('THUMBSUP.1').text).toBe('TH');
+    expect(assetMonogram('ASSET.21').text).toBe('AS');
+    expect(assetMonogram('XBTSX.HIVE').text).toBe('HI');
+    expect(assetMonogram('HONEST.USD').text).toBe('US');
   });
 
   it('is deterministic for the same symbol regardless of case or padding', () => {

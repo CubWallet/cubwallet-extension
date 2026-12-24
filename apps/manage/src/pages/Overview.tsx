@@ -6,7 +6,7 @@ import { loadAccountTickets } from '../../../../src/background/extra-data';
 import { manageChain } from '../lib/chain-client';
 import { countOpenProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
-import { applyAccountTotalShare, applyTicketShare, formatSharePct, overviewAssetHoldings, type TicketSlice } from '../lib/holdings';
+import { applyAccountTotalShare, applyTicketShare, formatSharePct, overviewAssetHoldings, splitDustHoldings, type TicketSlice } from '../lib/holdings';
 import { loadAllocation, type AllocationSlice } from '../lib/allocation';
 import { formatPoolShareAmounts, loadPoolShareValuations, type PoolShareValuation } from '../lib/pool-value';
 import { useT } from '../lib/i18n';
@@ -45,6 +45,7 @@ export function OverviewPage() {
   const [alloc, setAlloc] = useState<AllocationSlice[]>([]);
   const [poolValues, setPoolValues] = useState<Record<string, PoolShareValuation>>({});
   const [overviewReady, setOverviewReady] = useState(false);
+  const [showDust, setShowDust] = useState(false);
   const viewedKey = `${s.viewed?.id ?? ''}:${s.network}`;
   useEffect(() => {
     if (s.route.mode !== 'ltm' || !data) return;
@@ -99,7 +100,10 @@ export function OverviewPage() {
 
   const poolShareIds = useMemo(() => new Set((data?.pools ?? []).map((p) => p.share.id)), [data]);
   const assetRows = useMemo(() => overviewAssetHoldings(priced, poolShareIds), [priced, poolShareIds]);
+  const dustSplit = useMemo(() => splitDustHoldings(assetRows), [assetRows]);
+  const shownAssets = showDust ? assetRows : dustSplit.visible;
   const ticketRow = priced.find((r) => r.id === 'tickets') ?? null;
+  const allocColors = ['#3d6bff', '#12b886', '#f59f00', '#f06595', '#845ef7', '#15aabf'];
 
   const slices = useMemo(() => {
     const valued = priced.filter((r) => (r.fiat ?? 0) > 0);
@@ -173,6 +177,9 @@ export function OverviewPage() {
           <h2>{t('资产分布', 'Asset allocation')}</h2>
           <span className="muted">{currency}</span>
         </div>
+        <div className="alloc-stack" data-testid="overview-alloc-stack" aria-hidden="true">
+          {alloc.map((row, i) => row.share > 0 ? <span key={row.id} style={{ width: `${Math.max(row.share * 100, 0.8)}%`, background: allocColors[i] ?? COLORS[i] }} /> : null)}
+        </div>
         <div className="alloc-grid">
           {alloc.map((row) => (
             <button key={row.id} type="button" className="alloc-card" data-testid={`overview-alloc-${row.id}`} onClick={() => {
@@ -197,7 +204,7 @@ export function OverviewPage() {
         <p className="small muted" data-testid="overview-share-basis">{t('占比按账户总资产估值计算，与环形图口径一致。资产页仅列出可用余额。', 'Shares use the account-wide valuation, matching the donut. The assets tab lists available balances only.')}</p>
         {tab === 'assets' ? (
           <div className="asset-list" data-testid="overview-balances">
-            {assetRows.map((b) => (
+            {shownAssets.map((b) => (
               <button key={b.id} type="button" className="asset-row clickable" data-testid={`overview-asset-${b.symbol}`} onClick={() => {
                 void assetManageTarget(b.id, data.account.id).then((target) => {
                   if (target.section === 'overview') return;
@@ -211,6 +218,11 @@ export function OverviewPage() {
                 <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
               </button>
             ))}
+            {dustSplit.dust.length > 0 ? (
+              <button type="button" className="ghost dust-toggle" data-testid="overview-dust-toggle" onClick={() => setShowDust((v) => !v)}>
+                {showDust ? t('收起小额资产', 'Hide small balances') : t(`显示 ${dustSplit.dust.length} 项小额资产`, `Show ${dustSplit.dust.length} small balances`)}
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="pos-list">
