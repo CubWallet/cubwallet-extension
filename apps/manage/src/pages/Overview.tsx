@@ -7,7 +7,7 @@ import { manageChain } from '../lib/chain-client';
 import { listSametFunds } from '../lib/data';
 import { loadWithdrawPermissions } from '../lib/account-lists';
 import { loadProposals } from '../lib/proposal-data';
-import { formatMoney, loadFiatPrices, type PricedBalance } from '../lib/valuation';
+import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
 import { applyTicketShare, type TicketSlice } from '../lib/holdings';
 import { loadAllocation, type AllocationSlice } from '../lib/allocation';
 import { useT } from '../lib/i18n';
@@ -72,9 +72,8 @@ export function OverviewPage() {
       const v = await loadFiatPrices(d.balances, currency).catch(() => null);
       if (!alive) return;
       const rows = v?.rows ?? d.balances.map((b) => ({ ...b, units: Number(b.amount) / 10 ** b.precision, fiat: null, share: 0 }));
-      const core = rows.find((b) => b.id === '1.3.0');
-      const lockedUnits = Number(locked) / 1e5;
-      const ticketFiatNow = lockedUnits > 0 && core?.fiat != null && core.units > 0 ? (core.fiat / core.units) * lockedUnits : null;
+      const ticketFiatNow = await ticketFiatFromLocked(locked.toString(), currency).catch(() => null);
+      if (!alive) return;
       const aligned = applyTicketShare(rows, ticketFiatNow, locked.toString(), t('锁仓票', 'Tickets'));
       setPriced(aligned.rows);
       setTicketFiat(ticketFiatNow);
@@ -93,6 +92,7 @@ export function OverviewPage() {
       const allocation = await loadAllocation(s.viewed!.id, d, currency, ticketFiatNow).catch(() => null);
       if (!alive) return;
       setAlloc(allocation?.slices ?? []);
+      setTotal(allocation?.total ?? aligned.total);
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);

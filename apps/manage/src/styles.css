@@ -23,13 +23,14 @@ button { cursor: pointer; border: 0; background: transparent; text-align: left; 
 .asset-row { grid-template-columns: auto minmax(0, 1.4fr) auto auto; }
 img { display: block; }
 .shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
-.side { background: var(--side); color: #d7dbe3; padding: 22px 14px; display: flex; flex-direction: column; gap: 18px; }
+.side { background: var(--side); color: #d7dbe3; padding: 22px 14px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
 .brand-card { background: var(--side-2); border-radius: 18px; padding: 16px; }
 .brand { display: flex; align-items: center; gap: 10px; color: #fff; }
 .brand img { width: 34px; height: 34px; border-radius: 10px; }
 .brand b { font-size: 16px; letter-spacing: .2px; }
 .brand-card p { margin: 10px 0 0; color: #9aa3b2; font-size: 12px; line-height: 1.45; }
 .nav-group { display: flex; flex-direction: column; gap: 4px; }
+.batch-paste { width: 100%; min-height: 96px; resize: vertical; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fff; }
 .nav-label { color: #7d8696; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 0 10px 6px; }
 .nav-btn { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: transparent; border: 0; color: #c5cad3; padding: 10px 12px; border-radius: 12px; }
 .nav-btn.on, .nav-btn:hover { background: #22252d; color: #fff; }

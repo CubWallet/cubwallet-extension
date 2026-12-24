@@ -118,7 +118,7 @@ describe('activity history', () => {
 describe('open orders', () => {
   const plain: LiveOrder = {
     id: '1.7.1', seller: '1.2.9', forSale: '100000', sellAsset: '1.3.0', sellSymbol: 'BTS', sellPrecision: 5,
-    receiveAsset: '1.3.121', receiveSymbol: 'CNY', receivePrecision: 4, minReceive: '1000', expiration: '2030-01-01T00:00:00',
+    receiveAsset: '1.3.121', receiveSymbol: 'CNY', receivePrecision: 4, minReceive: '1000', priceBase: '100000', priceQuote: '1000', expiration: '2030-01-01T00:00:00',
     pair: 'BTS/CNY', grid: false, onFill: undefined,
   };
   const grid: LiveOrder = { ...plain, id: '1.7.2', grid: true, pair: 'BTS/CNY' };

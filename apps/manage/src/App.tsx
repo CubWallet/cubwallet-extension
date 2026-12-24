@@ -22,24 +22,34 @@ import { CustomStoragePage } from './pages/CustomStorage';
 import { TxBuilderPage } from './pages/TxBuilder';
 import { ProposeBar } from './components/propose';
 
-const NAV: { id: Section; zh: string; en: string; icon: string; group: 'portfolio' | 'manage' }[] = [
+type NavGroup = 'portfolio' | 'trade' | 'defi' | 'account' | 'advanced';
+
+const NAV: { id: Section; zh: string; en: string; icon: string; group: NavGroup }[] = [
   { id: 'overview', zh: '总览', en: 'Overview', icon: 'home', group: 'portfolio' },
   { id: 'activity', zh: '交易记录', en: 'Activity', icon: 'history', group: 'portfolio' },
-  { id: 'stablecoin', zh: '智能币', en: 'Smartcoins', icon: 'shield', group: 'manage' },
-  { id: 'pools', zh: '流动池', en: 'Pools', icon: 'swap', group: 'manage' },
-  { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'manage' },
-  { id: 'flash', zh: '闪电贷', en: 'Flash loans', icon: 'loop', group: 'manage' },
-  { id: 'credit', zh: '借贷', en: 'Credit', icon: 'handshake', group: 'manage' },
-  { id: 'htlc', zh: '哈希时间锁', en: 'Hash time lock', icon: 'hourglass', group: 'manage' },
-  { id: 'proposals', zh: '提案 / 多签', en: 'Proposals', icon: 'contacts', group: 'manage' },
-  { id: 'governance', zh: '治理', en: 'Governance', icon: 'ballot', group: 'manage' },
-  { id: 'vesting', zh: '锁仓余额', en: 'Vesting balances', icon: 'lock', group: 'manage' },
-  { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'manage' },
-  { id: 'withdraw', zh: '定期提款', en: 'Withdrawals', icon: 'history', group: 'manage' },
-  { id: 'orders', zh: '挂单管理', en: 'Open orders', icon: 'order', group: 'manage' },
-  { id: 'batch-transfer', zh: '批量转账', en: 'Batch transfer', icon: 'send', group: 'manage' },
-  { id: 'custom-storage', zh: '自定义存储', en: 'Custom storage', icon: 'list', group: 'manage' },
-  { id: 'tx-builder', zh: '交易构建器', en: 'Tx builder', icon: 'sliders', group: 'manage' },
+  { id: 'orders', zh: '挂单管理', en: 'Open orders', icon: 'order', group: 'trade' },
+  { id: 'pools', zh: '流动池', en: 'Pools', icon: 'swap', group: 'trade' },
+  { id: 'batch-transfer', zh: '批量转账', en: 'Batch transfer', icon: 'send', group: 'trade' },
+  { id: 'stablecoin', zh: '智能币', en: 'Smartcoins', icon: 'shield', group: 'defi' },
+  { id: 'credit', zh: '借贷', en: 'Credit', icon: 'handshake', group: 'defi' },
+  { id: 'flash', zh: '闪电贷', en: 'Flash loans', icon: 'loop', group: 'defi' },
+  { id: 'htlc', zh: '哈希时间锁', en: 'Hash time lock', icon: 'hourglass', group: 'defi' },
+  { id: 'vesting', zh: '锁仓余额', en: 'Vesting balances', icon: 'lock', group: 'defi' },
+  { id: 'governance', zh: '治理', en: 'Governance', icon: 'ballot', group: 'account' },
+  { id: 'proposals', zh: '提案 / 多签', en: 'Proposals', icon: 'contacts', group: 'account' },
+  { id: 'permissions', zh: '账户权限', en: 'Permissions', icon: 'key', group: 'account' },
+  { id: 'withdraw', zh: '定期提款', en: 'Withdrawals', icon: 'history', group: 'account' },
+  { id: 'assets', zh: '资产发行', en: 'Asset issuance', icon: 'coins', group: 'advanced' },
+  { id: 'custom-storage', zh: '自定义存储', en: 'Custom storage', icon: 'list', group: 'advanced' },
+  { id: 'tx-builder', zh: '交易构建器', en: 'Tx builder', icon: 'sliders', group: 'advanced' },
+];
+
+const NAV_GROUPS: Array<{ id: NavGroup; zh: string; en: string }> = [
+  { id: 'portfolio', zh: '投资组合', en: 'Portfolio' },
+  { id: 'trade', zh: '交易与流动池', en: 'Trade and pools' },
+  { id: 'defi', zh: 'DeFi 金融', en: 'DeFi' },
+  { id: 'account', zh: '治理与账户', en: 'Governance and account' },
+  { id: 'advanced', zh: '资产发行与高级工具', en: 'Issuance and tools' },
 ];
 
 export function App() {
@@ -65,7 +75,7 @@ export function App() {
     : s.route.section === 'tx-builder' ? <TxBuilderPage />
     : <OverviewPage />;
 
-  const nav = (group: 'portfolio' | 'manage') => NAV.filter((item) => item.group === group).map((item) => (
+  const nav = (group: NavGroup) => NAV.filter((item) => item.group === group).map((item) => (
     <button key={item.id} type="button" className={`nav-btn ${s.route.section === item.id ? 'on' : ''}`} data-testid={`nav-${item.id}`} onClick={() => s.go(item.id)}>
       <Icon name={item.icon} />{t(item.zh, item.en)}
     </button>
@@ -78,8 +88,12 @@ export function App() {
           <div className="brand"><img src="./logo.png" alt="" /><b>{t('小熊钱包', 'CubWallet')}</b></div>
           <p>{t('在宽屏上管理智能币、流动池、借贷、治理和账户权限。', 'Manage smartcoins, pools, credit, governance and permissions on a wide screen.')}</p>
         </div>
-        <div className="nav-group"><div className="nav-label">{t('投资组合', 'Portfolio')}</div>{nav('portfolio')}</div>
-        <div className="nav-group"><div className="nav-label">{t('管理', 'Manage')}</div>{nav('manage')}</div>
+        {NAV_GROUPS.map((group) => (
+          <div key={group.id} className="nav-group" data-testid={`nav-group-${group.id}`}>
+            <div className="nav-label">{t(group.zh, group.en)}</div>
+            {nav(group.id)}
+          </div>
+        ))}
         <div className="side-foot">{t('页面不接触私钥。每笔交易都在扩展里确认。', 'This page never sees private keys. Every transaction is confirmed in the extension.')}</div>
       </aside>
       <div className="main">

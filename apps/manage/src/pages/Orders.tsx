@@ -4,9 +4,10 @@ import { CapsuleTabs, DateTimeField, EmptyState, SubmitHint, TextField, confirmA
 import { loadFull, assetsById } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { localInputToChainTime, chainTimeToLocalInput } from '../lib/local-time';
+import { formatLocalTime } from '../lib/activity';
 import {
   buildLimitOrderCancel, buildLimitOrderCancelBatch, buildLimitOrderUpdate, filterOrders, isGridStrategyOrder,
-  orderPairKey, uniquePairs, type LiveOrder, type OrderKindFilter,
+  orderExpectedReceiveRaw, orderPairKey, orderPriceEditError, orderUnitPrice, uniquePairs, type LiveOrder, type OrderKindFilter,
 } from '../lib/orders-board';
 import { useSession } from '../lib/session';
 
@@ -54,6 +55,8 @@ export function OrdersPage() {
           receiveSymbol,
           receivePrecision: recv?.precision ?? 5,
           minReceive: String(p?.quote?.amount ?? 0),
+          priceBase: String(p?.base?.amount ?? 0),
+          priceQuote: String(p?.quote?.amount ?? 0),
           expiration: String(o.expiration ?? ''),
           pair: orderPairKey(sellSymbol, receiveSymbol),
           grid: isGridStrategyOrder(o as { on_fill?: unknown }),
@@ -109,6 +112,8 @@ export function OrdersPage() {
                   <th></th>
                   <th>{t('交易对', 'Pair')}</th>
                   <th>{t('卖出', 'Sell')}</th>
+                  <th>{t('单价', 'Price')}</th>
+                  <th>{t('预计收到', 'Expected receive')}</th>
                   <th>{t('类型', 'Kind')}</th>
                   <th>{t('到期', 'Expires')}</th>
                   <th></th>
@@ -120,17 +125,19 @@ export function OrdersPage() {
                     <td><input type="checkbox" checked={picked.includes(row.id)} onChange={() => setPicked((cur) => cur.includes(row.id) ? cur.filter((id) => id !== row.id) : [...cur, row.id])} /></td>
                     <td>{row.pair}<div className="small muted">{row.id}</div></td>
                     <td>{formatAmount(row.forSale, row.sellPrecision)} {row.sellSymbol}</td>
+                    <td data-testid="orders-price">{orderUnitPrice(row) != null ? `${orderUnitPrice(row)!.toPrecision(6)} ${row.receiveSymbol}/${row.sellSymbol}` : '—'}</td>
+                    <td data-testid="orders-receive">{formatAmount(orderExpectedReceiveRaw(row), row.receivePrecision)} {row.receiveSymbol}</td>
                     <td>
                       {row.grid ? (
                         <button type="button" className="ghost" data-testid="orders-grid-link" onClick={() => s.go('pools', { mode: 'custom' })}>{t('网格策略单', 'Grid order')}</button>
                       ) : t('普通挂单', 'Plain order')}
                     </td>
-                    <td>{row.expiration || '—'}</td>
+                    <td>{row.expiration ? formatLocalTime(row.expiration) : '—'}</td>
                     <td>
                       <button type="button" className="ghost" data-testid="orders-edit" onClick={() => {
                         setEditId(row.id);
-                        setNewSell(formatAmount(row.forSale, row.sellPrecision).replace(/,/g, ''));
-                        setNewReceive(formatAmount(row.minReceive, row.receivePrecision).replace(/,/g, ''));
+                        setNewSell('');
+                        setNewReceive('');
                         setDeltaSell('');
                         setExpiration(row.expiration ? chainTimeToLocalInput(row.expiration) : '');
                       }}>{t('修改', 'Edit')}</button>
@@ -156,6 +163,11 @@ export function OrdersPage() {
       {editing ? (
         <section className="card stack" data-testid="orders-edit-form">
           <h3>{t('修改挂单', 'Update order')} {editing.id}</h3>
+          <p className="muted" data-testid="orders-current-price">
+            {t('当前单价', 'Current price')} {orderUnitPrice(editing) != null ? `${orderUnitPrice(editing)!.toPrecision(6)} ${editing.receiveSymbol}/${editing.sellSymbol}` : '—'}
+            {' · '}{t('卖出', 'Sell')} {formatAmount(editing.priceBase, editing.sellPrecision)} {editing.sellSymbol}
+            {' / '}{t('接收', 'Receive')} {formatAmount(editing.priceQuote, editing.receivePrecision)} {editing.receiveSymbol}
+          </p>
           <TextField label={t('新的卖出数量（改价）', 'New sell amount (price)')} value={newSell} onChange={setNewSell} testid="orders-new-sell" />
           <TextField label={t('新的最少收到（改价）', 'New minimum receive (price)')} value={newReceive} onChange={setNewReceive} testid="orders-new-receive" />
           <TextField label={t('增减卖出数量（可负）', 'Change sell amount (signed)')} value={deltaSell} onChange={setDeltaSell} testid="orders-delta" />
@@ -163,6 +175,8 @@ export function OrdersPage() {
           <div className="actions">
             <button type="button" className="primary" data-testid="orders-update-go" disabled={!s.canSign || busy} onClick={() => {
               try {
+                const priceErr = orderPriceEditError(newSell, newReceive);
+                if (priceErr) throw new Error(priceErr);
                 const op = buildLimitOrderUpdate({
                   seller: s.viewed!.id,
                   order: editing.id,
@@ -170,8 +184,8 @@ export function OrdersPage() {
                   sellPrecision: editing.sellPrecision,
                   receiveAsset: editing.receiveAsset,
                   receivePrecision: editing.receivePrecision,
-                  newSell: newSell && newReceive ? newSell : '',
-                  newReceive: newSell && newReceive ? newReceive : '',
+                  newSell,
+                  newReceive,
                   deltaSell,
                   newExpiration: expiration ? localInputToChainTime(expiration) : '',
                 });

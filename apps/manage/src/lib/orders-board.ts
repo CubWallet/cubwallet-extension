@@ -20,10 +20,35 @@ export interface LiveOrder {
   receiveSymbol: string;
   receivePrecision: number;
   minReceive: string;
+  priceBase: string;
+  priceQuote: string;
   expiration: string;
   pair: string;
   grid: boolean;
   onFill: unknown;
+}
+
+export function orderUnitPrice(row: Pick<LiveOrder, 'priceBase' | 'priceQuote' | 'sellPrecision' | 'receivePrecision'>): number | null {
+  const base = Number(row.priceBase) / 10 ** row.sellPrecision;
+  const quote = Number(row.priceQuote) / 10 ** row.receivePrecision;
+  if (!(base > 0) || !(quote > 0)) return null;
+  return quote / base;
+}
+
+export function orderExpectedReceiveRaw(row: Pick<LiveOrder, 'forSale' | 'priceBase' | 'priceQuote'>): string {
+  const base = BigInt(row.priceBase || '0');
+  const quote = BigInt(row.priceQuote || '0');
+  const sale = BigInt(row.forSale || '0');
+  if (base <= 0n) return '0';
+  return ((sale * quote) / base).toString();
+}
+
+export function orderPriceEditError(newSell: string, newReceive: string): string | null {
+  const sell = newSell.trim();
+  const recv = newReceive.trim();
+  if (!sell && !recv) return null;
+  if (!sell || !recv) return '修改价格时需同时填写卖出量与接收量';
+  return null;
 }
 
 function onFillSeconds(order: { on_fill?: unknown; extensions?: { on_fill?: unknown } }): number | null {
@@ -111,7 +136,7 @@ export function buildLimitOrderUpdate(input: LimitOrderUpdateInput): [string, Re
   const sellText = (input.newSell ?? '').trim();
   const recvText = (input.newReceive ?? '').trim();
   if (sellText || recvText) {
-    if (!sellText || !recvText) throw new Error('改价时需要同时填写卖出数量和最少收到');
+    if (!sellText || !recvText) throw new Error('修改价格时需同时填写卖出量与接收量');
     const sell = parseAmount(sellText, input.sellPrecision);
     const recv = parseAmount(recvText, input.receivePrecision);
     if (sell <= 0n || recv <= 0n) throw new Error('改价数量必须大于 0');

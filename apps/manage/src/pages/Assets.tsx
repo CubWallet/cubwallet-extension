@@ -20,6 +20,7 @@ import { useSession } from '../lib/session';
 import { AmountField, AssetIcon, CapsuleTabs, EmptyState, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { AssetBitBoxes } from '../components/asset-bits';
 import { buildAssetGlobalSettle, buildOverrideTransfer, chainIds } from '../lib/ops-build';
+import { shouldReloadDraft } from '../lib/draft-guard';
 
 type Tab = 'mine' | 'create' | 'create-mpa' | 'holder';
 type IssuerTab = 'update' | 'issue' | 'fees' | 'feed' | 'advanced' | 'issuer';
@@ -96,6 +97,17 @@ export function AssetsPage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(true);
+  const [loadedMcr, setLoadedMcr] = useState('');
+  const [loadedMssr, setLoadedMssr] = useState('');
+  const [loadedProducers, setLoadedProducers] = useState('');
+  const [loadedFeedLife, setLoadedFeedLife] = useState('86400');
+  const [loadedMinFeeds, setLoadedMinFeeds] = useState('1');
+  const [loadedSettleDelay, setLoadedSettleDelay] = useState('86400');
+  const [loadedSettleOffset, setLoadedSettleOffset] = useState('0');
+  const [loadedSettleVol, setLoadedSettleVol] = useState('2000');
+  const dirtyRef = React.useRef(false);
+  const assetRef = React.useRef('');
+  const forceReloadRef = React.useRef(true);
 
   useEffect(() => {
     if (s.route.mode === 'create-mpa') setTab('create-mpa');
@@ -130,8 +142,18 @@ export function AssetsPage() {
   }, [tab, issued, selectedId]);
 
   const managing = tab === 'mine' || tab === 'holder';
+  const assetFormDirty = editDesc !== loadedDesc || editSupply !== loadedSupply || editFee !== loadedFee || editMaxFee !== loadedMaxFee
+    || wlAuth !== loadedWlAuth || blAuth !== loadedBlAuth || wlMkt !== loadedWlMkt || blMkt !== loadedBlMkt
+    || mcr !== loadedMcr || mssr !== loadedMssr || producers !== loadedProducers || !!feedPx.trim()
+    || feedLife !== loadedFeedLife || minFeeds !== loadedMinFeeds || settleDelay !== loadedSettleDelay
+    || settleOffset !== loadedSettleOffset || settleVol !== loadedSettleVol;
+  dirtyRef.current = assetFormDirty;
   useEffect(() => {
     if (!selectedId || !managing) { setInfo(null); setIssuer(null); return; }
+    const assetChanged = assetRef.current !== selectedId;
+    assetRef.current = selectedId;
+    if (!shouldReloadDraft({ dirty: dirtyRef.current, accountChanged: false, assetChanged, force: forceReloadRef.current })) return;
+    forceReloadRef.current = false;
     void lookupAsset(selectedId).then(async (a) => {
       if (!a) { setInfo(null); setIssuer(null); return; }
       const [full] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [a.id]);
@@ -186,14 +208,21 @@ export function AssetsPage() {
         setBacking(backRef);
         const bao = (baObj?.options ?? {}) as Record<string, unknown>;
         const bae = bao.extensions && !Array.isArray(bao.extensions) ? bao.extensions as Record<string, unknown> : {};
-        setFeedLife(String(bao.feed_lifetime_sec ?? 86400));
-        setMinFeeds(String(bao.minimum_feeds ?? 1));
-        setSettleDelay(String(bao.force_settlement_delay_sec ?? 86400));
-        setSettleOffset(String(bao.force_settlement_offset_percent ?? 0));
-        setSettleVol(String(bao.maximum_force_settlement_volume ?? 2000));
+        const nextFeedLife = String(bao.feed_lifetime_sec ?? 86400);
+        const nextMinFeeds = String(bao.minimum_feeds ?? 1);
+        const nextDelay = String(bao.force_settlement_delay_sec ?? 86400);
+        const nextOffset = String(bao.force_settlement_offset_percent ?? 0);
+        const nextVol = String(bao.maximum_force_settlement_volume ?? 2000);
+        setFeedLife(nextFeedLife); setLoadedFeedLife(nextFeedLife);
+        setMinFeeds(nextMinFeeds); setLoadedMinFeeds(nextMinFeeds);
+        setSettleDelay(nextDelay); setLoadedSettleDelay(nextDelay);
+        setSettleOffset(nextOffset); setLoadedSettleOffset(nextOffset);
+        setSettleVol(nextVol); setLoadedSettleVol(nextVol);
         const feed = (baObj?.current_feed ?? {}) as { maintenance_collateral_ratio?: number; maximum_short_squeeze_ratio?: number; core_exchange_rate?: Price };
-        setMcr(String(feed.maintenance_collateral_ratio ?? bae.maintenance_collateral_ratio ?? 1750));
-        setMssr(String(feed.maximum_short_squeeze_ratio ?? bae.maximum_short_squeeze_ratio ?? 1500));
+        const nextMcr = String(feed.maintenance_collateral_ratio ?? bae.maintenance_collateral_ratio ?? 1750);
+        const nextMssr = String(feed.maximum_short_squeeze_ratio ?? bae.maximum_short_squeeze_ratio ?? 1500);
+        setMcr(nextMcr); setLoadedMcr(nextMcr);
+        setMssr(nextMssr); setLoadedMssr(nextMssr);
         if (backRef.id === '1.3.0') setCoreRate(coreOneToOne());
         else {
           const ticker = await chain.db<TickerQuote>('get_ticker', 'BTS', backRef.symbol).catch(() => null);
@@ -205,7 +234,12 @@ export function AssetsPage() {
         const producersIds = Array.isArray(baObj?.feeds) ? (baObj!.feeds as unknown[]).map((f) => Array.isArray(f) ? String(f[0]) : '').filter(Boolean) : [];
         if (producersIds.length) {
           const prodNames = await accountsById(producersIds);
-          setProducers(producersIds.map((id) => prodNames[id]?.name ?? id).join(', '));
+          const nextProducers = producersIds.map((id) => prodNames[id]?.name ?? id).join(', ');
+          setProducers(nextProducers);
+          setLoadedProducers(nextProducers);
+        } else {
+          setProducers('');
+          setLoadedProducers('');
         }
       } else {
         setBacking(null);
@@ -236,7 +270,11 @@ export function AssetsPage() {
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setErr(null);
-    try { await fn(); } catch (e) { setErr((e as Error).message); }
+    try {
+      await fn();
+      forceReloadRef.current = true;
+      setFeedPx('');
+    } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
 

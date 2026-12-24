@@ -20,6 +20,21 @@ export interface ResolvedBatchRow extends BatchRowInput {
   duplicate: boolean;
 }
 
+const ACCOUNT_HEADERS = /^(account|账户|收款账户|收款人|to)$/i;
+const AMOUNT_HEADERS = /^(amount|数量|金额|qty|quantity)$/i;
+
+export function isBatchHeader(account: string, amount: string): boolean {
+  return ACCOUNT_HEADERS.test(account.trim()) && AMOUNT_HEADERS.test(amount.trim());
+}
+
+export function memoRowsHint(rows: BatchRowInput[]): string | null {
+  const hits = rows
+    .map((row, i) => (row.memo?.trim() ? i + 1 : 0))
+    .filter((n) => n > 0);
+  if (!hits.length) return null;
+  return `当前批量转账暂不支持链上加密备注。第 ${hits.join('、')} 行的备注已被忽略，不会上链。`;
+}
+
 export function parseBatchText(text: string): BatchRowInput[] {
   const rows: BatchRowInput[] = [];
   for (const line of text.split(/\r?\n/)) {
@@ -27,7 +42,7 @@ export function parseBatchText(text: string): BatchRowInput[] {
     if (!trimmed || trimmed.startsWith('#')) continue;
     const parts = trimmed.split(/[,，\t ]+/).map((p) => p.trim()).filter(Boolean);
     if (parts.length < 2) throw new Error(`无法解析这一行：${trimmed}`);
-    if (/^account$/i.test(parts[0]!) && /^amount$/i.test(parts[1]!)) continue;
+    if (isBatchHeader(parts[0]!, parts[1]!)) continue;
     rows.push({ account: parts[0]!, amount: parts[1]!, memo: parts.slice(2).join(' ') || undefined });
   }
   return rows;
@@ -39,7 +54,7 @@ export function parseBatchCsv(text: string): BatchRowInput[] {
   const rows: BatchRowInput[] = [];
   for (let i = 0; i < lines.length; i++) {
     const cols = splitCsvLine(lines[i]!);
-    if (i === 0 && /^account$/i.test(cols[0] ?? '') && /^amount$/i.test(cols[1] ?? '')) continue;
+    if (i === 0 && isBatchHeader(cols[0] ?? '', cols[1] ?? '')) continue;
     if (cols.length < 2) throw new Error(`CSV 第 ${i + 1} 行列数不足`);
     rows.push({ account: cols[0]!.trim(), amount: cols[1]!.trim(), memo: cols[2]?.trim() || undefined });
   }
@@ -69,6 +84,7 @@ export function validateBatchRows(
   resolved: Record<string, { id: string; name: string } | null>,
   precision: number,
   available: bigint,
+  fee?: { assetId?: string; feeRaw?: bigint; btsAvailable?: bigint },
 ): { rows: ResolvedBatchRow[]; total: bigint; count: number; problems: string[] } {
   const seen = new Map<string, number>();
   const out: ResolvedBatchRow[] = [];
@@ -108,6 +124,12 @@ export function validateBatchRows(
   if (out.some((r) => r.error)) problems.push('存在无效账户或金额');
   if (out.some((r) => r.duplicate)) problems.push('存在重复收款账户');
   if (total > available) problems.push('总发送金额超过可用余额');
+  const feeRaw = fee?.feeRaw ?? 0n;
+  if (fee?.assetId === '1.3.0' && feeRaw > 0n && total + feeRaw > available) {
+    problems.push('转出 BTS 总额加上预估手续费超过可用余额');
+  } else if (fee?.assetId && fee.assetId !== '1.3.0' && feeRaw > 0n && fee.btsAvailable != null && feeRaw > fee.btsAvailable) {
+    problems.push('预估手续费超过可用 BTS 余额');
+  }
   if (!out.length) problems.push('没有可发送的记录');
   return { rows: out, total, count: out.length, problems };
 }

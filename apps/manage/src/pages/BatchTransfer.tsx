@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
-import { AmountField, SubmitHint, TextField, useSubmitText } from '../components/ui';
+import { SubmitHint, useSubmitText } from '../components/ui';
 import { lookupAccount, loadOverview, type AssetRef, type BalanceRow } from '../lib/data';
-import { parseBatchCsv, parseBatchText, validateBatchRows, buildBatchTransfers, type BatchRowInput } from '../lib/batch-transfer';
+import { parseBatchCsv, parseBatchText, validateBatchRows, buildBatchTransfers, memoRowsHint, type BatchRowInput } from '../lib/batch-transfer';
+import { estimateRequiredBtsFee } from '../lib/grid-chain';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
+import { FEE } from '../lib/wallet';
 
 export function BatchTransferPage() {
   const t = useT();
@@ -17,6 +19,8 @@ export function BatchTransferPage() {
   const [resolved, setResolved] = useState<Record<string, { id: string; name: string } | null>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [feeRaw, setFeeRaw] = useState('0');
+  const [memoHint, setMemoHint] = useState<string | null>(null);
 
   useEffect(() => {
     if (!s.viewed) return;
@@ -42,9 +46,31 @@ export function BatchTransferPage() {
   }, [rows]);
 
   const available = balances.find((b) => b.id === asset?.id);
-  const check = useMemo(() => validateBatchRows(rows.filter((r) => r.account || r.amount), resolved, asset?.precision ?? 5, BigInt(available?.amount ?? '0')), [rows, resolved, asset, available]);
+  const btsAvailable = balances.find((b) => b.id === '1.3.0');
+  const filled = rows.filter((r) => r.account || r.amount);
+  const check = useMemo(() => validateBatchRows(
+    filled,
+    resolved,
+    asset?.precision ?? 5,
+    BigInt(available?.amount ?? '0'),
+    { assetId: asset?.id, feeRaw: BigInt(feeRaw || '0'), btsAvailable: BigInt(btsAvailable?.amount ?? '0') },
+  ), [filled, resolved, asset, available, feeRaw, btsAvailable]);
 
-  const applyRows = (next: BatchRowInput[]) => setRows(next.length ? next : [{ account: '', amount: '' }]);
+  useEffect(() => {
+    if (!s.viewed || !asset || !check.rows.length || check.rows.some((r) => !r.accountId || !r.amountRaw)) {
+      setFeeRaw('0');
+      return;
+    }
+    const ops = check.rows.map((r) => ['transfer', {
+      fee: FEE, from: s.viewed!.id, to: r.accountId, amount: { amount: r.amountRaw!.toString(), asset_id: asset.id }, extensions: [],
+    }] as [string, Record<string, unknown>]);
+    void estimateRequiredBtsFee(ops).then((fee) => setFeeRaw(fee ?? '0'));
+  }, [s.viewed?.id, asset?.id, check.rows.map((r) => `${r.accountId}:${r.amountRaw}`).join('|')]);
+
+  const applyRows = (next: BatchRowInput[]) => {
+    setRows(next.length ? next : [{ account: '', amount: '' }]);
+    setMemoHint(memoRowsHint(next));
+  };
 
   const submit = async () => {
     if (!s.viewed || !asset) return;
@@ -66,7 +92,7 @@ export function BatchTransferPage() {
     <div className="stack" data-testid="page-batch-transfer">
       <section className="card stack">
         <h2>{t('批量转账 / 空投', 'Batch transfer / airdrop')}</h2>
-        <p className="muted">{t('选择一种持有资产，录入多个收款账户后打包成一笔交易。不含加密备注时省略 memo。', 'Pick a held asset, enter recipients, and pack every transfer into one transaction. Memo is omitted unless you add a note later.')}</p>
+        <p className="muted">{t('选择一种持有资产，录入多个收款账户后打包成一笔交易。本页不会把备注加密上链。', 'Pick a held asset, enter recipients, and pack every transfer into one transaction. This page does not encrypt memos onto the chain.')}</p>
         <label className="amount-field">
           <span className="amount-label">{t('资产', 'Asset')}</span>
           <span className="amount-box">
@@ -100,7 +126,10 @@ export function BatchTransferPage() {
         <div className="actions">
           <button type="button" className="ghost" onClick={() => setRows((cur) => [...cur, { account: '', amount: '' }])}>{t('增加一行', 'Add row')}</button>
         </div>
-        <TextField label={t('粘贴多行（账户,数量）', 'Paste lines (account,amount)')} value={paste} onChange={setPaste} testid="batch-paste" />
+        <label className="amount-field">
+          <span className="amount-label">{t('粘贴多行（账户,数量）', 'Paste lines (account,amount)')}</span>
+          <textarea className="batch-paste" data-testid="batch-paste" rows={5} value={paste} onChange={(e) => setPaste(e.target.value)} />
+        </label>
         <div className="actions">
           <button type="button" className="ghost" data-testid="batch-import-text" onClick={() => { try { applyRows(parseBatchText(paste)); setErr(null); } catch (e) { setErr((e as Error).message); } }}>{t('导入文本', 'Import text')}</button>
           <label className="ghost" style={{ padding: '8px 12px' }}>
@@ -112,9 +141,11 @@ export function BatchTransferPage() {
             }} />
           </label>
         </div>
+        {memoHint ? <div className="banner" data-testid="batch-memo-hint">{memoHint}</div> : null}
         <dl className="kv" data-testid="batch-summary">
           <dt>{t('总笔数', 'Count')}</dt><dd>{check.count}</dd>
           <dt>{t('总发送金额', 'Total')}</dt><dd>{asset ? `${formatAmount(check.total.toString(), asset.precision)} ${asset.symbol}` : '—'}</dd>
+          <dt>{t('预估手续费', 'Estimated fee')}</dt><dd>{formatAmount(feeRaw || '0', 5)} BTS</dd>
         </dl>
         {check.problems.length ? <div className="banner">{check.problems.join(' · ')}</div> : null}
         {err ? <div className="banner bad">{err}</div> : null}

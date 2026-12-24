@@ -15,11 +15,14 @@ export interface AssetLike {
 
 export interface PoolLike {
   id: string;
-  assetA: { id: string };
-  assetB: { id: string };
+  assetA: { id: string; precision?: number };
+  assetB: { id: string; precision?: number };
   balanceA?: string;
   balanceB?: string;
+  takerFeePercent?: number;
 }
+
+export const CORE_ASSET_ID = '1.3.0';
 
 const SCALE = 10n ** BigInt(GRID_PRICE_PRECISION);
 
@@ -28,13 +31,39 @@ export function trimPrice(n: number): string {
   return n.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
 }
 
-export function parseLooseAmount(text: string, precision: number): bigint {
+export function isIncompleteAmount(text: string): boolean {
   const t = String(text ?? '').trim();
-  if (!t) return 0n;
+  return t === '.' || t.endsWith('.') || t.startsWith('.');
+}
+
+export function amountInputHint(text: string, precision: number): string | null {
+  const t = String(text ?? '').trim();
+  if (!t) return null;
+  try {
+    parseLooseAmount(t, precision);
+    return null;
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+export function parseLooseAmount(text: string, precision: number): bigint {
+  const raw = String(text ?? '').trim();
+  if (!raw) return 0n;
+  if (!/^\d*\.?\d*$/.test(raw) || raw === '.') throw new Error('金额格式不正确');
+  const t = raw.startsWith('.') ? `0${raw}` : raw.endsWith('.') ? raw.slice(0, -1) || '0' : raw;
   if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('金额格式不正确');
   const [i, f = ''] = t.split('.') as [string, string?];
   if (f.length > precision) throw new Error(`该资产最多 ${precision} 位小数`);
-  return BigInt(i + f.padEnd(precision, '0'));
+  return BigInt((i || '0') + f.padEnd(precision, '0'));
+}
+
+export function tryParseLooseAmount(text: string, precision: number): { ok: true; value: bigint } | { ok: false; error: string } {
+  try {
+    return { ok: true, value: parseLooseAmount(text, precision) };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
 }
 
 export function percentOfRaw(raw: string, percent: number): bigint {
@@ -83,6 +112,17 @@ export function rangeFromPreset(current: string, pct: number): { min: string; ma
   return { min: trimPrice(n * (1 - pct / 100)), max: trimPrice(n * (1 + pct / 100)) };
 }
 
+/** When the UI is inverted, apply the preset on the displayed price, then convert back. */
+export function presetRangeCanonical(currentCanonical: string, pct: number, inverted: boolean): { min: string; max: string } {
+  if (!inverted) return rangeFromPreset(currentCanonical, pct);
+  const display = displayFromCanonical(currentCanonical, true);
+  const next = rangeFromPreset(display, pct);
+  return {
+    min: canonicalFromDisplay(next.max, true),
+    max: canonicalFromDisplay(next.min, true),
+  };
+}
+
 export function nudgePrice(price: string, dir: 1 | -1, stepPct = 1): string {
   const n = Number(price);
   if (!Number.isFinite(n) || n <= 0) throw new Error('价格无效');
@@ -109,14 +149,41 @@ export function pricesFromOffsets(current: string, minOff: number, maxOff: numbe
   return { min: trimPrice(min), max: trimPrice(max) };
 }
 
-export function findPoolForPair<T extends PoolLike>(pools: T[], assetA: string, assetB: string): T | null {
-  const hits = pools.filter((p) => poolMatchesPair(p, assetA, assetB));
-  if (!hits.length) return null;
-  return hits.slice().sort((a, b) => {
-    const da = BigInt(a.balanceA || '0') + BigInt(a.balanceB || '0');
-    const db = BigInt(b.balanceA || '0') + BigInt(b.balanceB || '0');
+function precisionOf(pool: PoolLike, assetId: string): number {
+  if (pool.assetA.id === assetId) return pool.assetA.precision ?? 0;
+  if (pool.assetB.id === assetId) return pool.assetB.precision ?? 0;
+  return 0;
+}
+
+function rawReserve(pool: PoolLike, assetId: string): bigint {
+  if (pool.assetA.id === assetId) return BigInt(pool.balanceA || '0');
+  if (pool.assetB.id === assetId) return BigInt(pool.balanceB || '0');
+  return 0n;
+}
+
+/** Human-readable reserve of one asset, using that asset's precision. */
+export function humanReserve(pool: PoolLike, assetId: string): number {
+  const raw = rawReserve(pool, assetId);
+  const precision = precisionOf(pool, assetId);
+  return Number(raw) / 10 ** precision;
+}
+
+export function poolPairSortKey(pool: PoolLike, assetA: string, assetB: string): number {
+  const a = humanReserve(pool, assetA);
+  if (a > 0) return a;
+  return humanReserve(pool, assetB);
+}
+
+export function listPoolsForPair<T extends PoolLike>(pools: T[], assetA: string, assetB: string): T[] {
+  return pools.filter((p) => poolMatchesPair(p, assetA, assetB)).slice().sort((a, b) => {
+    const da = poolPairSortKey(a, assetA, assetB);
+    const db = poolPairSortKey(b, assetA, assetB);
     return da === db ? 0 : da > db ? -1 : 1;
-  })[0] ?? null;
+  });
+}
+
+export function findPoolForPair<T extends PoolLike>(pools: T[], assetA: string, assetB: string): T | null {
+  return listPoolsForPair(pools, assetA, assetB)[0] ?? null;
 }
 
 export function userReserve(pool: PoolObject, userAssetId: string): bigint {
@@ -344,12 +411,19 @@ export function v3ApplyPercent(input: {
   assetA: AssetLike;
   assetB: AssetLike;
   linked: boolean;
+  amountA?: string;
+  amountB?: string;
 }): { amountA: string; amountB: string; exactField: ExactField; side: RangeSide } {
   const counts = gridSideCounts(input.minPrice, input.maxPrice, input.currentPrice, input.gridN);
   const field: ExactField = counts.side === 'below' ? 'A' : counts.side === 'above' ? 'B' : input.field;
   const asset = field === 'A' ? input.assetA : input.assetB;
   const raw = field === 'A' ? input.balanceA : input.balanceB;
   const exactAmount = percentAmountText(raw, asset.precision, input.percent);
+  if (!input.linked && counts.side === 'inside') {
+    return field === 'A'
+      ? { amountA: exactAmount, amountB: input.amountB ?? '', exactField: 'A', side: 'inside' }
+      : { amountA: input.amountA ?? '', amountB: exactAmount, exactField: 'B', side: 'inside' };
+  }
   const linked = v3LinkedDeposit({
     ...input, exactField: field, exactAmount, linked: input.linked || counts.side !== 'inside',
   });
@@ -375,27 +449,50 @@ export function v3SyncAfterRefresh(input: {
   return { amountA: next.amountA, amountB: next.amountB };
 }
 
-export function sliderWindow(current: string, minPrice?: string, maxPrice?: string): { min: number; max: number } {
+export function sliderWindow(
+  current: string,
+  minPrice?: string,
+  maxPrice?: string,
+  prev?: { min: number; max: number } | null,
+): { min: number; max: number } {
   const n = Number(current);
+  const anchored = Number.isFinite(n) && n > 0 ? { min: n * 0.5, max: n * 1.5 } : { min: 0, max: 1 };
+  let min = prev && prev.max > prev.min ? prev.min : anchored.min;
+  let max = prev && prev.max > prev.min ? prev.max : anchored.max;
+  if (Number.isFinite(n) && n > 0 && (n < min || n > max)) {
+    min = anchored.min;
+    max = anchored.max;
+  }
   const lo = Number(minPrice);
   const hi = Number(maxPrice);
-  if (Number.isFinite(lo) && Number.isFinite(hi) && hi > lo && lo > 0) {
-    const pad = (hi - lo) * 0.35;
-    return { min: Math.max(lo * 0.5, lo - pad), max: hi + pad };
-  }
-  if (!Number.isFinite(n) || n <= 0) return { min: 0, max: 1 };
-  return { min: n * 0.5, max: n * 1.5 };
+  if (Number.isFinite(lo) && lo > 0 && lo < min) min = Math.min(lo * 0.9, lo);
+  if (Number.isFinite(hi) && hi > max) max = hi * 1.1;
+  if (!(max > min) || !(min >= 0)) return anchored;
+  return { min, max };
 }
 
-export function priceToSlider(price: string, current: string, minPrice?: string, maxPrice?: string): number {
-  const win = sliderWindow(current, minPrice, maxPrice);
+export function priceToSlider(price: string, current: string, minPrice?: string, maxPrice?: string, win?: { min: number; max: number }): number {
+  const window = win ?? sliderWindow(current, minPrice, maxPrice);
   const n = Number(price);
-  if (!Number.isFinite(n) || win.max <= win.min) return 0;
-  return Math.min(100, Math.max(0, ((n - win.min) / (win.max - win.min)) * 100));
+  if (!Number.isFinite(n) || window.max <= window.min) return 0;
+  return Math.min(100, Math.max(0, ((n - window.min) / (window.max - window.min)) * 100));
 }
 
-export function sliderToPrice(pct: number, current: string, minPrice?: string, maxPrice?: string): string {
-  const win = sliderWindow(current, minPrice, maxPrice);
-  const n = win.min + ((win.max - win.min) * Math.min(100, Math.max(0, pct))) / 100;
+export function sliderToPrice(pct: number, current: string, minPrice?: string, maxPrice?: string, win?: { min: number; max: number }): string {
+  const window = win ?? sliderWindow(current, minPrice, maxPrice);
+  const n = window.min + ((window.max - window.min) * Math.min(100, Math.max(0, pct))) / 100;
   return trimPrice(n);
+}
+
+export function reserveCoreFee(balanceRaw: string, feeRaw: string | null | undefined): { spendable: string; reserved: boolean } {
+  const balance = BigInt(balanceRaw || '0');
+  const fee = BigInt(feeRaw || '0');
+  if (fee <= 0n) return { spendable: balance.toString(), reserved: false };
+  const next = balance > fee ? balance - fee : 0n;
+  return { spendable: next.toString(), reserved: true };
+}
+
+export function corePercentBalance(assetId: string, balanceRaw: string, percent: number, feeRaw: string | null | undefined): string {
+  if (assetId === CORE_ASSET_ID && percent === 100) return reserveCoreFee(balanceRaw, feeRaw).spendable;
+  return balanceRaw;
 }

@@ -35,6 +35,29 @@ export async function loadPairPrice(base: AssetRef, quote: AssetRef): Promise<st
   return quotePerBaseFromBook(book);
 }
 
+const OP_IDS: Record<string, number> = {
+  transfer: 0,
+  limit_order_create: 1,
+  limit_order_cancel: 2,
+  liquidity_pool_deposit: 61,
+  custom: 35,
+};
+
+export async function estimateRequiredBtsFee(ops: Array<[string, Record<string, unknown>]>): Promise<string | null> {
+  try {
+    const numeric = ops.map(([name, data]) => {
+      const id = OP_IDS[name];
+      if (id == null) throw new Error('未知操作');
+      return [id, data];
+    });
+    const fees = await chain.db<Array<{ amount?: string | number }>>('get_required_fees', numeric, '1.3.0');
+    const total = (fees || []).reduce((sum, fee) => sum + BigInt(fee?.amount ?? 0), 0n);
+    return total.toString();
+  } catch {
+    return null;
+  }
+}
+
 export async function estimateGridFees(ops: Array<[string, Record<string, unknown>]>): Promise<string | null> {
   try {
     const numeric = ops.map(([name, data]) => {
@@ -57,10 +80,12 @@ const STORAGE_MAX_PAGES = 20;
 
 export async function loadGridConfigs(accountId: string): Promise<GridConfig[]> {
   const found = new Map<string, GridConfig>();
+  let storageSupported = false;
   try {
     let start: string | null = null;
     for (let page = 0; page < STORAGE_MAX_PAGES; page++) {
       const rows = await chain.call<Array<{ id?: string; key?: string; value?: unknown; catalog?: string }>>('custom_operations', 'get_storage_info', [accountId, GRID_CATALOG, null, STORAGE_PAGE, start]);
+      storageSupported = true;
       if (!Array.isArray(rows) || rows.length === 0) break;
       for (const row of rows) {
         if (start && row.id === start) continue;
@@ -73,7 +98,7 @@ export async function loadGridConfigs(accountId: string): Promise<GridConfig[]> 
       start = nextObjectId(last);
     }
   } catch { /* plugin may be absent; history still has the custom operation */ }
-  if (found.size) return [...found.values()];
+  if (storageSupported) return [...found.values()];
   try {
     const events: Array<{ remove: boolean; id: string; config: GridConfig | null }> = [];
     let start = '1.11.0';

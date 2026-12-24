@@ -4,7 +4,7 @@
  */
 import { chain } from './chain';
 import { assetsById, loadFull, type AssetRef, type CallRow, type OverviewData, type PoolShareRow } from './data';
-import { loadFiatPrices, type Fiat } from './valuation';
+import { loadFiatPrices, ticketFiatFromLocked, type Fiat } from './valuation';
 import { manageChain } from './chain-client';
 import { loadAccountTickets, loadVestingBalances } from '../../../../src/background/extra-data';
 
@@ -117,7 +117,7 @@ export async function loadAllocation(accountId: string, overview: OverviewData, 
   if (ticketFiat == null) {
     const book = await loadAccountTickets(manageChain, accountId).catch(() => ({ tickets: [] as Array<{ amount: string }> }));
     const lockedBts = book.tickets.reduce((s, t) => s + BigInt(t.amount || '0'), 0n);
-    tickets = await fiatOf([{ id: '1.3.0', symbol: 'BTS', precision: 5, amount: lockedBts.toString() }], currency);
+    tickets = (await ticketFiatFromLocked(lockedBts.toString(), currency)) ?? 0;
   }
 
   return splitAllocation({ availableFiat, poolFiat, orderFiat, smartcoinFiat, vestingFiat, ticketFiat: tickets });
