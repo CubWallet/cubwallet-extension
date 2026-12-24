@@ -10,7 +10,7 @@ import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AmountField, AssetIcon, CapsuleTabs, Icon, SubmitHint, TextField, useSubmitText } from '../components/ui';
 import {
-  applyFillAllShortcut, applyRepayShortcut, DEFAULT_RATIO_X1000, defaultFormState, formatCallPriceText,
+  applyFillAllShortcut, applyRepayShortcut, DEFAULT_RATIO_X1000, defaultFormState, fillAllAvailableAmount, formatCallPriceText,
   formatFeedPriceText, formatInitialRatio, formatRatioMultiplier, formatTargetAmount, isDefaultSmartSymbol,
   orderDefaultSmartcoins, parseTargetAmount, pickInitialSmartAsset, positionDeltas, ratioSliderBounds,
   sliderFromTcr, syncAfterCollateralChange, syncAfterDebtChange, syncAfterRatioChange, tabFromRouteMode,
@@ -133,9 +133,10 @@ export function StablecoinPage() {
     forceReloadRef.current = false;
     void (async () => {
       const m = await loadSmartMarket(assetId);
+      const debtId = m.asset.id;
       const full = s.viewed ? await loadFull(s.viewed.id) : {};
       const calls = (full.call_orders as Array<Record<string, unknown>>) ?? [];
-      const hit = calls.find((c) => String((c.call_price as { quote?: { asset_id?: string } })?.quote?.asset_id) === assetId);
+      const hit = calls.find((c) => String((c.call_price as { quote?: { asset_id?: string } })?.quote?.asset_id) === debtId);
       const bals = (full.balances as Array<{ asset_type?: string; balance?: string }>) ?? [];
       if (!alive) return;
       setMarket(m);
@@ -145,7 +146,7 @@ export function StablecoinPage() {
         target: hit.target_collateral_ratio != null ? Number(hit.target_collateral_ratio) : undefined,
       } : null;
       setPos(nextPos);
-      setDebtBal(String(bals.find((b) => b.asset_type === assetId)?.balance ?? 0));
+      setDebtBal(String(bals.find((b) => b.asset_type === debtId)?.balance ?? 0));
       setBackBal(String(bals.find((b) => b.asset_type === m.backing.id)?.balance ?? 0));
       const seeded = defaultFormState({
         position: nextPos ? { collateral: asBig(nextPos.collateral), debt: asBig(nextPos.debt), target: nextPos.target } : null,
@@ -164,7 +165,7 @@ export function StablecoinPage() {
         dirtyRef.current = false;
       }
       if (s.viewed) {
-        const waits = await loadPendingSettles(s.viewed.id, assetId).catch(() => [] as PendingSettleRow[]);
+        const waits = await loadPendingSettles(s.viewed.id, debtId).catch(() => [] as PendingSettleRow[]);
         if (!alive) return;
         setPending(waits);
       } else setPending([]);
@@ -506,6 +507,11 @@ export function StablecoinPage() {
           <p className="muted">{t('清算是持有人发起的强制清算，只有智能币支持。', 'Settle is holder-initiated force settlement. Only smartcoins support it.')}</p>
           <div className="stack" style={{ marginTop: 16 }}>
             <AmountField label={t('清算数量', 'Amount to settle')} value={settleAmt} onChange={(v) => { markDirty(); setSettleAmt(v); }} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="settle-amount" hint={`${t('可用', 'Available')} ${market ? formatAmount(debtBal, market.asset.precision) : '0'}`} />
+            <div className="pct-row"><button type="button" className="ghost" data-testid="settle-amount-all" disabled={!market} onClick={() => {
+              if (!market) return;
+              markDirty();
+              setSettleAmt(fillAllAvailableAmount(debtBal, market.asset.precision));
+            }}>{t('全部', 'All')}</button></div>
             {market && settleAmt ? <p className="small muted">{t('预计取回抵押', 'Estimated collateral')} {(() => { try { const p = estimateSettlePayout({ amount: parseAmount(settleAmt, market.asset.precision), debtAssetId: market.asset.id, globallySettled: market.globallySettled, offsetPercent: market.offsetPercent, feed: market.feed }); return p != null ? formatAmount(p.toString(), market.backing.precision) : '—'; } catch { return '—'; } })()} {market.backing.symbol}</p> : null}
             <h3>{t('待处理的强制清算', 'Pending force settlements')}</h3>
             <div className="stack" data-testid="settle-pending">

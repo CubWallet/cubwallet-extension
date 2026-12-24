@@ -17,6 +17,8 @@ import { filterPoolsByAssets } from '../lib/pool-filter';
 import { percentAmountText, v2OtherAmount, v2Insufficient } from '../lib/pool-add';
 import { PoolGridPanel } from './PoolGrid';
 import { PoolAddWizard } from './PoolAddWizard';
+import { formatMoney } from '../lib/valuation';
+import { formatPoolShareAmounts, loadPoolShareValuations, poolShareUnderlying, type PoolShareValuation } from '../lib/pool-value';
 import './pools.css';
 
 type View = 'positions' | 'all' | 'mine' | 'create';
@@ -64,6 +66,7 @@ export function PoolsPage() {
   const [editId, setEditId] = useState('');
   const [poolBals, setPoolBals] = useState<Record<string, { a: string; b: string; empty: boolean }>>({});
   const [wizardSeed, setWizardSeed] = useState<{ a: AssetRef | null; b: AssetRef | null; protocol: 'v2' | 'v3'; step: 1 | 2 }>({ a: null, b: null, protocol: 'v2', step: 1 });
+  const [poolValues, setPoolValues] = useState<Record<string, PoolShareValuation>>({});
 
   useEffect(() => { if (/^1\.19\.\d+$/.test(s.route.pool)) setPoolId(s.route.pool); }, [s.route.pool]);
   useEffect(() => {
@@ -97,6 +100,12 @@ export function PoolsPage() {
     }).catch(() => setHeld([]));
     void listIssuedAssets(s.viewed.id).then(setIssued).catch(() => setIssued([]));
   }, [s.viewed?.id, s.network, s.refreshKey]);
+  useEffect(() => {
+    if (!held.length) { setPoolValues({}); return; }
+    void loadPoolShareValuations(held, s.currency).then((rows) => {
+      setPoolValues(Object.fromEntries(rows.map((row) => [row.poolId, row])));
+    }).catch(() => setPoolValues({}));
+  }, [held, s.currency, s.refreshKey]);
   useEffect(() => { setTakerFee(''); setWithdrawFee(''); }, [poolId]);
   useEffect(() => {
     if (!poolId || !/^1\.19\.\d+$/.test(poolId) || !s.viewed) { setData(null); return; }
@@ -353,23 +362,41 @@ export function PoolsPage() {
               <h3>{t('V2 原生流动池仓位', 'V2 native pool positions')}</h3>
               {held.length === 0 ? <EmptyState text={t('当前账户还没有 V2 流动池份额。', 'This account has no V2 pool shares yet.')} action={t('去添加流动性', 'Add liquidity')} onAction={() => openWizard({ protocol: 'v2' })} testid="pools-held-empty" /> : (
                 <div className="picker" data-testid="pool-held">
-                  {held.map((p) => (
+                  {held.map((p) => {
+                    const valued = poolValues[p.poolId];
+                    return (
                     <button key={p.poolId} type="button" className={`pick-row ${poolId === p.poolId ? 'on' : ''}`} data-testid="pool-v2-position" onClick={() => { setPoolId(p.poolId); setHeldMode('deposit'); }}>
                       <AssetIcon symbol={p.assetA.symbol} />
                       <div>
                         <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div>
                         <div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol} · {p.poolId}</div>
+                        {valued ? <div className="row-sub" data-testid="pool-v2-underlying">{formatPoolShareAmounts(valued)} · {formatMoney(valued.fiat, s.currency)}{valued.estimatedFromOneSide ? ` · ${t('按 50/50 估算', 'Estimated 50/50')}` : ''}</div> : null}
                       </div>
                       <span className="ghost">{t('注资 / 撤资', 'Deposit / withdraw')}</span>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
           ) : null}
           {posFilter !== 'v3' && poolId && data ? (
             <section className="card">
-              <div className="hero-id" style={{ marginBottom: 14 }}><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}</h3><p className="muted">{t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol} · {t('创建者', 'Creator')} {ownerName || data.owner}</p></div></div>
+              <div className="hero-id" style={{ marginBottom: 14 }}><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}</h3><p className="muted">{t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol} · {t('创建者', 'Creator')} {ownerName || data.owner}</p>
+              {(() => {
+                const valued = poolValues[data.pool.id];
+                const fallback = valued ?? (() => {
+                  const amounts = poolShareUnderlying({
+                    shares: BigInt(data.userShares || '0'),
+                    supply: BigInt(data.shareSupply || '0'),
+                    balanceA: BigInt(data.pool.balance_a || '0'),
+                    balanceB: BigInt(data.pool.balance_b || '0'),
+                  });
+                  return { amountA: amounts.amountA.toString(), amountB: amounts.amountB.toString(), assetA: data.assetA, assetB: data.assetB, fiat: null as number | null, estimatedFromOneSide: false };
+                })();
+                return <p className="muted" data-testid="pool-v2-detail-value">{t('对应资产', 'Underlying')} {formatPoolShareAmounts(fallback)} · {t('估算价值', 'Estimated value')} {formatMoney(fallback.fiat, s.currency)}{fallback.estimatedFromOneSide ? ` · ${t('仅一侧有价格，按 50/50 估算', 'Only one side is priced; estimated 50/50')}` : ''}</p>;
+              })()}
+              </div></div>
               <CapsuleTabs value={heldMode} onChange={setHeldMode} items={[['deposit', t('注资', 'Deposit')], ['withdraw', t('撤资', 'Withdraw')]]} />
               {heldMode === 'deposit' ? (
                 <div className="stack">

@@ -10,6 +10,7 @@ import { countOpenProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
 import { applyTicketShare, overviewAssetHoldings, type TicketSlice } from '../lib/holdings';
 import { loadAllocation, type AllocationSlice } from '../lib/allocation';
+import { formatPoolShareAmounts, loadPoolShareValuations, type PoolShareValuation } from '../lib/pool-value';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
@@ -46,13 +47,14 @@ export function OverviewPage() {
   const [ltmBusy, setLtmBusy] = useState(false);
   const [ltmErr, setLtmErr] = useState<string | null>(null);
   const [alloc, setAlloc] = useState<AllocationSlice[]>([]);
+  const [poolValues, setPoolValues] = useState<Record<string, PoolShareValuation>>({});
   const viewedKey = `${s.viewed?.id ?? ''}:${s.network}`;
   useEffect(() => {
     if (s.route.mode !== 'ltm' || !data) return;
     document.getElementById('overview-ltm')?.scrollIntoView({ block: 'start' });
   }, [s.route.mode, data]);
   useEffect(() => {
-    setData(null); setLifetime(null); setAlloc([]);
+    setData(null); setLifetime(null); setAlloc([]); setPoolValues({});
   }, [viewedKey]);
   useEffect(() => {
     if (!s.viewed) return;
@@ -93,6 +95,9 @@ export function OverviewPage() {
       if (!alive) return;
       setAlloc(allocation?.slices ?? []);
       setTotal(allocation?.total ?? aligned.total);
+      const valuedPools = await loadPoolShareValuations(d.pools, currency).catch(() => [] as PoolShareValuation[]);
+      if (!alive) return;
+      setPoolValues(Object.fromEntries(valuedPools.map((row) => [row.poolId, row])));
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);
@@ -219,13 +224,20 @@ export function OverviewPage() {
               </button>
             ))}
             <h3>{t('流动池', 'Pools')}</h3>
-            {data.pools.length === 0 ? <p className="muted">{t('没有流动池份额', 'No pool shares')}</p> : data.pools.map((p) => (
+            {data.pools.length === 0 ? <p className="muted">{t('没有流动池份额', 'No pool shares')}</p> : data.pools.map((p) => {
+              const valued = poolValues[p.poolId];
+              return (
               <button key={p.poolId} type="button" className="pos-row" data-testid="overview-pool-row" onClick={() => s.go('pools', { pool: p.poolId })}>
                 <AssetIcon symbol={p.assetA.symbol} />
-                <div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol}</div></div>
-                <span className="ghost">{t('管理', 'Manage')}</span>
+                <div>
+                  <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div>
+                  <div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol}</div>
+                  {valued ? <div className="row-sub" data-testid="overview-pool-underlying">{formatPoolShareAmounts(valued)} · {formatMoney(valued.fiat, currency)}{valued.estimatedFromOneSide ? ` · ${t('按 50/50 估算', 'Estimated 50/50')}` : ''}</div> : null}
+                </div>
+                <span className="ghost">{valued ? formatMoney(valued.fiat, currency) : t('管理', 'Manage')}</span>
               </button>
-            ))}
+              );
+            })}
             <h3>{t('锁仓票', 'Lock tickets')}</h3>
             {ticketRow || BigInt(lockedBts || '0') > 0n ? (
               <button type="button" className="pos-row" data-testid="overview-tickets" onClick={() => s.go('governance', { mode: 'tickets' })}>
@@ -266,7 +278,7 @@ export function OverviewPage() {
             <h3>{t('待处理提案', 'Open proposals')}</h3>
             <button type="button" className="pos-row" data-testid="overview-proposals" onClick={() => s.go('proposals')}>
               <AssetIcon symbol="BTS" />
-              <div><div className="row-title">{t('提案 / 多签', 'Proposals')}</div><div className="row-sub">{proposalCount} {t('条待处理', 'open')}</div></div>
+              <div><div className="row-title">{t('多签交易', 'Multi-sig')}</div><div className="row-sub">{proposalCount} {t('条待处理', 'open')}</div></div>
               <span className="ghost">{t('管理', 'Manage')}</span>
             </button>
             <h3>{t('锁仓余额', 'Vesting balances')}</h3>

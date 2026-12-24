@@ -1,8 +1,16 @@
 import { collectIds, describeOperation } from '../../../../src/lib/describe';
 import { OPS_BY_ID, type Operation } from '../../../../src/lib/ops';
+import type { NetworkId } from '../../../../src/lib/networks';
 import { chain } from './chain';
 import { accountsById, assetsById } from './data';
 import { mapPool } from './valuation';
+import {
+  classifyClosedProposal, classifyOpenProposal, innerOpsLookExecuted,
+  type ProposalFailReason, type ProposalListStatus,
+} from './proposal-status';
+import {
+  groupClosedProposalHints, loadProposalHistoryEvents, lookupTrxOps, type ClosedProposalHint,
+} from './proposal-history';
 
 export const PROPOSAL_REF_LIMIT = 40;
 export const PROPOSAL_FETCH_CONCURRENCY = 6;
@@ -28,6 +36,9 @@ export interface ManageProposal {
   canDelete: boolean;
   canDeleteOwner: boolean;
   status: Array<{ accountId: string; role: 'active' | 'owner'; satisfied: boolean }>;
+  open: boolean;
+  listStatus: ProposalListStatus;
+  failReason?: ProposalFailReason;
 }
 
 function chainTimeMs(chainTime: string): number {
@@ -165,7 +176,144 @@ export async function loadProposals(accountId: string): Promise<{ items: ManageP
         ...rA.map((R) => ({ accountId: R, role: 'active' as const, satisfied: satisfied(R, 'active') })),
         ...rO.map((R) => ({ accountId: R, role: 'owner' as const, satisfied: satisfied(R, 'owner') })),
       ],
+      open: true,
+      listStatus: 'pending',
     };
   });
+  for (const item of items) item.listStatus = classifyOpenProposal(item);
   return { items, error };
+}
+
+function describeOps(
+  opsRaw: Operation[],
+  accountId: string,
+  names: Record<string, string>,
+  assetMap: Record<string, { symbol: string; precision: number }>,
+): ManageProposal['ops'] {
+  return opsRaw.map((o, i) => {
+    const name = OPS_BY_ID.get(o[0])?.name ?? `op_${o[0]}`;
+    let summaryZh = '', summaryEn = '', label = name, labelEn = name, risk = 'normal';
+    try {
+      const zh = describeOperation(o, i, { accounts: names, assets: assetMap, myAccounts: [accountId], lang: 'zh' });
+      summaryZh = zh.summary; label = zh.label; risk = zh.risk;
+    } catch { /* keep */ }
+    try {
+      const en = describeOperation(o, i, { accounts: names, assets: assetMap, myAccounts: [accountId], lang: 'en' });
+      summaryEn = en.summary; labelEn = en.label;
+    } catch { summaryEn = summaryZh; }
+    return { name, label, labelEn, summaryZh, summaryEn: summaryEn || summaryZh, risk };
+  });
+}
+
+async function relatedAccountIds(accountId: string): Promise<string[]> {
+  const related = new Set<string>([accountId]);
+  try {
+    const refs = await chain.db<string[]>('get_account_references', accountId);
+    for (const id of (refs ?? []).slice(0, PROPOSAL_REF_LIMIT)) related.add(String(id));
+  } catch { /* optional */ }
+  return [...related];
+}
+
+async function closedStillPresent(ids: string[]): Promise<Set<string>> {
+  const present = new Set<string>();
+  if (!ids.length) return present;
+  try {
+    const objs = await chain.db<Array<Record<string, unknown> | null>>('get_objects', ids);
+    ids.forEach((id, i) => { if (objs?.[i]?.id) present.add(id); });
+  } catch { /* treat as gone */ }
+  return present;
+}
+
+async function executedHint(
+  hint: ClosedProposalHint,
+  network: NetworkId,
+): Promise<boolean | null> {
+  const trxId = hint.lastUpdate?.trxId;
+  if (!trxId || !hint.innerOps.length) return null;
+  const siblings = await lookupTrxOps({ network, trxId });
+  if (!siblings.length) return null;
+  return innerOpsLookExecuted(hint.innerOps, siblings);
+}
+
+function closedProposalRow(
+  hint: ClosedProposalHint,
+  accountId: string,
+  names: Record<string, string>,
+  assetMap: Record<string, { symbol: string; precision: number }>,
+  classified: { status: 'failed' | 'success'; reason?: ProposalFailReason },
+): ManageProposal {
+  const proposer = hint.proposer ?? '';
+  return {
+    id: hint.id,
+    proposer,
+    proposerName: names[proposer] ?? proposer,
+    expiration: hint.expiration ?? '',
+    inReview: false,
+    ops: describeOps(hint.innerOps, accountId, names, assetMap),
+    requiredActive: [],
+    requiredOwner: [],
+    availableActive: [],
+    availableOwner: [],
+    availableKeys: [],
+    names,
+    approvedActive: false,
+    approvedOwner: false,
+    canApproveActive: false,
+    canApproveOwner: false,
+    canDelete: false,
+    canDeleteOwner: false,
+    status: [],
+    open: false,
+    listStatus: classified.status,
+    failReason: classified.reason,
+  };
+}
+
+/** Open proposals plus closed history. History failures never block the open list. */
+export async function loadProposalBoard(accountId: string, network: NetworkId): Promise<{ items: ManageProposal[]; error?: string; historyNote?: string }> {
+  const open = await loadProposals(accountId);
+  const related = await relatedAccountIds(accountId);
+  const history = await loadProposalHistoryEvents({ network, accountIds: related }).catch(() => ({ events: [], source: 'none' as const }));
+  const hints = groupClosedProposalHints(history.events, open.items.map((p) => p.id));
+  const present = await closedStillPresent(hints.map((h) => h.id));
+  const closedHints = hints.filter((h) => !present.has(h.id) && (h.create || h.deleted));
+  if (!closedHints.length) {
+    return {
+      items: open.items,
+      error: open.error,
+      historyNote: history.source === 'none' ? 'history-unavailable' : undefined,
+    };
+  }
+  const dgp = await chain.db<Record<string, unknown>>('get_dynamic_global_properties').catch(() => null);
+  const nowMs = chainTimeMs(String(dgp?.time ?? '')) || Date.now();
+  const innerOps = closedHints.flatMap((h) => h.innerOps);
+  const ids = collectIds({ operations: innerOps });
+  const accIds = [...new Set([
+    ...ids.accounts,
+    ...closedHints.map((h) => h.proposer ?? ''),
+  ])].filter(Boolean);
+  const accounts = await accountsById(accIds).catch(() => ({} as Record<string, { id: string; name: string }>));
+  const assets = await assetsById(ids.assets).catch(() => ({} as Record<string, { id: string; symbol: string; precision: number }>));
+  const names: Record<string, string> = { ...open.items[0]?.names };
+  for (const [id, a] of Object.entries(accounts)) names[id] = a.name;
+  const assetMap: Record<string, { symbol: string; precision: number }> = {};
+  for (const [id, a] of Object.entries(assets)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
+
+  const closed: ManageProposal[] = [];
+  for (const hint of closedHints) {
+    const executed = hint.deleted ? false : await executedHint(hint, network);
+    const classified = classifyClosedProposal({
+      deleted: hint.deleted,
+      expiration: hint.expiration,
+      nowMs,
+      executed: hint.deleted ? false : executed,
+    });
+    closed.push(closedProposalRow(hint, accountId, names, assetMap, classified));
+  }
+  const items = [...open.items, ...closed].sort((a, b) => Number(b.id.split('.')[2]) - Number(a.id.split('.')[2]));
+  return {
+    items,
+    error: open.error,
+    historyNote: history.source === 'none' ? 'history-unavailable' : undefined,
+  };
 }

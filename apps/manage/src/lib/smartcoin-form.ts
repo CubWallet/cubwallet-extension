@@ -70,6 +70,14 @@ export function parseTargetAmount(input: string, precision: number): bigint {
   return v;
 }
 
+/** Fill a settle / amount field with the account's entire available balance. */
+export function fillAllAvailableAmount(raw: string | number | bigint, precision: number): string {
+  let v = 0n;
+  try { v = BigInt(raw || '0'); } catch { v = 0n; }
+  if (v <= 0n) return '';
+  return formatTargetAmount(v, precision);
+}
+
 export function formatTargetAmount(raw: bigint, precision: number): string {
   if (raw === 0n) return '';
   const neg = raw < 0n;
