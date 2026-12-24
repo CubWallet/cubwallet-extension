@@ -11,8 +11,9 @@ import { FEE } from '../lib/wallet';
 import { hundredthsToPercent } from '../lib/fees';
 import { buildPoolFeeUpdate } from '../lib/pool-update';
 import { clampPage, pageCount, pageSlice } from '../lib/list';
-import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, CheckRow, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, ChainIdNote, CheckRow, ConnectSubmit, EmptyState, HelpTip, Pager, PercentRow, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { ProposeToggle } from '../components/propose';
+import { ActionDrawer } from '../components/ActionDrawer';
 import { LiveRefreshBar } from '../components/LiveRefreshBar';
 import { filterPoolsByAssets } from '../lib/pool-filter';
 import { percentAmountText, v2OtherAmount, v2Insufficient } from '../lib/pool-add';
@@ -81,8 +82,14 @@ export function PoolsPage() {
   const [sortDir, setSortDir] = useState<PoolSortDir>('desc');
   const [marketRows, setMarketRows] = useState<PoolMarketRow[]>([]);
   const [metricsBusy, setMetricsBusy] = useState(false);
+  const [lpDrawer, setLpDrawer] = useState(false);
 
-  useEffect(() => { if (/^1\.19\.\d+$/.test(s.route.pool)) setPoolId(s.route.pool); }, [s.route.pool]);
+  useEffect(() => {
+    if (/^1\.19\.\d+$/.test(s.route.pool)) {
+      setPoolId(s.route.pool);
+      setLpDrawer(true);
+    }
+  }, [s.route.pool]);
   useEffect(() => {
     if (s.route.mode === 'create') setView('create');
     else if (s.route.mode === 'mine' || s.route.mode === 'update' || s.route.mode === 'delete') setView('mine');
@@ -210,6 +217,7 @@ export function PoolsPage() {
     }
     if (next === 'create') { setPoolId(''); setData(null); }
     const mode = next === 'create' ? 'create' : next === 'mine' ? 'mine' : next === 'all' ? 'list' : 'held';
+    setLpDrawer(false);
     s.go('pools', { mode, pool: '' });
   };
 
@@ -374,8 +382,7 @@ export function PoolsPage() {
       <section className="card">
         <div className="page-head">
           <div>
-            <h2>{t('流动池', 'Pools')}</h2>
-            <p className="muted">{t('V2 是链上全区间常量乘积池，V3 用网格仓位 NFT 覆盖自定义价格区间。', 'V2 is the native full-range constant-product pool. V3 covers a custom price band with a grid position NFT.')}</p>
+            <h2 className="page-title-row">{t('流动池', 'Pools')}<HelpTip text={t('V2 是全区间兑换池。V3 用网格仓位覆盖自定义价格区间。', 'V2 is a full-range swap pool. V3 uses a grid position to cover a custom price band.')} /></h2>
           </div>
           <div className="pool-head-actions">
             <LiveRefreshBar />
@@ -405,58 +412,16 @@ export function PoolsPage() {
                     return (
                     <div key={p.poolId} className="stack">
                     <button type="button" className={`pick-row ${open ? 'on' : ''}`} data-testid="pool-v2-position" onClick={() => {
-                      if (open) { setPoolId(''); setData(null); }
-                      else { setPoolId(p.poolId); setHeldMode('deposit'); setA(''); setB(''); setShare(''); }
+                      setPoolId(p.poolId); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true);
                     }}>
                       <AssetIcon symbol={p.assetA.symbol} />
                       <div>
-                        <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}<span className="share-pill">{p.share.symbol}</span><span className="share-pill">{p.poolId}</span></div>
+                        <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}<span className="share-pill">{p.share.symbol}</span></div>
                         <div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol}</div>
                         {valued ? <div className="row-sub" data-testid="pool-v2-underlying">{formatPoolShareAmounts(valued)} · {formatMoney(valued.fiat, s.currency)}{valued.estimatedFromOneSide ? ` · ${t('按 50/50 估算', 'Estimated 50/50')}` : ''}</div> : null}
                       </div>
-                      <span className="ghost">{open ? t('收起', 'Collapse') : t('注资 / 撤资', 'Deposit / withdraw')}</span>
+                      <span className="row-action">{t('注资 / 撤资', 'Deposit / withdraw')}</span>
                     </button>
-                    {open && data && data.pool.id === p.poolId ? (
-            <div className="pos-inline" data-testid="pool-v2-inline">
-              <div className="hero-id" style={{ marginBottom: 14 }}><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}<span className="share-pill">{data.share.symbol}</span><span className="share-pill">{data.pool.id}</span></h3><p className="muted">{t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol} · {t('创建者', 'Creator')} {ownerName || data.owner}</p>
-              {(() => {
-                const valuedDetail = poolValues[data.pool.id];
-                const fallback = valuedDetail ?? (() => {
-                  const amounts = poolShareUnderlying({
-                    shares: BigInt(data.userShares || '0'),
-                    supply: BigInt(data.shareSupply || '0'),
-                    balanceA: BigInt(data.pool.balance_a || '0'),
-                    balanceB: BigInt(data.pool.balance_b || '0'),
-                  });
-                  return { amountA: amounts.amountA.toString(), amountB: amounts.amountB.toString(), assetA: data.assetA, assetB: data.assetB, fiat: null as number | null, estimatedFromOneSide: false };
-                })();
-                return <p className="muted" data-testid="pool-v2-detail-value">{t('对应资产', 'Underlying')} {formatPoolShareAmounts(fallback)} · {t('估算价值', 'Estimated value')} {formatMoney(fallback.fiat, s.currency)}{fallback.estimatedFromOneSide ? ` · ${t('仅一侧有价格，按 50/50 估算', 'Only one side is priced; estimated 50/50')}` : ''}</p>;
-              })()}
-              </div></div>
-              <CapsuleTabs value={heldMode} onChange={setHeldMode} items={[['deposit', t('注资', 'Deposit')], ['withdraw', t('撤资', 'Withdraw')]]} />
-              {heldMode === 'deposit' ? (
-                <div className="stack">
-                  <p className="small muted">{t('余额', 'Balance')} {formatAmount(data.balanceA, data.assetA.precision)} {data.assetA.symbol} · {formatAmount(data.balanceB, data.assetB.precision)} {data.assetB.symbol}</p>
-                  <AmountField label={data.assetA.symbol} value={aStr} onChange={onA} unit={data.assetA.symbol} icon={data.assetA.symbol} testid="pool-amount-a" />
-                  <div className="pct-row">{[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`pool-amount-a-pct-${n}`} onClick={() => fillPct('A', n)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}</div>
-                  <AmountField label={data.assetB.symbol} value={bStr} onChange={onB} unit={data.assetB.symbol} icon={data.assetB.symbol} testid="pool-amount-b" />
-                  <div className="pct-row">{[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`pool-amount-b-pct-${n}`} onClick={() => fillPct('B', n)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}</div>
-                  {short ? <div className="banner bad">{t('余额不足', 'Insufficient balance')}</div> : null}
-                </div>
-              ) : (
-                <div className="stack">
-                  <AmountField label={t('撤出份额', 'Shares to withdraw')} value={shareStr} onChange={setShare} unit={data.share.symbol} icon={data.share.symbol} testid="pool-shares" />
-                  <div className="pct-row">{[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`pool-shares-pct-${n}`} onClick={() => fillSharePct(n)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}</div>
-                </div>
-              )}
-              {err ? <div className="banner bad">{err}</div> : null}
-              <ProposeToggle />
-              <div className="actions">
-                <button type="button" className="primary" data-testid="pool-submit" disabled={!s.canSign || busy || !data || (heldMode === 'deposit' && short)} onClick={() => void submitLp()}>{submitText}</button>
-              </div>
-              <SubmitHint hint={!s.canSign ? s.signHint : !data ? t('请先选择一个流动池。', 'Choose a pool first.') : null} />
-            </div>
-                    ) : null}
                     </div>
                     );
                   })}
@@ -509,8 +474,8 @@ export function PoolsPage() {
                     {pageSlice(shown, clampPage(page, shown.length)).map((p) => {
                       const row = p as PoolMarketRow;
                       return (
-                      <tr key={p.id} className={poolId === p.id ? 'on' : ''} data-testid="pool-list-row">
-                        <td><div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{p.id}</div><div className="row-sub pool-reserve-mobile">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol} · {formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</div><div className="row-sub pool-metrics-mobile">{formatMoney(row.tvl ?? null, s.currency)} · {formatMoney(row.volume24h ?? null, s.currency)} · {formatPoolApr(row.apr ?? null)}</div></div></div></td>
+                      <tr key={p.id} className={poolId === p.id ? 'on' : ''} data-testid="pool-list-row" onClick={() => { setPoolId(p.id); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true); }}>
+                        <td><div className="pool-pair"><span className="icons"><AssetIcon symbol={p.assetA.symbol} size={28} /><AssetIcon symbol={p.assetB.symbol} size={28} /></span><div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub pool-reserve-mobile">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol} · {formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</div><div className="row-sub pool-metrics-mobile">{formatMoney(row.tvl ?? null, s.currency)} · {formatMoney(row.volume24h ?? null, s.currency)} · {formatPoolApr(row.apr ?? null)}</div></div></div></td>
                         <td>V2</td>
                         <td data-testid="pool-tvl" title={row.tvlEstimatedFromOneSide ? t('仅一侧有价格，按 50/50 估算', 'Only one side is priced; estimated 50/50') : (zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN)}>{formatMoney(row.tvl ?? null, s.currency)}{row.tvlEstimatedFromOneSide ? ` · ${t('估', 'est.')}` : ''}</td>
                         <td data-testid="pool-volume" title={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN}>{formatMoney(row.volume24h ?? null, s.currency)}</td>
@@ -518,7 +483,7 @@ export function PoolsPage() {
                         <td>{hundredthsToPercent(p.takerFeePercent ?? 0)}%</td>
                         <td className="row-sub pool-reserve-desktop">{formatAmount(p.balanceA ?? 0, p.assetA.precision)} {p.assetA.symbol}<br />{formatAmount(p.balanceB ?? 0, p.assetB.precision)} {p.assetB.symbol}</td>
                         <td className="row-sub">{p.ownerName || p.owner || '—'}</td>
-                        <td><button type="button" className="primary" data-testid="pool-add-liquidity" onClick={() => openWizard({ a: p.assetA, b: p.assetB, protocol: 'v2', step: 2 })}>{t('添加流动性', 'Add liquidity')}</button></td>
+                        <td onClick={(e) => e.stopPropagation()}><button type="button" className="pool-row-action" data-testid="pool-add-liquidity" onClick={() => { setPoolId(p.id); setHeldMode('deposit'); setA(''); setB(''); setShare(''); setLpDrawer(true); }}>{t('添加流动性', 'Add liquidity')}</button></td>
                       </tr>
                       );
                     })}
@@ -549,15 +514,15 @@ export function PoolsPage() {
                         <AssetIcon symbol={p.assetA.symbol} />
                         <div>
                           <div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div>
-                          <div className="row-sub">{p.share.symbol} · {p.id} · {t('创建者', 'Creator')} {p.ownerName || p.owner || '—'}{bal ? ` · ${t('余额', 'Balance')} ${bal.a} / ${bal.b} · ${bal.empty ? t('可删除', 'Can delete') : t('余额不为 0，不能删除', 'Balances are not zero, cannot delete')}` : ''}</div>
+                          <div className="row-sub">{p.share.symbol} · {t('创建者', 'Creator')} {p.ownerName || p.owner || '—'}{bal ? ` · ${bal.empty ? t('可删除', 'Can delete') : t('仍有储备', 'Has reserves')}` : ''}</div>
                         </div>
                         <AssetIcon symbol={p.assetB.symbol} size={28} />
                       </button>
                       <div className="row-actions">
                         <button type="button" className="ghost" data-testid="pool-edit-fee" onClick={() => { setPoolId(p.id); setEditId(p.id); }}>{t('修改费率', 'Update fees')}</button>
                         <button type="button" className="danger" data-testid="pool-delete-row" disabled={!s.canSign || busy || !bal?.empty} onClick={() => {
-                          if (!confirmAction(t('确认删除这个流动池？此操作不可撤销。', 'Delete this pool? This cannot be undone.'))) return;
                           void (async () => {
+                            if (!(await confirmAction(t('确认删除这个流动池？此操作不可撤销。', 'Delete this pool? This cannot be undone.'), { danger: true }))) return;
                             if (!s.viewed) return;
                             setBusy(true); setErr(null);
                             try { await s.sign([['liquidity_pool_delete', { fee: FEE, account: s.viewed.id, pool: p.id, extensions: [] }]]); }
@@ -625,7 +590,7 @@ export function PoolsPage() {
                   {issued.filter((a) => !a.bitasset).map((a) => (
                     <button key={a.id} type="button" className={`pick-row ${existingShare === a.id || existingShare === a.symbol ? 'on' : ''}`} onClick={() => setExistingShare(a.id)}>
                       <AssetIcon symbol={a.symbol} />
-                      <div><div className="row-title">{a.symbol}</div><div className="row-sub">{a.id}</div></div>
+                      <div><div className="row-title">{a.symbol}</div></div>
                     </button>
                   ))}
                 </div>
@@ -640,6 +605,59 @@ export function PoolsPage() {
           </div>
         </section>
       ) : null}
+
+      <ActionDrawer
+        open={lpDrawer && !!poolId}
+        title={heldMode === 'withdraw' ? t('撤出流动性', 'Withdraw liquidity') : t('添加流动性', 'Add liquidity')}
+        onClose={() => { setLpDrawer(false); }}
+        testid="pool-lp-drawer"
+        footer={(
+          <ConnectSubmit testid="pool-submit" disabled={busy || !data || (heldMode === 'deposit' && short)} busy={busy} onClick={() => void submitLp()}>
+            {submitText}
+          </ConnectSubmit>
+        )}
+      >
+        <div className="stack" data-testid="pool-v2-inline">
+          {data ? (
+            <>
+              <div className="hero-id"><AssetIcon symbol={data.assetA.symbol} /><div><h3>{data.assetA.symbol}/{data.assetB.symbol}<span className="share-pill">{data.share.symbol}</span></h3><p className="muted">{t('份额', 'Shares')} {formatAmount(data.userShares, data.share.precision)} {data.share.symbol} · {t('创建者', 'Creator')} {ownerName || data.owner}</p>
+              {(() => {
+                const valuedDetail = poolValues[data.pool.id];
+                const fallback = valuedDetail ?? (() => {
+                  const amounts = poolShareUnderlying({
+                    shares: BigInt(data.userShares || '0'),
+                    supply: BigInt(data.shareSupply || '0'),
+                    balanceA: BigInt(data.pool.balance_a || '0'),
+                    balanceB: BigInt(data.pool.balance_b || '0'),
+                  });
+                  return { amountA: amounts.amountA.toString(), amountB: amounts.amountB.toString(), assetA: data.assetA, assetB: data.assetB, fiat: null as number | null, estimatedFromOneSide: false };
+                })();
+                return <p className="muted" data-testid="pool-v2-detail-value">{t('对应资产', 'Underlying')} {formatPoolShareAmounts(fallback)} · {t('估算价值', 'Estimated value')} {formatMoney(fallback.fiat, s.currency)}{fallback.estimatedFromOneSide ? ` · ${t('仅一侧有价格，按 50/50 估算', 'Only one side is priced; estimated 50/50')}` : ''}</p>;
+              })()}
+              </div></div>
+              <CapsuleTabs value={heldMode} onChange={setHeldMode} items={[['deposit', t('注资', 'Deposit')], ['withdraw', t('撤资', 'Withdraw')]]} />
+              {heldMode === 'deposit' ? (
+                <div className="stack">
+                  <p className="small muted">{t('可用余额', 'Available')} {formatAmount(data.balanceA, data.assetA.precision)} {data.assetA.symbol} · {formatAmount(data.balanceB, data.assetB.precision)} {data.assetB.symbol}</p>
+                  <AmountField label={data.assetA.symbol} value={aStr} onChange={onA} unit={data.assetA.symbol} icon={data.assetA.symbol} testid="pool-amount-a" />
+                  <PercentRow testidPrefix="pool-amount-a-pct" onPick={(n) => fillPct('A', n)} />
+                  <AmountField label={data.assetB.symbol} value={bStr} onChange={onB} unit={data.assetB.symbol} icon={data.assetB.symbol} testid="pool-amount-b" />
+                  <PercentRow testidPrefix="pool-amount-b-pct" onPick={(n) => fillPct('B', n)} />
+                  {short ? <div className="banner bad">{t('余额不足', 'Insufficient balance')}</div> : null}
+                </div>
+              ) : (
+                <div className="stack">
+                  <AmountField label={t('撤出份额', 'Shares to withdraw')} value={shareStr} onChange={setShare} unit={data.share.symbol} icon={data.share.symbol} testid="pool-shares" />
+                  <PercentRow testidPrefix="pool-shares-pct" onPick={fillSharePct} />
+                </div>
+              )}
+              {err ? <div className="banner bad">{err}</div> : null}
+              <ProposeToggle />
+              <ChainIdNote id={data.pool.id} />
+            </>
+          ) : <p className="muted">{t('正在读取流动池…', 'Loading pool…')}</p>}
+        </div>
+      </ActionDrawer>
     </div>
   );
 }

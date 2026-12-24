@@ -23,6 +23,7 @@ import { PrefsMenu } from './components/PrefsMenu';
 import { CommandPalette, usePaletteHotkey } from './components/CommandPalette';
 import { EmptyGuide } from './components/EmptyGuide';
 import { ToastHost } from './components/ToastHost';
+import { ConfirmHost } from './components/ConfirmHost';
 
 const INLINE_PROPOSE_SECTIONS = new Set(['pools', 'credit', 'flash', 'orders']);
 
@@ -30,7 +31,6 @@ export function App() {
   const t = useT();
   const { lang } = useLang();
   const s = useSession();
-  const [q, setQ] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => readSideCollapsed());
   const [groups, setGroups] = useState(() => readNavGroupOpen());
@@ -90,6 +90,8 @@ export function App() {
   const shortcut = useMemo(() => paletteShortcutLabel(), []);
   const txPage = !!s.viewed && s.route.section !== 'overview' && s.route.section !== 'proposals' && s.route.section !== 'activity';
   const pageHasInlinePropose = INLINE_PROPOSE_SECTIONS.has(s.route.section);
+  const readonly = !!(s.viewed && !s.canSign);
+  const accountName = s.connected?.name ?? s.viewed?.name ?? '';
 
   return (
     <div className={`shell ${collapsed ? 'side-collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''}`} data-testid="manage-app">
@@ -117,28 +119,34 @@ export function App() {
             </div>
           );
         })}
-        <div className="side-foot">{t('页面不接触私钥。每笔交易都在扩展里确认。', 'This page never sees private keys. Every transaction is confirmed in the extension.')}</div>
       </aside>
       <div className="main">
         <header className="top">
           <button type="button" className="icon-btn menu-btn" data-testid="menu-btn" title={t('打开菜单', 'Open menu')} onClick={() => setDrawerOpen(true)}>
             <Icon name="menu" size={18} />
           </button>
-          <form className="search" onSubmit={(e) => { e.preventDefault(); void s.setAccountQuery(q); }}>
+          <button type="button" className="search-trigger" data-testid="command-palette-btn" title={t('搜索账户或功能', 'Search accounts or pages')} onClick={openPalette}>
             <Icon name="search" size={16} />
-            <input data-testid="account-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('搜索账户名或 1.2.x', 'Search account name or 1.2.x')} />
-            <button type="button" className="search-kbd" data-testid="command-palette-btn" title={t('打开快捷命令', 'Open command palette')} onClick={openPalette}>{shortcut}</button>
-          </form>
+            <span className="search-trigger-label">{t('搜索账户或功能', 'Search accounts or pages')}</span>
+            <kbd>{shortcut}</kbd>
+          </button>
           <div className="top-right">
             <ChainStatus />
             <PrefsMenu />
-            {s.viewed && (!s.connected || s.connected.id !== s.viewed.id) ? (
+            {accountName ? (
+              <button type="button" className="capsule account-switch" data-testid={s.connected ? 'connected-account' : 'viewed-account'} onClick={openPalette}>
+                <AccountAvatar name={accountName} size={22} />
+                <span>{accountName}</span>
+                {readonly ? <span className="readonly-badge" data-testid="readonly-badge">{t('只读', 'Read-only')}</span> : null}
+              </button>
+            ) : s.viewed ? (
               <span className="capsule viewed-account" data-testid="viewed-account">
                 <AccountAvatar name={s.viewed.name} size={22} />
                 <span>{s.viewed.name}</span>
+                {readonly ? <span className="readonly-badge" data-testid="readonly-badge">{t('只读', 'Read-only')}</span> : null}
               </span>
             ) : null}
-            {s.connected ? <span className="capsule" data-testid="connected-account"><AccountAvatar name={s.connected.name} size={22} />{s.connected.name}</span> : (
+            {s.connected ? null : (
               <button type="button" className={`connect ${s.walletStatus === 'detecting' ? 'connect-wait' : ''}`} data-testid="connect-wallet" disabled={s.walletStatus !== 'ready' || s.connecting} onClick={() => void s.connect()}>
                 {s.walletStatus === 'detecting' ? t('检测钱包…', 'Checking wallet…') : s.walletStatus === 'none' ? t('未安装扩展', 'Wallet not installed') : t('连接钱包', 'Connect wallet')}
               </button>
@@ -146,9 +154,6 @@ export function App() {
           </div>
         </header>
         <div className="content">
-          {s.walletStatus === 'none' ? <div className="banner" data-testid="readonly-banner">{t('未安装小熊钱包。当前为只读查看，不能签名。', 'CubWallet is not installed. This page is read-only and cannot sign.')}</div> : null}
-          {s.walletStatus === 'ready' && !s.connected && s.viewed ? <div className="banner" data-testid="readonly-banner">{t('尚未连接钱包。当前为只读查看，连接后才能签名。', 'Wallet is not connected. This page is read-only until you connect.')}</div> : null}
-          {s.connected && s.viewed && s.connected.id !== s.viewed.id ? <div className="banner" data-testid="readonly-banner">{t('正在查看其他账户，当前为只读。', 'Viewing another account. This page is read-only.')}</div> : null}
           {s.walletNetwork && s.walletNetwork !== s.network ? <div className="banner" data-testid="network-mismatch">{t('钱包当前网络与本页不一致。页面继续使用网址中的网络，签名已暂停。请在钱包中切换到相同网络。', 'The wallet network differs from this page. The page keeps the network in the URL and signing is paused. Switch the wallet to the same network.')}</div> : null}
           {s.chainError ? <div className="banner bad">{s.chainError}</div> : null}
           {s.lookupError ? <div className="banner bad">{s.lookupError}</div> : null}
@@ -162,6 +167,7 @@ export function App() {
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <ToastHost />
+      <ConfirmHost />
     </div>
   );
 }

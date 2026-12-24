@@ -111,7 +111,7 @@ describe('manage activity labels and readonly chrome', () => {
   it('keeps a single readonly banner and a detecting wallet button', () => {
     const app = read('../apps/manage/src/App.tsx');
     expect(app).toContain('检测钱包…');
-    expect(app).toContain('readonly-banner');
+    expect(app).toContain('readonly-badge');
     expect(app).not.toContain('未检测到小熊钱包');
     const propose = read('../apps/manage/src/components/propose.tsx');
     expect(propose).toContain('proposeToggleVisible');

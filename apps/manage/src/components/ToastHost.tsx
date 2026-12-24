@@ -22,7 +22,7 @@ export function ToastHost() {
         id: 'tx-progress',
         kind: 'pending',
         sticky: true,
-        title: s.txNote ? t('交易已广播，正在等待链上确认…', 'Transaction broadcast. Waiting for chain confirmation…') : t('等待扩展确认', 'Waiting for extension confirmation'),
+        title: s.txNote ? t('交易已广播，正在等待链上确认…', 'Transaction broadcast. Waiting for chain confirmation…') : t('等待签名', 'Waiting for signature'),
         detail: s.txNote ?? undefined,
         txid: s.txNote ?? undefined,
         href: s.txNote ? explorerTxUrl(s.network, s.txNote) : null,
@@ -71,7 +71,7 @@ export function ToastHost() {
             {item.txid || item.href ? (
               <div className="toast-actions">
                 {item.txid ? <button type="button" className="ghost" data-testid="toast-copy-txid" onClick={() => void copyTxid(item.txid!)}>{t('复制 txid', 'Copy txid')}</button> : null}
-                {item.href ? <a className="ghost" data-testid="toast-explorer" href={item.href} target="_blank" rel="noopener noreferrer">{t('区块浏览器', 'Explorer')}</a> : null}
+                {item.href ? <a className="ghost" data-testid="toast-explorer" href={item.href} target="_blank" rel="noopener noreferrer">{t('查看交易', 'View transaction')}</a> : null}
               </div>
             ) : null}
           </div>

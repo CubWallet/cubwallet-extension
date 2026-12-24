@@ -10,19 +10,20 @@ import {
   parseVestingWithdrawAmount,
   vestingAmountIssue,
   vestingNowSec,
+  vestingPercentAmountText,
   vestingProgress,
   vestingSubmitDisabled,
   vestingTypeLine,
   vestingWithdrawBlockedReason,
   visibleVestingRows,
 } from '../lib/vesting-ui';
-import { AmountField, AssetIcon, SubmitHint, useSubmitText } from './ui';
+import { AmountField, AssetIcon, ChainIdNote, ConnectSubmit, HelpTip, PercentRow, SubmitHint } from './ui';
 import { ProposeToggle } from './propose';
+import { ActionDrawer } from './ActionDrawer';
 
 export function VestingBalancesCard() {
   const t = useT();
   const s = useSession();
-  const submitText = useSubmitText(t('提取到当前账户', 'Withdraw to this account'));
   const [book, setBook] = useState<VestingBook | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [pick, setPick] = useState('');
@@ -80,6 +81,8 @@ export function VestingBalancesCard() {
     setErr(null);
   };
 
+  const closeDrawer = () => { setPick(''); setAmount(''); setErr(null); };
+
   const submit = async () => {
     if (!s.viewed || !row) return;
     setBusy(true); setErr(null);
@@ -88,8 +91,7 @@ export function VestingBalancesCard() {
       if (withdrawable <= 0n) throw new Error(t('当前可提取为 0，暂时不能领取。', 'Nothing can be withdrawn now.'));
       const raw = parseVestingWithdrawAmount(amount, row.precision, withdrawable);
       await s.sign([buildVestingWithdrawOp(s.viewed.id, row.id, raw.toString(), row.assetId)]);
-      setPick('');
-      setAmount('');
+      closeDrawer();
     } catch (e) {
       setErr(shownError(e, t));
     } finally {
@@ -100,10 +102,9 @@ export function VestingBalancesCard() {
   return (
     <section className="card" data-testid="overview-vesting" id="overview-vesting">
       <div className="page-head">
-        <h2>{t('锁仓余额', 'Vesting balances')}</h2>
+        <h2 className="page-title-row">{t('锁仓余额', 'Vesting balances')}<HelpTip text={t('可提取数量按链上规则和当前链上时间计算。提取后资金进入当前账户的可用余额。', 'Withdrawable amounts follow chain rules and chain time. Withdrawn funds go to this account’s available balance.')} /></h2>
         <span className="muted">{rows.length} {t('笔', '')}</span>
       </div>
-      <p className="small muted">{t('可提取数量按链上规则和当前链上时间计算。提取后资金进入当前账户的可用余额。', 'Withdrawable amounts follow chain rules and chain time. Withdrawn funds go to this account’s available balance.')}</p>
       {book?.note.error && !book.note.unsupported ? <div className="banner">{book.note.error}</div> : null}
       <div className="vesting-list" data-testid="overview-vesting-list">
         {rows.map((item) => {
@@ -118,7 +119,6 @@ export function VestingBalancesCard() {
                 <AssetIcon symbol={item.symbol} />
                 <div className="vesting-main">
                   <div className="row-title">{t(type.zh, type.en)} · {item.symbol}</div>
-                  <div className="row-sub">{item.id}</div>
                   <div className="row-sub" data-testid="overview-vesting-progress">{t(progress.zh, progress.en)}</div>
                 </div>
                 <div className="vesting-amts">
@@ -127,34 +127,88 @@ export function VestingBalancesCard() {
                 </div>
                 <div className="vesting-bar" aria-hidden="true"><span style={{ width: `${Math.round(progress.ratio * 100)}%` }} /></div>
               </button>
-              {open ? (
-                <VestingWithdrawForm
-                  row={item}
-                  amount={amount}
-                  setAmount={setAmount}
-                  nowSec={nowSec}
-                  busy={busy}
-                  err={err}
-                  submitText={submitText}
-                  onSubmit={() => void submit()}
-                />
-              ) : null}
             </div>
           );
         })}
       </div>
+      <ActionDrawer
+        open={!!row}
+        title={t('提取锁仓余额', 'Withdraw vesting balance')}
+        onClose={closeDrawer}
+        testid="overview-vesting-drawer"
+        footer={row ? (
+          <VestingWithdrawFooter
+            row={row}
+            amount={amount}
+            nowSec={nowSec}
+            busy={busy}
+            onSubmit={() => void submit()}
+          />
+        ) : null}
+      >
+        {row ? (
+          <VestingWithdrawForm
+            row={row}
+            amount={amount}
+            setAmount={setAmount}
+            nowSec={nowSec}
+            err={err}
+          />
+        ) : null}
+      </ActionDrawer>
     </section>
   );
 }
 
-function VestingWithdrawForm({ row, amount, setAmount, nowSec, busy, err, submitText, onSubmit }: {
+function VestingWithdrawForm({ row, amount, setAmount, nowSec, err }: {
   row: VestingRowView;
   amount: string;
   setAmount: (v: string) => void;
   nowSec: number;
-  busy: boolean;
   err: string | null;
-  submitText: string;
+}) {
+  const t = useT();
+  const withdrawable = BigInt(row.withdrawable);
+  const blocked = vestingWithdrawBlockedReason(withdrawable, row.policy, BigInt(row.total), nowSec);
+  const type = vestingTypeLine(row.kind, row.policy);
+
+  return (
+    <div className="vesting-form stack" data-testid="overview-vesting-form">
+      <div className="hero-id">
+        <AssetIcon symbol={row.symbol} />
+        <div>
+          <div className="row-title">{t(type.zh, type.en)} · {row.symbol}</div>
+          <div className="row-sub">{t('当前可提取', 'Withdrawable now')} {formatAmount(row.withdrawable, row.precision)} {row.symbol}</div>
+        </div>
+      </div>
+      <AmountField
+        label={t('提取数量', 'Amount to withdraw')}
+        value={amount}
+        onChange={setAmount}
+        unit={row.symbol}
+        icon={row.symbol}
+        testid="overview-vesting-amount"
+        hint={t(`可用 ${formatAmount(row.withdrawable, row.precision)} ${row.symbol}`, `Available ${formatAmount(row.withdrawable, row.precision)} ${row.symbol}`)}
+      />
+      <PercentRow
+        testidPrefix="overview-vesting-pct"
+        maxTestid="overview-vesting-max"
+        disabled={withdrawable <= 0n}
+        onPick={(pct) => setAmount(pct >= 100 ? maxVestingAmountText(row.withdrawable, row.precision) : vestingPercentAmountText(row.withdrawable, row.precision, pct))}
+      />
+      <ProposeToggle />
+      {blocked ? <p className="small muted" data-testid="overview-vesting-blocked">{t(blocked.zh, blocked.en)}</p> : null}
+      {err ? <div className="banner bad" data-testid="overview-vesting-error">{err}</div> : null}
+      <ChainIdNote id={row.id} />
+    </div>
+  );
+}
+
+function VestingWithdrawFooter({ row, amount, nowSec, busy, onSubmit }: {
+  row: VestingRowView;
+  amount: string;
+  nowSec: number;
+  busy: boolean;
   onSubmit: () => void;
 }) {
   const t = useT();
@@ -162,40 +216,14 @@ function VestingWithdrawForm({ row, amount, setAmount, nowSec, busy, err, submit
   const withdrawable = BigInt(row.withdrawable);
   const blocked = vestingWithdrawBlockedReason(withdrawable, row.policy, BigInt(row.total), nowSec);
   const amountIssue = blocked ? null : vestingAmountIssue(amount, row.precision, withdrawable);
-  const disabled = vestingSubmitDisabled({ canSign: s.canSign, busy, withdrawable, amount, precision: row.precision });
-  const hint = !s.canSign ? s.signHint
-    : amountIssue ? t(amountIssue.zh, amountIssue.en)
-    : null;
-
+  const disabled = vestingSubmitDisabled({ canSign: true, busy, withdrawable, amount, precision: row.precision });
+  const hint = amountIssue ? t(amountIssue.zh, amountIssue.en) : null;
   return (
-    <div className="vesting-form stack" data-testid="overview-vesting-form">
-      <div className="vesting-amount-row">
-        <AmountField
-          label={t('提取数量', 'Amount to withdraw')}
-          value={amount}
-          onChange={setAmount}
-          unit={row.symbol}
-          icon={row.symbol}
-          testid="overview-vesting-amount"
-          hint={t(`最多 ${formatAmount(row.withdrawable, row.precision)} ${row.symbol}`, `At most ${formatAmount(row.withdrawable, row.precision)} ${row.symbol}`)}
-        />
-        <button
-          type="button"
-          className="ghost"
-          data-testid="overview-vesting-max"
-          disabled={withdrawable <= 0n}
-          onClick={() => setAmount(maxVestingAmountText(row.withdrawable, row.precision))}
-        >{t('最大', 'Max')}</button>
-      </div>
-      <ProposeToggle />
-      <div className="actions">
-        <button type="button" className="primary" data-testid="overview-vesting-submit" disabled={disabled} onClick={onSubmit}>
-          {busy ? t('等待钱包确认…', 'Waiting for wallet…') : submitText}
-        </button>
-      </div>
+    <>
+      <ConnectSubmit testid="overview-vesting-submit" disabled={disabled} busy={busy} onClick={onSubmit}>
+        {t('提取到当前账户', 'Withdraw to this account')}
+      </ConnectSubmit>
       <SubmitHint hint={hint} />
-      {blocked ? <p className="small muted" data-testid="overview-vesting-blocked">{t(blocked.zh, blocked.en)}</p> : null}
-      {err ? <div className="banner bad" data-testid="overview-vesting-error">{err}</div> : null}
-    </div>
+    </>
   );
 }

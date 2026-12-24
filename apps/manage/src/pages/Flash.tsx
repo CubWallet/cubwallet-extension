@@ -97,7 +97,7 @@ export function FlashPage() {
   const signDelete = async (row: Fund) => {
     if (!s.viewed) return;
     if (row.owner !== s.viewed.id) { setErr(t('只有资金池所有者可以删除', 'Only the fund owner can delete it')); return; }
-    if (!confirmAction(t('确认删除这个资金池？余额会退回所有者。', 'Delete this fund? The balance returns to the owner.'))) return;
+    if (!(await confirmAction(t('确认删除这个资金池？余额会退回所有者。', 'Delete this fund? The balance returns to the owner.'), { danger: true }))) return;
     setBusy(true); setErr(null);
     try { await s.sign([['samet_fund_delete', { fee: FEE, owner_account: s.viewed.id, fund_id: row.id, extensions: [] }]]); }
     catch (e) { setErr((e as Error).message); }
@@ -150,7 +150,7 @@ export function FlashPage() {
                 <AssetIcon symbol={f.symbol ?? 'BTS'} />
                 <div>
                   <div className="row-title">{f.symbol ?? f.assetId}</div>
-                  <div className="row-sub">{f.id} · {t('余额', 'Balance')} {formatAmount(f.balance, f.precision ?? 0)} {f.symbol ?? ''} · {t('费率', 'Fee')} {feeRatePercent(f.feeRate)}</div>
+                  <div className="row-sub">{t('余额', 'Balance')} {formatAmount(f.balance, f.precision ?? 0)} {f.symbol ?? ''} · {t('费率', 'Fee')} {feeRatePercent(f.feeRate)}</div>
                 </div>
               </div>
               <div className="row-actions">
@@ -184,7 +184,7 @@ export function FlashPage() {
       ) : null}
       {kind === 'test' ? (
         <section className="card stack">
-          <TextField label={t('搜索资金池', 'Search funds')} value={query} onChange={setQuery} placeholder="BTS / 1.20.x" />
+          <TextField label={t('搜索资金池', 'Search funds')} value={query} onChange={setQuery} placeholder={t('输入资产名称或所有者', 'Type an asset name or owner')} />
           <p className="small muted">{loading ? t('正在加载全部资金池…', 'Loading every fund…') : t(`共 ${funds.length} 个资金池`, `${funds.length} funds`)}</p>
           <div className="picker" data-testid="flash-fund">
             {shownTest.map((f) => (
@@ -193,7 +193,7 @@ export function FlashPage() {
                 <AssetIcon symbol={f.symbol ?? 'BTS'} />
                 <div>
                   <div className="row-title">{f.symbol ?? f.assetId}</div>
-                  <div className="row-sub">{f.id} · {t('所有者', 'Owner')} {ownerNames[f.owner] || f.owner} ({f.owner}) · {t('余额', 'Balance')} {formatAmount(f.balance, f.precision ?? 0)} {f.symbol ?? ''} · {t('费率', 'Fee')} {feeRatePercent(f.feeRate)}</div>
+                  <div className="row-sub">{t('所有者', 'Owner')} {ownerNames[f.owner] || f.owner} · {t('余额', 'Balance')} {formatAmount(f.balance, f.precision ?? 0)} {f.symbol ?? ''} · {t('费率', 'Fee')} {feeRatePercent(f.feeRate)}</div>
                 </div>
               </button>
             ))}

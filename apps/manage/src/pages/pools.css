@@ -8,6 +8,8 @@
 .pool-table td, .grid-preview td, .grid-preview th { white-space: nowrap; }
 .pool-table th { color: var(--muted); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .pool-table tbody tr { cursor: pointer; }
+.pool-row-action { color: var(--accent); font-weight: 650; padding: 6px 8px; border-radius: 10px; white-space: nowrap; }
+.pool-row-action:hover { background: var(--accent-soft); }
 .pool-table tbody tr:nth-child(even) { background: var(--surface-2); }
 .pool-table tbody tr:hover, .pool-table tbody tr.on { background: var(--accent-soft); }
 .pool-pair { display: flex; align-items: center; gap: 10px; }
@@ -89,7 +91,7 @@
 .range-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #3d6bff, #7aa2ff); }
 .range-marker { position: absolute; top: -4px; width: 4px; height: 18px; margin-left: -2px; border-radius: 4px; background: var(--ink); }
 .pct-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.pct-row .ghost.on { background: var(--ink); color: #fff; }
+.pct-row .ghost.on { background: var(--accent-soft); color: var(--accent); }
 .live-bar { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; }
 .live-bar .ghost { padding: 6px 10px; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #c5cad3; }

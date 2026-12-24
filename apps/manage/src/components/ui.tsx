@@ -8,6 +8,8 @@ import { useT } from '../lib/i18n';
 import { localTimeZoneLabel } from '../lib/local-time';
 import { useSession } from '../lib/session';
 import { isGlobalReadonlyHint } from '../lib/display';
+import { confirmAction as confirmActionAsync } from '../lib/confirm';
+import { useToast } from '../lib/toast-provider';
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const d = PATHS[name] ?? PATHS.info;
@@ -97,8 +99,89 @@ export function SubmitHint({ hint }: { hint?: string | null }) {
   return <p className="small muted" data-testid="submit-hint">{hint}</p>;
 }
 
-export function confirmAction(message: string): boolean {
-  return window.confirm(message);
+export function confirmAction(message: string, opts?: { title?: string; danger?: boolean; confirmLabel?: string; cancelLabel?: string }): Promise<boolean> {
+  return confirmActionAsync({ message, ...opts });
+}
+
+export function HelpTip({ text }: { text: string }) {
+  return <span className="help-tip" title={text} aria-label={text} tabIndex={0}>ⓘ</span>;
+}
+
+export function PercentRow({ onPick, testidPrefix, disabled, maxTestid }: { onPick: (pct: number) => void; testidPrefix?: string; disabled?: boolean; maxTestid?: string }) {
+  const t = useT();
+  return (
+    <div className="pct-row">
+      {[25, 50, 75, 100].map((n) => (
+        <button key={n} type="button" className="ghost" data-testid={n === 100 && maxTestid ? maxTestid : (testidPrefix ? `${testidPrefix}-${n}` : undefined)} disabled={disabled} onClick={() => onPick(n)}>
+          {n === 100 ? t('最大', 'Max') : `${n}%`}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function ChainIdNote({ id, label }: { id: string; label?: string }) {
+  const t = useT();
+  const toast = useToast();
+  return (
+    <div className="chain-id-note" data-testid="chain-id-note">
+      <span className="muted small">{label ?? t('链上编号', 'On-chain id')}</span>
+      <code>{id}</code>
+      <button type="button" className="copy-btn" data-testid="chain-id-copy" onClick={() => {
+        void navigator.clipboard.writeText(id).then(
+          () => toast.push({ kind: 'ok', title: t('已复制编号', 'Id copied') }),
+          () => toast.push({ kind: 'bad', title: t('复制失败', 'Copy failed') }),
+        );
+      }}>{t('复制', 'Copy')}</button>
+    </div>
+  );
+}
+
+export function ConnectSubmit({
+  disabled, busy, onClick, children, testid, className,
+}: {
+  disabled?: boolean;
+  busy?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+  testid?: string;
+  className?: string;
+}) {
+  const t = useT();
+  const s = useSession();
+  const toast = useToast();
+  if (!s.canSign) {
+    const install = s.walletStatus === 'none';
+    return (
+      <button
+        type="button"
+        className={`primary connect-cta ${className ?? ''}`.trim()}
+        data-testid={testid}
+        onClick={() => {
+          if (install) {
+            toast.push({ kind: 'info', title: t('请先安装小熊钱包扩展', 'Install the CubWallet extension first') });
+            return;
+          }
+          if (s.connected && s.viewed && s.connected.id !== s.viewed.id) {
+            toast.push({ kind: 'info', title: t('正在查看其他账户。请切回已连接账户后再操作。', 'You are viewing another account. Switch back to the connected account to continue.') });
+            return;
+          }
+          if (s.walletNetwork && s.walletNetwork !== s.network) {
+            toast.push({ kind: 'info', title: t('请先在钱包中切换到本页网络。', 'Switch the wallet to this page’s network first.') });
+            return;
+          }
+          void s.connect();
+        }}
+      >
+        {install ? t('安装扩展后操作', 'Install the extension to continue') : t('连接钱包后操作', 'Connect wallet to continue')}
+      </button>
+    );
+  }
+  return (
+    <button type="button" className={`primary ${className ?? ''}`.trim()} data-testid={testid} disabled={!!disabled || !!busy} onClick={onClick}>
+      {busy ? t('等待钱包确认…', 'Waiting for wallet…') : children}
+    </button>
+  );
 }
 
 export function TextField({ label, value, onChange, testid, placeholder }: { label: string; value: string; onChange: (v: string) => void; testid?: string; placeholder?: string }) {
@@ -161,16 +244,16 @@ export function AssetPickerField({ label, value, onChange, testid, exclude }: {
     <div className="amount-field">
       <span className="amount-label">{label}</span>
       <button type="button" className="asset-pick" data-testid={testid} onClick={() => setOpen((v) => !v)}>
-        {value ? <><AssetIcon symbol={value.symbol} size={28} /><b>{value.symbol}</b><span className="muted">{value.id}</span></> : <span className="muted">{t('选择资产', 'Choose an asset')}</span>}
+        {value ? <><AssetIcon symbol={value.symbol} size={28} /><b>{value.symbol}</b></> : <span className="muted">{t('选择资产', 'Choose an asset')}</span>}
       </button>
       {open ? (
         <div className="asset-pick-panel">
-          <TextField label={t('搜索资产', 'Search assets')} value={q} onChange={setQ} placeholder="BTS / CNY / 1.3.x" />
+          <TextField label={t('搜索资产', 'Search assets')} value={q} onChange={setQ} placeholder={t('输入资产名称，如 BTS 或 CNY', 'Type an asset name, such as BTS or CNY')} />
           <div className="picker">
             {hits.map((a) => (
               <button key={a.id} type="button" className={`pick-row ${value?.id === a.id ? 'on' : ''}`} onClick={() => { onChange(a); setOpen(false); setQ(''); }}>
                 <AssetIcon symbol={a.symbol} />
-                <div><div className="row-title">{a.symbol}</div><div className="row-sub">{a.id}</div></div>
+                <div><div className="row-title">{a.symbol}</div></div>
               </button>
             ))}
           </div>
