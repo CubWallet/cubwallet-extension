@@ -156,6 +156,6 @@ describe('manage dual-mode build and background wiring', () => {
     expect(manifest.permissions).toEqual(['storage', 'alarms', 'idle', 'notifications']);
     expect(manifest.host_permissions).toEqual(['http://34.182.28.26/*']);
     expect(manifest.key.length).toBeGreaterThan(100);
-    expect(manifest.version).toBe('0.62.0');
+    expect(manifest.version).toBe('0.63.0');
   });
 });
