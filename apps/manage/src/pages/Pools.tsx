@@ -193,6 +193,10 @@ export function PoolsPage() {
     const text = percentAmountText(raw, asset.precision, pct);
     if (field === 'A') onA(text); else onB(text);
   };
+  const fillSharePct = (pct: number) => {
+    if (!data) return;
+    setShare(percentAmountText(data.userShares, data.share.precision, pct));
+  };
 
   const submitLp = async () => {
     if (!s.viewed || !data) return;
@@ -377,7 +381,10 @@ export function PoolsPage() {
                   {short ? <div className="banner bad">{t('余额不足', 'Insufficient balance')}</div> : null}
                 </div>
               ) : (
-                <AmountField label={t('撤出份额', 'Shares to withdraw')} value={shareStr} onChange={setShare} unit={data.share.symbol} icon={data.share.symbol} testid="pool-shares" />
+                <div className="stack">
+                  <AmountField label={t('撤出份额', 'Shares to withdraw')} value={shareStr} onChange={setShare} unit={data.share.symbol} icon={data.share.symbol} testid="pool-shares" />
+                  <div className="pct-row">{[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`pool-shares-pct-${n}`} onClick={() => fillSharePct(n)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}</div>
+                </div>
               )}
               {err ? <div className="banner bad">{err}</div> : null}
               <div className="actions">

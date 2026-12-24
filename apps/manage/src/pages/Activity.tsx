@@ -4,6 +4,7 @@ import {
   ACTIVITY_FILTERS, activityCsv, downloadText, explorerBlockUrl, explorerTxUrl, filterActivity,
   loadActivityPage, mergeActivityRefresh, type ActivityKind, type ActivityRow,
 } from '../lib/activity';
+import { attachTxids, lookupActivityTxids, shortTxid } from '../lib/activity-es';
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 
@@ -17,8 +18,18 @@ export function ActivityPage() {
   const [kind, setKind] = useState<ActivityKind>('all');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState('');
   const pagedRef = useRef(false);
   const viewedRef = useRef('');
+
+  const fillTxids = (pageRows: ActivityRow[]) => {
+    const missing = pageRows.filter((row) => !row.trxId).map((row) => row.id);
+    if (!missing.length) return;
+    void lookupActivityTxids({ network: s.network, opIds: missing }).then((txids) => {
+      if (!Object.keys(txids).length) return;
+      setRows((cur) => attachTxids(cur, txids));
+    });
+  };
 
   const reload = (before: number | null, append: boolean) => {
     if (!s.viewed) { setRows([]); setNext(null); return; }
@@ -26,6 +37,7 @@ export function ActivityPage() {
     void loadActivityPage(s.viewed.id, before).then((page) => {
       setRows((cur) => append ? [...cur, ...page.rows] : page.rows);
       setNext(page.next);
+      fillTxids(page.rows);
     }, (e) => setErr((e as Error).message)).finally(() => setBusy(false));
   };
 
@@ -37,6 +49,7 @@ export function ActivityPage() {
     if (pagedRef.current && !accountChanged) {
       void loadActivityPage(s.viewed.id, null).then((page) => {
         setRows((cur) => mergeActivityRefresh(cur, page.rows));
+        fillTxids(page.rows);
       }, (e) => setErr((e as Error).message));
       return;
     }
@@ -44,6 +57,13 @@ export function ActivityPage() {
   }, [s.viewed?.id, s.network, s.refreshKey]);
 
   const shown = useMemo(() => filterActivity(rows, kind), [rows, kind]);
+
+  const copyTxid = (txid: string) => {
+    void navigator.clipboard.writeText(txid).then(() => {
+      setCopied(txid);
+      window.setTimeout(() => setCopied((cur) => (cur === txid ? '' : cur)), 1500);
+    }).catch(() => {});
+  };
 
   return (
     <div className="stack" data-testid="page-activity">
@@ -69,6 +89,7 @@ export function ActivityPage() {
                   <th>{t('类型', 'Type')}</th>
                   <th>{t('摘要', 'Summary')}</th>
                   <th>{t('区块', 'Block')}</th>
+                  <th>{t('交易 ID', 'Txid')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -85,7 +106,14 @@ export function ActivityPage() {
                       </td>
                       <td>
                         {blockUrl ? <a href={blockUrl} target="_blank" rel="noreferrer">{row.blockNum}</a> : <span>{row.blockNum}{s.network === 'testnet' ? ` · ${t('测试网', 'testnet')}` : ''}</span>}
-                        {txUrl ? <> · <a href={txUrl} target="_blank" rel="noreferrer">{t('交易', 'Tx')}</a></> : null}
+                      </td>
+                      <td>
+                        {row.trxId ? (
+                          <span className="activity-txid" data-testid="activity-txid">
+                            {txUrl ? <a href={txUrl} target="_blank" rel="noreferrer" title={row.trxId}>{shortTxid(row.trxId)}</a> : <span title={row.trxId}>{shortTxid(row.trxId)}</span>}
+                            <button type="button" className="ghost" data-testid="activity-txid-copy" onClick={() => copyTxid(row.trxId!)}>{copied === row.trxId ? t('已复制', 'Copied') : t('复制', 'Copy')}</button>
+                          </span>
+                        ) : <span className="muted">—</span>}
                       </td>
                     </tr>
                   );

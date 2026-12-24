@@ -16,6 +16,7 @@ import {
   sliderFromTcr, syncAfterCollateralChange, syncAfterDebtChange, syncAfterRatioChange, tabFromRouteMode,
   tcrExtensions, tcrFromSlider, type LockField,
 } from '../lib/smartcoin-form';
+import { shouldApplyRefreshDraft } from '../lib/draft-guard';
 
 type Tab = 'borrow' | 'settle' | 'bid';
 
@@ -64,6 +65,10 @@ export function StablecoinPage() {
   const [busy, setBusy] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [picked, setPicked] = useState(false);
+  const dirtyRef = React.useRef(false);
+  const formKeyRef = React.useRef('');
+  const forceReloadRef = React.useRef(true);
+  const markDirty = () => { dirtyRef.current = true; };
 
   const applyLinked = (next: { collateral: bigint; debt: bigint; ratioX1000: number }, m: SmartMarket | null) => {
     if (!m) return;
@@ -120,6 +125,12 @@ export function StablecoinPage() {
     if (!assetId) return;
     let alive = true;
     setErr(null);
+    const formKey = `${assetId}:${s.viewed?.id ?? ''}:${s.network}`;
+    const assetChanged = formKeyRef.current !== formKey;
+    formKeyRef.current = formKey;
+    const dirtyAtStart = dirtyRef.current;
+    const force = forceReloadRef.current;
+    forceReloadRef.current = false;
     void (async () => {
       const m = await loadSmartMarket(assetId);
       const full = s.viewed ? await loadFull(s.viewed.id) : {};
@@ -142,11 +153,16 @@ export function StablecoinPage() {
         debtAssetId: m.asset.id,
         mcr: m.mcr,
       });
-      setLock(seeded.lock);
-      setCol(formatTargetAmount(seeded.collateral, m.backing.precision));
-      setDebt(formatTargetAmount(seeded.debt, m.asset.precision));
-      setRatioX1000(seeded.ratioX1000);
-      setTcrSlider(sliderFromTcr(seeded.tcr));
+      if (shouldApplyRefreshDraft({
+        dirtyAtStart, dirtyNow: dirtyRef.current, accountChanged: false, assetChanged, force,
+      })) {
+        setLock(seeded.lock);
+        setCol(formatTargetAmount(seeded.collateral, m.backing.precision));
+        setDebt(formatTargetAmount(seeded.debt, m.asset.precision));
+        setRatioX1000(seeded.ratioX1000);
+        setTcrSlider(sliderFromTcr(seeded.tcr));
+        dirtyRef.current = false;
+      }
       if (s.viewed) {
         const waits = await loadPendingSettles(s.viewed.id, assetId).catch(() => [] as PendingSettleRow[]);
         if (!alive) return;
@@ -187,9 +203,10 @@ export function StablecoinPage() {
     setQuery('');
   };
 
-  const onLock = (field: LockField) => setLock(field);
+  const onLock = (field: LockField) => { markDirty(); setLock(field); };
 
   const onColChange = (value: string) => {
+    markDirty();
     setCol(value);
     if (!market) return;
     try {
@@ -200,6 +217,7 @@ export function StablecoinPage() {
   };
 
   const onDebtChange = (value: string) => {
+    markDirty();
     setDebt(value);
     if (!market) return;
     try {
@@ -210,6 +228,7 @@ export function StablecoinPage() {
   };
 
   const onRatioSlide = (mult: number) => {
+    markDirty();
     const nextRatio = Math.round(mult * 1000);
     setRatioX1000(nextRatio);
     if (!market) return;
@@ -220,6 +239,7 @@ export function StablecoinPage() {
 
   const onRepay = () => {
     if (!market) return;
+    markDirty();
     try {
       const typed = parseTargetAmount(debt, market.asset.precision);
       const currentDebt = typed > 0n ? typed : (pos ? asBig(pos.debt) : 0n);
@@ -230,6 +250,7 @@ export function StablecoinPage() {
 
   const onFillAll = () => {
     if (!market) return;
+    markDirty();
     try {
       applyLinked(applyFillAllShortcut(readLinked(market), pos ? asBig(pos.collateral) : 0n, asBig(backBal), lock, market.feed, market.asset.id), market);
     } catch (e) { setErr((e as Error).message); }
@@ -248,6 +269,7 @@ export function StablecoinPage() {
     setDebt(formatTargetAmount(seeded.debt, market.asset.precision));
     setRatioX1000(seeded.ratioX1000);
     setTcrSlider(sliderFromTcr(seeded.tcr));
+    dirtyRef.current = false;
     setErr(null);
   };
 
@@ -272,6 +294,8 @@ export function StablecoinPage() {
         delta_debt: { amount: deltaDebt.toString(), asset_id: market.asset.id },
         extensions: ext,
       }]]);
+      dirtyRef.current = false;
+      forceReloadRef.current = true;
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -284,6 +308,9 @@ export function StablecoinPage() {
       if (blocked) throw new Error(lang === 'en' ? blocked.en : blocked.zh);
       const amount = parseAmount(settleAmt, market.asset.precision);
       await s.sign([buildAssetSettle(s.viewed.id, market.asset.id, amount)]);
+      dirtyRef.current = false;
+      forceReloadRef.current = true;
+      setSettleAmt('');
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -302,6 +329,9 @@ export function StablecoinPage() {
         debt_covered: { amount: dDebt.toString(), asset_id: market.asset.id },
         extensions: [],
       }]]);
+      dirtyRef.current = false;
+      forceReloadRef.current = true;
+      setBidCol(''); setBidDebt('');
     } catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -444,6 +474,7 @@ export function StablecoinPage() {
               step={0.01}
               value={tcrSlider / 1000}
               onChange={(e) => {
+                markDirty();
                 const raw = Math.round(Number(e.target.value) * 1000);
                 setTcrSlider(raw <= 0 ? 0 : (tcrFromSlider(raw, market?.mcr ?? 1750) ?? 0));
               }}
@@ -474,7 +505,7 @@ export function StablecoinPage() {
           <h3>{t('强制清算', 'Force settle')}</h3>
           <p className="muted">{t('清算是持有人发起的强制清算，只有智能币支持。', 'Settle is holder-initiated force settlement. Only smartcoins support it.')}</p>
           <div className="stack" style={{ marginTop: 16 }}>
-            <AmountField label={t('清算数量', 'Amount to settle')} value={settleAmt} onChange={setSettleAmt} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="settle-amount" hint={`${t('可用', 'Available')} ${market ? formatAmount(debtBal, market.asset.precision) : '0'}`} />
+            <AmountField label={t('清算数量', 'Amount to settle')} value={settleAmt} onChange={(v) => { markDirty(); setSettleAmt(v); }} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="settle-amount" hint={`${t('可用', 'Available')} ${market ? formatAmount(debtBal, market.asset.precision) : '0'}`} />
             {market && settleAmt ? <p className="small muted">{t('预计取回抵押', 'Estimated collateral')} {(() => { try { const p = estimateSettlePayout({ amount: parseAmount(settleAmt, market.asset.precision), debtAssetId: market.asset.id, globallySettled: market.globallySettled, offsetPercent: market.offsetPercent, feed: market.feed }); return p != null ? formatAmount(p.toString(), market.backing.precision) : '—'; } catch { return '—'; } })()} {market.backing.symbol}</p> : null}
             <h3>{t('待处理的强制清算', 'Pending force settlements')}</h3>
             <div className="stack" data-testid="settle-pending">
@@ -496,8 +527,8 @@ export function StablecoinPage() {
         <section className="card">
           <h3>{t('竞拍抵押物', 'Bid collateral')}</h3>
           <div className="stack" style={{ marginTop: 16 }}>
-            <AmountField label={t('抵押数量', 'Collateral amount')} value={bidCol} onChange={setBidCol} unit={market?.backing.symbol} icon={market?.backing.symbol} testid="smartcoin-col" />
-            <AmountField label={t('债务数量', 'Debt amount')} value={bidDebt} onChange={setBidDebt} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="smartcoin-debt" />
+            <AmountField label={t('抵押数量', 'Collateral amount')} value={bidCol} onChange={(v) => { markDirty(); setBidCol(v); }} unit={market?.backing.symbol} icon={market?.backing.symbol} testid="smartcoin-col" />
+            <AmountField label={t('债务数量', 'Debt amount')} value={bidDebt} onChange={(v) => { markDirty(); setBidDebt(v); }} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="smartcoin-debt" />
             {market && !market.globallySettled ? <p className="warn">{t('当前没有全局清算，不能竞价抵押。', 'There is no global settlement, so collateral cannot be bid.')}</p> : null}
             {err ? <div className="banner bad">{err}</div> : null}
             <div className="actions"><button type="button" className="primary" data-testid="smartcoin-submit" disabled={!s.canSign || busy || !market || !market.globallySettled} onClick={() => void submitBid()}>{busy ? t('等待钱包确认…', 'Waiting for wallet…') : settleSubmit}</button></div>

@@ -38,3 +38,12 @@ export function applyTicketShare(
   out.sort((a, b) => (b.fiat ?? -1) - (a.fiat ?? -1) || b.units - a.units);
   return { rows: out, total };
 }
+
+/** Asset tab lists spendable balances. Tickets and LP share assets belong in Positions. */
+export function overviewAssetHoldings<T extends { id: string }>(
+  rows: T[],
+  poolShareIds: Iterable<string>,
+): T[] {
+  const shares = poolShareIds instanceof Set ? poolShareIds : new Set(poolShareIds);
+  return rows.filter((row) => row.id !== 'tickets' && !shares.has(row.id));
+}

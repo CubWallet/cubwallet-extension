@@ -55,9 +55,18 @@ export function filterActivity<T extends { kind: ActivityKind }>(rows: T[], kind
   return rows.filter((row) => row.kind === kind);
 }
 
-export function mergeActivityRefresh<T extends { id: string }>(loaded: T[], latest: T[]): T[] {
+export function mergeActivityRefresh<T extends { id: string; trxId?: string }>(loaded: T[], latest: T[]): T[] {
+  const prev = new Map(loaded.map((row) => [row.id, row]));
+  const incoming = latest.map((row) => {
+    const old = prev.get(row.id);
+    return !row.trxId && old?.trxId ? { ...row, trxId: old.trxId } : row;
+  });
   const seen = new Set(loaded.map((row) => row.id));
-  return [...latest.filter((row) => !seen.has(row.id)), ...loaded];
+  const kept = loaded.map((row) => {
+    const next = incoming.find((item) => item.id === row.id);
+    return next?.trxId && !row.trxId ? { ...row, trxId: next.trxId } : row;
+  });
+  return [...incoming.filter((row) => !seen.has(row.id)), ...kept];
 }
 
 export function formatLocalTime(chainTime: string | undefined, timeZone?: string): string {
@@ -172,13 +181,15 @@ export function opTypeLabel(op: [number, Record<string, unknown>], zh: boolean):
 }
 
 export function explorerBlockUrl(network: 'mainnet' | 'testnet', blockNum: number): string | null {
-  if (network !== 'mainnet' || !Number.isInteger(blockNum) || blockNum <= 0) return null;
-  return `https://bitsharescan.deed.page/#/block/${blockNum}`;
+  if (!Number.isInteger(blockNum) || blockNum <= 0) return null;
+  if (network === 'testnet') return `https://bitsharescan.github.io/?network=testnet#/block/${blockNum}`;
+  return `https://bitsharescan.github.io/#/block/${blockNum}`;
 }
 
 export function explorerTxUrl(network: 'mainnet' | 'testnet', trxId: string | undefined): string | null {
-  if (network !== 'mainnet' || !trxId) return null;
-  return `https://bitsharescan.deed.page/#/tx/${trxId}`;
+  if (!trxId) return null;
+  if (network === 'testnet') return `https://bitsharescan.github.io/?network=testnet#/tx/${trxId}`;
+  return `https://bitsharescan.github.io/#/tx/${trxId}`;
 }
 
 export interface ActivityRow {
@@ -223,8 +234,8 @@ function csvCell(value: string): string {
 /** UTF-8 BOM CSV of the currently loaded and filtered rows. */
 export function activityCsv(rows: ActivityRow[], zh: boolean): string {
   const header = zh
-    ? ['时间', '操作类型', '摘要', '区块', '记录ID', '备注']
-    : ['Time', 'Type', 'Summary', 'Block', 'Record', 'Memo'];
+    ? ['时间', '操作类型', '摘要', '区块', '记录ID', '交易ID', '备注']
+    : ['Time', 'Type', 'Summary', 'Block', 'Record', 'Txid', 'Memo'];
   const lines = [header.map(csvCell).join(',')];
   for (const row of rows) {
     const memo = !row.memo.present ? '' : row.memo.encrypted ? (zh ? '含加密备注' : 'encrypted memo') : row.memo.text;
@@ -234,6 +245,7 @@ export function activityCsv(rows: ActivityRow[], zh: boolean): string {
       zh ? row.summaryZh : row.summaryEn,
       String(row.blockNum),
       row.id,
+      row.trxId ?? '',
       memo,
     ].map((v) => csvCell(String(v))).join(','));
   }

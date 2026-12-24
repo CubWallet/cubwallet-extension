@@ -825,7 +825,7 @@ export function increaseGridOperations(input: {
 export function previewDecrease(lockedA: string, lockedB: string, percent: number): {
   withdrawA: string; withdrawB: string; remainA: string; remainB: string;
 } {
-  if (!Number.isInteger(percent) || percent < 1 || percent > 99) throw new Error('提取比例须在 1% 到 99% 之间，全部退出请删除仓位');
+  if (!Number.isInteger(percent) || percent < 1 || percent > 100) throw new Error('提取比例须在 1% 到 100% 之间');
   const a = BigInt(rawOr(lockedA, '0'));
   const b = BigInt(rawOr(lockedB, '0'));
   const withdrawA = (a * BigInt(percent)) / 100n;

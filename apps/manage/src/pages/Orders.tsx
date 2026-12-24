@@ -17,7 +17,7 @@ export function OrdersPage() {
   const submitText = useSubmitText();
   const [rows, setRows] = useState<LiveOrder[]>([]);
   const [pair, setPair] = useState('all');
-  const [kind, setKind] = useState<OrderKindFilter>('all');
+  const [kind, setKind] = useState<OrderKindFilter>('plain');
   const [picked, setPicked] = useState<string[]>([]);
   const [editId, setEditId] = useState('');
   const [newSell, setNewSell] = useState('');

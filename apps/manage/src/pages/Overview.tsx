@@ -8,7 +8,7 @@ import { listSametFunds } from '../lib/data';
 import { loadWithdrawPermissions } from '../lib/account-lists';
 import { countOpenProposals } from '../lib/proposal-data';
 import { formatMoney, loadFiatPrices, ticketFiatFromLocked, type PricedBalance } from '../lib/valuation';
-import { applyTicketShare, type TicketSlice } from '../lib/holdings';
+import { applyTicketShare, overviewAssetHoldings, type TicketSlice } from '../lib/holdings';
 import { loadAllocation, type AllocationSlice } from '../lib/allocation';
 import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
@@ -96,6 +96,10 @@ export function OverviewPage() {
     }, (e) => { if (alive) setErr((e as Error).message); });
     return () => { alive = false; };
   }, [s.viewed?.id, s.network, s.refreshKey, currency]);
+
+  const poolShareIds = useMemo(() => new Set((data?.pools ?? []).map((p) => p.share.id)), [data]);
+  const assetRows = useMemo(() => overviewAssetHoldings(priced, poolShareIds), [priced, poolShareIds]);
+  const ticketRow = priced.find((r) => r.id === 'tickets') ?? null;
 
   const slices = useMemo(() => {
     const valued = priced.filter((r) => (r.fiat ?? 0) > 0);
@@ -189,17 +193,16 @@ export function OverviewPage() {
         </div>
         {tab === 'assets' ? (
           <div className="asset-list" data-testid="overview-balances">
-            {priced.map((b) => (
+            {assetRows.map((b) => (
               <button key={b.id} type="button" className="asset-row clickable" data-testid={`overview-asset-${b.symbol}`} onClick={() => {
-                if (b.id === 'tickets') { s.go('governance', { mode: 'tickets' }); return; }
                 void assetManageTarget(b.id, data.account.id).then((target) => {
                   if (target.section === 'overview') return;
                   if (target.section === 'pools') s.go('pools', { pool: target.pool });
                   else s.go(target.section, { asset: target.asset });
                 }).catch(() => {});
               }}>
-                <AssetIcon symbol={b.id === 'tickets' ? 'BTS' : b.symbol} />
-                <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id === 'tickets' ? t('锁仓票中的 BTS', 'BTS locked in tickets') : b.id}</div></div>
+                <AssetIcon symbol={b.symbol} />
+                <div><div className="row-title">{b.symbol}</div><div className="row-sub">{b.id}</div></div>
                 <div className="right"><div>{formatAmount(b.amount, b.precision)}</div><div className="row-sub" data-testid={`overview-share-${b.id}`}>{b.share ? `${(b.share * 100).toFixed(1)}%` : '—'}</div></div>
                 <div className="right"><div>{formatMoney(b.fiat, currency)}</div></div>
               </button>
@@ -217,12 +220,23 @@ export function OverviewPage() {
             ))}
             <h3>{t('流动池', 'Pools')}</h3>
             {data.pools.length === 0 ? <p className="muted">{t('没有流动池份额', 'No pool shares')}</p> : data.pools.map((p) => (
-              <button key={p.poolId} type="button" className="pos-row" onClick={() => s.go('pools', { pool: p.poolId })}>
+              <button key={p.poolId} type="button" className="pos-row" data-testid="overview-pool-row" onClick={() => s.go('pools', { pool: p.poolId })}>
                 <AssetIcon symbol={p.assetA.symbol} />
                 <div><div className="row-title">{p.assetA.symbol}/{p.assetB.symbol}</div><div className="row-sub">{formatAmount(p.shares, p.share.precision)} {p.share.symbol}</div></div>
                 <span className="ghost">{t('管理', 'Manage')}</span>
               </button>
             ))}
+            <h3>{t('锁仓票', 'Lock tickets')}</h3>
+            {ticketRow || BigInt(lockedBts || '0') > 0n ? (
+              <button type="button" className="pos-row" data-testid="overview-tickets" onClick={() => s.go('governance', { mode: 'tickets' })}>
+                <AssetIcon symbol="BTS" />
+                <div>
+                  <div className="row-title">{t('锁仓票', 'Lock tickets')}</div>
+                  <div className="row-sub">{formatAmount(lockedBts, 5)} BTS · {t('锁仓票中的 BTS', 'BTS locked in tickets')}</div>
+                </div>
+                <span className="ghost">{formatMoney(ticketFiat, currency)}</span>
+              </button>
+            ) : <p className="muted">{t('没有锁仓票', 'No lock tickets')}</p>}
             <h3>{t('借贷', 'Credit')}</h3>
             {data.credit.length === 0 ? (
               <button type="button" className="pos-row" data-testid="overview-credit-open" onClick={() => s.go('credit', { mode: 'mine' })}>
