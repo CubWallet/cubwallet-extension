@@ -109,8 +109,8 @@ describe('manage operation builders', () => {
     expect(aligned.rows.find((r) => r.id === 'tickets')?.share).toBeCloseTo(0.4);
   });
 
-  it('routes the withdraw section', () => {
-    expect(parseManageLocation('#/withdraw/clone?network=mainnet', '')).toMatchObject({ section: 'withdraw', account: 'clone' });
+  it('falls back unknown withdraw routes to overview', () => {
+    expect(parseManageLocation('#/withdraw/clone?network=mainnet', '')).toMatchObject({ section: 'overview', account: 'clone' });
   });
 
   it('shows readable credit collateral and borrower caps, and treats unchanged lists as the same', () => {

@@ -12,17 +12,11 @@ import { PoolsPage } from './pages/Pools';
 import { AssetsPage } from './pages/Assets';
 import { FlashPage } from './pages/Flash';
 import { CreditPage } from './pages/Credit';
-import { HtlcPage } from './pages/Htlc';
 import { ProposalsPage } from './pages/Proposals';
 import { GovernancePage } from './pages/Governance';
-import { VestingPage } from './pages/Vesting';
 import { PermissionsPage } from './pages/Permissions';
-import { WithdrawPage } from './pages/Withdraw';
 import { ActivityPage } from './pages/Activity';
 import { OrdersPage } from './pages/Orders';
-import { BatchTransferPage } from './pages/BatchTransfer';
-import { CustomStoragePage } from './pages/CustomStorage';
-import { TxBuilderPage } from './pages/TxBuilder';
 import { ProposeBar } from './components/propose';
 import { ChainStatus } from './components/ChainStatus';
 import { PrefsMenu } from './components/PrefsMenu';
@@ -52,16 +46,10 @@ export function App() {
     : s.route.section === 'assets' ? <AssetsPage />
     : s.route.section === 'flash' ? <FlashPage />
     : s.route.section === 'credit' ? <CreditPage />
-    : s.route.section === 'htlc' ? <HtlcPage />
     : s.route.section === 'proposals' ? <ProposalsPage />
     : s.route.section === 'governance' ? <GovernancePage />
-    : s.route.section === 'vesting' ? <VestingPage />
     : s.route.section === 'permissions' ? <PermissionsPage />
-    : s.route.section === 'withdraw' ? <WithdrawPage />
     : s.route.section === 'orders' ? <OrdersPage />
-    : s.route.section === 'batch-transfer' ? <BatchTransferPage />
-    : s.route.section === 'custom-storage' ? <CustomStoragePage />
-    : s.route.section === 'tx-builder' ? <TxBuilderPage />
     : <OverviewPage />;
 
   const toggleCollapsed = () => {

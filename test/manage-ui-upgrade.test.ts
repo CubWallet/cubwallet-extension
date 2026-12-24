@@ -71,8 +71,10 @@ describe('manage sidebar prefs', () => {
 
   it('filters navigation modules in Chinese and English', () => {
     expect(filterNavItems('流动', true).map((row) => row.id)).toEqual(['pools']);
-    expect(filterNavItems('tx', false).map((row) => row.id)).toEqual(['tx-builder']);
-    expect(filterNavItems('', true).length).toBeGreaterThan(10);
+    expect(filterNavItems('orders', false).map((row) => row.id)).toEqual(['orders']);
+    expect(filterNavItems('tx', false).map((row) => row.id)).toEqual([]);
+    expect(filterNavItems('', true).map((row) => row.id)).not.toEqual(expect.arrayContaining(['batch-transfer', 'htlc', 'vesting', 'withdraw', 'custom-storage', 'tx-builder']));
+    expect(filterNavItems('', true).length).toBeGreaterThan(8);
   });
 });
 

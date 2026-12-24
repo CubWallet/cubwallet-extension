@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { namedOp } from '../apps/manage/src/lib/wallet';
-import { wrapAsProposal } from '../apps/manage/src/lib/propose';
 import { OPS_BY_NAME, normalizeOperations, serializeTransaction, deserializeTransaction, type Operation } from '../src/lib/ops';
 import { describeTransaction } from '../src/lib/describe';
 import { parseManageLocation } from '../apps/manage/src/lib/router';
@@ -10,17 +9,11 @@ import {
 import {
   buildLimitOrderCancel, buildLimitOrderCancelBatch, buildLimitOrderUpdate, filterOrders, isGridStrategyOrder, type LiveOrder,
 } from '../apps/manage/src/lib/orders-board';
-import { buildBatchTransfers, parseBatchCsv, parseBatchText, validateBatchRows } from '../apps/manage/src/lib/batch-transfer';
 import { poolShareUnderlying, splitAllocation } from '../apps/manage/src/lib/allocation';
-import {
-  buildStorageRemove, buildStorageStore, decodeStorageData, encodeStorageData, groupByCatalog, unpackStorage, hexToBytes,
-} from '../apps/manage/src/lib/custom-storage';
 import { buildCreditDealUpdate } from '../apps/manage/src/lib/credit-update';
-import { emptyOp, exportTxJson, importTxJson, moveOp, validateOps } from '../apps/manage/src/lib/tx-builder';
 import { buildCommitteeGlobalParameters, buildCommitteeParamsProposal, sanitizeChainParameters } from '../apps/manage/src/lib/committee-params';
 import { GRID_MARK_ORIGIN } from '../apps/manage/src/lib/grid-v3';
 
-const FEE = { amount: 0, asset_id: '1.3.0' };
 const mkTx = (operations: Operation[]) => ({ ref_block_num: 1, ref_block_prefix: 2, expiration: '2030-01-01T00:00:00', operations, extensions: [] });
 
 function roundTrip(op: [string, Record<string, unknown>]) {
@@ -71,9 +64,12 @@ describe('manage suite routes', () => {
   it('registers the new manage sections', () => {
     expect(parseManageLocation('#/activity/abit', '?network=mainnet')).toMatchObject({ section: 'activity', account: 'abit' });
     expect(parseManageLocation('#/orders/abit', '')).toMatchObject({ section: 'orders' });
-    expect(parseManageLocation('#/batch-transfer/abit', '')).toMatchObject({ section: 'batch-transfer' });
-    expect(parseManageLocation('#/custom-storage/abit', '')).toMatchObject({ section: 'custom-storage' });
-    expect(parseManageLocation('#/tx-builder/abit', '')).toMatchObject({ section: 'tx-builder' });
+    expect(parseManageLocation('#/batch-transfer/abit', '')).toMatchObject({ section: 'overview' });
+    expect(parseManageLocation('#/custom-storage/abit', '')).toMatchObject({ section: 'overview' });
+    expect(parseManageLocation('#/tx-builder/abit', '')).toMatchObject({ section: 'overview' });
+    expect(parseManageLocation('#/htlc/abit', '')).toMatchObject({ section: 'overview' });
+    expect(parseManageLocation('#/vesting/abit', '')).toMatchObject({ section: 'overview' });
+    expect(parseManageLocation('#/withdraw/abit', '')).toMatchObject({ section: 'overview' });
   });
 });
 
@@ -149,31 +145,6 @@ describe('open orders', () => {
   });
 });
 
-describe('batch transfer', () => {
-  it('parses pasted text and CSV, then packs transfers without memo', () => {
-    expect(parseBatchText('abit,1.5\nbob 2')).toEqual([
-      { account: 'abit', amount: '1.5', memo: undefined },
-      { account: 'bob', amount: '2', memo: undefined },
-    ]);
-    expect(parseBatchCsv('account,amount\nalice,3\n')).toEqual([{ account: 'alice', amount: '3', memo: undefined }]);
-    const resolved = { abit: { id: '1.2.9', name: 'abit' }, bob: { id: '1.2.8', name: 'bob' }, alice: { id: '1.2.7', name: 'alice' } };
-    const bad = validateBatchRows([{ account: 'missing', amount: '1' }, { account: 'abit', amount: '1' }, { account: 'abit', amount: '1' }], resolved, 5, 100000n);
-    expect(bad.rows[0]!.error).toBe('无效账户');
-    expect(bad.rows[1]!.duplicate).toBe(true);
-    expect(bad.problems.length).toBeGreaterThan(0);
-    const ok = validateBatchRows([{ account: 'abit', amount: '1' }, { account: 'bob', amount: '2' }], resolved, 5, 10_000_000n);
-    expect(ok.problems).toEqual([]);
-    expect(ok.total).toBe(300000n);
-    const ops = buildBatchTransfers({ from: '1.2.1', assetId: '1.3.0', rows: ok.rows.map((r) => ({ accountId: r.accountId!, amountRaw: r.amountRaw! })) });
-    expect(ops).toHaveLength(2);
-    expect(ops[0]![0]).toBe('transfer');
-    expect(ops[0]![1].memo).toBeUndefined();
-    roundTrip(ops[0]!);
-    const over = validateBatchRows([{ account: 'abit', amount: '9' }], resolved, 5, 100n);
-    expect(over.problems).toContain('总发送金额超过可用余额');
-  });
-});
-
 describe('overview allocation', () => {
   it('splits category values and converts pool shares by reserve ratio', () => {
     const split = splitAllocation({ availableFiat: 50, poolFiat: 30, orderFiat: 10, smartcoinFiat: 5, vestingFiat: 3, ticketFiat: 2 });
@@ -183,54 +154,12 @@ describe('overview allocation', () => {
   });
 });
 
-describe('custom storage', () => {
-  it('round-trips store/remove packs and groups the grid catalog', () => {
-    const hex = encodeStorageData('demo.catalog', 'k1', '{"a":1}', false);
-    const decoded = decodeStorageData(hex);
-    expect(decoded).toMatchObject({ remove: false, catalog: 'demo.catalog' });
-    expect(decoded?.entries[0]).toEqual({ key: 'k1', value: '{"a":1}' });
-    const store = buildStorageStore('1.2.9', 'demo.catalog', 'k1', '{"a":1}');
-    expect(store[0]).toBe('custom');
-    expect(unpackStorage(hexToBytes(String(store[1].data))).catalog).toBe('demo.catalog');
-    roundTrip(store);
-    const remove = buildStorageRemove('1.2.9', 'cubwallet.grid.v1', ['pos1']);
-    expect(decodeStorageData(String(remove[1].data))?.remove).toBe(true);
-    roundTrip(remove);
-    const grouped = groupByCatalog([
-      { id: '1', catalog: 'cubwallet.grid.v1', key: 'pos1', value: '{}', json: {}, size: 2, grid: true },
-      { id: '2', catalog: 'other', key: 'a', value: '{}', json: {}, size: 2, grid: false },
-    ]);
-    expect(grouped[0]?.catalog).toBe('cubwallet.grid.v1');
-    expect(grouped.find((g) => g.grid)?.rows).toHaveLength(1);
-  });
-});
-
 describe('credit deal update', () => {
   it('builds serializable credit_deal_update with auto_repay 0/1/2', () => {
     const op = buildCreditDealUpdate('1.2.9', '1.22.3', 2);
     expect(op[1]).toMatchObject({ account: '1.2.9', deal_id: '1.22.3', auto_repay: 2 });
     roundTrip(op);
     expect(() => buildCreditDealUpdate('1.2.9', '1.22.3', 3)).toThrow();
-  });
-});
-
-describe('transaction builder', () => {
-  it('validates ops, reorders them, and imports or exports JSON', () => {
-    const ops = [emptyOp('transfer'), emptyOp('limit_order_cancel')];
-    expect(validateOps(ops).ok).toBe(true);
-    expect(validateOps([{ name: 'no_such_op', json: '{}' }]).ok).toBe(false);
-    expect(validateOps([{ name: 'transfer', json: '{bad' }]).ok).toBe(false);
-    expect(moveOp(ops, 0, 1).map((o) => o.name)).toEqual(['limit_order_cancel', 'transfer']);
-    const exported = exportTxJson(ops);
-    expect(JSON.parse(exported).operations).toHaveLength(2);
-    const imported = importTxJson(exported);
-    expect(imported.map((o) => o.name)).toEqual(['transfer', 'limit_order_cancel']);
-    const wrapped = wrapAsProposal({
-      operations: validateOps(ops).ok ? (validateOps(ops) as { ok: true; named: Array<[string, Record<string, unknown>]> }).named : [],
-      feePayingAccount: '1.2.9', days: '7', review: '', maxLifetime: 28 * 86400, headTime: '2026-01-01T00:00:00',
-    });
-    expect(wrapped[0]).toBe('proposal_create');
-    expect((wrapped[1].proposed_ops as unknown[]).length).toBe(2);
   });
 });
 
