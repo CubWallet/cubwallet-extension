@@ -36,7 +36,7 @@ export function NodePicker() {
       <button type="button" className="capsule node-capsule" data-testid="node-picker-btn" onClick={() => setOpen((v) => !v)} title={s.node || t('选择节点', 'Choose node')}>
         <span className={`live-dot ${s.chainReady ? 'on' : ''}`} aria-hidden="true" />
         <span data-testid="node-current">{label}</span>
-        {latency ? <span className="muted" data-testid="node-latency">{latency}</span> : null}
+        {latency ? <span className="muted node-latency" data-testid="node-latency">{latency}</span> : null}
       </button>
       {open ? (
         <div className="node-panel" data-testid="node-panel">
