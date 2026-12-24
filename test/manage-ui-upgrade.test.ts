@@ -6,6 +6,8 @@ import { applyThemePref, parseThemePref, persistThemePref, readThemePref, resolv
 import {
   defaultNavGroupOpen,
   filterNavItems,
+  NAV,
+  NAV_GROUPS,
   persistNavGroupOpen,
   persistSideCollapsed,
   readNavGroupOpen,
@@ -58,21 +60,48 @@ describe('manage theme prefs', () => {
 });
 
 describe('manage sidebar prefs', () => {
-  it('defaults advanced tools to collapsed and persists collapse state', () => {
-    expect(defaultNavGroupOpen().advanced).toBe(false);
-    expect(defaultNavGroupOpen().portfolio).toBe(true);
+  it('places asset issuance in DeFi after flash loans and drops the empty advanced group', () => {
+    expect(NAV_GROUPS.map((group) => group.id)).toEqual(['portfolio', 'trade', 'defi', 'account']);
+    expect(NAV_GROUPS.some((group) => group.id === 'advanced')).toBe(false);
+    expect(NAV.filter((item) => item.group === 'defi').map((item) => item.id)).toEqual(['stablecoin', 'credit', 'flash', 'assets']);
+    expect(NAV.find((item) => item.id === 'assets')).toMatchObject({
+      zh: '资产发行',
+      en: 'Asset issuance',
+      icon: 'coins',
+      group: 'defi',
+    });
+    for (const group of NAV_GROUPS) {
+      expect(NAV.some((item) => item.group === group.id)).toBe(true);
+    }
+    const navSrc = read('../apps/manage/src/lib/nav.ts');
+    expect(navSrc).not.toContain('资产发行与高级工具');
+    expect(navSrc).not.toContain('Issuance and tools');
+    const app = read('../apps/manage/src/App.tsx');
+    expect(app).toContain('NAV_GROUPS.map');
+    expect(app).not.toContain('nav-group-advanced');
+  });
+
+  it('defaults remaining groups to expanded and persists collapse state', () => {
+    expect(defaultNavGroupOpen()).toEqual({ portfolio: true, trade: true, defi: true, account: true });
+    expect(defaultNavGroupOpen()).not.toHaveProperty('advanced');
     const storage = memoryStorage();
     persistSideCollapsed(true, storage);
     expect(storage.dump()[SIDE_COLLAPSED_KEY]).toBe('1');
     expect(readSideCollapsed(storage)).toBe(true);
-    persistNavGroupOpen({ ...defaultNavGroupOpen(), advanced: true }, storage);
-    expect(readNavGroupOpen(storage).advanced).toBe(true);
+    persistNavGroupOpen({ ...defaultNavGroupOpen(), defi: false }, storage);
+    expect(readNavGroupOpen(storage).defi).toBe(false);
+    expect(readNavGroupOpen(memoryStorage({ 'bts-manage-nav-groups': JSON.stringify({ advanced: false, defi: true }) }))).toEqual({
+      portfolio: true, trade: true, defi: true, account: true,
+    });
   });
 
   it('filters navigation modules in Chinese and English', () => {
     expect(filterNavItems('流动', true).map((row) => row.id)).toEqual(['pools']);
     expect(filterNavItems('orders', false).map((row) => row.id)).toEqual(['orders']);
     expect(filterNavItems('tx', false).map((row) => row.id)).toEqual([]);
+    expect(filterNavItems('资产发行', true).map((row) => row.id)).toEqual(['assets']);
+    expect(filterNavItems('issuance', false).map((row) => row.id)).toEqual(['assets']);
+    expect(filterNavItems('defi', false).map((row) => row.id)).toEqual(['stablecoin', 'credit', 'flash', 'assets']);
     expect(filterNavItems('', true).map((row) => row.id)).not.toEqual(expect.arrayContaining(['batch-transfer', 'htlc', 'vesting', 'withdraw', 'custom-storage', 'tx-builder']));
     expect(filterNavItems('', true).length).toBeGreaterThan(8);
   });
@@ -101,6 +130,11 @@ describe('manage command palette', () => {
     expect(typed[0]).toMatchObject({ kind: 'account', query: 'abit' });
     const pages = buildPaletteActions({ query: '治理', zh: true, recent: [] });
     expect(pages.some((row) => row.kind === 'nav' && row.item.id === 'governance')).toBe(true);
+    const issuance = buildPaletteActions({ query: '资产发行', zh: true, recent: [] });
+    expect(issuance.some((row) => row.kind === 'nav' && row.item.id === 'assets' && row.item.group === 'defi')).toBe(true);
+    const emptyNav = buildPaletteActions({ query: '', zh: true, recent: [] }).filter((row) => row.kind === 'nav');
+    expect(emptyNav.map((row) => row.kind === 'nav' ? row.item.group : '')).not.toContain('advanced');
+    expect(emptyNav.some((row) => row.kind === 'nav' && row.item.id === 'assets')).toBe(true);
   });
 });
 
