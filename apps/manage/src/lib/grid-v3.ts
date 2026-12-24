@@ -20,6 +20,8 @@
 import { LIMIT_ORDER_EXPIRATION_MAX } from '../../../../src/lib/limit-order';
 
 export const GRID_CATALOG = 'cubwallet.grid.v1';
+/** Dedicated catalog key that stores the account's historical max position seq. */
+export const GRID_SEQ_KEY = 'last_seq';
 export const GRID_PRICE_PRECISION = 12;
 export const GRID_MIN_CELLS = 2;
 export const GRID_MAX_CELLS = 30;
@@ -111,6 +113,14 @@ export interface GridConfig {
   gridCount?: number;
   minPrice?: string;
   maxPrice?: string;
+}
+
+/** Persistent per-account counter. Survives 100% exits so seq never rewinds. */
+export interface GridSeqRecord {
+  v: 1;
+  app: 'cubwallet';
+  kind: 'grid_seq';
+  last_seq: number;
 }
 
 export interface GridPosition {
@@ -225,13 +235,62 @@ export function shortGridId(id: string): string {
   return (hex.slice(0, 6) || '000000').toLowerCase();
 }
 
-export function nextGridSeq(configs: Array<{ seq?: number }>): number {
+export function formatGridNftLabel(accountName: string | null | undefined, seq: number): string {
+  const name = String(accountName ?? '').trim();
+  const n = Number.isInteger(Number(seq)) && Number(seq) > 0 ? Number(seq) : 1;
+  return name ? `${name} #${n}` : `#${n}`;
+}
+
+export function parseGridSeqValue(value: unknown): number {
+  if (value == null) return 0;
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isInteger(n) && n > 0 ? n : 0;
+    }
+    try { parsed = JSON.parse(trimmed); } catch { return 0; }
+  }
+  if (typeof parsed === 'number' && Number.isInteger(parsed) && parsed > 0) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    const n = Number((parsed as { last_seq?: unknown }).last_seq);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return 0;
+}
+
+export function maxGridSeq(values: Iterable<number | string | undefined | null>): number {
   let max = 0;
-  for (const row of configs) {
-    const n = Number(row.seq);
+  for (const value of values) {
+    const n = Number(value);
     if (Number.isInteger(n) && n > max) max = n;
   }
-  return max + 1;
+  return max;
+}
+
+export function resolveGridLastSeq(input: {
+  counter?: number;
+  historicalSeqs?: Array<number | undefined | null>;
+  activeSeqs?: Array<number | undefined | null>;
+}): number {
+  return maxGridSeq([
+    input.counter,
+    ...(input.historicalSeqs ?? []),
+    ...(input.activeSeqs ?? []),
+  ]);
+}
+
+export function nextGridSeq(configs: Array<{ seq?: number }>, lastSeq = 0): number {
+  return resolveGridLastSeq({
+    counter: lastSeq,
+    activeSeqs: configs.map((row) => row.seq),
+  }) + 1;
+}
+
+export function buildGridSeqRecord(lastSeq: number): GridSeqRecord {
+  const n = Number.isInteger(lastSeq) && lastSeq > 0 ? lastSeq : 1;
+  return { v: 1, app: 'cubwallet', kind: 'grid_seq', last_seq: n };
 }
 
 function rawOr(value: unknown, fallback: string): string {
@@ -587,27 +646,54 @@ export function buildGridConfig(plan: GridPlan, id: string, created = Math.floor
   };
 }
 
-export function encodeGridStorage(config: GridConfig, remove = false): string {
+export function encodeGridStorage(config: GridConfig, remove = false, extra?: { lastSeq?: number }): string {
+  const entries: Array<{ key: string; value: string | null }> = [
+    { key: config.id, value: remove ? null : JSON.stringify(config) },
+  ];
+  const lastSeq = extra?.lastSeq;
+  if (!remove && Number.isInteger(lastSeq) && (lastSeq as number) > 0) {
+    entries.push({ key: GRID_SEQ_KEY, value: JSON.stringify(buildGridSeqRecord(lastSeq as number)) });
+  }
   return bytesToHex(packStorage({
     remove,
     catalog: GRID_CATALOG,
-    entries: [{ key: config.id, value: remove ? null : JSON.stringify(config) }],
+    entries,
   }));
 }
 
-export function decodeGridStorage(hex: string): { catalog: string; remove: boolean; id: string; config: GridConfig | null } | null {
+export function decodeGridStorage(hex: string): {
+  catalog: string;
+  remove: boolean;
+  id: string;
+  config: GridConfig | null;
+  lastSeq: number;
+  entries: Array<{ key: string; value: string | null }>;
+} | null {
   try {
     const map = unpackStorage(hexToBytes(hex));
-    const entry = map.entries[0];
-    if (!entry) return null;
+    if (!map.entries.length) return null;
+    let id = map.entries[0]!.key;
     let config: GridConfig | null = null;
-    if (entry.value) {
-      const parsed = JSON.parse(entry.value) as GridConfig;
-      if (parsed?.kind === 'grid' && parsed.app === 'cubwallet' && parsed.id === entry.key) {
-        config = normalizeGridConfig(parsed).config;
+    let lastSeq = 0;
+    for (const entry of map.entries) {
+      if (entry.key === GRID_SEQ_KEY) {
+        lastSeq = Math.max(lastSeq, parseGridSeqValue(entry.value));
+        continue;
       }
+      if (!entry.value) {
+        if (!config) id = entry.key;
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(entry.value) as GridConfig;
+        if (parsed?.kind === 'grid' && parsed.app === 'cubwallet' && parsed.id === entry.key) {
+          config = normalizeGridConfig(parsed).config;
+          id = entry.key;
+          lastSeq = Math.max(lastSeq, Number(config.seq) || 0);
+        }
+      } catch { /* skip unrelated values */ }
     }
-    return { catalog: map.catalog, remove: map.remove, id: entry.key, config };
+    return { catalog: map.catalog, remove: map.remove, id, config, lastSeq, entries: map.entries };
   } catch {
     return null;
   }
@@ -642,7 +728,7 @@ export function buildGridOperations(plan: GridPlan, accountId: string, config: G
     payer: accountId,
     required_auths: [],
     id: 0,
-    data: encodeGridStorage(config),
+    data: encodeGridStorage(config, false, { lastSeq: config.seq ?? 1 }),
   }]);
   return ops;
 }

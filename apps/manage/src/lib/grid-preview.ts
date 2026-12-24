@@ -35,7 +35,7 @@ function config(partial: Partial<GridConfig> & Pick<GridConfig, 'id' | 'seq' | '
   }).config;
 }
 
-export function previewGridPositions(): { positions: GridPosition[]; orders: LiveGridOrder[]; balances: Record<string, string>; price: string } {
+export function previewGridPositions(): { positions: GridPosition[]; orders: LiveGridOrder[]; balances: Record<string, string>; price: string; lastSeq: number; accountName: string } {
   const inRange = config({
     id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
     seq: 1,
@@ -80,5 +80,7 @@ export function previewGridPositions(): { positions: GridPosition[]; orders: Liv
     orders,
     balances: { '1.3.0': '2500000000', '1.3.113': '8000000' },
     price: GRID_PREVIEW_PRICE,
+    lastSeq: 2,
+    accountName: GRID_PREVIEW_ACCOUNT,
   };
 }

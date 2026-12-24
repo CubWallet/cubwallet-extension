@@ -29,6 +29,7 @@
 .nft-art { width: 100%; height: auto; border-radius: 18px; background: #1d4dff; }
 .nft-art.large { max-width: 280px; }
 .nft-meta { display: flex; flex-direction: column; gap: 4px; }
+.nft-meta .row-title, .nft-seq { overflow-wrap: anywhere; word-break: break-word; }
 .nft-detail-hero { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 18px; align-items: start; }
 .nft-status { display: inline-flex; align-self: start; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
 .nft-status.in { background: var(--ok-soft); color: var(--up); }

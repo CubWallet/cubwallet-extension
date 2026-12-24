@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { filterPoolsByAssets } from '../apps/manage/src/lib/pool-filter';
 import {
-  GRID_CATALOG, allocateMarkBase, buildGridConfig, buildGridOperations, cancelGridOperations,
+  GRID_CATALOG, GRID_SEQ_KEY, allocateMarkBase, buildGridConfig, buildGridOperations, cancelGridOperations,
   computeGridEarnings, decodeGridStorage, decreaseGridOperations, deleteGridOperations,
-  encodeGridStorage, groupOrdersByGrid, increaseGridOperations, lockedFromOrders, markOfOrder,
-  normalizeGridConfig, planGrid, planGridFromDeposits, previewDecrease, takeProfitReceive,
+  encodeGridStorage, formatGridNftLabel, groupOrdersByGrid, increaseGridOperations, lockedFromOrders, markOfOrder,
+  nextGridSeq, normalizeGridConfig, planGrid, planGridFromDeposits, previewDecrease, resolveGridLastSeq, takeProfitReceive,
 } from '../apps/manage/src/lib/grid-v3';
-import { renderGridNftSvg } from '../apps/manage/src/lib/grid-nft';
+import { gridNftLabelLayout, renderGridNftSvg } from '../apps/manage/src/lib/grid-nft';
 import { previewGridPositions } from '../apps/manage/src/lib/grid-preview';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { normalizeOperations, serializeTransaction, deserializeTransaction } from '../src/lib/ops';
 import { assertWalletDefiOps } from '../src/lib/defi-ops';
 import { quotePerBaseFromBook, quotePerBaseFromTicker } from '../apps/manage/src/lib/grid-chain';
@@ -110,6 +112,10 @@ describe('grid v3 simulation', () => {
     expect(decoded?.config?.mark_base).toBe(4200000100);
     const ops = buildGridOperations(plan, '1.2.9', config);
     expect(ops.at(-1)?.[0]).toBe('custom');
+    expect(ops.filter((op) => op[0] === 'custom')).toHaveLength(1);
+    const created = decodeGridStorage(String((ops.at(-1)![1] as { data: string }).data));
+    expect(created?.entries.map((row) => row.key)).toEqual([config.id, GRID_SEQ_KEY]);
+    expect(created?.lastSeq).toBe(config.seq);
     expect(ops.filter((op) => op[0] === 'limit_order_create').length).toBe(plan.cells.filter((c) => c.side !== 'empty').length);
     const first = ops[0]![1] as { extensions: { on_fill: Array<[number, { repeat: boolean; expiration_seconds: number; size_percent: number }]> } };
     expect(first.extensions.on_fill[0]![1].repeat).toBe(true);
@@ -185,10 +191,10 @@ describe('grid position NFT', () => {
   it('renders Uniswap-style SVG card content for in-range and out-of-range positions', () => {
     const inn = renderGridNftSvg({
       seq: 1, shortId: 'a1b2c3', pair: 'BTS/CNY', minPrice: '0.0312', maxPrice: '0.0468',
-      gridCount: 8, spreadBps: 86, inRange: true,
+      gridCount: 8, spreadBps: 86, inRange: true, accountName: 'clone',
     });
     expect(inn).toContain('BTS/CNY');
-    expect(inn).toContain('#1');
+    expect(inn).toContain('clone #1');
     expect(inn).toContain('0.0312');
     expect(inn).toContain('0.0468');
     expect(inn).toContain('区间内');
@@ -197,14 +203,59 @@ describe('grid position NFT', () => {
     expect(inn).toContain('#1d4dff');
     const out = renderGridNftSvg({
       seq: 2, shortId: '90f8e7', pair: 'BTS/CNY', minPrice: '0.045', maxPrice: '0.06',
-      gridCount: 6, spreadBps: 72, inRange: false,
+      gridCount: 6, spreadBps: 72, inRange: false, accountName: 'clone',
     });
-    expect(out).toContain('#2');
+    expect(out).toContain('clone #2');
     expect(out).toContain('超出区间');
     const preview = previewGridPositions();
     expect(preview.positions).toHaveLength(2);
     expect(preview.positions[0]?.seq).toBe(1);
     expect(preview.positions[1]?.seq).toBe(2);
+    expect(preview.accountName).toBe('committee-account');
+    expect(preview.lastSeq).toBe(2);
+    expect(formatGridNftLabel(preview.accountName, preview.positions[0]!.seq)).toBe('committee-account #1');
+  });
+
+  it('keeps long account names inside the SVG card without dropping the serial', () => {
+    const longName = 'abcdefghijklmnopqrstuvwxyz0123456789abcdefghijk';
+    const layout = gridNftLabelLayout(longName, 12);
+    expect(layout.fontSize).toBeLessThan(22);
+    expect(layout.text.endsWith('#12')).toBe(true);
+    const svg = renderGridNftSvg({
+      seq: 12, shortId: 'abc123', pair: 'BTS/CNY', minPrice: '0.03', maxPrice: '0.05',
+      gridCount: 4, spreadBps: 20, inRange: true, accountName: longName,
+    });
+    expect(svg).toContain(`font-size="${layout.fontSize}"`);
+    expect(svg).toContain('#12');
+    expect(svg).toContain('clip-path');
+  });
+
+  it('shows the namespaced NFT label on the manage grid page', () => {
+    const page = readFileSync(join(__dirname, '../apps/manage/src/pages/PoolGrid.tsx'), 'utf8');
+    expect(page).toContain('formatGridNftLabel(accountName, position.seq)');
+    expect(page).toContain('formatGridNftLabel(accountName, nextSeq)');
+    expect(page).toContain('grid-nft-preview-seq');
+    expect(page).toContain('grid-nft-detail-title');
+    expect(page).toContain('accountName');
+    const wizard = readFileSync(join(__dirname, '../apps/manage/src/pages/PoolAddWizard.tsx'), 'utf8');
+    expect(wizard).toContain('formatGridNftLabel(accountName, nextSeq)');
+    expect(wizard).toContain('previewGridPositions()');
+  });
+
+  it('continues seq after every position is deleted and stays compatible with old records', () => {
+    expect(nextGridSeq([{ seq: 1 }, { seq: 2 }])).toBe(3);
+    expect(nextGridSeq([], 2)).toBe(3);
+    expect(resolveGridLastSeq({ counter: 0, historicalSeqs: [1, 2], activeSeqs: [] })).toBe(2);
+    expect(resolveGridLastSeq({ counter: 4, historicalSeqs: [1, 2], activeSeqs: [2] })).toBe(4);
+    expect(nextGridSeq([{ seq: 2 }], 2)).toBe(3);
+    const legacy = normalizeGridConfig({
+      v: 1, app: 'cubwallet', kind: 'grid', id: 'aa'.repeat(16),
+      base: '1.3.0', quote: '1.3.113', min_price: '31200000000', max_price: '46800000000',
+      price_precision: 12, price_unit: 'quote_per_base', grid_n: 4, quote_per_grid: '50000',
+      mark_base: 4200000100, created: 1714568596,
+    });
+    expect(legacy.seq).toBe(1);
+    expect(nextGridSeq([legacy.config], 0)).toBe(2);
   });
 
   it('computes locked value, net change, HODL excess and principal after deposits and withdrawals', () => {
@@ -298,7 +349,10 @@ describe('grid position NFT', () => {
 
     const removed = deleteGridOperations('1.2.9', live.map((o) => o.id), position.config);
     expect(removed.filter((op) => op[0] === 'limit_order_cancel')).toHaveLength(live.length);
-    expect(decodeGridStorage(String((removed.at(-1)![1] as { data: string }).data))?.remove).toBe(true);
+    const removedDecoded = decodeGridStorage(String((removed.at(-1)![1] as { data: string }).data));
+    expect(removedDecoded?.remove).toBe(true);
+    expect(removedDecoded?.entries.map((row) => row.key)).toEqual([position.id]);
+    expect(removedDecoded?.entries.some((row) => row.key === GRID_SEQ_KEY)).toBe(false);
 
     const normalized = normalizeOperations(increased.map(([name, data]) => [name, data]));
     expect(normalized.some((op) => op[0] === 35)).toBe(true);

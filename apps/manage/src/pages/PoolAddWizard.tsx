@@ -3,10 +3,11 @@ import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { quoteDeposit } from '../../../../src/lib/swap';
 import { AmountField, AssetIcon, AssetPickerField, SubmitHint, useSubmitText } from '../components/ui';
 import { loadPool, lookupAsset, type AssetRef, type PoolChoice } from '../lib/data';
-import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridConfigs, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
+import { GRID_PREVIEW_ACCOUNT, isGridNftPreview, previewGridPositions } from '../lib/grid-preview';
 import {
   GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, buildGridConfig, buildGridOperations,
-  newGridId, nextGridSeq, planGridFromDeposits, type GridPlan,
+  formatGridNftLabel, newGridId, nextGridSeq, planGridFromDeposits, type GridPlan,
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
 import {
@@ -75,6 +76,8 @@ export function PoolAddWizard({
   const [feeReserved, setFeeReserved] = useState(false);
   const [v2FeeRaw, setV2FeeRaw] = useState<string | null>(null);
   const sliderWinRef = useRef<{ min: number; max: number } | null>(null);
+  const preview = isGridNftPreview();
+  const accountName = preview ? GRID_PREVIEW_ACCOUNT : (s.viewed?.name ?? '');
 
   const pairPools = useMemo(() => (assetA && assetB ? listPoolsForPair(pools, assetA.id, assetB.id) : []), [pools, assetA, assetB]);
   const native = useMemo(() => {
@@ -101,12 +104,18 @@ export function PoolAddWizard({
   }, [s.viewed?.id, s.network, s.refreshKey]);
 
   useEffect(() => {
+    if (preview) {
+      const mock = previewGridPositions();
+      setUsedMarks([...mock.orders.map((o) => o.mark), ...mock.positions.flatMap((p) => Array.from({ length: p.gridCount }, (_, i) => p.markerBase + i))]);
+      setNextSeq(nextGridSeq(mock.positions.map((p) => p.config), mock.lastSeq));
+      return;
+    }
     if (!s.viewed) { setUsedMarks([]); setNextSeq(1); return; }
-    void Promise.all([loadGridConfigs(s.viewed.id), loadLiveGridOrders(s.viewed.id)]).then(([configs, orders]) => {
-      setUsedMarks([...orders.map((o) => o.mark), ...configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i))]);
-      setNextSeq(nextGridSeq(configs));
+    void Promise.all([loadGridAccountState(s.viewed.id), loadLiveGridOrders(s.viewed.id)]).then(([state, orders]) => {
+      setUsedMarks([...orders.map((o) => o.mark), ...state.configs.flatMap((c) => Array.from({ length: c.grid_n }, (_, i) => c.mark_base + i))]);
+      setNextSeq(nextGridSeq(state.configs, state.lastSeq));
     }).catch(() => { setUsedMarks([]); setNextSeq(1); });
-  }, [s.viewed?.id, s.network, s.refreshKey]);
+  }, [s.viewed?.id, s.network, s.refreshKey, preview]);
 
   useEffect(() => {
     if (!native || !s.viewed) { setPoolRow(null); return; }
@@ -468,7 +477,7 @@ export function PoolAddWizard({
                 <span className="icons"><AssetIcon symbol={assetA?.symbol ?? ''} size={28} /><AssetIcon symbol={assetB?.symbol ?? ''} size={28} /></span>
                 <div>
                   <div className="row-title">{assetA?.symbol}/{assetB?.symbol}</div>
-                  <div className="row-sub">{protocol === 'v2' ? t('V2 全区间', 'V2 full range') : t('V3 自定义区间', 'V3 custom range')}</div>
+                  <div className="row-sub">{protocol === 'v2' ? t('V2 全区间', 'V2 full range') : `${t('V3 自定义区间', 'V3 custom range')} · ${formatGridNftLabel(accountName, nextSeq)}`}</div>
                 </div>
               </div>
               <div className="uni-summary-price">
