@@ -98,7 +98,7 @@
 .pct-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .pct-row .ghost.on { background: var(--accent-soft); color: var(--accent); }
 .live-bar { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; }
-.live-bar .ghost { padding: 6px 10px; }
+.live-bar .ghost { padding: 6px 10px; white-space: nowrap; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #c5cad3; }
 .live-dot.on { background: #12b886; box-shadow: 0 0 0 4px rgba(18,184,134,.16); }
 .pool-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
@@ -133,6 +133,9 @@
 @media (max-width: 520px) {
   .pool-table-desktop { display: none; }
   .pool-card-list { display: flex; flex-direction: column; gap: 8px; }
+  .pool-head-actions { width: 100%; }
+  .live-bar { width: 100%; border-radius: 16px; }
+  .live-refresh-time, .live-bar [data-testid="live-refresh-time"] { display: none; }
 }
 @media (max-width: 960px) {
   .pool-filters, .grid-stats, .nft-detail-hero, .pool-list-toolbar { grid-template-columns: 1fr; }

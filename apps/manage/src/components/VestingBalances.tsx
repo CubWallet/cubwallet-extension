@@ -154,7 +154,8 @@ export function VestingBalancesCard() {
                     <button type="button" className="vesting-hit" data-testid="overview-vesting-pick" onClick={() => selectRow(item)}>
                       <AssetIcon symbol={item.symbol} />
                       <div className="vesting-main">
-                        <div className="row-title">{t(type.zh, type.en)} · {item.symbol}</div>
+                        <div className="row-title">{item.symbol}</div>
+                        <div className="row-sub">{t(type.zh, type.en)}</div>
                         <div className="row-sub" data-testid="overview-vesting-progress">{t(itemProgress.zh, itemProgress.en)}</div>
                       </div>
                       <div className="vesting-amts">

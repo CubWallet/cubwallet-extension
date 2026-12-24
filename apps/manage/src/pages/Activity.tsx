@@ -124,7 +124,7 @@ export function ActivityPage() {
                           <span className={`activity-icon kind-${view.iconKind}`} aria-hidden="true">{KIND_MARK[view.iconKind] ?? '•'}</span>
                           <span className="activity-line-main">
                             <span className="row-title">{view.type}{multi ? <span className="share-pill">{group.rows.length}</span> : null}</span>
-                            <span className="row-sub">{view.counterparty || view.summary}</span>
+                            {(view.counterparty || view.summary) && (view.counterparty || view.summary) !== view.type ? <span className="row-sub">{view.counterparty || view.summary}</span> : null}
                           </span>
                           <span className="activity-line-side">
                             {view.amount ? <span className={`activity-amt dir-${view.direction}`} data-testid="activity-amount">{view.amount}</span> : null}
@@ -133,10 +133,10 @@ export function ActivityPage() {
                         </button>
                         {open ? (
                           <div className="activity-detail" data-testid="activity-detail-row">
-                            <div className="small muted">{view.summary}</div>
+                            {multi ? <div className="small muted">{view.summary}</div> : null}
                             {group.rows.map((row) => (
                               <div key={row.id} className="activity-detail-op">
-                                <div className="row-title">{zh ? row.typeLabelZh : row.typeLabelEn}</div>
+                                {multi ? <div className="row-title">{zh ? row.typeLabelZh : row.typeLabelEn}</div> : null}
                                 <div className="row-sub">{zh ? row.summaryZh : row.summaryEn}</div>
                                 {row.memo.present ? <div className="small muted">{row.memo.encrypted ? t('含加密备注', 'Encrypted memo') : `${t('明文备注', 'Plain memo')}: ${row.memo.text}`}</div> : null}
                               </div>
