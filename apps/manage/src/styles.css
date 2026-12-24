@@ -392,10 +392,10 @@ html[data-theme="dark"] .primary:disabled, html[data-resolved-theme="dark"] .pri
 .vesting-list { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
 .vesting-row { background: var(--surface-2); border-radius: 16px; padding: 4px; }
 .vesting-row.on { background: var(--accent-soft); }
-.vesting-hit { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 12px; text-align: left; background: transparent; }
+.vesting-hit { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px; align-items: center; padding: 10px 12px; text-align: left; background: transparent; }
 .vesting-main { min-width: 0; }
 .vesting-amts { text-align: right; font-variant-numeric: tabular-nums; }
-.vesting-bar { margin-top: 8px; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.vesting-bar { grid-column: 1 / -1; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
 .vesting-bar span { display: block; height: 100%; background: var(--accent); }
 .vesting-form { padding: 4px 12px 12px; }
 .vesting-amount-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
@@ -532,6 +532,7 @@ html[data-theme="dark"] .health-seg.safe, html[data-resolved-theme="dark"] .heal
   .content, .main, .shell { overflow-x: hidden; }
   .vesting-hit { grid-template-columns: auto minmax(0, 1fr); }
   .vesting-amts { grid-column: 1 / -1; text-align: left; }
+  .vesting-bar { grid-column: 1 / -1; }
   .vesting-amount-row { grid-template-columns: 1fr; }
   .vesting-amount-row .ghost { margin-bottom: 0; width: 100%; }
 }

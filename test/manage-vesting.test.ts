@@ -118,6 +118,7 @@ describe('manage overview vesting card', () => {
     expect(extra).toContain('vestingWithdrawable');
     const css = read('../apps/manage/src/styles.css');
     expect(css).toContain('.vesting-hit');
+    expect(css).toContain('grid-column: 1 / -1');
     expect(css).toContain('@media (max-width: 520px)');
   });
 });

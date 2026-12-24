@@ -120,12 +120,12 @@ export function VestingBalancesCard() {
                   <div className="row-title">{t(type.zh, type.en)} · {item.symbol}</div>
                   <div className="row-sub">{item.id}</div>
                   <div className="row-sub" data-testid="overview-vesting-progress">{t(progress.zh, progress.en)}</div>
-                  <div className="vesting-bar" aria-hidden="true"><span style={{ width: `${Math.round(progress.ratio * 100)}%` }} /></div>
                 </div>
                 <div className="vesting-amts">
                   <div>{t('总额', 'Total')} {formatAmount(item.total, item.precision)} {item.symbol}</div>
                   <div className="row-title" data-testid="overview-vesting-withdrawable">{t('当前可提取', 'Withdrawable now')} {formatAmount(item.withdrawable, item.precision)}</div>
                 </div>
+                <div className="vesting-bar" aria-hidden="true"><span style={{ width: `${Math.round(progress.ratio * 100)}%` }} /></div>
               </button>
               {open ? (
                 <VestingWithdrawForm
