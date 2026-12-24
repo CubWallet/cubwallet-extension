@@ -82,6 +82,25 @@ export class Chain {
     this.walletNode = nodeBelongsToNetwork(url, this.network) || this.isCustomCandidate(url) ? url : null;
   }
 
+  /** Reuse the wallet node unless the user pinned a manage-page node. */
+  async syncWalletNode(url: string | null, walletNetwork?: NetworkId) {
+    this.setWalletNode(url, walletNetwork);
+    await this.preferWalletNode();
+  }
+
+  async preferWalletNode() {
+    if (this.pinnedNode() || !this.walletNode) return;
+    if (this.opening) await this.opening.catch(() => null);
+    if (this.pinnedNode() || !this.walletNode) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN && this.node === this.walletNode) return;
+    this.cache.clearAll();
+    this.dropSocket();
+    this.node = '';
+    this.latencyMs = null;
+    this.emitStatus(false);
+    await this.open();
+  }
+
   pinnedNode(): string | null {
     return readPinnedNode(this.network);
   }

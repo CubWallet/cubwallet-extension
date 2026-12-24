@@ -391,3 +391,17 @@ export function applyNodeEdit(s: NetworkSettings, e: NodeEdit, network: NetworkI
 export function nodeOrder(s: NetworkSettings): string[] {
   return [...new Set([...(s.active ? [s.active] : []), ...s.nodes.map((x) => x.url)])];
 }
+
+/** Node URL a dApp may reuse: the live connection first, then the configured active/custom node. */
+export function walletRpcNodeUrl(connected: string | null | undefined, settings: NetworkSettings): string | undefined {
+  const candidates = [connected, settings.active, ...nodeOrder(settings)];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const ws = nodeWebSocketUrl(String(raw).trim());
+    try {
+      const parsed = new URL(ws);
+      if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') return ws;
+    } catch { /* skip invalid entries */ }
+  }
+  return undefined;
+}

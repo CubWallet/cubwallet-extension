@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, nodeWebSocketUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, normalizeTransferAlertMin, DEFAULT_PREFERENCES,
+  defaultSettings, normalizeSettings, applyNodeEdit, nodeOrder, validateNodeUrl, nodeWebSocketUrl, validateEsUrl, applyPreferenceUpdate, normalizePreferences, normalizeTransferAlertMin, DEFAULT_PREFERENCES, walletRpcNodeUrl,
 } from '../src/lib/settings';
 
 describe('node settings', () => {
@@ -19,6 +19,13 @@ describe('node settings', () => {
     expect(d.networks.testnet.nodes.length).toBeGreaterThan(0);
     expect(new Set(d.networks.mainnet.nodes.map((n) => n.url)).size).toBe(d.networks.mainnet.nodes.length);
     expect(nodeOrder(d.networks.mainnet)[0]).toBe('wss://api.bitshares.dev');
+  });
+  it('picks a legal wallet node for dApps, preferring the live connection', () => {
+    const d = defaultSettings();
+    expect(walletRpcNodeUrl('wss://api.bts.mobi/ws', d.networks.mainnet)).toBe('wss://api.bts.mobi/ws');
+    expect(walletRpcNodeUrl(null, d.networks.mainnet)).toBe('wss://api.bitshares.dev');
+    expect(walletRpcNodeUrl('http://127.0.0.1:8090', d.networks.mainnet)).toBe('ws://127.0.0.1:8090');
+    expect(walletRpcNodeUrl('ftp://example.com', { ...d.networks.mainnet, active: null, nodes: [] })).toBeUndefined();
   });
   it('url validation', () => {
     expect(validateNodeUrl(' wss://node.example.com/ws ')).toBe('wss://node.example.com/ws');

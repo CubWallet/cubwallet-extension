@@ -1,7 +1,7 @@
 /** Read-only RPC cache: in-flight dedupe, tiered TTL, and split hits for static objects. */
 
 export const STATIC_TTL_MS = 8 * 60 * 1000;
-export const TICKER_CACHE_TTL_MS = 20_000;
+export const TICKER_CACHE_TTL_MS = 7_000;
 export const MARKET_TTL_MS = 15_000;
 export const DYNAMIC_TTL_MS = 5_000;
 

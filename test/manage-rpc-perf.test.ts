@@ -5,6 +5,9 @@ import { Chain } from '../apps/manage/src/lib/chain';
 import { RpcCache, STATIC_TTL_MS, TICKER_CACHE_TTL_MS } from '../apps/manage/src/lib/rpc-cache';
 import { nodePrefKey, readPinnedNode, writePinnedNode, normalizeManageNodeUrl } from '../apps/manage/src/lib/node-pref';
 import { chainInfo, type Provider } from '../apps/manage/src/lib/wallet';
+import { TICKER_TTL_MS } from '../apps/manage/src/lib/valuation';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 type Handler = (msg: { id: number; method: string; params: unknown[] }, socket: FakeSocket) => void;
 
@@ -93,6 +96,13 @@ describe('manage node preference', () => {
     } as unknown as Provider;
     await expect(chainInfo(provider)).resolves.toMatchObject({ network: 'mainnet', node: 'wss://api.bts.mobi/ws' });
   });
+
+  it('exposes the wallet node from bts_chainId', () => {
+    const bg = readFileSync(join(__dirname, '../src/background/index.ts'), 'utf8');
+    expect(bg).toContain("case 'bts_chainId':");
+    expect(bg).toContain('walletRpcNodeUrl(clients[n]?.connectedUrl ?? null, settings.networks[n])');
+    expect(bg).toContain('return node ? { chainId: NETWORKS[n].chainId, network: n, node }');
+  });
 });
 
 describe('manage rpc cache', () => {
@@ -110,6 +120,18 @@ describe('manage rpc cache', () => {
     ]);
     expect(a).toEqual(b);
     expect(hits).toBe(1);
+  });
+
+  it('expires ticker cache after 7 seconds so the 8 second refresh can see new prices', async () => {
+    expect(TICKER_CACHE_TTL_MS).toBe(7000);
+    expect(TICKER_TTL_MS).toBe(7000);
+    let now = 1_000;
+    const cache = new RpcCache(() => now);
+    await cache.wrap('database', 'get_ticker', ['BTS', 'CNY'], async () => ({ latest: '25' }));
+    now += 6999;
+    expect(cache.peek('database', 'get_ticker', ['BTS', 'CNY'])).toEqual({ latest: '25' });
+    now += 2;
+    expect(cache.peek('database', 'get_ticker', ['BTS', 'CNY'])).toBeUndefined();
   });
 
   it('keeps static assets longer than tickers and clears volatile data on refresh', async () => {
@@ -228,6 +250,25 @@ describe('manage chain connections', () => {
     fallback.setWalletNode('wss://dex.iobanker.com/ws', 'mainnet');
     await fallback.db('get_dynamic_global_properties');
     expect(fallback.node).toBe('wss://api.bitshares.dev');
+  });
+
+  it('switches to a wallet node discovered after the first race, unless a node is pinned', async () => {
+    const c = makeChain({
+      delay: {
+        'wss://api.bitshares.dev': 5,
+        'wss://api.bts.mobi/ws': 40,
+        'wss://dex.iobanker.com/ws': 8,
+      },
+    });
+    await c.db('get_dynamic_global_properties');
+    expect(c.node).toBe('wss://api.bitshares.dev');
+    await c.syncWalletNode('wss://dex.iobanker.com/ws', 'mainnet');
+    expect(c.node).toBe('wss://dex.iobanker.com/ws');
+
+    writePinnedNode('mainnet', 'wss://api.bitshares.dev');
+    await c.usePinnedNode('wss://api.bitshares.dev');
+    await c.syncWalletNode('wss://dex.iobanker.com/ws', 'mainnet');
+    expect(c.node).toBe('wss://api.bitshares.dev');
   });
 
   it('uses a pinned custom node and can return to auto selection', async () => {

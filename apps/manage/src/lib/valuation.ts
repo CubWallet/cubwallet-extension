@@ -5,7 +5,7 @@ import { fiatValue, formatFiatFixed, pickBtsFiat, tickerMid, type TickerQuote } 
 export type Fiat = 'CNY' | 'USD';
 
 export const MANAGE_CURRENCY_KEY = 'bts-manage-currency';
-export const TICKER_TTL_MS = 20000;
+export const TICKER_TTL_MS = 7000;
 export const TICKER_CONCURRENCY = 4;
 
 export function readStoredCurrency(): Fiat {

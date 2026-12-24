@@ -31,7 +31,8 @@ Returns the chain id and network id of the network **currently selected in the w
 ```json
 {
   "chainId": "4018d7844c78f6a6c41c6a552b898022310fc5dec06da467ee7905a8dad512c8",
-  "network": "mainnet"
+  "network": "mainnet",
+  "node": "wss://api.bitshares.dev"
 }
 ```
 
@@ -39,6 +40,7 @@ Returns the chain id and network id of the network **currently selected in the w
 | --- | --- | --- |
 | `chainId` | `string` | 64-character hex chain id (no `0x` prefix) |
 | `network` | `"mainnet"` \| `"testnet"` | Wallet network id |
+| `node` | `string` (optional) | Node the wallet is using or has configured on the current network. Present only when the URL is a legal `ws://` or `wss://` address |
 
 See [Mainnet and testnet](networks.html) for the exact values. You do not need to connect accounts first.
 
