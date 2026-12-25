@@ -150,7 +150,7 @@ function scaleBts(amount: string): string {
 
 function AdDesk({ ads, onSaved }: { ads: Ad[]; onSaved: () => void }) {
   const t = useT();
-  const [side, setSide] = useState<'sell' | 'buy'>('sell');
+  const [side, setSide] = useState<'sell' | 'buy'>('buy');
   const [price, setPrice] = useState('7.20');
   const [min, setMin] = useState('10');
   const [max, setMax] = useState('5000');
@@ -165,18 +165,22 @@ function AdDesk({ ads, onSaved }: { ads: Ad[]; onSaved: () => void }) {
     if (!existing && (!minU || !maxU || !totalU)) { setIssue(t('数量格式无效', 'Invalid amount')); return; }
     if (!pays.length) { setIssue(t('至少选择一种付款方式', 'Choose at least one payment method')); return; }
     setIssue(null);
-    await saveMerchantAd({
-      id: existing?.id,
-      side: existing?.side ?? side,
-      price: existing?.price ?? price,
-      min: existing?.min ?? minU!,
-      max: existing?.max ?? maxU!,
-      total: existing?.total ?? totalU!,
-      pay: existing?.pay ?? pays,
-      status,
-      asset: existing?.asset ?? '1.3.121',
-      fiat: 'CNY',
-    });
+    if (status === 'closed' && existing) {
+      await saveMerchantAd({ id: existing.id, action: 'offline' });
+    } else {
+      await saveMerchantAd({
+        id: existing?.id,
+        side: existing?.side ?? side,
+        price: existing?.price ?? price,
+        min: existing?.min ?? minU!,
+        max: existing?.max ?? maxU!,
+        total: existing?.total ?? totalU!,
+        pay: existing?.pay ?? pays,
+        status: 'open',
+        asset: existing?.asset ?? '1.3.121',
+        fiat: 'CNY',
+      });
+    }
     onSaved();
   }
 
@@ -186,13 +190,13 @@ function AdDesk({ ads, onSaved }: { ads: Ad[]; onSaved: () => void }) {
       <ul className="ad-mine">
         {ads.map((ad) => (
           <li key={ad.id}>
-            <span>{ad.side === 'sell' ? t('出售', 'Sell') : t('收购', 'Buy')} ￥ {ad.price} · {ad.status === 'open' ? t('上架', 'Open') : t('下架', 'Closed')}</span>
+            <span>{ad.side === 'buy' ? t('出售', 'Sell') : t('收购', 'Buy')} ￥ {ad.price} · {ad.status === 'open' ? t('上架', 'Open') : t('下架', 'Closed')}</span>
             {ad.status === 'open' ? <button type="button" className="ghost" data-testid="delist-ad" onClick={() => void save('closed', ad)}>{t('下架', 'Delist')}</button> : null}
           </li>
         ))}
       </ul>
       <form className="ad-form" data-testid="ad-form" onSubmit={(e) => { e.preventDefault(); void save('open').catch((err: Error) => setIssue(err.message)); }}>
-        <label>{t('方向', 'Side')}<select value={side} onChange={(e) => setSide(e.target.value as 'sell' | 'buy')}><option value="sell">{t('出售 USD', 'Sell USD')}</option><option value="buy">{t('收购 USD', 'Buy USD')}</option></select></label>
+        <label>{t('方向', 'Side')}<select value={side} onChange={(e) => setSide(e.target.value as 'sell' | 'buy')}><option value="buy">{t('出售 USD', 'Sell USD')}</option><option value="sell">{t('收购 USD', 'Buy USD')}</option></select></label>
         <label>{t('价格 CNY/USD', 'Price CNY per USD')}<input value={price} onChange={(e) => setPrice(e.target.value)} data-testid="ad-price" /></label>
         <label>{t('最小', 'Min')}<input value={min} onChange={(e) => setMin(e.target.value)} data-testid="ad-min" /></label>
         <label>{t('最大', 'Max')}<input value={max} onChange={(e) => setMax(e.target.value)} data-testid="ad-max" /></label>

@@ -62,7 +62,7 @@ export async function listMerchantAds(fetchFn: typeof fetch = fetch): Promise<Ad
 }
 
 export async function createOrder(input: { ad_id: string; amount: string; pay_method: string; proof?: ActionProof }, fetchFn: typeof fetch = fetch): Promise<Order> {
-  return request<Order>('/orders', { method: 'POST', body: JSON.stringify(input) }, fetchFn);
+  return unwrapOrder(await request('/orders', { method: 'POST', body: JSON.stringify(input) }, fetchFn));
 }
 
 export async function listOrders(fetchFn: typeof fetch = fetch): Promise<Order[]> {
@@ -70,11 +70,18 @@ export async function listOrders(fetchFn: typeof fetch = fetch): Promise<Order[]
 }
 
 export async function getOrder(id: string, fetchFn: typeof fetch = fetch): Promise<Order> {
-  return request<Order>(`/orders/${encodeURIComponent(id)}`, {}, fetchFn);
+  return unwrapOrder(await request(`/orders/${encodeURIComponent(id)}`, {}, fetchFn));
 }
 
 export async function postOrderAction(id: string, action: string, body: Record<string, unknown> = {}, fetchFn: typeof fetch = fetch): Promise<Order> {
-  return request<Order>(`/orders/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) }, fetchFn);
+  return unwrapOrder(await request(`/orders/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify(body) }, fetchFn));
+}
+
+function unwrapOrder(body: unknown): Order {
+  if (body && typeof body === 'object' && 'order' in body && (body as { order?: Order }).order) {
+    return (body as { order: Order }).order;
+  }
+  return body as Order;
 }
 
 export async function listMessages(orderId: string, fetchFn: typeof fetch = fetch): Promise<ChatMessage[]> {

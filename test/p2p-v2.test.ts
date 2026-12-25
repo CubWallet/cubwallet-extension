@@ -20,7 +20,7 @@ const TRADE = '1.2.300';
 
 function sampleAd(over: Partial<Ad> = {}): Ad {
   return {
-    id: 'ad-1', merchant: MERCHANT, side: 'sell', asset: '1.3.121', fiat: 'CNY', price: '7.20',
+    id: 'ad-1', merchant: MERCHANT, side: 'buy', asset: '1.3.121', fiat: 'CNY', price: '7.20',
     min: '100000', max: '50000000', total: '100000000', remaining: '80000000',
     pay: ['alipay', 'wechat'], pay_secs: 3600, status: 'open',
     deposit_account: '1.2.400', trade_account: TRADE, updated_at: 10, trades: 3, completion_rate: 0.9,
@@ -30,7 +30,7 @@ function sampleAd(over: Partial<Ad> = {}): Ad {
 
 function sampleOrder(over: Partial<Order> = {}): Order {
   return {
-    id: 'ord-1', ad_id: 'ad-1', side: 'sell', merchant: MERCHANT, buyer: BUYER, seller: MERCHANT, user: BUYER,
+    id: 'ord-1', ad_id: 'ad-1', side: 'buy', merchant: MERCHANT, buyer: BUYER, seller: MERCHANT, user: BUYER,
     amount: '1000000', asset: '1.3.121', price: '7.20', fiat_amount: '720.00', pay_method: 'alipay',
     status: 'pending_pay', trade_account: TRADE, memo: 'ord-1', created_at: 100, updated_at: 100,
     ...over,
@@ -46,24 +46,39 @@ describe('P2P v2 配置与登录文本', () => {
     expect(streamUrl('tok')).toContain('token=tok');
   });
 
-  it('登录和动作签名文本包含域名、账号、订单号和金额', () => {
-    const login = loginMessage({ domain: 'cubwallet.github.io', account: BUYER, challenge: 'abc', expiresAt: '2026-12-25T12:00:00' });
-    expect(login).toContain('domain: cubwallet.github.io');
-    expect(login).toContain(`account: ${BUYER}`);
-    expect(login).toContain('nonce: abc');
+  it('登录原文与契约逐字一致，expires 使用 challenge 的 expires_at', () => {
+    const login = loginMessage({ domain: 'cubwallet.github.io', account: BUYER, challenge: 'abc', expiresAt: '1798200000' });
+    expect(login).toBe([
+      'CubWallet P2P login',
+      'domain: cubwallet.github.io',
+      `account: ${BUYER}`,
+      'nonce: abc',
+      'expires: 1798200000',
+    ].join('\n'));
+  });
+
+  it('动作存证原文按契约排列，没有的字段不写对应行', () => {
     const action = actionMessage({ action: 'paid', orderId: 'ord-1', amount: '1000000', account: BUYER });
-    expect(action).toContain('action: paid');
-    expect(action).toContain('order: ord-1');
-    expect(action).toContain('amount: 1000000');
+    const lines = action.split('\n');
+    expect(lines[0]).toBe('CubWallet P2P action');
+    expect(lines[1]).toBe('action: paid');
+    expect(lines[2]).toBe(`account: ${BUYER}`);
+    expect(lines[3]).toBe('order: ord-1');
+    expect(lines[4]).toBe('amount: 1000000');
+    expect(lines[5]).toMatch(/^ts: \d+$/);
+    expect(action).not.toContain('asset:');
+    const bare = actionMessage({ action: 'withdraw', amount: '1000000', account: MERCHANT });
+    expect(bare).not.toContain('order:');
+    expect(bare).toContain('amount: 1000000');
   });
 });
 
 describe('广告筛选与权限', () => {
-  it('出售广告按价格从低到高，收购广告按价格从高到低', () => {
+  it('用户买币广告按价格从低到高，用户卖币广告按价格从高到低', () => {
     const cheap = sampleAd({ id: 'a', price: '7.10', updated_at: 20 });
     const dear = sampleAd({ id: 'b', price: '7.30', updated_at: 10 });
-    expect(sortAds([dear, cheap], 'sell').map((ad) => ad.id)).toEqual(['a', 'b']);
-    expect(sortAds([cheap, dear], 'buy').map((ad) => ad.id)).toEqual(['b', 'a']);
+    expect(sortAds([dear, cheap], 'buy').map((ad) => ad.id)).toEqual(['a', 'b']);
+    expect(sortAds([cheap, dear], 'sell').map((ad) => ad.id)).toEqual(['b', 'a']);
   });
 
   it('金额筛选按法币分，支付方式必须命中', () => {
@@ -85,17 +100,21 @@ describe('广告筛选与权限', () => {
 });
 
 describe('订单状态与卖币保护', () => {
-  it('状态别名归一，卖币未不可逆时不通知商家打款', () => {
+  it('用户卖币且入账已不可逆时才提示商家打款', () => {
     expect(normalizeStatus('waiting_irreversible')).toBe('pending_chain');
     expect(statusLabel('pending_chain')[0]).toBe('等待链上不可逆块确认');
-    const waiting = sampleOrder({ side: 'buy', status: 'pending_chain', seller: SELLER, buyer: MERCHANT, chain: { irreversible: false } });
+    const waiting = sampleOrder({ side: 'sell', status: 'pending_chain', seller: SELLER, buyer: MERCHANT, user: SELLER, chain: { irreversible: false } });
     expect(merchantShouldPayFiat(waiting)).toBe(false);
-    const ready = sampleOrder({ side: 'buy', status: 'pending_fiat', seller: SELLER, buyer: MERCHANT, chain: { irreversible: true } });
+    const unpaid = sampleOrder({ side: 'sell', status: 'pending_fiat', seller: SELLER, buyer: MERCHANT, user: SELLER, chain: { irreversible: false } });
+    expect(merchantShouldPayFiat(unpaid)).toBe(false);
+    const ready = sampleOrder({ side: 'sell', status: 'pending_fiat', seller: SELLER, buyer: MERCHANT, user: SELLER, chain: { irreversible: true } });
     expect(merchantShouldPayFiat(ready)).toBe(true);
+    const userBuy = sampleOrder({ side: 'buy', status: 'pending_fiat', chain: { irreversible: true } });
+    expect(merchantShouldPayFiat(userBuy)).toBe(false);
   });
 
   it('卖家确认收款超时只提示申诉，不会把状态改成已完成', () => {
-    const order = sampleOrder({ side: 'buy', status: 'pending_confirm', deadlines: { confirm: 50 } });
+    const order = sampleOrder({ side: 'sell', status: 'pending_confirm', seller: SELLER, buyer: MERCHANT, user: SELLER, deadlines: { confirm: 50 } });
     expect(confirmTimeoutHint(order, 51)).toBe(true);
     expect(normalizeStatus(order.status)).toBe('pending_confirm');
     expect(confirmTimeoutHint(order, 40)).toBe(false);
@@ -116,8 +135,8 @@ describe('放币与退币交易', () => {
   });
 
   it('卖币退款退回卖家，买币取消退回商家库存方向', () => {
-    expect(refundTarget(sampleOrder({ side: 'buy', seller: SELLER, buyer: MERCHANT })).to).toBe(SELLER);
-    expect(refundTarget(sampleOrder({ side: 'sell' })).to).toBe(MERCHANT);
+    expect(refundTarget(sampleOrder({ side: 'sell', seller: SELLER, buyer: MERCHANT, user: SELLER })).to).toBe(SELLER);
+    expect(refundTarget(sampleOrder({ side: 'buy' })).to).toBe(MERCHANT);
   });
 });
 

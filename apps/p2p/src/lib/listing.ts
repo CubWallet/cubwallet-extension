@@ -22,7 +22,7 @@ export function comparePrice(a: string, b: string): number {
 export function sortAds(rows: readonly Ad[], side: 'sell' | 'buy'): Ad[] {
   return [...rows].sort((a, b) => {
     const price = comparePrice(a.price, b.price);
-    const directed = side === 'sell' ? price : -price;
+    const directed = side === 'buy' ? price : -price;
     if (directed !== 0) return directed;
     return a.updated_at - b.updated_at;
   });

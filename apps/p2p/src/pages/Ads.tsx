@@ -33,7 +33,7 @@ export function AdsPage() {
   const wallet = useWallet();
   const session = useSession();
   const [tick] = useReloadClock();
-  const adSide = intent === 'buy' ? 'sell' : 'buy';
+  const adSide = intent;
 
   useEffect(() => {
     let alive = true;

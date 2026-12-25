@@ -35,7 +35,7 @@ npm run p2p:preview   # http://127.0.0.1:5191/p2p/
 - 商家：`GET /merchant/balance`、`POST /merchant/withdrawals`、`GET /merchant/deposit-address`
 - 实时推送：`WS /stream`，断开后自动重连，失败时页面定时刷新
 
-广告方向沿用原约定：`sell` 表示商家出售 USD（用户买币），`buy` 表示商家收购 USD（用户卖币）。
+广告和订单的 `side` 按用户方向：`buy` 表示用户买币，`sell` 表示用户卖币。
 
 ## 业务流程
 

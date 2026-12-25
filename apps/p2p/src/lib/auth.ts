@@ -40,14 +40,14 @@ export async function requestChallenge(account: string, fetchFn: typeof fetch = 
   });
   if (!res.ok) throw new Error(await readError(res, '无法获取登录随机数'));
   const body = await res.json() as AuthChallenge;
-  if (!body?.challenge || !body.expires_at) throw new Error('登录随机数格式无效');
-  return body;
+  if (!body?.challenge || body.expires_at == null || body.expires_at === '') throw new Error('登录随机数格式无效');
+  return { ...body, expires_at: String(body.expires_at) };
 }
 
 export async function loginWithWallet(provider: Provider, account: string, fetchFn: typeof fetch = fetch): Promise<AuthSession> {
   const challenge = await requestChallenge(account, fetchFn);
   const domain = challenge.domain || (typeof location !== 'undefined' ? location.host : 'cubwallet.github.io');
-  const message = loginMessage({ domain, account, challenge: challenge.challenge, expiresAt: challenge.expires_at });
+  const message = loginMessage({ domain, account, challenge: challenge.challenge, expiresAt: String(challenge.expires_at) });
   const signed: SignMessageResult = await signMessage(provider, message, account);
   const res = await fetchFn(apiUrl('/auth/login'), {
     method: 'POST',

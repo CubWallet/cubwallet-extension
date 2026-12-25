@@ -52,7 +52,7 @@ export function MerchantPublic({ id }: { id: string }) {
       <p>{t('展示保证金', 'Display deposit')} {deposit ? <DepositLine text={deposit} /> : t('还没有', 'None')}</p>
       <h2>{t('广告', 'Ads')}</h2>
       <ul className="ad-mine">
-        {ads.filter((ad) => ad.status === 'open').map((ad) => <li key={ad.id}>{ad.side === 'sell' ? t('出售', 'Sell') : t('收购', 'Buy')} ￥ {ad.price}</li>)}
+        {ads.filter((ad) => ad.status === 'open').map((ad) => <li key={ad.id}>{ad.side === 'buy' ? t('出售', 'Sell') : t('收购', 'Buy')} ￥ {ad.price}</li>)}
       </ul>
     </section>
   );

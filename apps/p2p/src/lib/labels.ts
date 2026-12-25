@@ -48,9 +48,9 @@ export function statusLabel(status: string): [string, string] {
   return STATUS_LABEL[normalizeStatus(status)];
 }
 
-/** 卖币入账未不可逆前，不提示商家打款。 */
+/** 用户卖币且入账已不可逆时，才提示商家打法币。 */
 export function merchantShouldPayFiat(order: Order): boolean {
-  return order.side === 'buy' && normalizeStatus(order.status) === 'pending_fiat' && order.chain?.irreversible === true;
+  return order.side === 'sell' && normalizeStatus(order.status) === 'pending_fiat' && order.chain?.irreversible === true;
 }
 
 /** 卖家确认收款超时后只能申诉，不能自动完成。 */

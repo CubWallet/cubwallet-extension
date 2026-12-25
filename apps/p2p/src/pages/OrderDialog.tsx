@@ -58,7 +58,7 @@ export function OrderDialog({ ad, user, loggedIn, onNeedLogin, onClose }: {
         <label>{t('数量 USD', 'Amount USD')}<input value={usd} onChange={(e) => setUsd(e.target.value)} data-testid="order-usd" /></label>
         <div className="confirm-grid">
           <span>{t('价格', 'Price')}</span><b>￥ {ad.price}</b>
-          <span data-testid="order-fiat-label">{ad.side === 'sell' ? t('应付 CNY', 'You pay CNY') : t('应收 CNY', 'You receive CNY')}</span><b data-testid="order-cny">{fiat ?? '—'} CNY</b>
+          <span data-testid="order-fiat-label">{ad.side === 'buy' ? t('应付 CNY', 'You pay CNY') : t('应收 CNY', 'You receive CNY')}</span><b data-testid="order-cny">{fiat ?? '—'} CNY</b>
           <span>{t('交易多签', 'Trade account')}</span><b><AccountLabel id={ad.trade_account} /></b>
         </div>
         <label>{t('付款方式', 'Payment')}

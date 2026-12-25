@@ -116,7 +116,7 @@ export function OrderDetail({ id }: { id: string }) {
             <span>{t('订单备注', 'Memo')}</span><b data-testid="order-memo">{order.memo || order.id}</b>
           </div>
 
-          {order.side === 'sell' && status === 'pending_pay' && me === order.buyer ? (
+          {order.side === 'buy' && status === 'pending_pay' && me === order.buyer ? (
             <div className="panel" data-testid="buy-pay-panel">
               <h2>{t('商家收款方式', 'Merchant payment details')}</h2>
               {(order.payment ?? []).length ? (order.payment ?? []).map((item) => (
@@ -126,7 +126,7 @@ export function OrderDetail({ id }: { id: string }) {
             </div>
           ) : null}
 
-          {order.side === 'buy' && (status === 'pending_pay' || status === 'pending_chain') && me === order.seller ? (
+          {order.side === 'sell' && (status === 'pending_pay' || status === 'pending_chain') && me === order.seller ? (
             <div className="panel" data-testid="sell-transfer-panel">
               <h2>{t('转入商家固定交易多签', 'Transfer to the merchant trade account')}</h2>
               <p>{t('请向以下固定地址转入本单数量，备注必须填写订单号。', 'Send this order amount to the fixed address below. The memo must be the order id.')}</p>
@@ -138,7 +138,7 @@ export function OrderDetail({ id }: { id: string }) {
             </div>
           ) : null}
 
-          {order.side === 'buy' && status === 'pending_chain' ? (
+          {order.side === 'sell' && status === 'pending_chain' ? (
             <p className="hint warn-t" data-testid="wait-irreversible-all">{t('等待链上不可逆块确认', 'Waiting for irreversible block confirmation')}</p>
           ) : null}
 
@@ -146,7 +146,7 @@ export function OrderDetail({ id }: { id: string }) {
             <button type="button" className="trade-btn sell" data-testid="merchant-fiat-paid" onClick={() => void act('paid')}>{t('我已打法币', 'I have sent the fiat')}</button>
           ) : null}
 
-          {me === order.merchant && order.side === 'buy' && status === 'pending_chain' ? (
+          {me === order.merchant && order.side === 'sell' && status === 'pending_chain' ? (
             <p className="muted" data-testid="merchant-wait-irreversible">{t('入账尚未不可逆，现在不要打款。', 'The incoming transfer is not irreversible yet. Do not pay now.')}</p>
           ) : null}
 
@@ -165,7 +165,7 @@ export function OrderDetail({ id }: { id: string }) {
             </div>
           ) : null}
 
-          {me === order.merchant && order.side === 'sell' && (status === 'paid' || status === 'releasing') ? (
+          {me === order.merchant && order.side === 'buy' && (status === 'paid' || status === 'releasing') ? (
             <button type="button" className="trade-btn sell" data-testid="release" onClick={() => void release()}>{t('确认收款并签名放币', 'Confirm receipt and sign release')}</button>
           ) : null}
 
