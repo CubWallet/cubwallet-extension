@@ -726,10 +726,10 @@ function RangeChart({ current, min, max, gridN, winRef, onMin, onMax }: {
   return (
     <div className="range-chart" data-testid="range-chart">
       <svg viewBox="0 0 100 36" preserveAspectRatio="none" className="range-svg">
-        <rect x="0" y="14" width="100" height="8" rx="4" fill="#e7ebf0" />
-        <rect x={Math.min(left, right)} y="14" width={Math.max(1, Math.abs(right - left))} height="8" rx="4" fill="#3d6bff" opacity="0.85" />
-        {ticks.map((x, i) => <line key={i} x1={x} x2={x} y1="12" y2="24" stroke="#9db4ff" strokeWidth="0.4" />)}
-        <line x1={now} x2={now} y1="4" y2="32" stroke="#12141a" strokeWidth="0.8" />
+        <rect className="range-track" x="0" y="14" width="100" height="8" rx="4" />
+        <rect className="range-fill-band" x={Math.min(left, right)} y="14" width={Math.max(1, Math.abs(right - left))} height="8" rx="4" />
+        {ticks.map((x, i) => <line className="range-tick" key={i} x1={x} x2={x} y1="12" y2="24" strokeWidth="0.4" />)}
+        <line className="range-now" x1={now} x2={now} y1="4" y2="32" strokeWidth="0.8" />
       </svg>
       <input className="range-handle" type="range" min={0} max={100} step={0.2} value={left} data-testid="range-slider-min" onChange={(e) => onMin(sliderToPrice(Number(e.target.value), current || '1', min, max, win))} />
       <input className="range-handle max" type="range" min={0} max={100} step={0.2} value={right} data-testid="range-slider-max" onChange={(e) => onMax(sliderToPrice(Number(e.target.value), current || '1', min, max, win))} />
