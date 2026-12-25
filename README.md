@@ -56,7 +56,7 @@ CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：�
 
 ### Chrome
 
-1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-chrome-<版本号>.zip`（例如 `cubwallet-chrome-0.72.0.zip`）并解压（根目录应为 `manifest.json`）。可用同页的 `SHA256SUMS` 核对安装包：把 zip 与 `SHA256SUMS` 放在同一目录后运行 `sha256sum -c SHA256SUMS`。
+1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-chrome-<版本号>.zip`（例如 `cubwallet-chrome-0.73.0.zip`）并解压（根目录应为 `manifest.json`）。可用同页的 `SHA256SUMS` 核对安装包：把 zip 与 `SHA256SUMS` 放在同一目录后运行 `sha256sum -c SHA256SUMS`。
 2. 打开 Chrome 的 `chrome://extensions`，打开右上角「开发者模式」。
 3. 点击「加载已解压的扩展程序」，选中解压后的目录。
 4. 首次安装会自动打开创建 / 导入钱包页面。
@@ -65,7 +65,7 @@ CubWallet（小熊钱包）在 Chrome 和 Firefox 里管理 BitShares 账户：�
 
 ### Firefox
 
-Firefox 使用单独的安装包 `cubwallet-firefox-<版本号>.zip`（例如 `cubwallet-firefox-0.72.0.zip`；需要桌面版 Firefox 128 或更高版本），钱包功能与 Chrome 版相同。这个安装包还没有经过 Mozilla 签名，也没有上架 Firefox 扩展商店（AMO），所以普通版 Firefox 只能「临时加载」：
+Firefox 使用单独的安装包 `cubwallet-firefox-<版本号>.zip`（例如 `cubwallet-firefox-0.73.0.zip`；需要桌面版 Firefox 128 或更高版本），钱包功能与 Chrome 版相同。这个安装包还没有经过 Mozilla 签名，也没有上架 Firefox 扩展商店（AMO），所以普通版 Firefox 只能「临时加载」：
 
 1. 从 [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) 下载 `cubwallet-firefox-<版本号>.zip`，不用解压。同样可用 `SHA256SUMS` 核对。
 2. 在 Firefox 地址栏打开 `about:debugging#/runtime/this-firefox`。
