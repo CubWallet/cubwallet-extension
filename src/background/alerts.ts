@@ -473,15 +473,15 @@ export function alertTargetHash(nid: string): string | null {
 async function focusAlertAccount(network: NetworkId | undefined, accountId: string | undefined) {
   if (!network || !accountId) return;
   try {
-    const meta = await store.getMeta();
-    const owns = meta.accounts.some((a) => a.id === accountId && a.network === network);
-    if (!owns) return;
-    let changed = false;
-    const networkChanged = meta.network !== network;
-    if (networkChanged) { meta.network = network; changed = true; }
-    const selected = { ...(meta.selected ?? {}) };
-    if (selected[network] !== accountId) { selected[network] = accountId; meta.selected = selected; changed = true; }
-    if (changed) await store.setMeta(meta);
+    let networkChanged = false;
+    await store.mutateMeta((meta) => {
+      const owns = meta.accounts.some((a) => a.id === accountId && a.network === network);
+      if (!owns) return;
+      networkChanged = meta.network !== network;
+      if (networkChanged) meta.network = network;
+      const selected = { ...(meta.selected ?? {}) };
+      if (selected[network] !== accountId) { selected[network] = accountId; meta.selected = selected; }
+    });
     if (networkChanged) deps?.onNetwork?.(network);
   } catch { /* still open the route */ }
 }

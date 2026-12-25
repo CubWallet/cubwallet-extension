@@ -2,7 +2,10 @@
  * Isolated-world content script: a dumb relay between the page (inpage provider)
  * and the service worker. Holds no state and no secrets. The origin seen by the
  * background comes from port.sender (set by the browser), not from page data.
+ * Language for the rare connection-failure message is read from the background.
  */
+import { CONTENT_SETTINGS_TYPE } from '../lib/content-settings';
+
 const TO_CS = 'bts-wallet:to-contentscript';
 const TO_PAGE = 'bts-wallet:to-page';
 
@@ -12,12 +15,17 @@ const internal = new Map<number, (accounts: unknown[]) => void>();
 /** Page request ids waiting for a background response. */
 const inflight = new Set<number>();
 
+function contentLanguage(): Promise<string | undefined> {
+  return chrome.runtime.sendMessage({ type: CONTENT_SETTINGS_TYPE }).then(
+    (r: { ok?: boolean; result?: { language?: string } } | undefined) => (r?.ok ? r.result?.language : undefined),
+    () => undefined,
+  );
+}
+
 function disconnectError(): Promise<string> {
   const zh = '扩展连接已断开,请重试';
   const en = 'The extension disconnected. Try again';
-  return chrome.storage.local.get('settings').then((r) => {
-    return (r.settings as { preferences?: { language?: string } } | undefined)?.preferences?.language === 'en' ? en : zh;
-  }, () => zh);
+  return contentLanguage().then((language) => (language === 'en' ? en : zh), () => zh);
 }
 
 function rejectInflight(error: string) {
@@ -68,9 +76,8 @@ window.addEventListener('message', (ev: MessageEvent) => {
       inflight.delete(id);
       const zh = '扩展连接失败';
       const en = 'Could not connect to the extension';
-      void chrome.storage.local.get('settings').then((r) => {
-        const lang = (r.settings as { preferences?: { language?: string } } | undefined)?.preferences?.language === 'en' ? en : zh;
-        window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: lang } }, window.location.origin);
+      void contentLanguage().then((language) => {
+        window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: language === 'en' ? en : zh } }, window.location.origin);
       }, () => {
         window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: zh } }, window.location.origin);
       });

@@ -4,7 +4,7 @@ import { useT, usePrefs, LanguageSelect } from './prefs';
 import { headerPrimaryName, registrationServiceStatus } from './product-copy';
 import { BrandLogo, HelpTip, MenuRow, PageHeader, Toggle } from './kit';
 import { EsSettings, NodeList } from './networks';
-import { passwordStrength } from '../lib/password';
+import { MIN_NEW_PASSWORD_LENGTH, passwordStrength } from '../lib/password';
 import { TRANSFER_MIN_SAVE_MS, transferMinDraft, transferMinFeedback, transferMinOnCommit } from '../lib/settings';
 import { NETWORKS, NetworkId } from '../lib/networks';
 import { DEFAULT_EXPLORER, explorerLink } from '../lib/settings';
@@ -220,13 +220,13 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
         <h2>{t('修改钱包密码', 'Change wallet password')}</h2>
         <form className="col-form" data-testid="change-pw" onSubmit={(e) => { e.preventDefault(); setCpOk(false); void cpRun.run(async () => { await send({ type: 'changePassword', oldPassword: cp.old, newPassword: cp.pw }); setCp({ old: '', pw: '', pw2: '' }); setCpOk(true); }); }}>
           <input type="password" data-testid="cp-old" placeholder={t('当前密码', 'Current password')} value={cp.old} onChange={(e) => setCp({ ...cp, old: e.target.value })} autoComplete="current-password" />
-          <input type="password" data-testid="cp-new" placeholder={t('新密码(至少 8 位)', 'New password (8+ chars)')} value={cp.pw} onChange={(e) => setCp({ ...cp, pw: e.target.value })} autoComplete="new-password" />
+          <input type="password" data-testid="cp-new" placeholder={t('新密码(至少 10 位)', 'New password (10+ chars)')} value={cp.pw} onChange={(e) => setCp({ ...cp, pw: e.target.value })} autoComplete="new-password" />
           <input type="password" data-testid="cp-new2" placeholder={t('确认新密码', 'Confirm new password')} value={cp.pw2} onChange={(e) => setCp({ ...cp, pw2: e.target.value })} autoComplete="new-password" />
           {cp.pw ? <span className="small muted">{t('强度', 'Strength')} {st.score}/4</span> : null}
           {cp.pw2 && cp.pw !== cp.pw2 ? <span className="small bad">{t('两次输入不一致', 'Passwords do not match')}</span> : null}
           <ErrorBox error={cpRun.error} />
           {cpOk ? <div className="ok" data-testid="cp-ok">{t('密码已修改,钱包已用新密码重新加密。', 'Password changed; the vault was re-encrypted.')}</div> : null}
-          <button className="primary" type="submit" data-testid="cp-submit" disabled={cpRun.busy || !cp.old || cp.pw.length < 8 || cp.pw !== cp.pw2}>{cpRun.busy ? t('正在重新加密…', 'Re-encrypting…') : t('修改密码', 'Change password')}</button>
+          <button className="primary" type="submit" data-testid="cp-submit" disabled={cpRun.busy || !cp.old || cp.pw.length < MIN_NEW_PASSWORD_LENGTH || cp.pw !== cp.pw2}>{cpRun.busy ? t('正在重新加密…', 'Re-encrypting…') : t('修改密码', 'Change password')}</button>
         </form>
         <h2>{t('导出私钥 / 查看备份短语', 'Export private keys / view backup phrase')}</h2>
         <p className="small muted">{t('每次查看都需要输入钱包密码。', 'The wallet password is asked every time.')}</p>

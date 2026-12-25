@@ -24,8 +24,8 @@ describe('contentscript disconnect rejects in-flight page requests', () => {
         connect: () => port,
         onMessage: { addListener: () => {} },
         lastError: undefined,
+        sendMessage: async () => ({ ok: true, result: { language: 'zh' } }),
       },
-      storage: { local: { get: async () => ({ settings: { preferences: { language: 'zh' } } }) } },
     };
     await import('../src/content/contentscript');
   });

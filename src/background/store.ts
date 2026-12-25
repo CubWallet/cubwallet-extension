@@ -6,6 +6,9 @@ import type { OwnerVaultRecord } from '../lib/owner-vault';
 import type { PhraseVaultRecord } from '../lib/phrase-vault';
 import { base64ToBytes, bytesToBase64, wipe } from '../lib/bytes';
 import { normalizeSettings, Settings } from '../lib/settings';
+import { withStorageWriteLock } from './storage-lock';
+
+export { withStorageWriteLock };
 
 export interface Meta {
   network: NetworkId;
@@ -56,6 +59,18 @@ export async function getMeta(): Promise<Meta> {
 }
 export async function setMeta(m: Meta) {
   await chrome.storage.local.set({ meta: m });
+}
+/**
+ * Re-read meta, apply `mutator`, then write. Serialized with other vault/meta writes.
+ * Callers that already hold `withStorageWriteLock` must use getMeta/setMeta instead.
+ */
+export async function mutateMeta(mutator: (meta: Meta) => void | Promise<void>): Promise<Meta> {
+  return withStorageWriteLock(async () => {
+    const meta = await getMeta();
+    await mutator(meta);
+    await setMeta(meta);
+    return meta;
+  });
 }
 
 export async function getPermissions(): Promise<Permissions> {

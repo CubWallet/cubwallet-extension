@@ -59,7 +59,7 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
         <label className="field">
           <span className="field-label">{t('钱包密码(保存 owner 私钥和备份短语时需要)', 'Wallet password (required to store the owner key and backup phrase)')}</span>
           <input type="password" data-testid="imp-wallet-pw" value={walletPw} onChange={(e) => setWalletPw(e.target.value)} autoComplete="current-password" />
-          <span className="hint page-title-row">{t('密码用途', 'Why the password')}<HelpTip text={t('owner 私钥(以及用账户名 + 12 词导入时的备份短语)会单独加密保存。若不填写,只保存 active / memo 私钥。', 'The owner key (and the backup phrase, when you import with account name + 12 words) is stored in a separate encrypted blob. Leave empty to store only active / memo keys.')} /></span>
+          <span className="hint page-title-row">{t('密码用途', 'Why the password')}<HelpTip text={t('owner 私钥(以及用账户名 + 12 词导入时的备份短语)会单独加密保存。若不填写,只保存 active / memo 私钥。若匹配到的密钥只有 owner,必须填写钱包密码,否则无法导入。', 'The owner key (and the backup phrase, when you import with account name + 12 words) is stored in a separate encrypted blob. Leave empty to store only active / memo keys. If the matched keys are owner-only, the wallet password is required or the import is refused.')} /></span>
         </label>
       ) : null}
       {mode !== 'wif' && mode !== 'brain' && (
