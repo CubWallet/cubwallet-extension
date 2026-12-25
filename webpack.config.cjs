@@ -47,7 +47,7 @@ module.exports = (env, argv) => [
     output: { path: outDir, filename: '[name].js', clean: true },
     plugins: [
       new DefinePlugin({ __SMOKE__: JSON.stringify(SMOKE), __LAVAMOAT__: JSON.stringify(LAVAMOAT) }),
-      new CopyPlugin({ patterns: [{ from: 'static', to: '.' }, { from: 'assets/logos/*.png', to: 'whitelist/logos/[name][ext]' }] }),
+      new CopyPlugin({ patterns: [{ from: 'static', to: '.', globOptions: { ignore: ['**/brand/**'] } }, { from: 'assets/logos/*.png', to: 'whitelist/logos/[name][ext]' }] }),
       ...(LAVAMOAT
         ? [
             new LavaMoatPlugin({

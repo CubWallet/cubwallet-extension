@@ -272,7 +272,7 @@ function Advanced({ state, nav }: { state: WalletState; nav: Nav }) {
         <ExplorerSettings network={state.network} />
         <h2>{t('网络参数', 'Network parameters')}</h2>
         <dl className="kv-list small">
-          <dt>chain_id</dt><dd className="mono break">{net.chainId}</dd>
+          <dt>{t('链标识', 'Chain id')}</dt><dd className="mono break">{net.chainId}</dd>
           <dt>{t('地址前缀', 'Prefix')}</dt><dd>{net.prefix}</dd>
           <dt>{t('免费注册', 'Free registration')}</dt><dd data-testid="registration-status">{registrationServiceStatus(net.faucet.length > 0, lang)}</dd>
         </dl>

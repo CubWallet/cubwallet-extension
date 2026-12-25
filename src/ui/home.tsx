@@ -18,6 +18,7 @@ import { openToolSite } from '../lib/tool-link';
 import { activityEventLine, type ActivityEvent } from '../lib/activity-alerts';
 import { connectedSiteLine, disconnectedSiteLine, headerAccountLayout, headerPrimaryName, watchOnlyNote } from './product-copy';
 import { HomeDefiPanel } from './home-defi';
+import { readHomeBalances, readHomeDefi, writeHomeBalances, writeHomeDefi } from './home-cache';
 
 export function Header({ state, nav, full }: { state: WalletState; nav: Nav; full: boolean }) {
   const t = useT();
@@ -115,20 +116,37 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const accountIdRef = useRef(account?.id);
   accountIdRef.current = account?.id;
   const currency = settings?.preferences.currency ?? 'CNY';
-  const [balances, setBalances] = useState<BalanceView[] | null>(null);
+  const [balances, setBalances] = useState<BalanceView[] | null>(() => (account ? readHomeBalances(state.network, account.id) : null));
+  const [balanceFailed, setBalanceFailed] = useState(false);
   const [alerts, setAlerts] = useState<HomeAlerts | null>(null);
   const [assetTab, setAssetTab] = useState<'tokens' | 'defi'>('tokens');
-  const [defi, setDefi] = useState<HomeDefiView | null>(null);
+  const [defi, setDefi] = useState<HomeDefiView | null>(() => (account ? readHomeDefi(state.network, account.id) : null));
   const [defiLoading, setDefiLoading] = useState(false);
   const [defiError, setDefiError] = useState<unknown>(null);
   const whitelist = useWhitelist(state.network); // logos + verified badge for the asset list
   const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
   const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
   const { error, run } = useAsync();
+  const applyBalances = (id: string, rows: BalanceView[]) => {
+    if (accountIdRef.current !== id) return;
+    writeHomeBalances(state.network, id, rows);
+    setBalances(rows);
+    setBalanceFailed(false);
+  };
+  const loadBalances = (id: string) => run(async () => {
+    try {
+      applyBalances(id, await send({ type: 'getBalances', accountId: id }));
+    } catch (e) {
+      if (accountIdRef.current === id && !readHomeBalances(state.network, id)) setBalanceFailed(true);
+      throw e;
+    }
+  });
   useEffect(() => {
-    setBalances(null);
+    const cached = account ? readHomeBalances(state.network, account.id) : null;
+    setBalances(cached);
+    setBalanceFailed(false);
     setPrices(null);
-    if (account) void run(async () => setBalances(await send({ type: 'getBalances', accountId: account.id })));
+    if (account) void loadBalances(account.id);
     if (!account) return;
     let stop = false;
     const apply = (v: HomeAlerts | undefined) => { if (!stop && v) setAlerts(v); };
@@ -151,24 +169,25 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     return () => { stop = true; };
   }, [account?.id, state.network]);
   useEffect(() => {
-    setDefi(null);
+    const cached = account ? readHomeDefi(state.network, account.id) : null;
+    setDefi(cached);
     setDefiError(null);
     if (!account) { setDefiLoading(false); return; }
     let stop = false;
-    setDefiLoading(true);
+    if (!cached) setDefiLoading(true);
     void send<HomeDefiView>({ type: 'getHomeDefi', accountId: account.id }).then(
-      (v) => { if (!stop) { setDefi(v); setDefiError(null); setDefiLoading(false); } },
+      (v) => { if (!stop) { writeHomeDefi(state.network, account.id, v); setDefi(v); setDefiError(null); setDefiLoading(false); } },
       (e) => { if (!stop) { setDefiError(e); setDefiLoading(false); } },
     );
     return () => { stop = true; };
   }, [account?.id, state.network]);
   // refresh after any wallet transaction is included (swap, order, transfer…), and when the popup regains focus
-  const refresh = () => { if (account) void send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then(setBalances, () => {}); };
+  const refresh = () => { if (account) void send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then((rows) => applyBalances(account.id, rows), () => {}); };
   const refreshDefi = () => {
     if (!account) return;
     const id = account.id;
     void send<HomeDefiView>({ type: 'getHomeDefi', accountId: id }).then(
-      (v) => { if (accountIdRef.current !== id) return; setDefi(v); setDefiError(null); setDefiLoading(false); },
+      (v) => { if (accountIdRef.current !== id) return; writeHomeDefi(state.network, id, v); setDefi(v); setDefiError(null); setDefiLoading(false); },
       (e) => { if (accountIdRef.current !== id) return; setDefiError(e); setDefiLoading(false); },
     );
   };
@@ -234,7 +253,10 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   return (
     <div className="home" data-testid="home">
       <div className="balance-block">
-        <div className="balance-big" data-testid="core-balance">{balances ? formatAmount(core?.amount ?? '0', core?.precision ?? 5) : '…'} <span>{net.coreSymbol}</span></div>
+        <div className="balance-big" data-testid="core-balance">{balances ? formatAmount(core?.amount ?? '0', core?.precision ?? 5) : (balanceFailed || error ? t('读取失败', 'Could not load') : '…')} <span>{net.coreSymbol}</span></div>
+        {balanceFailed || (!balances && error) ? (
+          <button type="button" className="small-btn" data-testid="balance-retry" onClick={() => { setBalanceFailed(false); void loadBalances(account.id); }}>{t('重试', 'Retry')}</button>
+        ) : null}
         {totalFiat ? <div className="fiat-total" data-testid="fiat-total">{totalFiat}</div> : null}
         {account.watchOnly ? <div className="small muted" data-testid="watch-only-note">{watchOnlyNote(lang)}</div> : null}
       </div>
@@ -273,7 +295,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         ) : (
           <>
             <ErrorBox error={error} />
-            {balances === null && !error ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
+            {balances === null && !error && !balanceFailed ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
             {balances && shown.length === 0 ? <div className="empty">{t('没有余额', 'No balances')}</div> : null}
             <ul className="asset-list" data-testid="balances">
               {shown.map((b) => (

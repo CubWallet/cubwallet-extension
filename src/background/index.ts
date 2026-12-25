@@ -39,7 +39,7 @@ import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
 import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
-import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, openAlertNotification, runAlertScan } from './alerts';
+import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, getHomeAlertsPreferCache, openAlertNotification, runAlertScan } from './alerts';
 import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/full-site';
 import { MANAGE_EVENT_TYPE, MANAGE_ORIGIN, isManageOrigin, isManagePageUrl, isManageRpcMethod, isManageRpcRequest } from '../lib/manage-bridge';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
@@ -82,6 +82,9 @@ import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
 import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk, type SimulateCtx } from '../lib/simulate';
 import { accountUpdateIds, buildTxPreview, unavailablePreview, type PreviewCtx } from '../lib/tx-preview';
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalDisplayValue } from '../lib/prices';
+import {
+  cachedAssetBts, emptyPriceCache, normalizePriceCache, PRICE_SESSION_KEY, priceCacheFresh, rememberAssetPrice, type PriceCacheState,
+} from '../lib/price-cache';
 import { mergePendingHistory, sortHistoryNewestFirst, type PendingTx } from '../lib/pending';
 import { marketRestriction, quoteExchange, PoolObject, SwapAsset } from '../lib/swap';
 import { findRoutes, indicativeRate, quoteRoute, reachableAssets, routeChainError, sequentialSwapChecks, type SwapRoute, type RouteHop } from '../lib/route';
@@ -911,13 +914,28 @@ async function resolveAccounts(n: NetworkId, ids: string[]) {
   return out;
 }
 
-async function getBalances(accountId: string): Promise<BalanceView[]> {
+const BALANCE_REUSE_MS = 5_000;
+const balanceRecent = new Map<string, { at: number; rows: BalanceView[] }>();
+const balanceInflight = new Map<string, Promise<BalanceView[]>>();
+
+async function getBalances(accountId: string, reuseMs = 0): Promise<BalanceView[]> {
   const meta = await store.getMeta();
-  const bals = await client(meta.network).getAccountBalances(accountId);
-  const assets = await resolveAssets(meta.network, bals.map((b) => b.asset_id));
-  return bals
-    .map((b) => ({ asset_id: b.asset_id, amount: String(b.amount), symbol: assets[b.asset_id]?.symbol ?? b.asset_id, precision: assets[b.asset_id]?.precision ?? 0 }))
-    .sort((a, b) => (a.asset_id === '1.3.0' ? -1 : b.asset_id === '1.3.0' ? 1 : a.symbol.localeCompare(b.symbol)));
+  const key = `${meta.network}:${accountId}`;
+  const hit = balanceRecent.get(key);
+  if (reuseMs > 0 && hit && Date.now() - hit.at < reuseMs) return hit.rows;
+  const pending = balanceInflight.get(key);
+  if (pending) return pending;
+  const job = (async () => {
+    const bals = await client(meta.network).getAccountBalances(accountId);
+    const assets = await resolveAssets(meta.network, bals.map((b) => b.asset_id));
+    const rows = bals
+      .map((b) => ({ asset_id: b.asset_id, amount: String(b.amount), symbol: assets[b.asset_id]?.symbol ?? b.asset_id, precision: assets[b.asset_id]?.precision ?? 0 }))
+      .sort((a, b) => (a.asset_id === '1.3.0' ? -1 : b.asset_id === '1.3.0' ? 1 : a.symbol.localeCompare(b.symbol)));
+    balanceRecent.set(key, { at: Date.now(), rows });
+    return rows;
+  })().finally(() => { balanceInflight.delete(key); });
+  balanceInflight.set(key, job);
+  return job;
 }
 
 // ---------------- transactions ----------------
@@ -2470,49 +2488,73 @@ interface PriceMap {
   assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
   asOf: number;
 }
-const priceCache: { at: number; btsCny: number | null; btsUsd: number | null; perAsset: Record<string, number> } = {
-  at: 0, btsCny: null, btsUsd: null, perAsset: {},
-};
+let priceCache: PriceCacheState = emptyPriceCache();
+let priceCacheLoaded = false;
 let smokePriceOverride: PriceMap | null = null;
 
-async function tickerBtsPerQuote(n: NetworkId, base: string, quote: string, invert: boolean): Promise<number | null> {
+async function loadPriceCache(network: string): Promise<void> {
+  if (priceCacheLoaded && priceCache.network === network) return;
+  priceCacheLoaded = true;
   try {
-    const mid = tickerMid(await client(n).getTicker(base, quote));
-    return invert ? invertPrice(mid) : mid;
+    const raw = await chrome.storage.session.get(PRICE_SESSION_KEY);
+    const restored = normalizePriceCache(raw[PRICE_SESSION_KEY], network);
+    if (restored) priceCache = restored;
+    else if (priceCache.network !== network) priceCache = emptyPriceCache(network);
   } catch {
-    return null;
+    if (priceCache.network !== network) priceCache = emptyPriceCache(network);
   }
 }
 
-async function btsPerAsset(n: NetworkId, id: string, symbol: string): Promise<number | null> {
-  if (id === '1.3.0' || symbol === 'BTS') return 1;
+async function savePriceCache(): Promise<void> {
+  try { await chrome.storage.session.set({ [PRICE_SESSION_KEY]: priceCache }); } catch { /* session cache is best-effort */ }
+}
+
+async function tickerBtsPerQuote(n: NetworkId, base: string, quote: string, invert: boolean): Promise<{ ok: true; mid: number | null } | { ok: false }> {
+  try {
+    const mid = tickerMid(await client(n).getTicker(base, quote));
+    return { ok: true, mid: invert ? invertPrice(mid) : mid };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function btsPerAsset(n: NetworkId, id: string, symbol: string): Promise<{ bts: number | null; failed: boolean }> {
+  if (id === '1.3.0' || symbol === 'BTS') return { bts: 1, failed: false };
   const tries: [string, string, boolean][] = [
     ['BTS', symbol, false],
     [symbol, 'BTS', true],
     ['BTS', id, false],
     [id, 'BTS', true],
   ];
+  let sawSuccess = false;
   for (const [b, q, inv] of tries) {
-    const p = await tickerBtsPerQuote(n, b, q, inv);
-    if (p) return p;
+    const r = await tickerBtsPerQuote(n, b, q, inv);
+    if (!r.ok) continue;
+    sawSuccess = true;
+    if (r.mid) return { bts: r.mid, failed: false };
   }
-  return null;
+  return { bts: null, failed: !sawSuccess };
 }
 
 async function refreshBtsFiat(n: NetworkId) {
   const cny: Array<number | null> = [];
   for (const sym of FIAT_SYMBOLS.CNY) {
-    const p = (await tickerBtsPerQuote(n, sym, 'BTS', false)) ?? (await tickerBtsPerQuote(n, 'BTS', sym, true));
+    const a = await tickerBtsPerQuote(n, sym, 'BTS', false);
+    const b = a.ok && a.mid ? a : await tickerBtsPerQuote(n, 'BTS', sym, true);
+    const p = b.ok ? b.mid : null;
     if (p) { cny.push(p); break; }
   }
   const usd: Array<number | null> = [];
   for (const sym of FIAT_SYMBOLS.USD) {
-    const p = (await tickerBtsPerQuote(n, sym, 'BTS', false)) ?? (await tickerBtsPerQuote(n, 'BTS', sym, true));
+    const a = await tickerBtsPerQuote(n, sym, 'BTS', false);
+    const b = a.ok && a.mid ? a : await tickerBtsPerQuote(n, 'BTS', sym, true);
+    const p = b.ok ? b.mid : null;
     if (p) { usd.push(p); break; }
   }
+  priceCache.network = n;
   priceCache.btsCny = pickBtsFiat(cny);
   priceCache.btsUsd = pickBtsFiat(usd);
-  priceCache.perAsset['1.3.0'] = 1;
+  rememberAssetPrice(priceCache, '1.3.0', 1, Date.now());
   priceCache.at = Date.now();
 }
 
@@ -2520,18 +2562,24 @@ async function getPrices(assetIds: string[]): Promise<PriceMap> {
   if (smokePriceOverride) return smokePriceOverride;
   const meta = await store.getMeta();
   const n = meta.network;
-  if (Date.now() - priceCache.at > PRICE_CACHE_MS) await refreshBtsFiat(n);
+  await loadPriceCache(n);
+  if (!priceCacheFresh(priceCache, n, Date.now())) await refreshBtsFiat(n);
   const assets = await resolveAssets(n, assetIds.filter((id) => /^1\.3\.\d+$/.test(id)));
+  const now = Date.now();
+  const looked = await Promise.all(assetIds.map(async (id) => {
+    if (id === '1.3.0') return { id, bts: 1 as number | null };
+    const cached = cachedAssetBts(priceCache, n, id, now);
+    if (cached !== undefined) return { id, bts: cached };
+    const found = await btsPerAsset(n, id, assets[id]?.symbol ?? id);
+    if (!found.failed) rememberAssetPrice(priceCache, id, found.bts, Date.now());
+    return { id, bts: found.bts };
+  }));
+  await savePriceCache();
   const out: PriceMap['assets'] = {};
-  for (const id of assetIds) {
-    let bts = id === '1.3.0' ? 1 : (priceCache.perAsset[id] ?? null);
-    if (bts == null) {
-      bts = await btsPerAsset(n, id, assets[id]?.symbol ?? id);
-      if (bts != null) priceCache.perAsset[id] = bts;
-    }
-    const cny = bts != null && priceCache.btsCny ? bts * priceCache.btsCny : null;
-    const usd = bts != null && priceCache.btsUsd ? bts * priceCache.btsUsd : null;
-    out[id] = { bts, CNY: cny, USD: usd };
+  for (const row of looked) {
+    const cny = row.bts != null && priceCache.btsCny ? row.bts * priceCache.btsCny : null;
+    const usd = row.bts != null && priceCache.btsUsd ? row.bts * priceCache.btsUsd : null;
+    out[row.id] = { bts: row.bts, CNY: cny, USD: usd };
   }
   return { bts: { CNY: priceCache.btsCny, USD: priceCache.btsUsd }, assets: out, asOf: priceCache.at };
 }
@@ -3977,9 +4025,12 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     case 'getProposalParams':
       return getProposalParams();
     case 'getHomeAlerts':
-      return runAlertScan();
-    case 'getHomeDefi':
-      return loadHomeDefi(client((await store.getMeta()).network), req.accountId);
+      return getHomeAlertsPreferCache((await store.getMeta()).network);
+    case 'getHomeDefi': {
+      const n = (await store.getMeta()).network;
+      const bals = await getBalances(req.accountId, BALANCE_REUSE_MS).catch(() => undefined);
+      return loadHomeDefi(client(n), req.accountId, bals);
+    }
     case 'getIssuerAsset':
       return getIssuerAsset(req.assetId, req.accountId);
     case 'estimateSwapFee':

@@ -46,7 +46,7 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
   const nodes = compact ? ns.nodes.slice(0, 5) : ns.nodes;
   return (
     <div className="node-list" data-testid="nodes">
-      <div className="small muted" data-testid="node-connected">{t('当前连接：', 'Connected: ')}{ns.connected ?? t('未连接', 'not connected')} · {t('每次连接都校验 chain_id', 'chain_id checked on every connect')}</div>
+      <div className="small muted" data-testid="node-connected">{t('当前连接：', 'Connected: ')}{ns.connected ?? t('未连接', 'not connected')} · {t('每次连接都校验链标识', 'Chain id checked on every connect')}</div>
       <ul className="list">
         <li className={ns.active === null ? 'sel' : ''}>
           <label className="radio"><input type="radio" name={`active-${network}`} checked={ns.active === null} onChange={() => void edit({ op: 'setActive', url: null })} /> <span>{t('自动(按列表顺序故障切换)', 'Automatic (fail over in list order)')}</span></label>
@@ -93,7 +93,7 @@ export function NodeList({ network, compact }: { network: NetworkId; compact?: b
             <input data-testid="node-new" value={newUrl} onChange={(e) => setNewUrl(e.target.value)} placeholder="wss://example.com/ws 或 ws://192.168.1.10:8090" spellCheck={false} />
             <button type="submit" className="primary" data-testid="node-add" disabled={!newUrl}>{t('添加', 'Add')}</button>
           </div>
-          <span className="hint page-title-row">{t('节点地址规则', 'Node URL rules')}<HelpTip text={t('公共节点须为 wss://;本机和局域网可用 ws://;本机还可用 http://(localhost / 127.0.0.1)。连接时会校验 chain_id,不匹配的节点不会被使用。', 'Public nodes must be wss://; this machine and the LAN may use ws://; this machine may also use http:// (localhost / 127.0.0.1). The chain_id is verified, mismatching nodes are never used.')} /></span>
+          <span className="hint page-title-row">{t('节点地址规则', 'Node URL rules')}<HelpTip text={t('公共节点须为 wss://;本机和局域网可用 ws://;本机还可用 http://(localhost / 127.0.0.1)。连接时会校验链标识,不匹配的节点不会被使用。', 'Public nodes must be wss://; this machine and the LAN may use ws://; this machine may also use http:// (localhost / 127.0.0.1). The chain id is verified, mismatching nodes are never used.')} /></span>
         </form>
       )}
       <ErrorBox error={error} />
@@ -131,7 +131,7 @@ export function NetworksScreen({ state, onState, onBack, initialManage }: { stat
       <div className="screen" data-testid="manage-nodes">
         <PageHeader title={t(`节点 · ${networkTitle(manage, 'zh')}`, `Nodes · ${networkTitle(manage, 'en')}`)} onBack={() => setManage(null)} />
         <div className="screen-body">
-          <div className="small muted">chain_id {NETWORKS[manage].chainId.slice(0, 16)}…</div>
+          <div className="small muted">{t('链标识', 'Chain id')} {NETWORKS[manage].chainId.slice(0, 16)}…</div>
           <NodeList network={manage} />
         </div>
       </div>

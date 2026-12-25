@@ -9,6 +9,7 @@ import { formatDisplayTotal } from '../lib/prices';
 import type { Currency } from '../lib/settings';
 import { connectedSiteLine, headerPrimaryName } from './product-copy';
 import { nextDefaultAccountLabel } from '../lib/account-label';
+import { keyRoleLabel } from '../lib/key-role';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { ConnDot, WithConnDot, useSite } from './site-status';
@@ -119,6 +120,7 @@ export function AddAccountScreen({ state, nav }: { state: WalletState; nav: Nav 
 /** Account details: public keys, and private-key export behind the wallet password. */
 export function RevealScreen({ state, nav, accountId: arg }: { state: WalletState; nav: Nav; accountId: string }) {
   const t = useT();
+  const { lang } = usePrefs();
   // route arg is "<account id>" or "<account id>|phrase" (open with the backup-phrase section in view)
   const [accountId, focus] = arg.split('|');
   const a = state.accounts.find((x) => x.id === accountId) as AccountMeta | undefined;
@@ -190,7 +192,7 @@ export function RevealScreen({ state, nav, accountId: arg }: { state: WalletStat
         ) : null}
         <BackupPhraseSection account={a} focus={focus === 'phrase'} />
         <h2>{t('公钥', 'Public keys')}</h2>
-        <ul className="list">{a.pubs.map((p) => <li key={p.role + p.pub}><span className="tag">{p.role}</span><CopyChip text={p.pub} display={`${p.pub.slice(0, 12)}…${p.pub.slice(-6)}`} /></li>)}</ul>
+        <ul className="list">{a.pubs.map((p) => <li key={p.role + p.pub}><span className="tag">{keyRoleLabel(p.role, lang)}</span><CopyChip text={p.pub} display={`${p.pub.slice(0, 12)}…${p.pub.slice(-6)}`} /></li>)}</ul>
         <h2>{t('导出私钥', 'Export private key')}</h2>
         {phase === 'auth' || phase === 'countdown' ? (
           <form className="col-form" onSubmit={(e) => { e.preventDefault(); if (phase === 'auth') void startExport(); }}>
@@ -208,7 +210,7 @@ export function RevealScreen({ state, nav, accountId: arg }: { state: WalletStat
           <div data-testid="revealed-keys">
             <p className="small muted">{t('默认隐藏。按住按钮显示；只能通过复制按钮拷贝，约 30 秒后会尝试清空剪贴板（浏览器可能不允许）。隐藏时私钥不会出现在页面中。', 'Hidden by default. Hold to reveal. Copy only via the button, which tries to clear the clipboard after ~30s (the browser may not allow it). Hidden values are not rendered in the page.')}</p>
             {(keys ?? []).map((k) => (
-              <div key={k.role + k.pub} className="key-card"><span className="tag">{k.role}</span><HoldToReveal value={k.wif} testid="revealed-wif" /><CopyClearButton text={k.wif} testid="copy-wif" /></div>
+              <div key={k.role + k.pub} className="key-card"><span className="tag">{keyRoleLabel(k.role, lang)}</span><HoldToReveal value={k.wif} testid="revealed-wif" /><CopyClearButton text={k.wif} testid="copy-wif" /></div>
             ))}
             <button className="wide" onClick={() => { setKeys(null); setPhase('auth'); }}>{t('隐藏', 'Hide')}</button>
           </div>

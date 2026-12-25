@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { useWhitelist } from './whitelist-store';
@@ -11,6 +11,7 @@ import { formatAmount } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { formatFiatFixed } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
+import { acceptAccountLookup } from '../lib/account-lookup';
 import type { BalanceView, Contact, RecentRecipient, TransferPreview, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { headerPrimaryName } from './product-copy';
@@ -78,6 +79,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const pw = useOwnerPassword();
   const load = useAsync();
   const submit = useAsync();
+  const lookupGen = useRef(0);
   const whitelist = useWhitelist(state.network);
   const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
 
@@ -105,13 +107,18 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   }, [balances, currency, state.network]);
   useEffect(() => {
     const q = to.trim().toLowerCase();
+    const gen = ++lookupGen.current;
     if (!q) { setResolved(null); return; }
     const h = setTimeout(() => {
       void send<{ name: string; id: string } | null>({ type: 'resolveAccount', name: q }).then((row) => {
-        setResolved(row && row.name === q ? row : 'missing');
-      }, () => setResolved('missing'));
+        const next = acceptAccountLookup(to, q, gen, lookupGen.current, row);
+        if (next !== 'stale') setResolved(next);
+      }, () => {
+        const next = acceptAccountLookup(to, q, gen, lookupGen.current, null);
+        if (next !== 'stale') setResolved(next);
+      });
     }, 250);
-    return () => clearTimeout(h);
+    return () => { lookupGen.current += 1; clearTimeout(h); };
   }, [to]);
   useEffect(() => {
     if (!assetId) { setFeeInfo(null); return; }

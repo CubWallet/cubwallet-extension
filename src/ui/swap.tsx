@@ -10,6 +10,7 @@ import { localizeError } from '../lib/error-en';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
 import { PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, PoolObject, SwapAsset } from '../lib/swap';
+import { freezeSwapQuote, frozenSwapSubmit, swapQuoteChanged, type FrozenSwapQuote } from '../lib/swap-confirm';
 import { reserveNetworkFee } from '../lib/route';
 import type { BalanceView, SwapRouteFee, SwapRouteView, SwapRoutesView, WalletState } from '../lib/messages';
 import { useWhitelist } from './whitelist-store';
@@ -79,6 +80,8 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [ack, setAck] = useState(false);
   const [unverifiedAck, setUnverifiedAck] = useState(false);
   const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
+  const [frozen, setFrozen] = useState<FrozenSwapQuote | null>(null);
+  const [quoteChanged, setQuoteChanged] = useState(false);
   const [txid, setTxid] = useState<string | null>(null);
   const [updated, setUpdated] = useState<number>(0);
   const [sim, setSim] = useState<SimulationView | null>(null);
@@ -101,7 +104,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     const ids = [...new Set(balances.map((b) => b.asset_id).concat(fromId || [], toId ? [toId] : []))];
     void send<{ assets: PriceMap }>({ type: 'getPrices', assetIds: ids }).then((r) => setPrices(r.assets), () => setPrices(null));
   }, [balances, currency, fromId, toId, state.network]);
-  useEffect(() => { setRoutePick(null); setAck(false); setUnverifiedAck(false); if (step === 'confirm') setStep('form'); setTxid(null); }, [fromId, toId]);
+  useEffect(() => { setRoutePick(null); setAck(false); setUnverifiedAck(false); if (step === 'confirm') { setStep('form'); setFrozen(null); setQuoteChanged(false); } setTxid(null); }, [fromId, toId]);
 
   const assetOf = (id: string | null): AssetLite | null => {
     if (!id) return null;
@@ -154,9 +157,9 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         if (quoteAgain.current) { quoteAgain.current = false; void refreshRoutes(); }
       });
     }, sellKey ? 200 : 0);
-    const poll = setInterval(() => { void refreshRoutes(true); }, 1000);
+    const poll = setInterval(() => { if (step !== 'confirm') void refreshRoutes(true); }, 1000);
     return () => { alive = false; quoteGen.current += 1; quoteBusy.current = false; quoteAgain.current = false; clearTimeout(timer); clearInterval(poll); };
-  }, [fromId, toId, sellKey, slip, state.network]);
+  }, [fromId, toId, sellKey, slip, state.network, step]);
   // After a broadcast is included in a block: refresh balances and the route quote.
   useTxSettled(() => {
     void refreshBalances(); void refreshRoutes();
@@ -165,7 +168,8 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
 
   const quoted = view && view.from === fromId && view.to === (toId ?? null) && view.amount === (sellKey || null) && (sellKey ? view.slippageBps === slip : true) ? view : null;
   const routes = quoted?.routes ?? [];
-  const chosen = routes.find((r) => r.id === routePick) ?? routes[0];
+  const liveChosen = routes.find((r) => r.id === routePick) ?? routes[0];
+  const chosen = step === 'confirm' && frozen ? frozen.route : liveChosen;
   const hopCount = chosen?.hops.length ?? 1;
   useEffect(() => {
     let alive = true;
@@ -186,19 +190,41 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const impact = chosen?.priceImpactBps ?? 0;
   const high = impact >= PRICE_IMPACT_HIGH_BPS;
   const needsUnverified = !!chosen?.unverified;
-  const canSubmit = !!chosen && !!min && min > 0n && !!expected && expected > 0n && !insufficient && !feeShort && !amountErr && !account.watchOnly && (!high || ack) && (!needsUnverified || unverifiedAck) && !submit.busy && !!fromId && !!netFee;
+  const canSubmit = !!chosen && !!min && min > 0n && !!expected && expected > 0n && !insufficient && !feeShort && !amountErr && !account.watchOnly && (!high || ack) && (!needsUnverified || unverifiedAck) && !submit.busy && !!fromId && !!netFee && !(step === 'confirm' && quoteChanged);
   const fmtA = (v: bigint | string, a: AssetLite | null) => (a ? `${formatAmount(v.toString(), a.precision)} ${a.symbol}` : v.toString());
   const rate = chosen && from && to && sell && sell > 0n ? Number(chosen.expectedOut) / 10 ** to.precision / (Number(sell) / 10 ** from.precision) : null;
 
   useEffect(() => {
-    if (step !== 'confirm' || !sell || !min || !chosen) { setSim(null); setSimFailed(false); return; }
+    if (step !== 'confirm' || !frozen) { setSim(null); setSimFailed(false); return; }
     setSimFailed(false);
-    void send<SimulationView>({ type: 'previewSwapRoute', account: account.id, fromAsset: fromId, toAsset: toId!, amount: sell.toString(), slippageBps: slip, pools: chosen.poolIds, minToReceive: min.toString() }).then((v) => setSim(v), () => { setSim(null); setSimFailed(true); });
-  }, [step, sell?.toString(), min?.toString(), chosen?.id, fromId, toId, slip, account.id]);
+    void send<SimulationView>({ type: 'previewSwapRoute', account: account.id, fromAsset: frozen.fromId, toAsset: frozen.toId, amount: frozen.amount, slippageBps: frozen.slippageBps, pools: frozen.route.poolIds, minToReceive: frozen.route.minOut }).then((v) => setSim(v), () => { setSim(null); setSimFailed(true); });
+  }, [step, frozen, account.id]);
+  useEffect(() => {
+    if (step !== 'confirm' || !frozen) { setQuoteChanged(false); return; }
+    let stop = false;
+    const check = () => {
+      void send<SwapRoutesView>({ type: 'swapRoutes', from: frozen.fromId, to: frozen.toId, amount: frozen.amount, slippageBps: frozen.slippageBps }).then((d) => {
+        if (!stop) setQuoteChanged(swapQuoteChanged(frozen, d));
+      }, () => {});
+    };
+    check();
+    const poll = setInterval(check, 1000);
+    return () => { stop = true; clearInterval(poll); };
+  }, [step, frozen]);
+
+  const enterConfirm = () => {
+    if (!chosen || !toId || !sellKey) return;
+    setFrozen(freezeSwapQuote({ fromId, toId, amount: sellKey, slippageBps: slip, route: chosen, assets: view?.assets }));
+    setQuoteChanged(false);
+    setStep('confirm');
+  };
+  const leaveConfirm = () => { setStep('form'); setFrozen(null); setQuoteChanged(false); submit.setError(null); };
 
   const doSwap = () => submit.run(async () => {
-    setBefore({ from: balFrom ?? null, to: balTo ?? null, fromId: fromId, toId: toId! });
-    const r = await send<{ txid: string }>({ type: 'executeSwapRoute', account: account.id, fromAsset: fromId, toAsset: toId!, amount: sell!.toString(), slippageBps: slip, pools: chosen!.poolIds, minToReceive: min!.toString(), allowUnverified: !!chosen!.unverified && unverifiedAck });
+    if (!frozen || quoteChanged) throw new Error(t('报价已变化，请返回刷新', 'The quote changed. Go back and refresh.'));
+    setBefore({ from: balFrom ?? null, to: balTo ?? null, fromId: frozen.fromId, toId: frozen.toId });
+    const payload = frozenSwapSubmit(frozen, account.id, !!frozen.route.unverified && unverifiedAck);
+    const r = await send<{ txid: string }>(payload);
     setTxid(r.txid);
     setStep('success');
   });
@@ -219,8 +245,8 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         txUrl={txUrl}
         pendingLabel={t('处理中', 'Pending')}
         doneLabel={t('完成', 'Done')}
-        onBack={() => { setStep('form'); setTxid(null); }}
-        onDone={() => { setStep('form'); setTxid(null); setAmount(''); setAck(false); setUnverifiedAck(false); submit.setError(null); void refreshBalances(); void refreshRoutes(); }}
+        onBack={() => { setStep('form'); setFrozen(null); setTxid(null); }}
+        onDone={() => { setStep('form'); setFrozen(null); setTxid(null); setAmount(''); setAck(false); setUnverifiedAck(false); submit.setError(null); void refreshBalances(); void refreshRoutes(); }}
         status={txStatus}
         confirmedLabel={t('已上链', 'Confirmed')}
         failedLabel={t('失败', 'Failed')}
@@ -250,32 +276,34 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     );
   }
 
-  if (step === 'confirm' && chosen && expected && to && from && min) {
-    const payDisp = fmtA(sell!, from);
+  if (step === 'confirm' && frozen && chosen && expected && to && from && min) {
+    const payDisp = fmtA(frozen.amount, from);
     const minDisp = fmtA(min, to);
     const expectDisp = fmtA(expected, to);
     const visual = {
       headlineZh: `用 ${payDisp} 换 约 ${expectDisp}`,
       headlineEn: `Swap ${payDisp} for about ${expectDisp}`,
-      send: { assetId: from.id, symbol: from.symbol, display: payDisp, precision: from.precision, raw: sell!.toString() },
+      send: { assetId: from.id, symbol: from.symbol, display: payDisp, precision: from.precision, raw: frozen.amount },
       receive: { assetId: to.id, symbol: to.symbol, display: expectDisp, precision: to.precision, raw: expected.toString(), approx: true },
     };
     return (
       <ColumnLayer>
       <div className="screen confirm-cover" data-testid="swap-confirm-page">
-        <PageHeader title={t('确认兑换', 'Confirm swap')} onBack={() => { setStep('form'); submit.setError(null); }} />
+        <PageHeader title={t('确认兑换', 'Confirm swap')} onBack={leaveConfirm} />
         <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
           <div className="swap-confirm" data-testid="swap-confirm" style={{ border: 0, background: 'transparent', padding: 0, margin: 0 }}>
             <ChangePreview preview={simFailed ? null : sim ? (sim.preview ?? null) : undefined} lang={lang} />
             <ConfirmSummaryCard
               visual={visual}
               lang={lang}
-              fiatSend={amountFiat(sell!, from.precision, from.id, prices, currency)}
+              fiatSend={amountFiat(frozen.amount, from.precision, from.id, prices, currency)}
               fiatReceive={amountFiat(expected, to.precision, to.id, prices, currency)}
             />
-            <RouteBreakdown route={chosen} assets={view?.assets} hops />
+            <RouteBreakdown route={chosen} assets={frozen.assets} hops />
+            {quoteChanged ? <div className="warn" data-testid="swap-quote-changed">{t('报价已变化，请返回刷新', 'The quote changed. Go back and refresh.')}</div> : null}
             <div hidden>
               <span data-testid="swap-confirm-pay">{payDisp}</span>
+              <span data-testid="swap-confirm-expect">{expectDisp}</span>
               <span data-testid="swap-confirm-min">{minDisp}</span>
               <span data-testid="swap-confirm-pool">{chosen.poolIds.join(',')}</span>
               <span data-testid="swap-confirm-impact">{(impact / 100).toFixed(2)}%</span>
@@ -293,7 +321,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             <DetailsFold>
               <dl className="kv-list">
                 <dt>{t('最低接收', 'Minimum received')}</dt><dd>{minDisp} <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
-                <dt>{t('路径', 'Route')}</dt><dd>{routePath(chosen, view?.assets)}</dd>
+                <dt>{t('路径', 'Route')}</dt><dd>{routePath(chosen, frozen.assets)}</dd>
                 <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.poolIds.join(' → ')}</dd>
                 <dt>{t('价格影响', 'Price impact')}</dt><dd className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
               </dl>
@@ -301,7 +329,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
           </div>
         </div>
         <ConfirmFooter
-          onReject={() => { setStep('form'); submit.setError(null); }}
+          onReject={leaveConfirm}
           onApprove={() => void doSwap()}
           rejectLabel={t('返回', 'Back')}
           approveLabel={submit.busy ? t('提交中…', 'Submitting…') : t('确认', 'Confirm')}
@@ -443,7 +471,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         {account.watchOnly ? <div className="warn">{t('观察账户不能兑换', 'Watch-only accounts cannot swap')}</div> : null}
 
         <div className="row">
-          <button type="button" className="primary" data-testid="swap-next" disabled={!canSubmit} onClick={() => setStep('confirm')}>{t('兑换', 'Swap')}</button>
+          <button type="button" className="primary" data-testid="swap-next" disabled={!canSubmit} onClick={enterConfirm}>{t('兑换', 'Swap')}</button>
         </div>
       </div>
       {picker ? (

@@ -107,6 +107,22 @@ export function runAlertScan(): Promise<HomeAlerts> {
   return scanning;
 }
 
+/** Return the last home-alert snapshot when it matches this network. */
+export async function peekHomeAlerts(network: string): Promise<HomeAlerts | null> {
+  const cached = await readCache(network);
+  return cached?.view ?? null;
+}
+
+/** Home page: reuse a cached snapshot and refresh in the background. */
+export async function getHomeAlertsPreferCache(network: string): Promise<HomeAlerts> {
+  const cached = await peekHomeAlerts(network);
+  if (cached) {
+    void runAlertScan();
+    return cached;
+  }
+  return runAlertScan();
+}
+
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('timeout')), ms);
