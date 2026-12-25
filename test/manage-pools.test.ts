@@ -3,8 +3,8 @@ import { filterPoolsByAssets } from '../apps/manage/src/lib/pool-filter';
 import {
   GRID_CATALOG, GRID_SEQ_KEY, allocateMarkBase, buildGridConfig, buildGridOperations, cancelGridOperations,
   computeGridEarnings, decodeGridStorage, decreaseGridOperations, deleteGridOperations,
-  encodeGridStorage, formatGridNftLabel, groupOrdersByGrid, increaseGridOperations, lockedFromOrders, markOfOrder,
-  nextGridSeq, normalizeGridConfig, planGrid, planGridFromDeposits, previewDecrease, resolveGridLastSeq, takeProfitReceive,
+  encodeGridStorage, formatGridNftLabel, gridPairFiatValue, groupOrdersByGrid, increaseGridOperations, lockedFromOrders, markOfOrder,
+  nextGridSeq, normalizeGridConfig, planGrid, planGridFromDeposits, planRemainingGrid, previewDecrease, resolveGridLastSeq, takeProfitReceive,
 } from '../apps/manage/src/lib/grid-v3';
 import { gridNftLabelLayout, renderGridNftSvg } from '../apps/manage/src/lib/grid-nft';
 import { previewGridPositions } from '../apps/manage/src/lib/grid-preview';
@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeOperations, serializeTransaction, deserializeTransaction } from '../src/lib/ops';
 import { assertWalletDefiOps } from '../src/lib/defi-ops';
-import { quotePerBaseFromBook, quotePerBaseFromTicker } from '../apps/manage/src/lib/grid-chain';
+import { quotePerBaseFromBook, quotePerBaseFromTicker, quotePerBaseFromTickerQuote } from '../apps/manage/src/lib/grid-chain';
 
 const pools = [
   { id: '1.19.1', assetA: { id: '1.3.0' }, assetB: { id: '1.3.113' } },
@@ -248,6 +248,9 @@ describe('grid position NFT', () => {
     expect(page).toContain('grid-nft-preview-seq');
     expect(page).toContain('grid-nft-detail-title');
     expect(page).toContain('accountName');
+    expect(page).toContain("t('相对持仓超额收益', 'Excess vs HODL')");
+    expect(page).not.toContain("t('网格收益', 'Grid PnL')");
+    expect(page).toContain('grid-add-range-hint');
     const wizard = readFileSync(join(__dirname, '../apps/manage/src/pages/PoolAddWizard.tsx'), 'utf8');
     expect(wizard).toContain('formatGridNftLabel(accountName, nextSeq)');
     expect(wizard).toContain('previewGridPositions()');
@@ -369,4 +372,181 @@ describe('grid position NFT', () => {
     expect(normalized.some((op) => op[0] === 35)).toBe(true);
     expect(() => assertWalletDefiOps(normalized.filter((op) => op[0] !== 35), '1.2.9')).not.toThrow();
   });
+
+  it('records actual returned funds on partial withdraw when the remainder cannot be replaced', () => {
+    const plan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 4, depositA: '8000', depositB: '120', markBase: 4200000600,
+    });
+    const config = buildGridConfig(plan, '22'.repeat(16), 1714568596, { seq: 1 });
+    const position = normalizeGridConfig(config);
+    const live = liveOrders(plan);
+    const locked = lockedFromOrders(live, base.id, quote.id);
+    const cut = previewDecrease(locked.amountA, locked.amountB, 50);
+    const remainPlan = planRemainingGrid({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 4, remainA: '1', remainB: '1', markBase: 4200000600,
+    });
+    expect(remainPlan).toBeNull();
+    const decreased = decreaseGridOperations({
+      accountId: '1.2.9', position, orders: live, plan: remainPlan,
+      withdrawA: cut.withdrawA, withdrawB: cut.withdrawB, now: 1714568800,
+    });
+    expect(decreased.filter((op) => op[0] === 'limit_order_create')).toHaveLength(0);
+    const decoded = decodeGridStorage(String((decreased.at(-1)![1] as { data: string }).data));
+    expect(decoded?.config?.wa).toBe(locked.amountA);
+    expect(decoded?.config?.wb).toBe(locked.amountB);
+    expect(decoded?.config?.aa).toBe('0');
+    expect(decoded?.config?.ab).toBe('0');
+    const earn = computeGridEarnings({
+      lockedA: '0', lockedB: '0',
+      depositedA: decoded!.config!.da!, depositedB: decoded!.config!.db!,
+      withdrawnA: decoded!.config!.wa!, withdrawnB: decoded!.config!.wb!,
+      currentPrice: '0.039', precisionA: 5, precisionB: 4,
+    });
+    expect(earn.excessQuote).toBeCloseTo(0, 8);
+    expect(earn.excessPct).toBeCloseTo(0, 8);
+  });
+
+  it('records the discarded one-sided remainder when price is outside the range', () => {
+    const plan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 4, depositA: '8000', depositB: '120', markBase: 4200000700,
+    });
+    const config = buildGridConfig(plan, '33'.repeat(16), 1714568596, { seq: 1 });
+    const position = normalizeGridConfig(config);
+    const live = liveOrders(plan);
+    const locked = lockedFromOrders(live, base.id, quote.id);
+    const cut = previewDecrease(locked.amountA, locked.amountB, 25);
+    const remainPlan = planRemainingGrid({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.05',
+      gridN: 4, remainA: cut.remainA, remainB: cut.remainB, markBase: 4200000700,
+    });
+    expect(remainPlan).not.toBeNull();
+    expect(remainPlan!.needBase).toBe('0');
+    expect(BigInt(remainPlan!.needQuote)).toBe(BigInt(cut.remainB));
+    const decreased = decreaseGridOperations({
+      accountId: '1.2.9', position, orders: live, plan: remainPlan,
+      withdrawA: cut.withdrawA, withdrawB: cut.withdrawB, now: 1714568900,
+    });
+    const decoded = decodeGridStorage(String((decreased.at(-1)![1] as { data: string }).data));
+    expect(decoded?.config?.wa).toBe(locked.amountA);
+    expect(decoded?.config?.wb).toBe((BigInt(locked.amountB) - BigInt(remainPlan!.needQuote)).toString());
+    expect(decoded?.config?.aa).toBe('0');
+    expect(decoded?.config?.ab).toBe(remainPlan!.needQuote);
+    const earn = computeGridEarnings({
+      lockedA: remainPlan!.needBase, lockedB: remainPlan!.needQuote,
+      depositedA: decoded!.config!.da!, depositedB: decoded!.config!.db!,
+      withdrawnA: decoded!.config!.wa!, withdrawnB: decoded!.config!.wb!,
+      currentPrice: '0.05', precisionA: 5, precisionB: 4,
+    });
+    expect(earn.excessQuote).toBeCloseTo(0, 8);
+    expect(earn.excessPct).toBeCloseTo(0, 8);
+  });
+
+  it('books out-of-range increases from the actual lock change, including a mistyped unused side', () => {
+    const plan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.039',
+      gridN: 4, depositA: '8000', depositB: '120', markBase: 4200000800,
+    });
+    const config = buildGridConfig(plan, '44'.repeat(16), 1714568596, { seq: 1 });
+    const position = normalizeGridConfig(config);
+    const live = liveOrders(plan);
+    const locked = lockedFromOrders(live, base.id, quote.id);
+    const addA = '100000000';
+    const addB = '200000';
+    const addPlan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.05',
+      gridN: 4, depositA: (BigInt(locked.amountA) + BigInt(addA)).toString(),
+      depositB: (BigInt(locked.amountB) + BigInt(addB)).toString(), markBase: 4200000800, raw: true,
+    });
+    expect(addPlan.needBase).toBe('0');
+    expect(BigInt(addPlan.needQuote)).toBe(BigInt(locked.amountB) + BigInt(addB));
+    const increased = increaseGridOperations({
+      accountId: '1.2.9', position, orders: live, plan: addPlan, addA, addB, now: 1714569000,
+    });
+    const decoded = decodeGridStorage(String((increased.at(-1)![1] as { data: string }).data));
+    expect(decoded?.config?.da).toBe(position.depositedA);
+    expect(decoded?.config?.db).toBe((BigInt(position.depositedB) + BigInt(addB)).toString());
+    expect(decoded?.config?.wa).toBe(locked.amountA);
+    expect(decoded?.config?.wb).toBe('0');
+    expect(decoded?.config?.aa).toBe('0');
+    expect(decoded?.config?.ab).toBe(addPlan.needQuote);
+    const earn = computeGridEarnings({
+      lockedA: addPlan.needBase, lockedB: addPlan.needQuote,
+      depositedA: decoded!.config!.da!, depositedB: decoded!.config!.db!,
+      withdrawnA: decoded!.config!.wa!, withdrawnB: decoded!.config!.wb!,
+      currentPrice: '0.05', precisionA: 5, precisionB: 4,
+    });
+    expect(earn.excessQuote).toBeCloseTo(0, 8);
+    expect(earn.excessPct).toBeCloseTo(0, 8);
+
+    const belowPlan = planGridFromDeposits({
+      base, quote, minPrice: '0.0312', maxPrice: '0.0468', currentPrice: '0.02',
+      gridN: 4, depositA: (BigInt(locked.amountA) + BigInt(addA)).toString(),
+      depositB: (BigInt(locked.amountB) + BigInt(addB)).toString(), markBase: 4200000800, raw: true,
+    });
+    expect(belowPlan.needQuote).toBe('0');
+    const belowOps = increaseGridOperations({
+      accountId: '1.2.9', position, orders: live, plan: belowPlan, addA, addB, now: 1714569100,
+    });
+    const belowDecoded = decodeGridStorage(String((belowOps.at(-1)![1] as { data: string }).data));
+    expect(belowDecoded?.config?.da).toBe((BigInt(position.depositedA) + BigInt(addA)).toString());
+    expect(belowDecoded?.config?.db).toBe(position.depositedB);
+    expect(belowDecoded?.config?.wb).toBe(locked.amountB);
+    const belowEarn = computeGridEarnings({
+      lockedA: belowPlan.needBase, lockedB: belowPlan.needQuote,
+      depositedA: belowDecoded!.config!.da!, depositedB: belowDecoded!.config!.db!,
+      withdrawnA: belowDecoded!.config!.wa!, withdrawnB: belowDecoded!.config!.wb!,
+      currentPrice: '0.02', precisionA: 5, precisionB: 4,
+    });
+    expect(belowEarn.excessQuote).toBeCloseTo(0, 8);
+  });
+
+  it('derives the missing fiat price from the pair price and returns null when neither side can be priced', () => {
+    const both = gridPairFiatValue({
+      amountA: '100000000', amountB: '400000', precisionA: 5, precisionB: 4,
+      fiatA: 0.04, fiatB: 1, price: '0.04',
+    });
+    expect(both).toBeCloseTo(1000 * 0.04 + 40, 8);
+    const fromQuote = gridPairFiatValue({
+      amountA: '100000000', amountB: '400000', precisionA: 5, precisionB: 4,
+      fiatA: null, fiatB: 1, price: '0.04',
+    });
+    expect(fromQuote).toBeCloseTo(1000 * 0.04 + 40, 8);
+    const fromBase = gridPairFiatValue({
+      amountA: '100000000', amountB: '400000', precisionA: 5, precisionB: 4,
+      fiatA: 0.04, fiatB: null, price: '0.04',
+    });
+    expect(fromBase).toBeCloseTo(1000 * 0.04 + 40, 8);
+    expect(gridPairFiatValue({
+      amountA: '100000000', amountB: '400000', precisionA: 5, precisionB: 4,
+      fiatA: null, fiatB: 1, price: '',
+    })).toBeNull();
+    expect(gridPairFiatValue({
+      amountA: '100000000', amountB: '400000', precisionA: 5, precisionB: 4,
+      fiatA: null, fiatB: null, price: '0.04',
+    })).toBeNull();
+  });
+
+  it('prefers a live bid/ask mid over a stale last trade for pair prices', () => {
+    expect(quotePerBaseFromTickerQuote({
+      latest: '0.01', highest_bid: '0.038', lowest_ask: '0.040',
+    })).toBe('0.039');
+    expect(quotePerBaseFromTickerQuote({
+      latest: '0.039', highest_bid: '0', lowest_ask: '0',
+    })).toBe('0.039');
+    expect(quotePerBaseFromTicker('0.039004978064862689')).toBe('0.039004978065');
+  });
 });
+
+function liveOrders(plan: ReturnType<typeof planGridFromDeposits>) {
+  return plan.cells.filter((c) => c.side !== 'empty').map((c, i) => ({
+    id: `1.7.${i + 1}`,
+    mark: c.mark,
+    sellAsset: c.sellAsset,
+    sellAmount: c.sellAmount,
+    receiveAsset: c.receiveAsset,
+    receiveAmount: c.receiveAmount,
+  }));
+}

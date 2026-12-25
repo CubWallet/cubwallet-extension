@@ -284,6 +284,7 @@ a.head-block-capsule:hover { border-color: var(--accent); color: var(--accent); 
 .amount-label { color: var(--muted); font-size: 12px; }
 .amount-box { display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; }
 .amount-box input { border: 0; background: transparent; outline: none; width: 100%; font-size: 18px; }
+.amount-box input:disabled { opacity: 0.55; cursor: not-allowed; }
 .amount-box b { color: var(--muted); }
 .hint { color: var(--muted); font-size: 12px; }
 .pick-row.disabled, .pick-row:disabled { opacity: .55; cursor: not-allowed; }

@@ -80,13 +80,13 @@ export function CapsuleTabs<T extends string>({ value, onChange, items, testid }
   );
 }
 
-export function AmountField({ label, value, onChange, unit, icon, testid, hint }: { label: string; value: string; onChange: (v: string) => void; unit?: string; icon?: string; testid?: string; hint?: string }) {
+export function AmountField({ label, value, onChange, unit, icon, testid, hint, disabled }: { label: string; value: string; onChange: (v: string) => void; unit?: string; icon?: string; testid?: string; hint?: string; disabled?: boolean }) {
   return (
     <label className="amount-field">
       <span className="amount-label">{label}</span>
       <span className="amount-box">
         {icon ? <AssetIcon symbol={icon} size={28} /> : null}
-        <input data-testid={testid} value={value} onChange={(e) => onChange(e.target.value.trim())} inputMode="decimal" placeholder="0" />
+        <input data-testid={testid} value={value} onChange={(e) => onChange(e.target.value.trim())} inputMode="decimal" placeholder="0" disabled={disabled} />
         {unit ? <b>{unit}</b> : null}
       </span>
       {hint ? <span className="hint">{hint}</span> : null}
