@@ -1,15 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 import { chain } from '../lib/chain';
 import type { ChainAsset } from '../lib/data';
 import { usePoll } from '../lib/data';
 import { formatAmount, parseAmount, shownError } from '../../../../src/lib/amount';
-import { rankPools, minToReceive, PRICE_IMPACT_WARN_BPS, PRICE_IMPACT_HIGH_BPS, type PoolObject, type SwapAsset } from '../../../../src/lib/swap';
+import { rankPools, minToReceive, marketRestriction, PRICE_IMPACT_WARN_BPS, PRICE_IMPACT_HIGH_BPS, type PoolObject, type SwapAsset } from '../../../../src/lib/swap';
 import { formatOrderPrice, markupLimitPrice, marketMid } from '../../../../src/lib/market-mid';
 import { expirationIn, fmtPrice, limitOrderAmounts } from '../lib/market';
 import { swapOp, limitOrderOp } from '../lib/wallet';
 import { parseGraphenePercent, takeProfitExpirationSeconds, type TakeProfitMode } from '../../../../src/lib/limit-order';
+import { canonicalFromInvertedInput, invertDecimalPrice, shownLimitPrice } from '../lib/price-invert';
+import { createSubmitLock } from '../lib/submit-lock';
+import { assertTradeSwapConfirm, highImpactNeedsAck } from '../lib/swap-gate';
 import { ConnectButton } from './Header';
 import { Icon, Tabs, TokenIcon, explorer, useToast } from './ui';
 
@@ -19,6 +22,12 @@ export interface PanelProps {
   book: { bid?: number; ask?: number } ; last?: number | null; poolPrice?: number | null;
   pickedPrice?: { v: number; n: number } | null;
   mode: 'swap' | 'limit'; setMode: (m: 'swap' | 'limit') => void;
+  submitBlocked?: string | null;
+}
+
+function pairRestriction(a: ChainAsset, b: ChainAsset): string | null {
+  if (!a?.options || !b?.options) return null;
+  try { return marketRestriction(a, b); } catch { return null; }
 }
 
 const SLIPPAGES = [50, 100, 200];
@@ -28,7 +37,9 @@ function useSubmit() {
   const w = useWallet();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const lock = useRef(createSubmitLock());
   const run = async (ops: Parameters<typeof w.sign>[0], okText: string) => {
+    if (!lock.current.tryAcquire()) return false;
     setBusy(true);
     try {
       const r = await w.sign(ops);
@@ -37,7 +48,7 @@ function useSubmit() {
     } catch (e) {
       toast({ kind: 'err', text: (e as Error).message });
       return false;
-    } finally { setBusy(false); }
+    } finally { lock.current.release(); setBusy(false); }
   };
   return { busy, run };
 }
@@ -72,14 +83,17 @@ function AmountBox({ label, asset, value, onChange, balance, onMax, readOnly, te
   );
 }
 
-function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) {
+function SwapForm({ token, quote, poolIds, side, submitBlocked }: PanelProps & { side: Side }) {
   const t = useT();
   const w = useWallet();
   const [amount, setAmount] = useState('');
   const [slip, setSlip] = useState(50); // default 0.5%
   const [custom, setCustom] = useState('');
+  const [ackHigh, setAckHigh] = useState(false);
   const sell = side === 'buy' ? quote : token, recv = side === 'buy' ? token : quote;
-  useEffect(() => setAmount(''), [side, token.id, quote.id]);
+  const restriction = pairRestriction(token, quote);
+  useEffect(() => { setAmount(''); setAckHigh(false); }, [side, token.id, quote.id]);
+  useEffect(() => { setAckHigh(false); }, [amount, slip, custom]);
   const pools = usePoll(() => (poolIds.length ? chain.db<PoolObject[]>('get_objects', poolIds) : Promise.resolve([] as PoolObject[])), [poolIds.join(',')], 1000, true);
   const assets = useMemo(() => ({ [token.id]: token, [quote.id]: quote }) as Record<string, SwapAsset>, [token, quote]);
   const slipBps = custom ? Math.round(Number(custom) * 100) : slip;
@@ -101,10 +115,12 @@ function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) 
   const { busy, run } = useSubmit();
   const rate = calc && 'q' in calc && calc.q ? (Number(calc.q.receive) / 10 ** recv.precision) / (Number(calc.raw) / 10 ** sell.precision) : null;
   const impact = calc && 'q' in calc && calc.q ? calc.q.priceImpactBps : 0;
+  const needHighAck = highImpactNeedsAck(impact, ackHigh);
   const submit = async () => {
-    if (!w.account || !calc || !('q' in calc) || !calc.q) return;
+    if (!w.account || !calc || !('q' in calc) || !calc.q || restriction || submitBlocked) return;
+    try { assertTradeSwapConfirm({ priceImpactBps: impact, ackHighImpact: ackHigh }); } catch { return; }
     const ok = await run([swapOp(w.account.id, calc.pool!.id, { amount: calc.raw!, asset_id: sell.id }, { amount: calc.min!, asset_id: recv.id })], t('兑换已提交', 'Swap submitted'));
-    if (ok) setAmount('');
+    if (ok) { setAmount(''); setAckHigh(false); }
   };
   return (
     <div className="form" data-testid="swap-form">
@@ -125,10 +141,21 @@ function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) 
           <dt>{t('流动池', 'Pool')}</dt><dd><a href={explorer('pool', calc.pool!.id)} target="_blank" rel="noreferrer">{calc.pool!.id}</a> · {t('手续费', 'fee')} {(calc.pool!.taker_fee_percent / 100).toFixed(2)}%{calc.alternatives! > 1 ? ` · ${t(`已比较 ${calc.alternatives} 个池`, `best of ${calc.alternatives}`)}` : ''}</dd>
         </dl>
       ) : null}
+      {restriction ? <div className="err-box small" data-testid="market-restriction">{restriction}</div> : null}
+      {submitBlocked ? <div className="err-box small" data-testid="trade-blocked">{submitBlocked}</div> : null}
       {impact >= PRICE_IMPACT_HIGH_BPS ? <div className="err-box small">{t('价格影响很大,建议减少数量或使用限价单', 'High price impact: reduce the amount or use a limit order')}</div> : null}
+      {impact >= PRICE_IMPACT_HIGH_BPS && calc && 'q' in calc && calc.q ? (
+        <label className="check high-impact-ack" data-testid="high-impact-ack">
+          <input type="checkbox" checked={ackHigh} onChange={(e) => setAckHigh(e.target.checked)} />
+          {t(
+            `我确认继续兑换:预计获得 ${formatAmount(calc.q.receive, recv.precision)} ${recv.symbol},最低获得 ${formatAmount(calc.min!, recv.precision)} ${recv.symbol},价格冲击 ${(impact / 100).toFixed(2)}%`,
+            `I confirm this swap: expected ${formatAmount(calc.q.receive, recv.precision)} ${recv.symbol}, minimum ${formatAmount(calc.min!, recv.precision)} ${recv.symbol}, price impact ${(impact / 100).toFixed(2)}%`,
+          )}
+        </label>
+      ) : null}
       {!w.account ? <ConnectButton big /> : (
-        <button className={`cta ${side}`} disabled={busy || !calc || !('q' in calc) || !!insufficient || !!w.wrongNetwork} onClick={() => void submit()} data-testid="swap-submit">
-          {w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : insufficient ? t(`${sell.symbol} 余额不足`, `Insufficient ${sell.symbol}`) : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`买入 ${token.symbol}`, `Buy ${token.symbol}`) : t(`卖出 ${token.symbol}`, `Sell ${token.symbol}`)}
+        <button className={`cta ${side}`} disabled={busy || !calc || !('q' in calc) || !!insufficient || w.signBlocked || !!restriction || !!submitBlocked || needHighAck} onClick={() => void submit()} data-testid="swap-submit">
+          {w.networkUnknown ? t('无法确认钱包网络,请重新检测', 'Wallet network unknown; re-detect') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : restriction ? t('该市场受限制,无法兑换', 'This market is restricted') : submitBlocked ? submitBlocked : needHighAck ? t('请先确认高价格冲击', 'Confirm the high price impact first') : insufficient ? t(`${sell.symbol} 余额不足`, `Insufficient ${sell.symbol}`) : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`买入 ${token.symbol}`, `Buy ${token.symbol}`) : t(`卖出 ${token.symbol}`, `Sell ${token.symbol}`)}
         </button>
       )}
       <p className="fine muted">{t('交易由小熊钱包签名,网页不接触私钥。手续费由钱包自动计算。', 'Signed in CubWallet; this page never sees your keys. The wallet fills in the network fee.')}</p>
@@ -136,25 +163,28 @@ function SwapForm({ token, quote, poolIds, side }: PanelProps & { side: Side }) 
   );
 }
 
-function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: PanelProps & { side: Side }) {
+function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice, submitBlocked }: PanelProps & { side: Side }) {
   const t = useT();
   const w = useWallet();
   const mid = marketMid({ bid: book.bid, ask: book.ask, last, pool: poolPrice });
+  const priceDecimals = Math.max(quote.precision, token.precision, 8);
+  const restriction = pairRestriction(token, quote);
   const [price, setPrice] = useState('');
   const [touched, setTouched] = useState(false);
   const [amount, setAmount] = useState('');
   const [days, setDays] = useState('28');
   const [forever, setForever] = useState(true);
   const [priceInv, setPriceInv] = useState(false);
+  const [invDraft, setInvDraft] = useState<string | null>(null);
   const [pctPick, setPctPick] = useState<'market' | '1' | '5' | '10' | null>('market');
   const [tpMode, setTpMode] = useState<TakeProfitMode>('none');
   const [tpSpread, setTpSpread] = useState('1');
   const [tpSize, setTpSize] = useState('100');
   const [tpDays, setTpDays] = useState('28');
   const [tpForever, setTpForever] = useState(true);
-  useEffect(() => { if (!touched) { setPrice(formatOrderPrice(mid.mid, Math.max(quote.precision, 8))); setPctPick('market'); setPriceInv(false); } }, [mid.mid, touched, quote.precision]);
-  useEffect(() => { setTouched(false); setAmount(''); setPriceInv(false); setPctPick('market'); }, [token.id, quote.id]);
-  useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); setTouched(true); } }, [pickedPrice, quote.precision]);
+  useEffect(() => { if (!touched) { setPrice(formatOrderPrice(mid.mid, Math.max(quote.precision, 8))); setPctPick('market'); setPriceInv(false); setInvDraft(null); } }, [mid.mid, touched, quote.precision]);
+  useEffect(() => { setTouched(false); setAmount(''); setPriceInv(false); setInvDraft(null); setPctPick('market'); }, [token.id, quote.id]);
+  useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); setTouched(true); setPriceInv(false); setInvDraft(null); } }, [pickedPrice, quote.precision]);
   let calc: { sell: bigint; receive: bigint } | null = null, err = '';
   try { if (amount && price) calc = limitOrderAmounts(side, parseAmount(amount, token.precision), price, token.precision, quote.precision); } catch (e) { err = shownError(e, t); }
   let takeProfit: { mode: 'once' | 'loop'; spreadPercent: number; sizePercent: number; expirationSeconds: number } | null = null;
@@ -180,7 +210,7 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
     setAmount(String(Math.floor(tokenAmt * 10 ** token.precision) / 10 ** token.precision));
   };
   const submit = async () => {
-    if (!w.account || !calc || err || (tpMode !== 'none' && !takeProfit)) return;
+    if (!w.account || !calc || err || restriction || submitBlocked || (tpMode !== 'none' && !takeProfit)) return;
     const sellA = side === 'buy' ? { amount: calc.sell, asset_id: quote.id } : { amount: calc.sell, asset_id: token.id };
     const recvA = side === 'buy' ? { amount: calc.receive, asset_id: token.id } : { amount: calc.receive, asset_id: quote.id };
     const ok = await run([limitOrderOp(w.account.id, sellA, recvA, expirationIn(forever ? 'forever' : (Number(days) || 28)), takeProfit)], t('挂单已提交', 'Order placed'));
@@ -189,6 +219,7 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
   const applyMarket = () => {
     setTouched(false);
     setPriceInv(false);
+    setInvDraft(null);
     setPctPick('market');
     setPrice(formatOrderPrice(mid.mid, Math.max(quote.precision, 8)));
   };
@@ -196,10 +227,11 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
     if (mid.mid == null) return;
     setTouched(true);
     setPriceInv(false);
+    setInvDraft(null);
     setPctPick(String(pct) as '1' | '5' | '10');
     setPrice(formatOrderPrice(markupLimitPrice(mid.mid, pct), Math.max(quote.precision, 8)));
   };
-  const shownPrice = priceInv && Number(price) > 0 ? formatOrderPrice(1 / Number(price), Math.max(token.precision, 8)) : price;
+  const shownPrice = shownLimitPrice(price, priceInv, invDraft, priceDecimals);
   const quoteSym = priceInv ? token.symbol : quote.symbol;
   const sellAmt = side === 'buy' ? (calc ? formatAmount(calc.sell, quote.precision).replace(/,/g, '') : '') : amount;
   const buyAmt = side === 'sell' ? (calc ? formatAmount(calc.receive, quote.precision).replace(/,/g, '') : '') : amount;
@@ -209,25 +241,25 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
       <div className="limit-card" data-testid="limit-price">
         <div className="limit-card-head">
           <span className="muted small">{t('限价', 'Limit price')}</span>
-          <button type="button" className="link small" data-testid="limit-price-invert" onClick={() => setPriceInv((v) => !v)}>{t('翻转', 'Invert')}</button>
+          <button type="button" className="link small" data-testid="limit-price-invert" onClick={() => { setPriceInv((v) => !v); setInvDraft(null); }}>{t('翻转', 'Invert')}</button>
         </div>
         <div className="limit-card-row">
           <input className="limit-hero" inputMode="decimal" value={shownPrice} onChange={(e) => {
             const v = e.target.value.replace(/[^\d.]/g, '');
             setTouched(true); setPctPick(null);
             if (!priceInv) { setPrice(v); return; }
-            const n = Number(v);
-            if (n > 0) setPrice(formatOrderPrice(1 / n, Math.max(quote.precision, 8)));
-            else setPrice(v);
+            setInvDraft(v);
+            const canon = canonicalFromInvertedInput(v, priceDecimals);
+            if (canon) setPrice(canon);
           }} data-testid="limit-price-input" />
           <span className="ab-asset">{quoteSym}</span>
         </div>
         <div className="limit-pcts">
-          <button type="button" className={`limit-chip${pctPick === 'market' ? ' on' : ''}`} data-testid="limit-pct-market" disabled={mid.mid == null} onClick={applyMarket}>{t('市价', 'Market')}</button>
+          <button type="button" className={`limit-chip${pctPick === 'market' ? ' on' : ''}`} data-testid="limit-pct-market" disabled={mid.mid == null} onClick={applyMarket}>{t('中间价', 'Mid')}</button>
           {[1, 5, 10].map((p) => <button type="button" key={p} className={`limit-chip${pctPick === String(p) ? ' on' : ''}`} data-testid={`limit-pct-${p}`} disabled={mid.mid == null} onClick={() => applyPct(p)}>+{p}%</button>)}
         </div>
         <div className="mid-row small muted" data-testid="mid-row">
-          <span>{t('中间价', 'Mid')} {fmtPrice(priceInv && mid.mid ? 1 / mid.mid : mid.mid)}</span>
+          <span>{t('中间价', 'Mid')} {mid.mid != null ? (priceInv ? invertDecimalPrice(formatOrderPrice(mid.mid, Math.max(quote.precision, 8)), priceDecimals) || fmtPrice(mid.mid) : fmtPrice(mid.mid)) : '—'}</span>
           <button className="link small" onClick={applyMarket} data-testid="limit-mid">↺ {t('中间价', 'Mid')}</button>
         </div>
       </div>
@@ -272,10 +304,12 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice }: P
         </dl>
       ) : null}
       {Math.abs(dev) >= 10 ? <div className="warn-box small" data-testid="price-dev">{t(`价格偏离中间价 ${dev.toFixed(1)}%`, `Price is ${dev.toFixed(1)}% from mid`)}{(side === 'buy' && dev > 0) || (side === 'sell' && dev < 0) ? t(',会立即以更差的价格成交', ' and will fill immediately at a worse price') : ''}</div> : null}
-      {err ? <div className="err-box small">{err}</div> : null}
+      {restriction ? <div className="err-box small" data-testid="market-restriction">{restriction}</div> : null}
+      {submitBlocked ? <div className="err-box small" data-testid="trade-blocked">{submitBlocked}</div> : null}
+      {err ? <div className="err-box small" data-testid="limit-error">{err}</div> : null}
       {!w.account ? <ConnectButton big /> : (
-        <button className={`cta ${side}`} disabled={busy || !calc || !!err || !!insufficient || !!w.wrongNetwork} onClick={() => void submit()} data-testid="limit-submit">
-          {w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : insufficient ? t(`${sellAsset.symbol} 余额不足`, `Insufficient ${sellAsset.symbol}`) : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`限价买入 ${token.symbol}`, `Place buy order`) : t(`限价卖出 ${token.symbol}`, `Place sell order`)}
+        <button className={`cta ${side}`} disabled={busy || !calc || !!err || !!insufficient || w.signBlocked || !!restriction || !!submitBlocked} onClick={() => void submit()} data-testid="limit-submit">
+          {w.networkUnknown ? t('无法确认钱包网络,请重新检测', 'Wallet network unknown; re-detect') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : restriction ? t('该市场受限制,无法挂单', 'This market is restricted') : submitBlocked ? submitBlocked : insufficient ? t(`${sellAsset.symbol} 余额不足`, `Insufficient ${sellAsset.symbol}`) : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`限价买入 ${token.symbol}`, `Place buy order`) : t(`限价卖出 ${token.symbol}`, `Place sell order`)}
         </button>
       )}
       <p className="fine muted">{t('挂单会冻结资产直到成交、取消或过期。', 'Funds stay locked in the order until it fills, is cancelled or expires.')}</p>

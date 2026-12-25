@@ -1,4 +1,8 @@
 /** Pure market helpers (unit tested in test/trade.test.ts). */
+import { biError } from '../../../../src/lib/amount';
+
+/** Graphene signed 64-bit amounts must stay below 2^63. */
+export const INT64_LIMIT = 1n << 63n;
 
 export interface Candle { t: number; open: number; high: number; low: number; close: number; volume: number }
 export interface Timeframe { key: '1H' | '1D' | '1W' | '1M'; bucket: number; span: number; group: number }
@@ -146,6 +150,11 @@ export const fmtUsd = (v: number | null | undefined): string => {
 };
 export const fmtPct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`);
 
+function assertLimitRaw(sell: bigint, receive: bigint): void {
+  if (sell <= 0n || receive <= 0n) throw biError('卖出或获得数量必须大于 0', 'Sell and receive amounts must be greater than 0');
+  if (sell >= INT64_LIMIT || receive >= INT64_LIMIT) throw biError('数量超出链上 64 位整数范围', 'Amount exceeds the chain 64-bit integer range');
+}
+
 /** Limit order amounts. Price = quote units per 1 token. Returns raw integer amounts for the op. */
 export function limitOrderAmounts(side: 'buy' | 'sell', tokenRaw: bigint, price: string, tokenPrec: number, quotePrec: number): { sell: bigint; receive: bigint } {
   const t = price.trim();
@@ -156,10 +165,14 @@ export function limitOrderAmounts(side: 'buy' | 'sell', tokenRaw: bigint, price:
   const den = 10n ** BigInt(f.length);
   // quote raw = token raw * price * 10^qp / 10^tp
   const quoteFloor = (tokenRaw * num * 10n ** BigInt(quotePrec)) / (den * 10n ** BigInt(tokenPrec));
-  if (side === 'sell') return { sell: tokenRaw, receive: quoteFloor };
+  if (side === 'sell') {
+    assertLimitRaw(tokenRaw, quoteFloor);
+    return { sell: tokenRaw, receive: quoteFloor };
+  }
   // buying: pay at most price × amount (round up so the order is not below the asked price)
   const n = tokenRaw * num * 10n ** BigInt(quotePrec), d = den * 10n ** BigInt(tokenPrec);
   const quoteCeil = (n + d - 1n) / d;
+  assertLimitRaw(quoteCeil, tokenRaw);
   return { sell: quoteCeil, receive: tokenRaw };
 }
 

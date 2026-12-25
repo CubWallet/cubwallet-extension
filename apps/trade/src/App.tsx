@@ -19,6 +19,7 @@ export function App() {
   return (
     <div className="app">
       <Header route={r} />
+      {w.networkUnknown ? <div className="banner warn" data-testid="unknown-network">{t('无法读取钱包网络,已禁止签名。请重新检测。', 'Could not read the wallet network, so signing is blocked. Please re-detect.')} <button type="button" className="link" onClick={() => void w.recheckNetwork()} data-testid="recheck-network">{t('重新检测', 'Re-detect')}</button></div> : null}
       {w.wrongNetwork ? <div className="banner warn" data-testid="wrong-network">{t(`小熊钱包当前连接的是 ${w.wrongNetwork}。本站只支持 BitShares 主网,请在钱包中切换网络。`, `CubWallet is on ${w.wrongNetwork}. This site supports BitShares mainnet only; switch networks in the wallet.`)}</div> : null}
       {m.error && !m.ready ? <div className="banner bad">{t('无法连接 BitShares 节点:', 'Cannot reach BitShares nodes: ')}{m.error}</div> : null}
       <main>

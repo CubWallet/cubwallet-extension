@@ -207,7 +207,8 @@ describe('limit order expiration and take profit', () => {
     const trade = readFileSync(join(root, 'apps/trade/src/components/TradePanel.tsx'), 'utf8');
     expect(trade).toContain('limit-pct-market');
     expect(trade).toContain('limit-pct-${p}');
-    expect(trade).toContain("t('市价', 'Market')");
+    expect(trade).toContain("t('中间价', 'Mid')");
+    expect(trade).not.toContain("t('市价', 'Market')");
     expect(trade).toContain('markupLimitPrice');
     expect(trade).toContain("t('限价', 'Limit price')");
     expect(trade).toContain('useState(true)');

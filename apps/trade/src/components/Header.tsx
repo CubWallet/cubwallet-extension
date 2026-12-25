@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import { href, type Route } from '../lib/router';
-import { useMarket } from '../lib/data';
+import { useMarket, WHITELIST, wlById } from '../lib/data';
+import { lookalikeOf } from '../../../../src/lib/whitelist';
 import { useWallet } from '../lib/wallet-ctx';
 import { fmtPrice, fmtUsd } from '../lib/market';
 import { Icon, TokenIcon, Verified, explorer, WALLET_URL } from './ui';
@@ -88,7 +89,10 @@ function Search({ forceOpen, onClose }: { forceOpen?: boolean; onClose?: () => v
   const m = useMarket();
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState<{ symbol: string; id: string; issuer: string; lookalike: string | null } | null>(null);
+  const [lookupErr, setLookupErr] = useState('');
   const ref = useRef<HTMLInputElement>(null);
+  const holdOpen = useRef(false);
   const shown = open || !!forceOpen;
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -110,13 +114,28 @@ function Search({ forceOpen, onClose }: { forceOpen?: boolean; onClose?: () => v
     if (!s) return m.tokens.slice(0, 8);
     return m.tokens.filter((x) => x.symbol.includes(s) || x.name.toUpperCase().includes(s) || x.id === s.toLowerCase()).slice(0, 10);
   }, [q, m.tokens]);
-  const go = (sym: string) => { location.hash = href({ page: 'token', symbol: sym }); setOpen(false); setQ(''); ref.current?.blur(); onClose?.(); };
+  const go = (sym: string) => { holdOpen.current = false; location.hash = href({ page: 'token', symbol: sym }); setOpen(false); setQ(''); setPending(null); setLookupErr(''); ref.current?.blur(); onClose?.(); };
+  const openUnverified = async (sym: string) => {
+    holdOpen.current = true;
+    setLookupErr('');
+    setOpen(true);
+    try {
+      const as = await m.loadAssets([sym]);
+      const a = as[0];
+      if (!a) { setLookupErr(t(`找不到资产 ${sym}`, `Asset ${sym} not found`)); return; }
+      if (wlById.has(a.id)) { go(a.symbol); return; }
+      const lookalike = lookalikeOf(a.symbol, WHITELIST.map((w) => ({ id: w.id, symbol: w.symbol })), a.id);
+      setPending({ symbol: a.symbol, id: a.id, issuer: a.issuer, lookalike });
+    } catch (e) {
+      setLookupErr((e as Error).message);
+    }
+  };
   const s = q.trim().toUpperCase();
   return (
     <div className="search" data-testid="search">
       <Icon name="search" size={15} />
-      <input ref={ref} value={q} placeholder={t('搜索代币、代号或 1.3.x', 'Search tokens, symbol or 1.3.x')} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
-        onKeyDown={(e) => { if (e.key === 'Enter') { if (results[0]) go(results[0].symbol); else if (s) go(s); } }} data-testid="search-input" />
+      <input ref={ref} value={q} placeholder={t('搜索代币、代号或 1.3.x', 'Search tokens, symbol or 1.3.x')} onChange={(e) => { setQ(e.target.value); setOpen(true); setPending(null); holdOpen.current = false; }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => { if (!holdOpen.current) setOpen(false); }, 150)}
+        onKeyDown={(e) => { if (e.key === 'Enter') { if (results[0]) go(results[0].symbol); else if (s) void openUnverified(s); } }} data-testid="search-input" />
       <kbd>/</kbd>
       {shown ? (
         <div className="search-pop" data-testid="search-pop">
@@ -128,7 +147,15 @@ function Search({ forceOpen, onClose }: { forceOpen?: boolean; onClose?: () => v
               <span className="right"><span>{fmtUsd(x.priceUsd)}</span><br /><span className="muted small">{fmtPrice(x.priceBts)} BTS</span></span>
             </button>
           ))}
-          {s && !results.length ? <button className="search-row" onMouseDown={() => go(s)}><span className="grow">{t('打开未验证资产', 'Open unverified asset')} <b>{s}</b></span></button> : null}
+          {s && !results.length && !pending ? <button className="search-row" onMouseDown={() => void openUnverified(s)} data-testid="search-unverified"><span className="grow">{t('打开未验证资产', 'Open unverified asset')} <b>{s}</b></span></button> : null}
+          {pending ? (
+            <div className="search-unverified-confirm" data-testid="search-unverified-confirm">
+              <div className="warn-box small">{t(`未验证资产 ${pending.symbol}。资产 ID ${pending.id},发行人 ${pending.issuer}。`, `Unverified asset ${pending.symbol}. Asset id ${pending.id}, issuer ${pending.issuer}.`)}</div>
+              {pending.lookalike ? <div className="err-box small">{t(`符号与已验证资产 ${pending.lookalike} 相似,可能是仿冒。`, `Symbol looks like verified asset ${pending.lookalike} and may be an imitation.`)}</div> : null}
+              <button className="search-row" onMouseDown={() => go(pending.id)} data-testid="search-unverified-open"><span className="grow">{t('确认打开', 'Open anyway')} <b>{pending.id}</b></span></button>
+            </div>
+          ) : null}
+          {lookupErr ? <div className="err-box small">{lookupErr}</div> : null}
         </div>
       ) : null}
     </div>
@@ -148,12 +175,13 @@ export function ConnectButton({ big }: { big?: boolean }) {
   }
   return (
     <div className="acct-wrap">
-      <button className={`acct ${w.wrongNetwork ? 'warn' : ''}`} onClick={() => setMenu((x) => !x)} data-testid="account-chip">
+      <button className={`acct ${w.signBlocked ? 'warn' : ''}`} onClick={() => setMenu((x) => !x)} data-testid="account-chip">
         <span className="dot" /><span className="acct-name">{w.account.name}</span><Icon name="down" size={14} />
       </button>
       {menu ? (
         <div className="acct-menu" onMouseLeave={() => setMenu(false)} data-testid="account-menu">
           <div className="muted small">{w.account.id}</div>
+          {w.networkUnknown ? <div className="warn-box small">{t('无法读取钱包网络,请重新检测', 'Could not read the wallet network; please re-detect')}</div> : null}
           {w.wrongNetwork ? <div className="warn-box small">{t(`钱包当前在 ${w.wrongNetwork},请切换到主网`, `Wallet is on ${w.wrongNetwork}; switch to mainnet`)}</div> : null}
           <a href="#/portfolio" onClick={() => setMenu(false)}><Icon name="layers" />{t('我的资产', 'Portfolio')}</a>
           <button onClick={() => { void navigator.clipboard?.writeText(w.account!.name); setMenu(false); }}><Icon name="copy" />{t('复制账户名', 'Copy account name')}</button>

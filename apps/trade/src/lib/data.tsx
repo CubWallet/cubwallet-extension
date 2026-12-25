@@ -5,6 +5,7 @@ import { poolLiquidity, type PoolLite } from '../../../../src/lib/asset-rank';
 import type { PoolObject, SwapAsset } from '../../../../src/lib/swap';
 import { firstPositive } from './market';
 import { deepestPool, poolSwaps } from './poolhist';
+import { nextPollFailCount, pollBecameStale } from './poll-stale';
 
 export interface ChainAsset extends SwapAsset { issuer: string; dynamic_asset_data_id?: string; bitasset_data_id?: string }
 export interface WlEntry { network: string; id: string; symbol: string; name: string; issuer?: string; logo: string; logo_placeholder?: boolean; website?: string; tags?: string[]; rank: number; tvl_bts?: number; volume_7d_bts?: number }
@@ -42,6 +43,7 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
     ready: false, error: null, updatedAt: 0, tokens: [], btsUsd: null, assets: new Map(), pools: [], liquidity: new Map(), node: '', connected: false, customNode: readCustomTradeNode(),
   });
   const assetsRef = useRef(new Map<string, ChainAsset>());
+  const loadGen = useRef(0);
   useEffect(() => { chain.onStatus = (s) => setState((x) => ({ ...x, node: s.node, connected: s.connected })); }, []);
 
   const loadAssets = useCallback(async (keys: string[]): Promise<ChainAsset[]> => {
@@ -55,19 +57,23 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
         ...(ids.length ? await chain.db<(ChainAsset | null)[]>('get_assets', ids, false).catch(() => chain.db<(ChainAsset | null)[]>('get_assets', ids)) : []),
         ...(syms.length ? await chain.db<(ChainAsset | null)[]>('lookup_asset_symbols', syms) : []),
       ];
+      if (assetsRef.current !== cache) return loadAssets(keys);
       for (const a of res) if (a) cache.set(a.id, a);
     }
+    if (assetsRef.current !== cache) return loadAssets(keys);
     if (missing.length) setState((x) => ({ ...x, assets: new Map(cache) }));
     return keys.map((k) => (isId(k) ? cache.get(k) : [...cache.values()].find((a) => a.symbol === k))).filter(Boolean) as ChainAsset[];
   }, []);
 
   const load = useCallback(async () => {
+    const gen = ++loadGen.current;
     try {
       // all liquidity pools (paged)
       const pools: PoolObject[] = [];
       let start = '1.19.0';
       for (let i = 0; i < 20; i++) {
         const page = await chain.db<PoolObject[]>('list_liquidity_pools', 101, start, true);
+        if (gen !== loadGen.current) return;
         const fresh = page.filter((p) => !pools.some((x) => x.id === p.id));
         pools.push(...fresh);
         if (page.length < 101 || !fresh.length) break;
@@ -76,12 +82,15 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
       const ids = new Set<string>(['1.3.0', ...WHITELIST.map((w) => w.id)]);
       for (const p of pools) { ids.add(p.asset_a); ids.add(p.asset_b); }
       await loadAssets([...ids]);
+      if (gen !== loadGen.current) return;
       const assets = assetsRef.current;
       const liqFull = poolLiquidity(pools as unknown as PoolLite[], (id) => assets.get(id)?.precision);
       const liquidity = liqFull;
       const usdTickers = await Promise.all(USD_MARKETS.map((s) => chain.db('get_ticker', s, 'BTS').catch(() => null)));
+      if (gen !== loadGen.current) return;
       const btsUsd = firstPositive(usdTickers.map((t) => tickerNum(t, 'latest') || (tickerNum(t, 'highest_bid') + tickerNum(t, 'lowest_ask')) / 2));
       const tickers = await Promise.all(WHITELIST.map((w) => (w.id === '1.3.0' ? Promise.resolve(usdTickers[0]) : chain.db('get_ticker', 'BTS', w.id).catch(() => null))));
+      if (gen !== loadGen.current) return;
       const tokens: Token[] = WHITELIST.map((w, i) => {
         const a = assets.get(w.id);
         const t = tickers[i];
@@ -107,8 +116,10 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
         const last = sw[sw.length - 1];
         return ref && last && ref !== last ? (last.price / ref.price - 1) * 100 : null;
       }));
+      if (gen !== loadGen.current) return;
       if (need.length) setState((x) => ({ ...x, tokens: x.tokens.map((tk) => { const k = need.findIndex((n) => n.id === tk.id); return k >= 0 && changes[k] != null ? { ...tk, change24h: changes[k]! } : tk; }) }));
     } catch (e) {
+      if (gen !== loadGen.current) return;
       setState((x) => ({ ...x, error: (e as Error).message }));
     }
   }, [loadAssets]);
@@ -117,33 +128,52 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
   const setCustomNode = useCallback((url: string) => {
     const next = writeCustomTradeNode(url);
     chain.setNodes(tradeNodeList(next));
-    setState((x) => ({ ...x, customNode: next, ready: false, error: null, connected: false, node: '' }));
+    assetsRef.current = new Map();
+    loadGen.current += 1;
+    setState((x) => ({
+      ...x, customNode: next, ready: false, error: null, connected: false, node: '',
+      tokens: [], pools: [], assets: new Map(), liquidity: new Map(), btsUsd: null, updatedAt: 0,
+    }));
     void load();
   }, [load]);
   const value = useMemo(() => ({ ...state, loadAssets, refresh: () => void load(), setCustomNode }), [state, loadAssets, load, setCustomNode]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** Simple polling hook. */
-export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], ms = 15000, skipIfBusy = false): { data: T | null; error: string | null; reload: () => void } {
+/** Simple polling hook. Consecutive failures mark previously loaded data as stale. */
+export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], ms = 15000, skipIfBusy = false): { data: T | null; error: string | null; stale: boolean; reload: () => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
   const [n, setN] = useState(0);
   const key = useRef('');
+  const fails = useRef(0);
+  const dataRef = useRef<T | null>(null);
+  dataRef.current = data;
   useEffect(() => {
     let alive = true;
     let busy = false;
     const k = JSON.stringify(deps);
-    if (k !== key.current) { key.current = k; setData(null); }
+    if (k !== key.current) { key.current = k; setData(null); setStale(false); fails.current = 0; dataRef.current = null; }
     const run = () => {
       if (skipIfBusy && busy) return;
       busy = true;
-      return fn().then((d) => { if (alive) { setData(d); setError(null); } }, (e) => { if (alive) setError((e as Error).message); }).finally(() => { busy = false; });
+      return fn().then((d) => {
+        if (!alive) return;
+        fails.current = nextPollFailCount(fails.current, true);
+        dataRef.current = d;
+        setData(d); setError(null); setStale(false);
+      }, (e) => {
+        if (!alive) return;
+        fails.current = nextPollFailCount(fails.current, false);
+        setError((e as Error).message);
+        setStale(pollBecameStale(fails.current, dataRef.current != null));
+      }).finally(() => { busy = false; });
     };
     run();
     const t = ms > 0 ? setInterval(run, ms) : null;
     return () => { alive = false; if (t) clearInterval(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, n]);
-  return { data, error, reload: () => setN((x) => x + 1) };
+  return { data, error, stale, reload: () => setN((x) => x + 1) };
 }

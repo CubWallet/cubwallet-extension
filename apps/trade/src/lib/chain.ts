@@ -62,7 +62,7 @@ function initialTradeNodes(): string[] {
   }
 }
 
-type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout>; ws: WebSocket };
 
 export class Chain {
   private ws: WebSocket | null = null;
@@ -118,8 +118,16 @@ export class Chain {
           this.seq = Math.max(this.seq, 1);
           ws.onmessage = (ev) => this.onMessage(ev);
           ws.onclose = () => {
-            if (this.ws === ws) { this.ws = null; this.onStatus({ node: this.node, connected: false }); }
-            for (const [id, p] of this.pending) { clearTimeout(p.timer); p.reject(new Error('connection closed')); this.pending.delete(id); }
+            // A late close from a replaced socket must not tear down the new connection or its pending calls.
+            if (this.ws !== ws) return;
+            this.ws = null;
+            this.onStatus({ node: this.node, connected: false });
+            for (const [id, p] of this.pending) {
+              if (p.ws !== ws) continue;
+              clearTimeout(p.timer);
+              p.reject(new Error('connection closed'));
+              this.pending.delete(id);
+            }
           };
           this.ws = ws; this.node = url; this.nodeIdx = (this.nodeIdx + k) % this.nodes.length;
           this.onStatus({ node: url, connected: true });
@@ -148,7 +156,7 @@ export class Chain {
     try {
       return await new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method}: timeout`)); }, 15000);
-        this.pending.set(id, { resolve, reject, timer });
+        this.pending.set(id, { resolve, reject, timer, ws });
         ws.send(JSON.stringify({ id, method: 'call', params: [api, method, params] }));
       });
     } catch (e) {
