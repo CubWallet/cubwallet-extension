@@ -178,36 +178,64 @@ export class ChainClient {
     });
   }
 
-  /** Probe candidate nodes in parallel; keep the first socket whose chain id matches. */
-  async connect(preferred?: string | null): Promise<void> {
+  /**
+   * Probe candidates in parallel, but keep list order: an earlier node that
+   * succeeds within the handshake timeout wins over a faster later node.
+   * `skip` is omitted from this attempt (used after that node just failed).
+   */
+  async connect(preferred?: string | null, skip?: string | null): Promise<void> {
     if (this.connectedUrl) return;
     if (this.connecting) return this.connecting;
-    const order = [...new Set([...(preferred ? [preferred] : []), ...this.nodes])];
+    const order = [...new Set([...(preferred && preferred !== skip ? [preferred] : []), ...this.nodes])]
+      .filter((url) => url !== skip);
     this.connecting = (async () => {
-      const errors: string[] = [];
       const winner = await new Promise<{ ws: WebSocket; url: string }>((resolve, reject) => {
         if (!order.length) {
           reject(new Error('无法连接任何节点: '));
           return;
         }
-        let pending = order.length;
+        type Slot =
+          | { status: 'pending' }
+          | { status: 'ok'; ws: WebSocket; url: string }
+          | { status: 'fail'; error: string };
+        const slots: Slot[] = order.map(() => ({ status: 'pending' }));
         let settled = false;
-        for (const url of order) {
-          void this.probeCandidate(url).then((hit) => {
-            if (settled) {
-              try { hit.ws.close(); } catch { /* */ }
+        const closeWs = (ws: WebSocket) => {
+          try { ws.close(); } catch { /* */ }
+        };
+        const consider = () => {
+          if (settled) return;
+          for (let i = 0; i < slots.length; i++) {
+            const slot = slots[i]!;
+            if (slot.status === 'pending') return;
+            if (slot.status === 'ok') {
+              settled = true;
+              for (let j = 0; j < slots.length; j++) {
+                const other = slots[j]!;
+                if (j !== i && other.status === 'ok') closeWs(other.ws);
+              }
+              resolve({ ws: slot.ws, url: slot.url });
               return;
             }
-            settled = true;
-            resolve(hit);
-          }, (e) => {
-            errors.push((e as Error).message);
-            pending -= 1;
-            if (!settled && pending === 0) {
-              reject(new Error(`无法连接任何节点: ${errors.join('; ')}`));
+          }
+          settled = true;
+          const errors = slots.map((slot) => (slot.status === 'fail' ? slot.error : '')).filter(Boolean);
+          reject(new Error(`无法连接任何节点: ${errors.join('; ')}`));
+        };
+        order.forEach((url, i) => {
+          void this.probeCandidate(url).then((hit) => {
+            if (settled) {
+              closeWs(hit.ws);
+              return;
             }
+            slots[i] = { status: 'ok', ws: hit.ws, url: hit.url };
+            consider();
+          }, (e) => {
+            if (settled) return;
+            slots[i] = { status: 'fail', error: (e as Error).message };
+            consider();
           });
-        }
+        });
       });
       this.attach(winner.ws, winner.url);
       this.lastError = null;
@@ -234,7 +262,7 @@ export class ChainClient {
           const bad = this.url;
           this.close();
           this.url = null;
-          await this.connect(this.nodes.find((n) => n !== bad) ?? null);
+          await this.connect(this.nodes.find((n) => n !== bad) ?? null, bad);
           continue;
         }
         throw e;

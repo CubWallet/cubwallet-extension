@@ -162,8 +162,10 @@ class FakeSocket {
   onclose: Listener | null = null;
   onmessage: Listener | null = null;
   private listeners = new Map<string, Set<Listener>>();
-  constructor(readonly url: string, private readonly plan: Record<string, { delayMs?: number; chainId?: string; fail?: boolean }>) {
+  private sawChainId = false;
+  constructor(readonly url: string, private readonly plan: Record<string, { delayMs?: number; chainId?: string; fail?: boolean; hang?: boolean; failCalls?: boolean }>) {
     const spec = plan[url] ?? {};
+    if (spec.hang) return;
     setTimeout(() => {
       if (spec.fail) {
         this.readyState = 3;
@@ -185,8 +187,11 @@ class FakeSocket {
   send(raw: string) {
     const msg = JSON.parse(raw);
     const spec = this.plan[this.url] ?? {};
+    const method = Array.isArray(msg.params) ? msg.params[1] : '';
+    if (this.sawChainId && spec.failCalls) return;
+    if (method === 'get_chain_id') this.sawChainId = true;
     queueMicrotask(() => {
-      const payload = { id: msg.id, result: spec.chainId ?? NETWORKS.mainnet.chainId };
+      const payload = { id: msg.id, result: method === 'get_chain_id' ? (spec.chainId ?? NETWORKS.mainnet.chainId) : { head_block_number: 1 } };
       this.onmessage?.({ data: JSON.stringify(payload) });
       this.emit('message', { data: JSON.stringify(payload) });
     });
@@ -214,9 +219,9 @@ describe('parallel node failover', () => {
     expect(read('src/lib/chain.ts')).toContain('private readonly timeoutMs = 10_000');
   });
 
-  it('adopts the first node that passes the chain id check, without waiting for a hung earlier node', async () => {
+  it('keeps an earlier healthy node even when a later node answers faster', async () => {
     const plan = {
-      'wss://slow.example/ws': { delayMs: 250, chainId: NETWORKS.mainnet.chainId },
+      'wss://first.example/ws': { delayMs: 80, chainId: NETWORKS.mainnet.chainId },
       'wss://fast.example/ws': { delayMs: 10, chainId: NETWORKS.mainnet.chainId },
     };
     const Mock = class extends FakeSocket {
@@ -224,11 +229,45 @@ describe('parallel node failover', () => {
       constructor(url: string) { super(url, plan); }
     };
     globalThis.WebSocket = Mock as unknown as typeof WebSocket;
-    const client = new ChainClient(NETWORKS.mainnet, 10_000, ['wss://slow.example/ws', 'wss://fast.example/ws'], 400);
+    const client = new ChainClient(NETWORKS.mainnet, 10_000, ['wss://first.example/ws', 'wss://fast.example/ws'], 400);
+    await client.connect();
+    expect(client.connectedUrl).toBe('wss://first.example/ws');
+  });
+
+  it('falls forward to a later node when the earlier node stays hung past the handshake timeout', async () => {
+    const plan = {
+      'wss://hung.example/ws': { hang: true, chainId: NETWORKS.mainnet.chainId },
+      'wss://ready.example/ws': { delayMs: 10, chainId: NETWORKS.mainnet.chainId },
+    };
+    const Mock = class extends FakeSocket {
+      static OPEN = 1;
+      constructor(url: string) { super(url, plan); }
+    };
+    globalThis.WebSocket = Mock as unknown as typeof WebSocket;
+    const client = new ChainClient(NETWORKS.mainnet, 10_000, ['wss://hung.example/ws', 'wss://ready.example/ws'], 180);
     const started = Date.now();
     await client.connect();
-    expect(client.connectedUrl).toBe('wss://fast.example/ws');
-    expect(Date.now() - started).toBeLessThan(200);
+    const elapsed = Date.now() - started;
+    expect(client.connectedUrl).toBe('wss://ready.example/ws');
+    expect(elapsed).toBeGreaterThanOrEqual(160);
+    expect(elapsed).toBeLessThan(360);
+  });
+
+  it('does not reconnect to the node that just failed during this failover', async () => {
+    const plan = {
+      'wss://first.example/ws': { delayMs: 5, chainId: NETWORKS.mainnet.chainId, failCalls: true },
+      'wss://second.example/ws': { delayMs: 30, chainId: NETWORKS.mainnet.chainId },
+    };
+    const Mock = class extends FakeSocket {
+      static OPEN = 1;
+      constructor(url: string) { super(url, plan); }
+    };
+    globalThis.WebSocket = Mock as unknown as typeof WebSocket;
+    const client = new ChainClient(NETWORKS.mainnet, 60, ['wss://first.example/ws', 'wss://second.example/ws'], 400);
+    await client.connect();
+    expect(client.connectedUrl).toBe('wss://first.example/ws');
+    await client.call('database', 'get_dynamic_global_properties');
+    expect(client.connectedUrl).toBe('wss://second.example/ws');
   });
 
   it('never keeps a node whose chain id does not match', async () => {
