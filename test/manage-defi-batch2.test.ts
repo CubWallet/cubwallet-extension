@@ -87,7 +87,7 @@ describe('manage DeFi batch 2 helpers', () => {
     expect(flash).toContain('radio-dot');
     expect(flash).not.toContain('setEditId(mine[0]!.id)');
     const css = read('../apps/manage/src/styles.css');
-    expect(css).toContain('--side: #fafbfc');
+    expect(css).toContain('--side: #fafafa');
     expect(css).toContain('@media (max-width: 860px)');
     expect(css).toContain('.primary:disabled');
   });

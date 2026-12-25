@@ -331,7 +331,7 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
           <TextField label={t('操作名称', 'Operation name')} value={otherName} onChange={setOtherName} testid="proposal-op-name" placeholder="limit_order_cancel" />
           <label className="amount-field">
             <span className="amount-label">{t('操作内容（JSON）', 'Operation body (JSON)')}</span>
-            <textarea data-testid="proposal-op-json" value={otherJson} onChange={(e) => setOtherJson(e.target.value)} rows={8} style={{ width: '100%', borderRadius: 16, border: '1px solid var(--line)', padding: 12, background: '#f7f8fb' }} />
+            <textarea className="json-input" data-testid="proposal-op-json" value={otherJson} onChange={(e) => setOtherJson(e.target.value)} rows={8} />
           </label>
           <p className="small muted">{t('可填写链上允许放入提案的操作。手续费字段可省略，页面会补上。', 'Enter an operation the chain allows in a proposal. The fee field can be omitted.')}</p>
         </>

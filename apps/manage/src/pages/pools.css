@@ -1,6 +1,6 @@
 .pool-range { display: flex; gap: 8px; flex-wrap: wrap; }
 .pool-range button { border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 10px 16px; font-weight: 650; }
-.pool-range button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.pool-range button.on { background: var(--accent-fill); color: var(--on-accent); border-color: var(--accent-fill); }
 .pool-filters { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
 .pool-table-wrap { overflow-x: auto; margin-top: 8px; }
 .pool-table { width: 100%; border-collapse: collapse; }
@@ -108,7 +108,7 @@
 .uni-steps { display: flex; flex-direction: column; gap: 12px; }
 .uni-step { display: grid; grid-template-columns: 32px 1fr; gap: 10px; padding: 12px; border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
 .uni-step b { width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--hover); }
-.uni-step.on b, .uni-step.done b { background: var(--accent); color: #fff; }
+.uni-step.on b, .uni-step.done b { background: var(--accent-fill); color: var(--on-accent); }
 .uni-main { min-width: 0; }
 .quick-pairs, .protocol-grid { display: grid; gap: 10px; }
 .quick-pairs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -125,6 +125,10 @@
 .price-nudge .ghost { text-align: center; padding: 10px 0; }
 .range-chart { position: relative; height: 64px; padding: 4px 0; }
 .range-svg { width: 100%; height: 44px; display: block; }
+.range-svg .range-track { fill: var(--line); }
+.range-svg .range-fill-band { fill: var(--accent-fill); opacity: 0.85; }
+.range-svg .range-tick { stroke: var(--accent); }
+.range-svg .range-now { stroke: var(--ink); }
 .range-handle { position: absolute; left: 0; right: 0; top: 10px; width: 100%; margin: 0; background: transparent; pointer-events: none; appearance: none; }
 .range-handle::-webkit-slider-thumb { pointer-events: auto; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #1d4dff; border: 2px solid var(--card); box-shadow: 0 0 0 1px #1d4dff; }
 .range-handle.max::-webkit-slider-thumb { background: #0f9d6e; box-shadow: 0 0 0 1px #0f9d6e; }
