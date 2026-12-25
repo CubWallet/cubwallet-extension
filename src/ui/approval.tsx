@@ -298,7 +298,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
   if (decoded.err || !decoded.tx || !decoded.desc) return <div className="error">{t('无法解析待签名数据,已拒绝:', 'Could not parse the data to be signed; rejected:')}{decoded.err}<button onClick={onReject}>{t('拒绝', 'Reject')}</button></div>;
   const { tx, desc } = decoded;
   const sim = view.simulation;
-  const high = !!(sim?.highRisk || desc.risk === 'high' || view.requiresOwner);
+  const high = !!(sim?.highRisk || sim?.risk === 'high' || desc.risk === 'high' || view.requiresOwner);
   const expectedName = sim?.confirmName || (view.ownerAccounts?.[0] && (view.accounts?.[view.ownerAccounts[0]] || view.ownerAccounts[0])) || (view.signers?.[0] && (view.accounts?.[view.signers[0].accountId] || view.signers[0].accountId)) || '';
   const gate = assessRiskAck({
     high,
@@ -348,6 +348,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{t('高风险操作', 'High-risk operation')}</h1>
         <ChangePreview preview={sim?.preview ?? null} lang={lang} />
+        <div className="muted small" data-testid="op-count">{t(`共 ${sim?.opCount ?? desc.opCount ?? desc.ops.length} 个操作`, `${sim?.opCount ?? desc.opCount ?? desc.ops.length} operations`)}</div>
         <div className={`risk risk-high`} data-testid="risk">{t('风险等级', 'Risk')}:{riskWord}</div>
         <ul className="risk-reasons">
           {(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}
@@ -413,6 +414,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
         <MultisigNote view={view} />
         <ChangePreview preview={sim?.preview ?? null} lang={lang} />
+        <div className="muted small" data-testid="op-count">{t(`共 ${sim?.opCount ?? desc.opCount ?? desc.ops.length} 个操作`, `${sim?.opCount ?? desc.opCount ?? desc.ops.length} operations`)}</div>
         {desc.ops.length === 1 ? (
           <ConfirmSummaryCard
             visual={desc.ops[0]!.visual}

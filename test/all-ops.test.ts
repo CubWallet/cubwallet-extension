@@ -117,22 +117,22 @@ describe('signability', () => {
   it('rejects unknown names', () => {
     expect(() => normalizeOperations([['nope', {}]])).toThrow();
   });
-  it('allows exactly 2100 ops per transaction and rejects 2101', () => {
-    expect(MAX_OPS_PER_LEVEL).toBe(2100);
+  it('allows exactly 50 ops per transaction and rejects 51', () => {
+    expect(MAX_OPS_PER_LEVEL).toBe(50);
     expect(normalizeOperations(Array(11).fill(sampleOp('transfer')))).toHaveLength(11);
-    expect(normalizeOperations(Array(2100).fill(sampleOp('transfer')))).toHaveLength(2100);
-    expect(() => normalizeOperations(Array(2101).fill(sampleOp('transfer')))).toThrow('单笔交易/提案最多 2100 个操作');
+    expect(normalizeOperations(Array(50).fill(sampleOp('transfer')))).toHaveLength(50);
+    expect(() => normalizeOperations(Array(51).fill(sampleOp('transfer')))).toThrow('单笔交易/提案最多 50 个操作');
   });
-  it('applies the same 2100 limit to each proposal level, depth stays 3', () => {
+  it('applies the same 50 limit to each proposal level, depth stays 3', () => {
     const [n, d] = sampleOp('proposal_create');
     const wrap = (inner: unknown[]) => [[n, { ...d, proposed_ops: inner }]];
     const t = sampleOp('transfer');
-    expect((normalizeOperations(wrap(Array(2100).fill(t)))[0]![1] as any).proposed_ops).toHaveLength(2100);
-    expect(() => normalizeOperations(wrap(Array(2101).fill(t)))).toThrow('2100');
-    // 2100 proposals each holding 2100 ops at the second level is also fine per level
-    const lvl2 = [n, { ...d, proposed_ops: Array(2100).fill(t) }];
+    expect((normalizeOperations(wrap(Array(50).fill(t)))[0]![1] as any).proposed_ops).toHaveLength(50);
+    expect(() => normalizeOperations(wrap(Array(51).fill(t)))).toThrow('50');
+    // 50 proposals each holding 50 ops at the second level is also fine per level
+    const lvl2 = [n, { ...d, proposed_ops: Array(50).fill(t) }];
     expect(normalizeOperations(wrap([lvl2]))).toHaveLength(1);
-    expect(() => normalizeOperations(wrap([[n, { ...d, proposed_ops: Array(2101).fill(t) }]]))).toThrow('2100');
+    expect(() => normalizeOperations(wrap([[n, { ...d, proposed_ops: Array(51).fill(t) }]]))).toThrow('50');
     expect(MAX_PROPOSAL_DEPTH).toBe(3);
     let deep: unknown[] = [t];
     for (let i = 0; i < 4; i++) deep = [[n, { ...d, proposed_ops: deep }]];

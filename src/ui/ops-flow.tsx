@@ -39,7 +39,7 @@ export function ConfirmOps({
   const { lang } = usePrefs();
   const pw = useOwnerPassword();
   const sim = preview.simulation;
-  const high = !!(sim?.highRisk || requiresOwner || confirmExpected);
+  const high = !!(sim?.highRisk || sim?.risk === 'high' || requiresOwner || confirmExpected);
   const expectedName = confirmExpected || preview.confirmName || accountName;
   const [typed, setTyped] = useState('');
   const gate = assessRiskAck({
@@ -91,6 +91,7 @@ export function ConfirmOps({
           <div className="risk-wall" data-testid="risk-wall">
             <h1>{t('高风险操作', 'High-risk operation')}</h1>
             <ChangePreview preview={sim?.preview ?? null} lang={lang} />
+            {sim?.opCount != null ? <div className="muted small" data-testid="op-count">{t(`共 ${sim.opCount} 个操作`, `${sim.opCount} operations`)}</div> : null}
             {cardVisual ? <div className="summary" data-testid="headline">{lang === 'en' ? cardVisual.headlineEn : cardVisual.headlineZh}</div> : null}
             {proposalNode}
             {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}
@@ -135,6 +136,7 @@ export function ConfirmOps({
         <PageHeader title={pageTitle} onBack={onBack} />
       <div className="screen-body approval-body" style={{ padding: '14px 16px 8px' }}>
         <ChangePreview preview={sim?.preview ?? null} lang={lang} />
+        {sim?.opCount != null ? <div className="muted small" data-testid="op-count">{t(`共 ${sim.opCount} 个操作`, `${sim.opCount} operations`)}</div> : null}
         {cardVisual ? <ConfirmSummaryCard visual={cardVisual} lang={lang} /> : null}
         {proposalNode}
         {details ? <div className="confirm-details" data-testid="confirm-details">{details}</div> : null}

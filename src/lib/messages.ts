@@ -200,7 +200,7 @@ export type UiRequest =
   | { type: 'executeSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
   | { type: 'previewSwap'; account: string; pool: string; sellAsset: string; amountToSell: string; minToReceive: string }
   | { type: 'previewSwapRoute'; account: string; fromAsset: string; toAsset: string; amount: string; slippageBps: number; pools: string[]; minToReceive: string }
-  | { type: 'executeSwapRoute'; account: string; fromAsset: string; toAsset: string; amount: string; slippageBps: number; pools: string[]; minToReceive: string; allowUnverified?: boolean }
+  | { type: 'executeSwapRoute'; account: string; fromAsset: string; toAsset: string; amount: string; slippageBps: number; pools: string[]; minToReceive: string; allowUnverified?: boolean; ackHighImpact?: boolean; confirmName?: string }
   | { type: 'lookupAccounts'; prefix: string; limit?: number }
   | { type: 'estimateTransferFee'; from: string; to?: string; assetId: string; memo?: string }
   | { type: 'getPrices'; assetIds: string[] }

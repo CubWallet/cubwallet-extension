@@ -6,7 +6,7 @@
  * Ops whose effect cannot be determined are listed as unknown.
  */
 import { formatAmount } from './amount';
-import { OPS_BY_ID, type OpDef, type Risk } from './ops';
+import { countOperations, HIGH_RISK_OP_COUNT, OPS_BY_ID, type OpDef, type Risk } from './ops';
 
 export type Operation = [number, Record<string, unknown>];
 
@@ -47,6 +47,8 @@ export interface Simulation {
   /** account name the user must type to confirm a high-risk op */
   confirmName: string;
   entireBalance: boolean;
+  /** top-level plus nested proposal operations */
+  opCount: number;
   /** combined pay / receive / fee lines in both languages */
   summaryZh: string;
   summaryEn: string;
@@ -606,15 +608,27 @@ export function simulateOperations(ops: Operation[], ctx: SimulateCtx): Simulati
   for (const op of flat) {
     const def = OPS_BY_ID.get(op[0]);
     const r = def ? def.baseRisk : 'caution';
-    if (r === 'high') risk = 'high';
-    else if (r === 'caution' && risk !== 'high') risk = 'caution';
+    if (r === 'high') {
+      risk = 'high';
+      anyHigh = true;
+      reasons.push({ zh: `操作「${def?.label ?? op[0]}」为高风险`, en: `Operation “${def?.name ?? op[0]}” is high risk` });
+    } else if (r === 'caution' && risk !== 'high') risk = 'caution';
+  }
+  const opCount = countOperations(top);
+  if (opCount > HIGH_RISK_OP_COUNT) {
+    anyHigh = true;
+    risk = HIGH;
+    reasons.push({
+      zh: `此交易包含 ${opCount} 个操作,请仔细核对全部资产与权限变动`,
+      en: `This transaction contains ${opCount} operations. Review every asset and authority change`,
+    });
   }
   if (anyHigh) risk = HIGH;
 
   const deltas = [...acc.deltas.values()].filter((d) => d.amount !== 0n);
   const fees = [...acc.fees.values()].filter((d) => d.amount !== 0n);
   const laterDeltas = [...acc.laterDeltas.values()].filter((d) => d.amount !== 0n);
-  const base = { deltas, fees, unknown: acc.unknown, laterDeltas, laterUnknown: acc.laterUnknown, highRisk: anyHigh, risk, highRiskReasons: uniqueReasons(reasons), confirmName, entireBalance };
+  const base = { deltas, fees, unknown: acc.unknown, laterDeltas, laterUnknown: acc.laterUnknown, highRisk: anyHigh, risk, highRiskReasons: uniqueReasons(reasons), confirmName, entireBalance, opCount };
   const lines = formatSimulationLines(base);
   return { ...base, summaryZh: lines.zh, summaryEn: lines.en };
 }
@@ -638,6 +652,22 @@ function uniqueReasons(rs: HighRiskReason[]): HighRiskReason[] {
  * escalation and typed-name wall are dropped. dApp approval should keep the
  * original simulation (do not call this).
  */
+export function escalateSimulationRisk<T extends {
+  highRisk: boolean;
+  risk: Risk;
+  highRiskReasons: HighRiskReason[];
+  confirmName: string;
+}>(s: T, reasons: HighRiskReason[], confirmName?: string): T {
+  if (!reasons.length) return s;
+  return {
+    ...s,
+    highRisk: true,
+    risk: 'high',
+    highRiskReasons: uniqueReasons([...(s.highRiskReasons ?? []), ...reasons]),
+    confirmName: s.confirmName || confirmName || s.confirmName,
+  };
+}
+
 export function withoutEntireBalanceHighRisk<T extends {
   highRisk: boolean;
   risk: Risk;
@@ -676,6 +706,7 @@ export function simulationToView(s: Simulation): SimulationView {
     highRiskReasons: s.highRiskReasons,
     confirmName: s.confirmName,
     entireBalance: s.entireBalance,
+    opCount: s.opCount,
     summaryZh: s.summaryZh,
     summaryEn: s.summaryEn,
   };
@@ -699,6 +730,7 @@ export interface SimulationView {
   highRiskReasons: HighRiskReason[];
   confirmName: string;
   entireBalance: boolean;
+  opCount?: number;
   summaryZh: string;
   summaryEn: string;
   /** Structured pre-sign preview. Absent only if the view was built before this field existed. */

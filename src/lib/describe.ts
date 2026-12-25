@@ -4,7 +4,7 @@
  * including nested proposal operations. Shared by the approval UI and tests.
  */
 import { biError, formatAmount } from './amount';
-import { OPS_BY_ID, Operation, Risk, Transaction, requiredAuthorities, MAX_PROPOSAL_DEPTH } from './ops';
+import { OPS_BY_ID, Operation, Risk, Transaction, requiredAuthorities, MAX_PROPOSAL_DEPTH, countOperations, HIGH_RISK_OP_COUNT } from './ops';
 import { confirmVisual, headlineOf } from './confirm-visual';
 import { isPermanentExpiration, takeProfitFromOnFill, takeProfitSummary } from './limit-order';
 
@@ -781,8 +781,10 @@ export function describeOperation(op: Operation, index: number, r: Resolved, pat
 
 export function describeTransaction(tx: Transaction, r: Resolved) {
   const ops = tx.operations.map((op, i) => describeOperation(op, i, r));
-  const risk = ops.reduce<Risk>((a, o) => maxRisk(a, o.risk), 'normal');
-  return { ops, risk };
+  let risk = ops.reduce<Risk>((a, o) => maxRisk(a, o.risk), 'normal');
+  const opCount = countOperations(tx.operations);
+  if (opCount > HIGH_RISK_OP_COUNT) risk = 'high';
+  return { ops, risk, opCount };
 }
 
 /** Collect 1.2.x / 1.3.x ids referenced anywhere (incl. nested proposals). */
