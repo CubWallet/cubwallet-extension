@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import { chain } from '../lib/chain';
-import { useMarket, usePoll, wlById, type ChainAsset } from '../lib/data';
+import { useMarket, usePoll, wlById, WHITELIST, type ChainAsset } from '../lib/data';
+import { lookalikeOf } from '../../../../src/lib/whitelist';
+import { createSubmitLock } from '../lib/submit-lock';
 import { useWallet } from '../lib/wallet-ctx';
 import { TIMEFRAMES, pickDenser, amountDecimals, fmtFixed, fmtTradeTime, priceDecimals, bookSide, bucketToCandle, fmtCompact, fmtPrice, fmtUsd, fromChainTime, groupCandles, orderPrice, spread, toChainTime, type Bucket, type Candle, type Timeframe } from '../lib/market';
 import { href } from '../lib/router';
@@ -66,6 +68,9 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const [editing, setEditing] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [cancelOrders, setCancelOrders] = useState<LimitOrder[] | null>(null);
+  const [lookalikeAck, setLookalikeAck] = useState(false);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const cancelLock = useRef(createSubmitLock());
   const orderKey = w.orders.map((o) => o.id).join(',');
   useEffect(() => {
     const live = new Set(orderKey ? orderKey.split(',') : []);
@@ -80,10 +85,11 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   useEffect(() => {
     let alive = true;
     setPair(null); setErr('');
-    const qs = quoteSym ?? (symbol === 'BTS' ? 'HONEST.USD' : 'BTS');
+    const qs = quoteSym ?? (symbol === 'BTS' ? 'HONEST.USD' : symbol === '1.3.0' ? 'HONEST.USD' : 'BTS');
     m.loadAssets([symbol, qs]).then((as) => {
       if (!alive) return;
-      const token = as.find((a) => a.symbol === symbol), quote = as.find((a) => a.symbol === qs);
+      const match = (k: string) => as.find((a) => a.symbol === k || a.id === k || a.symbol === k.toUpperCase());
+      const token = match(symbol), quote = match(qs);
       if (!token) setErr(t(`找不到资产 ${symbol}`, `Asset ${symbol} not found`));
       else if (!quote) setErr(t(`找不到资产 ${qs}`, `Asset ${qs} not found`));
       else setPair({ token, quote });
@@ -93,6 +99,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   }, [symbol, quoteSym]);
 
   const tid = pair?.token.id ?? '', qid = pair?.quote.id ?? '';
+  useEffect(() => { setLookalikeAck(false); }, [tid, qid]);
   const ticker = usePoll(() => (pair ? chain.db('get_ticker', qid, tid) : Promise.resolve(null)), [tid, qid], 15000);
   const book = usePoll(() => (pair ? chain.db('get_order_book', qid, tid, 25) : Promise.resolve(null)), [tid, qid], 10000);
   const trades = usePoll(() => (pair ? chain.db<any[]>('get_trade_history', qid, tid, toChainTime(Date.now()), toChainTime(Date.now() - 30 * 86400_000), 40) : Promise.resolve([])), [tid, qid], 15000);
@@ -128,6 +135,12 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   if (!pair) return <div className="page"><div className="empty-state muted">{t('加载中…', 'Loading…')}</div></div>;
   const { token, quote } = pair;
   const wl = wlById.get(token.id);
+  const wlQuote = wlById.get(quote.id);
+  const verified = WHITELIST.map((w) => ({ id: w.id, symbol: w.symbol }));
+  const tokenLookalike = !wl ? lookalikeOf(token.symbol, verified, token.id) : null;
+  const quoteLookalike = !wlQuote ? lookalikeOf(quote.symbol, verified, quote.id) : null;
+  const lookalikeHit = tokenLookalike || quoteLookalike;
+  const bookStale = !!(book.stale && book.data);
   const last = Number(ticker.data?.latest) || null;
   const quoteUsd = quote.id === '1.3.0' ? m.btsUsd : m.tokens.find((x) => x.id === quote.id)?.priceUsd ?? null;
   const priceUsd = last && quoteUsd ? last * quoteUsd : m.tokens.find((x) => x.id === token.id)?.priceUsd ?? null;
@@ -147,10 +160,13 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
     return a ? { symbol: a.symbol, precision: a.precision } : undefined;
   };
   const maxCum = Math.max(bids[bids.length - 1]?.cum ?? 0, asks[asks.length - 1]?.cum ?? 0, 1e-12);
-  const pick = (v: number) => { setMode('limit'); setPicked({ v, n: Date.now() }); };
+  const pick = (v: number) => { if (bookStale) return; setMode('limit'); setPicked({ v, n: Date.now() }); };
   const cancel = async (id: string) => {
+    if (!cancelLock.current.tryAcquire()) return;
+    setCancelBusy(true);
     try { const r = await w.sign([cancelOrderOp(w.account!.id, id)]); toast({ kind: 'ok', text: t('取消挂单已提交', 'Cancel submitted'), link: explorer('tx', r.txid) }); }
     catch (e) { toast({ kind: 'err', text: (e as Error).message }); }
+    finally { cancelLock.current.release(); setCancelBusy(false); }
   };
 
   return (
@@ -159,7 +175,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
         <TokenIcon id={token.id} symbol={token.symbol} size={40} />
         <div className="th-name">
           <h1>{token.symbol} {wl ? <Verified title={t('白名单资产', 'Whitelisted')} /> : <span className="tag-unverified">{t('未验证', 'Unverified')}</span>}</h1>
-          <span className="muted small">{wl?.name ?? token.id} · <a href={explorer('asset', token.symbol)} target="_blank" rel="noreferrer">{token.id}</a></span>
+          <span className="muted small">{wl?.name ?? token.id} · <a href={explorer('asset', token.symbol)} target="_blank" rel="noreferrer">{token.id}</a>{!wl ? <> · {t('发行人', 'Issuer')} {token.issuer}</> : null}</span>
         </div>
         <div className="th-price" data-testid="token-price">
           <div className="big">{fmtPrice(last)} <span className="muted small">{quote.symbol}</span></div>
@@ -178,6 +194,18 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
           </select>
         </label>
       </div>
+      {!wl ? <div className="banner warn" data-testid="unverified-base">{t(`基础资产 ${token.symbol} 未验证。资产 ID ${token.id},发行人 ${token.issuer}。请核对后再交易。`, `Base asset ${token.symbol} is unverified. Asset id ${token.id}, issuer ${token.issuer}. Check both before trading.`)}</div> : null}
+      {!wlQuote ? <div className="banner warn" data-testid="unverified-quote">{t(`计价资产 ${quote.symbol} 未验证。资产 ID ${quote.id},发行人 ${quote.issuer}。请核对后再交易。`, `Quote asset ${quote.symbol} is unverified. Asset id ${quote.id}, issuer ${quote.issuer}. Check both before trading.`)}</div> : null}
+      {lookalikeHit ? (
+        <div className="banner bad" data-testid="lookalike-warn">
+          {tokenLookalike ? t(`${token.symbol} 的符号与已验证资产 ${tokenLookalike} 相似,可能是仿冒资产。`, `${token.symbol} looks like verified asset ${tokenLookalike} and may be an imitation.`) : null}
+          {quoteLookalike ? t(` ${quote.symbol} 的符号与已验证资产 ${quoteLookalike} 相似,可能是仿冒资产。`, ` ${quote.symbol} looks like verified asset ${quoteLookalike} and may be an imitation.`) : null}
+          <label className="check">
+            <input type="checkbox" checked={lookalikeAck} onChange={(e) => setLookalikeAck(e.target.checked)} data-testid="lookalike-ack" />
+            {t('我已核对该资产 ID 与发行人,确认继续交易', 'I checked the asset id and issuer and want to continue')}
+          </label>
+        </div>
+      ) : null}
 
       <div className={`trade-grid m-view-${mView}`}>
         <div className="col-main">
@@ -230,7 +258,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
                         <td className="check"><input type="checkbox" className="order-check" checked={checked.has(o.id)} onChange={() => toggleCheck(o.id)} aria-label={t('选择这笔挂单', 'Select this order')} data-testid="order-check" /></td>
                         <td className={op.side === 'buy' ? 'up' : 'down'}>{op.side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell')}</td><td>{fmtPrice(op.price)}</td><td>{fmtPrice(amt)} {token.symbol}</td><td className="muted">{isPermanentExpiration(o.expiration) ? t('永久', 'Never') : new Date(fromChainTime(o.expiration)).toLocaleDateString()}</td><td>
                         <button type="button" className="small-btn" onClick={() => setEditing(editing === o.id ? null : o.id)} data-testid="edit-order">{t('改单', 'Update')}</button>
-                        <button type="button" className="small-btn" onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button>
+                        <button type="button" className="small-btn" disabled={cancelBusy} onClick={() => void cancel(o.id)} data-testid="cancel-order">{t('取消', 'Cancel')}</button>
                         {editing === o.id && w.account ? <EditOrder order={o} accountId={w.account.id} precision={(id) => (id === tid ? token.precision : quote.precision)} onSubmit={async (opn) => { const r = await w.sign([opn]); toast({ kind: 'ok', text: t('改单已提交', 'Update submitted'), link: explorer('tx', r.txid) }); setEditing(null); }} /> : null}
                       </td></tr>;
                     })}</tbody>
@@ -250,7 +278,8 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
               <div className="about small">
                 <p><b>{wl?.name ?? token.symbol}</b></p>
                 <p className="muted">{t('发行账户', 'Issuer')}: {wl?.issuer ?? token.issuer} · {t('精度', 'Precision')}: {token.precision}{wl?.website ? <> · <a href={wl.website} target="_blank" rel="noreferrer">{wl.website}</a></> : null}</p>
-                {!wl ? <p className="warn-box">{t('此资产不在白名单中。请核对资产 ID 和发行账户,谨防仿冒。', 'This asset is not on the whitelist. Check the asset ID and issuer; beware of imitations.')}</p> : null}
+                {!wl ? <p className="warn-box">{t(`此资产不在白名单中。资产 ID ${token.id},发行人 ${token.issuer}。请核对后再交易,谨防仿冒。`, `This asset is not on the whitelist. Asset id ${token.id}, issuer ${token.issuer}. Check both before trading and beware of imitations.`)}</p> : null}
+                {!wlQuote ? <p className="warn-box">{t(`计价资产 ${quote.symbol} 不在白名单中。资产 ID ${quote.id},发行人 ${quote.issuer}。`, `Quote asset ${quote.symbol} is not on the whitelist. Asset id ${quote.id}, issuer ${quote.issuer}.`)}</p> : null}
               </div>
             )}
           </Panel>
@@ -259,16 +288,17 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
         <Panel className="col-book" testid="book-panel">
           <Tabs value={side} onChange={setSide} testid="book-tab" items={[{ id: 'book', label: t('订单簿', 'Order book') }, { id: 'trades', label: t('最近成交', 'Trades') }, { id: 'mine', label: t('我的成交', 'My fills') }]} />
           {side === 'book' ? (
-            <div className="book" data-testid="order-book">
+            <div className={`book${bookStale ? ' stale' : ''}`} data-testid="order-book" data-stale={bookStale ? '1' : '0'}>
+              {bookStale ? <div className="warn-box small" data-testid="book-stale">{t('盘口数据已过期,暂停点价填入,等待新数据。', 'Order book is stale. Click-to-fill is paused until fresh data arrives.')}</div> : null}
               <div className="book-row head muted small"><span>{t('价格', 'Price')} ({quote.symbol})</span><span>{t('数量', 'Size')} ({token.symbol})</span><span>{t('合计', 'Total')}</span></div>
               <div className="asks">{asks.slice(0, 12).reverse().map((r) => (
-                <button key={`a${r.price}`} className="book-row ask" onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
+                <button key={`a${r.price}`} className="book-row ask" disabled={bookStale} onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
                   <span className="down">{fmtFixed(r.price, dec.p)}</span><span>{fmtFixed(r.amount, dec.a)}</span><span className="muted">{fmtFixed(r.total, dec.q)}</span>
                 </button>))}
               </div>
               <div className="book-mid"><b className={ticker.data && Number(ticker.data.percent_change) < 0 ? 'down' : 'up'}>{last ? fmtFixed(last, dec.p) : '—'}</b><span className="muted small">{fmtUsd(priceUsd)}</span>{sp ? <span className="muted small">{t('价差', 'Spread')} {sp.pct.toFixed(2)}%</span> : null}</div>
               <div className="bids">{bids.slice(0, 12).map((r) => (
-                <button key={`b${r.price}`} className="book-row bid" onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
+                <button key={`b${r.price}`} className="book-row bid" disabled={bookStale} onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
                   <span className="up">{fmtFixed(r.price, dec.p)}</span><span>{fmtFixed(r.amount, dec.a)}</span><span className="muted">{fmtFixed(r.total, dec.q)}</span>
                 </button>))}
               </div>
@@ -289,7 +319,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
         </Panel>
 
         <div className="col-trade">
-          <TradePanel token={token} quote={quote} poolIds={poolIds} book={{ bid: bids[0]?.price, ask: asks[0]?.price }} last={last} poolPrice={poolPrice} pickedPrice={picked} mode={mode} setMode={setMode} />
+          <TradePanel token={token} quote={quote} poolIds={poolIds} book={{ bid: bids[0]?.price, ask: asks[0]?.price }} last={last} poolPrice={poolPrice} pickedPrice={picked} mode={mode} setMode={setMode} submitBlocked={lookalikeHit && !lookalikeAck ? t('请先确认仿冒风险', 'Confirm the lookalike warning first') : null} />
           {w.account ? (
             <Panel className="mini-bal" testid="mini-balances" title={t('你的余额', 'Your balances')}>
               {[token, quote].map((a) => <div key={a.id} className="mini-row"><TokenIcon id={a.id} symbol={a.symbol} size={20} /><span className="grow">{a.symbol}</span><b>{formatAmount(w.balanceOf(a.id), a.precision)}</b></div>)}
