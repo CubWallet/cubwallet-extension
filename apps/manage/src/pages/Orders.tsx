@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAmount } from '../../../../src/lib/amount';
 import { CapsuleTabs, ChainIdNote, ConnectSubmit, DateTimeField, EmptyState, HelpTip, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { ProposeToggle } from '../components/propose';
@@ -11,8 +11,9 @@ import { formatLocalTime } from '../lib/activity';
 import { formatDisplayPrice } from '../lib/pool-add';
 import {
   buildLimitOrderCancel, buildLimitOrderCancelBatch, buildLimitOrderUpdate, filterOrders, isGridStrategyOrder,
-  linkedOrderPriceAmounts, orderExpectedReceiveRaw, orderPairKey, orderPriceEditError, orderPriceMoved, orderUnitPrice, uniquePairs, type LiveOrder, type OrderKindFilter,
+  linkedOrderPriceAmounts, orderExpectedReceiveRaw, orderPairKey, orderPriceEditError, orderPriceMoved, orderUnitPriceText, uniquePairs, type LiveOrder, type OrderKindFilter,
 } from '../lib/orders-board';
+import { nextGeneration, sameAsyncScope } from '../lib/async-guard';
 import { useSession } from '../lib/session';
 
 export function OrdersPage() {
@@ -32,16 +33,36 @@ export function OrdersPage() {
   const [expiration, setExpiration] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const genRef = useRef(0);
+  const liveRef = useRef({ viewedId: '', network: s.network, generation: 0 });
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
+
+  const bindEditForm = (row: LiveOrder) => {
+    const sellText = formatAmount(row.forSale, row.sellPrecision).replace(/,/g, '');
+    const price = orderUnitPriceText(row);
+    setNewSell(sellText);
+    setTargetPrice(price ?? '');
+    setNewReceive(price ? linkedReceive(sellText, price, row) : '');
+    setDeltaSell('');
+    setExpiration(row.expiration ? chainTimeToLocalInput(row.expiration) : '');
+  };
 
   const reload = () => {
     if (!s.viewed) { setRows([]); return; }
-    void loadFull(s.viewed.id).then(async (full) => {
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+    const viewedId = s.viewed.id;
+    const network = s.network;
+    void loadFull(viewedId).then(async (full) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       const raw = (full.limit_orders as Array<Record<string, unknown>>) ?? [];
       const ids = raw.flatMap((o) => {
         const p = o.sell_price as { base?: { asset_id?: string }; quote?: { asset_id?: string } } | undefined;
         return [String(p?.base?.asset_id ?? ''), String(p?.quote?.asset_id ?? '')];
       });
       const assets = await assetsById(ids);
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       setRows(raw.map((o) => {
         const p = o.sell_price as { base?: { asset_id?: string; amount?: string }; quote?: { asset_id?: string; amount?: string } } | undefined;
         const sellId = String(p?.base?.asset_id ?? '');
@@ -52,7 +73,7 @@ export function OrdersPage() {
         const receiveSymbol = recv?.symbol ?? recvId;
         return {
           id: String(o.id ?? ''),
-          seller: String(o.seller ?? s.viewed!.id),
+          seller: String(o.seller ?? viewedId),
           forSale: String(o.for_sale ?? p?.base?.amount ?? 0),
           sellAsset: sellId,
           sellSymbol,
@@ -69,13 +90,23 @@ export function OrdersPage() {
           onFill: o.on_fill,
         };
       }));
-    }, (e) => setErr((e as Error).message));
+    }, (e) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+      setErr((e as Error).message);
+    });
   };
   useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
+  useEffect(() => { setEditId(''); setPicked([]); }, [s.viewed?.id, s.network]);
 
   const shown = useMemo(() => filterOrders(rows, pair, kind), [rows, pair, kind]);
   const pairs = uniquePairs(rows);
   const editing = rows.find((r) => r.id === editId) ?? null;
+  const editSnap = editing ? `${editing.id}:${editing.forSale}:${editing.priceBase}:${editing.priceQuote}:${editing.expiration}` : '';
+  useEffect(() => {
+    if (!editId) return;
+    if (!editing) { setEditId(''); return; }
+    bindEditForm(editing);
+  }, [editId, editSnap]);
 
   useEffect(() => {
     if (!editing) { setMarketPrice(null); return; }
@@ -151,18 +182,12 @@ export function OrdersPage() {
                 {shown.map((row) => (
                   <tr key={row.id} data-testid="orders-row" onClick={() => {
                         setEditId(row.id);
-                        const sellText = formatAmount(row.forSale, row.sellPrecision).replace(/,/g, '');
-                        const price = orderUnitPrice(row);
-                        setNewSell(sellText);
-                        setTargetPrice(price != null ? String(price) : '');
-                        setNewReceive(price != null ? linkedReceive(sellText, String(price), row) : '');
-                        setDeltaSell('');
-                        setExpiration(row.expiration ? chainTimeToLocalInput(row.expiration) : '');
+                        bindEditForm(row);
                       }}>
                     <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={picked.includes(row.id)} onChange={() => setPicked((cur) => cur.includes(row.id) ? cur.filter((id) => id !== row.id) : [...cur, row.id])} /></td>
                     <td>{row.pair}</td>
                     <td>{formatAmount(row.forSale, row.sellPrecision)} {row.sellSymbol}</td>
-                    <td data-testid="orders-price">{orderUnitPrice(row) != null ? `${orderUnitPrice(row)!.toPrecision(6)} ${row.receiveSymbol}/${row.sellSymbol}` : '—'}</td>
+                    <td data-testid="orders-price">{orderUnitPriceText(row) ? `${orderUnitPriceText(row)} ${row.receiveSymbol}/${row.sellSymbol}` : '—'}</td>
                     <td data-testid="orders-receive">{formatAmount(orderExpectedReceiveRaw(row), row.receivePrecision)} {row.receiveSymbol}</td>
                     <td>
                       {row.grid ? (
@@ -173,13 +198,7 @@ export function OrdersPage() {
                     <td onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="row-action" data-testid="orders-edit" onClick={() => {
                         setEditId(row.id);
-                        const sellText = formatAmount(row.forSale, row.sellPrecision).replace(/,/g, '');
-                        const price = orderUnitPrice(row);
-                        setNewSell(sellText);
-                        setTargetPrice(price != null ? String(price) : '');
-                        setNewReceive(price != null ? linkedReceive(sellText, String(price), row) : '');
-                        setDeltaSell('');
-                        setExpiration(row.expiration ? chainTimeToLocalInput(row.expiration) : '');
+                        bindEditForm(row);
                       }}>{t('修改', 'Edit')}</button>
                       <button type="button" className="row-action" data-testid="orders-cancel" disabled={!s.canSign || busy} onClick={() => {
                         void (async () => {
@@ -213,7 +232,7 @@ export function OrdersPage() {
         footer={editing ? (
           <ConnectSubmit testid="orders-update-go" disabled={busy} busy={busy} onClick={() => {
             try {
-              const priceChanged = orderPriceMoved(orderUnitPrice(editing), targetPrice) || (newSell.trim() !== '' && newSell.trim() !== formatAmount(editing.forSale, editing.sellPrecision).replace(/,/g, ''));
+              const priceChanged = orderPriceMoved(orderUnitPriceText(editing), targetPrice) || (newSell.trim() !== '' && newSell.trim() !== formatAmount(editing.forSale, editing.sellPrecision).replace(/,/g, ''));
               const sellForPrice = priceChanged ? newSell : '';
               const recvForPrice = priceChanged ? newReceive : '';
               const priceErr = orderPriceEditError(sellForPrice, recvForPrice);
@@ -238,7 +257,7 @@ export function OrdersPage() {
         {editing ? (
           <div className="stack" data-testid="orders-edit-form">
             <p className="muted" data-testid="orders-current-price">
-              {t('当前单价', 'Current price')} {orderUnitPrice(editing) != null ? `${orderUnitPrice(editing)!.toPrecision(6)} ${editing.receiveSymbol}/${editing.sellSymbol}` : '—'}
+              {t('当前单价', 'Current price')} {orderUnitPriceText(editing) ? `${orderUnitPriceText(editing)} ${editing.receiveSymbol}/${editing.sellSymbol}` : '—'}
               {' · '}{t('卖出', 'Sell')} {formatAmount(editing.forSale, editing.sellPrecision)} {editing.sellSymbol}
               {' / '}{t('接收', 'Receive')} {formatAmount(orderExpectedReceiveRaw(editing), editing.receivePrecision)} {editing.receiveSymbol}
             </p>

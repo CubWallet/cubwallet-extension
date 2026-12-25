@@ -10,6 +10,11 @@ import { accountsById, assetsById, type AccountRef, type AssetRef } from './data
 
 export const ACTIVITY_PAGE = 40;
 
+/** Pagination and refresh must stay on one account and one network. */
+export function activityPageScope(accountId: string, network: string): string {
+  return `${accountId}:${network}`;
+}
+
 export type ActivityKind = 'all' | 'transfer' | 'trade' | 'pool' | 'credit' | 'proposal' | 'governance' | 'other';
 
 export const ACTIVITY_FILTERS: Array<{ id: ActivityKind; zh: string; en: string }> = [

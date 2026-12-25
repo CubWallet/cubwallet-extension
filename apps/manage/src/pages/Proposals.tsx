@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { parseAmount } from '../../../../src/lib/amount';
 import { canonicalAuthority, cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { expirationFromHead, formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
@@ -19,6 +19,8 @@ import {
 } from '../lib/proposal-status';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
+import { nextGeneration, sameAsyncScope } from '../lib/async-guard';
+import { parseVestingWithdrawAmount } from '../lib/vesting-ui';
 
 export function ProposalsPage() {
   const t = useT();
@@ -34,15 +36,29 @@ export function ProposalsPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const genRef = useRef(0);
+  const liveRef = useRef({ viewedId: '', network: s.network, generation: 0 });
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
 
   const reload = () => {
     if (!s.viewed) { setItems([]); setLoading(false); return; }
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+    const viewedId = s.viewed.id;
+    const network = s.network;
     if (!items.length) setLoading(true);
-    void loadProposalBoard(s.viewed.id, s.network).then((r) => {
+    void loadProposalBoard(viewedId, network).then((r) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       setItems(r.items);
       setWarn(r.error ?? null);
       setHistoryNote(r.historyNote ?? null);
-    }, (e) => setErr((e as Error).message)).finally(() => setLoading(false));
+    }, (e) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+      setErr((e as Error).message);
+    }).finally(() => {
+      if (sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) setLoading(false);
+    });
   };
   useEffect(() => { reload(); }, [s.viewed?.id, s.network, s.refreshKey]);
   useEffect(() => {
@@ -110,8 +126,18 @@ export function ProposalsPage() {
                 <div className="actions">
                   {p.canApproveActive && !p.approvedActive && !p.inReview ? <button type="button" className="primary" data-testid="proposal-approve" disabled={!s.canSign || busy} onClick={() => update(p, { active_approvals_to_add: [s.viewed!.id] })}>{t('批准', 'Approve')}</button> : null}
                   {p.canApproveOwner && !p.approvedOwner && !p.inReview ? <button type="button" className="ghost" data-testid="proposal-approve-owner" disabled={!s.canSign || busy} onClick={() => update(p, { owner_approvals_to_add: [s.viewed!.id] })}>{t('以 owner 批准', 'Approve as owner')}</button> : null}
-                  {p.approvedActive ? <button type="button" className="ghost" data-testid="proposal-revoke" disabled={!s.canSign || busy} onClick={() => update(p, { active_approvals_to_remove: [s.viewed!.id] })}>{t('撤销批准', 'Revoke')}</button> : null}
-                  {p.approvedOwner ? <button type="button" className="ghost" data-testid="proposal-revoke-owner" disabled={!s.canSign || busy} onClick={() => update(p, { owner_approvals_to_remove: [s.viewed!.id] })}>{t('撤销 owner 批准', 'Revoke owner')}</button> : null}
+                  {p.approvedActive ? <button type="button" className="ghost" data-testid="proposal-revoke" disabled={!s.canSign || busy} onClick={() => {
+                    void (async () => {
+                      if (!(await confirmAction(t('确认撤销对该提案的批准？', 'Revoke approval of this proposal?'), { danger: true }))) return;
+                      update(p, { active_approvals_to_remove: [s.viewed!.id] });
+                    })();
+                  }}>{t('撤销批准', 'Revoke')}</button> : null}
+                  {p.approvedOwner ? <button type="button" className="ghost" data-testid="proposal-revoke-owner" disabled={!s.canSign || busy} onClick={() => {
+                    void (async () => {
+                      if (!(await confirmAction(t('确认撤销 owner 批准？', 'Revoke owner approval?'), { danger: true }))) return;
+                      update(p, { owner_approvals_to_remove: [s.viewed!.id] });
+                    })();
+                  }}>{t('撤销 owner 批准', 'Revoke owner')}</button> : null}
                   {p.canDelete ? <button type="button" className="danger" data-testid="proposal-delete" disabled={!s.canSign || busy} onClick={() => {
                     void (async () => {
                       if (!(await confirmAction(t('确认删除提案？', 'Delete this proposal?'), { danger: true }))) return;
@@ -242,7 +268,10 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
       } else if (kind === 'vesting') {
         if (!asset) throw new Error(t('请选择资产', 'Choose an asset'));
         if (!/^1\.13\.\d+$/.test(vestingId.trim())) throw new Error(t('请从当前账户的锁仓余额中选择一条', 'Choose a vesting balance from this account'));
-        inner = ['vesting_balance_withdraw', { fee: FEE, vesting_balance: vestingId.trim(), owner: s.viewed.id, amount: { amount: parseAmount(amount, asset.precision).toString(), asset_id: asset.id } }];
+        const vestingRow = vestingRows.find((r) => r.id === vestingId.trim());
+        if (!vestingRow) throw new Error(t('请从当前账户的锁仓余额中选择一条', 'Choose a vesting balance from this account'));
+        const withdrawRaw = parseVestingWithdrawAmount(amount, asset.precision, BigInt(vestingRow.withdrawable || '0'));
+        inner = ['vesting_balance_withdraw', { fee: FEE, vesting_balance: vestingId.trim(), owner: s.viewed.id, amount: { amount: withdrawRaw.toString(), asset_id: asset.id } }];
       } else if (kind === 'committee') {
         inner = ['committee_member_create', { fee: FEE, committee_member_account: s.viewed.id, url: committeeUrl.trim() }];
       } else {
@@ -310,7 +339,20 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
               </button>
             ))}
           </div>
-          <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} />
+          <AmountField label={t('数量', 'Amount')} value={amount} onChange={(v) => {
+            const row = vestingRows.find((r) => r.id === vestingId);
+            if (!row || !asset || !v.trim()) { setAmount(v); return; }
+            try {
+              parseVestingWithdrawAmount(v, asset.precision, BigInt(row.withdrawable || '0'));
+              setAmount(v);
+            } catch (e) {
+              if (/超过当前可提取数量/.test((e as Error).message)) {
+                setAmount(formatAmount(row.withdrawable, row.precision).replace(/,/g, ''));
+                return;
+              }
+              setAmount(v);
+            }
+          }} unit={asset?.symbol} icon={asset?.symbol} />
         </>
       ) : kind === 'committee' ? (
         <TextField label={t('网址', 'URL')} value={committeeUrl} onChange={setCommitteeUrl} />

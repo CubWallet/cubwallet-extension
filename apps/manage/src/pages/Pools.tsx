@@ -18,7 +18,8 @@ import { ActionDrawer } from '../components/ActionDrawer';
 import { LiveRefreshBar } from '../components/LiveRefreshBar';
 import { MetricValue, PageSkeleton } from '../components/PageSkeleton';
 import { filterPoolsByAssets } from '../lib/pool-filter';
-import { percentAmountText, v2OtherAmount, v2Insufficient } from '../lib/pool-add';
+import { corePercentBalance, percentAmountText, reserveCoreFee, v2DepositQuote, v2OtherAmount, v2Insufficient } from '../lib/pool-add';
+import { estimateRequiredBtsFee } from '../lib/grid-chain';
 import { PoolGridPanel } from './PoolGrid';
 import { PoolAddWizard } from './PoolAddWizard';
 import { formatMoney } from '../lib/valuation';
@@ -89,6 +90,8 @@ export function PoolsPage() {
   choicesRef.current = choices;
   const currencyRef = useRef(s.currency);
   const [lpDrawer, setLpDrawer] = useState(false);
+  const [feeRaw, setFeeRaw] = useState<string | null>(null);
+  const [feeReserved, setFeeReserved] = useState(false);
   const [gridCount, setGridCount] = useState<number | null>(null);
   const onGridCount = React.useCallback((count: number) => setGridCount(count), []);
 
@@ -152,6 +155,15 @@ export function PoolsPage() {
       } else setOwnerName('');
     }, (e) => setErr((e as Error).message));
   }, [poolId, s.viewed?.id, s.refreshKey]);
+  useEffect(() => {
+    if (!s.viewed || !data) { setFeeRaw(null); return; }
+    void estimateRequiredBtsFee([['liquidity_pool_deposit', {
+      fee: FEE, account: s.viewed.id, pool: data.pool.id,
+      amount_a: { amount: '1', asset_id: data.pool.asset_a },
+      amount_b: { amount: '1', asset_id: data.pool.asset_b },
+      extensions: [],
+    }]]).then(setFeeRaw);
+  }, [s.viewed?.id, data?.pool.id]);
 
   const mine = useMemo(() => (s.viewed ? choices.filter((p) => p.owner === s.viewed!.id) : []), [choices, s.viewed]);
   useEffect(() => {
@@ -225,6 +237,18 @@ export function PoolsPage() {
   const short = !!(data && v2Insufficient({
     amountA: aStr, amountB: bStr, balanceA: data.balanceA, balanceB: data.balanceB, userA: data.assetA, userB: data.assetB,
   }));
+  const depositQuote = data && aStr && bStr ? v2DepositQuote({
+    pool: data.pool, userA: data.assetA, userB: data.assetB, amountA: aStr, amountB: bStr,
+    shareSupply: data.shareSupply, maxSupply: data.maxSupply,
+  }) : null;
+  const withdrawQuote = (() => {
+    if (!data || heldMode !== 'withdraw' || !shareStr.trim()) return null;
+    try {
+      return quoteWithdraw(data.pool, parseAmount(shareStr, data.share.precision), BigInt(data.shareSupply || '0'));
+    } catch {
+      return null;
+    }
+  })();
 
   const switchView = (next: View) => {
     setView(next);
@@ -263,7 +287,10 @@ export function PoolsPage() {
     if (!data) return;
     const asset = field === 'A' ? data.assetA : data.assetB;
     const raw = field === 'A' ? data.balanceA : data.balanceB;
-    const text = percentAmountText(raw, asset.precision, pct);
+    const spendable = corePercentBalance(asset.id, raw, pct, feeRaw);
+    const reserved = asset.id === '1.3.0' && pct === 100 && reserveCoreFee(raw, feeRaw).reserved;
+    setFeeReserved(!!reserved);
+    const text = percentAmountText(spendable, asset.precision, pct);
     if (field === 'A') onA(text); else onB(text);
   };
   const fillSharePct = (pct: number) => {
@@ -695,12 +722,25 @@ export function PoolsPage() {
                   <PercentRow testidPrefix="pool-amount-a-pct" onPick={(n) => fillPct('A', n)} />
                   <AmountField label={data.assetB.symbol} value={bStr} onChange={onB} unit={data.assetB.symbol} icon={data.assetB.symbol} testid="pool-amount-b" />
                   <PercentRow testidPrefix="pool-amount-b-pct" onPick={(n) => fillPct('B', n)} />
+                  {feeReserved ? <p className="small muted" data-testid="fee-reserved">{t('已预留预估手续费', 'Estimated fee reserved')}</p> : null}
                   {short ? <div className="banner bad">{t('余额不足', 'Insufficient balance')}</div> : null}
+                  {depositQuote ? (
+                    <div className="small" data-testid="pool-deposit-quote">
+                      <p>{t('实扣', 'Paid')} {formatDisplayAmount(depositQuote.paidA, data.assetA.precision)} {data.assetA.symbol} · {formatDisplayAmount(depositQuote.paidB, data.assetB.precision)} {data.assetB.symbol}</p>
+                      <p>{t('预计份额', 'Estimated shares')} {formatDisplayAmount(depositQuote.shares, data.share.precision)} {data.share.symbol}</p>
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="stack">
                   <AmountField label={t('撤出份额', 'Shares to withdraw')} value={shareStr} onChange={setShare} unit={data.share.symbol} icon={data.share.symbol} testid="pool-shares" />
                   <PercentRow testidPrefix="pool-shares-pct" onPick={fillSharePct} />
+                  {withdrawQuote ? (
+                    <div className="small" data-testid="pool-withdraw-quote">
+                      <p>{t('赎回费', 'Withdrawal fee')} {formatDisplayAmount(withdrawQuote.feeA.toString(), data.assetA.precision)} {data.assetA.symbol} · {formatDisplayAmount(withdrawQuote.feeB.toString(), data.assetB.precision)} {data.assetB.symbol}</p>
+                      <p>{t('预计取回', 'Estimated receive')} {formatDisplayAmount(withdrawQuote.receiveA.toString(), data.assetA.precision)} {data.assetA.symbol} · {formatDisplayAmount(withdrawQuote.receiveB.toString(), data.assetB.precision)} {data.assetB.symbol}</p>
+                    </div>
+                  ) : null}
                 </div>
               )}
               {err ? <div className="banner bad">{err}</div> : null}

@@ -15,7 +15,7 @@ import {
   scaledPriceText, type GridConfig, type GridPlan, type GridPosition, type LiveGridOrder,
 } from '../lib/grid-v3';
 import { useT } from '../lib/i18n';
-import { formatDisplayPrice } from '../lib/pool-add';
+import { corePercentBalance, formatDisplayPrice, reserveCoreFee } from '../lib/pool-add';
 import { useSession } from '../lib/session';
 import { formatMoney, loadFiatPrices } from '../lib/valuation';
 
@@ -375,6 +375,8 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
   const [pct, setPct] = useState('50');
   const [showOrders, setShowOrders] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [feeRaw, setFeeRaw] = useState<string | null>(null);
+  const [feeReserved, setFeeReserved] = useState(false);
   const base = symbols[position.pair.assetA];
   const quote = symbols[position.pair.assetB];
   const locked = lockedFromOrders(orders, position.pair.assetA, position.pair.assetB);
@@ -413,8 +415,25 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
     remainB: remainLocked.amountB,
   } : null;
 
-  const fillPct = (raw: string, precision: number, share: number, set: (v: string) => void) => {
-    const v = (BigInt(raw || '0') * BigInt(share)) / 100n;
+  useEffect(() => {
+    if (!s.viewed || !base || !quote || !price || preview) { setFeeRaw(null); return; }
+    try {
+      const plan = planGridFromDeposits({
+        base, quote, minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
+        gridN: position.gridCount, depositA: locked.amountA, depositB: locked.amountB, markBase: position.markerBase, raw: true,
+      });
+      void estimateGridFees(increaseGridOperations({
+        accountId: s.viewed.id, position, orders, plan, addA: '0', addB: '0',
+      })).then(setFeeRaw);
+    } catch {
+      setFeeRaw(null);
+    }
+  }, [s.viewed?.id, base?.id, quote?.id, price, preview, position.id, locked.amountA, locked.amountB]);
+
+  const fillPct = (assetId: string, raw: string, precision: number, share: number, set: (v: string) => void) => {
+    const spendable = corePercentBalance(assetId, raw, share, feeRaw);
+    setFeeReserved(assetId === '1.3.0' && share === 100 && reserveCoreFee(raw, feeRaw).reserved);
+    const v = (BigInt(spendable || '0') * BigInt(share)) / 100n;
     set(plainAmount(v.toString(), precision));
   };
 
@@ -547,12 +566,13 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
             ) : null}
             <AmountField label={t('追加资产 A', 'Add asset A')} value={depositSides.needA ? addA : ''} onChange={setAddA} unit={base?.symbol} icon={base?.symbol} testid="grid-add-a" disabled={!depositSides.needA} hint={!depositSides.needA ? t('当前区间外，这一侧不会挂单', 'Out of range: this side will not be placed') : undefined} />
             <div className="pct-row">
-              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-a-${n}`} disabled={!depositSides.needA} onClick={() => base && fillPct(balances[base.id] ?? '0', base.precision, n, setAddA)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
+              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-a-${n}`} disabled={!depositSides.needA} onClick={() => base && fillPct(base.id, balances[base.id] ?? '0', base.precision, n, setAddA)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
             <AmountField label={t('追加资产 B', 'Add asset B')} value={depositSides.needB ? addB : ''} onChange={setAddB} unit={quote?.symbol} icon={quote?.symbol} testid="grid-add-b" disabled={!depositSides.needB} hint={!depositSides.needB ? t('当前区间外，这一侧不会挂单', 'Out of range: this side will not be placed') : undefined} />
             <div className="pct-row">
-              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} disabled={!depositSides.needB} onClick={() => quote && fillPct(balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
+              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} disabled={!depositSides.needB} onClick={() => quote && fillPct(quote.id, balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
+            {feeReserved ? <p className="small muted" data-testid="fee-reserved">{t('已预留预估手续费', 'Estimated fee reserved')}</p> : null}
             <p className="small muted">{t('将撤销当前活跃挂单，把剩余资产与本次追加合并后，按原区间和格数重新挂出。', 'Open orders are cancelled, remaining assets are combined with the new deposit, and the same range and cell count are placed again.')}</p>
             <ProposeToggle />
             <div className="actions">
