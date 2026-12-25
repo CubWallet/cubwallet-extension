@@ -299,6 +299,28 @@ describe('simulateOperations', () => {
     expect(s.fees).toHaveLength(0);
     expect(s.summaryZh).toBe('你将收到 1 BTS');
   });
+
+  it('escalates proposal_update, withdraw_permission_create and override_transfer to high risk', () => {
+    for (const name of ['proposal_update', 'withdraw_permission_create', 'override_transfer'] as const) {
+      const s = simulateOperations([op(name, { fee: { amount: '20', asset_id: BTS } })], ctx());
+      expect(s.highRisk, name).toBe(true);
+      expect(s.risk, name).toBe('high');
+    }
+  });
+
+  it('escalates a transaction with more than 5 operations to high risk', () => {
+    const one = op('transfer', {
+      fee: { amount: '1', asset_id: BTS }, from: '1.2.100', to: '1.2.200',
+      amount: { amount: '1', asset_id: BTS },
+    });
+    const five = simulateOperations(Array.from({ length: 5 }, () => one), ctx());
+    expect(five.highRisk).toBe(false);
+    expect(five.opCount).toBe(5);
+    const six = simulateOperations(Array.from({ length: 6 }, () => one), ctx());
+    expect(six.highRisk).toBe(true);
+    expect(six.opCount).toBe(6);
+    expect(six.highRiskReasons.some((r) => /6 个操作/.test(r.zh))).toBe(true);
+  });
 });
 
 describe('formatSimulationLines', () => {
@@ -315,6 +337,7 @@ describe('formatSimulationLines', () => {
       highRiskReasons: [],
       confirmName: 'alice',
       entireBalance: false,
+      opCount: 1,
     });
     expect(lines.zh).toBe('你将支出 最多 100 BTS + 手续费 0.5 BTS，收到约 6.3 CNY');
   });

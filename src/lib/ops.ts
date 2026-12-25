@@ -525,8 +525,26 @@ function canonicalizeOperationAuthorities(name: string, data: Record<string, unk
 }
 
 export const MAX_PROPOSAL_DEPTH = 3;
-/** 钱包自身限制:单笔交易、以及 proposal_create.proposed_ops 每一层最多可包含的操作数(含)。 */
-export const MAX_OPS_PER_LEVEL = 2100;
+/** 钱包自身限制:单笔交易、以及 proposal_create.proposed_ops 每一层最多可包含的操作数(含)。用户需能实际审阅。 */
+export const MAX_OPS_PER_LEVEL = 50;
+/** 超过该操作数时升级为高风险,要求输入账户名确认。 */
+export const HIGH_RISK_OP_COUNT = 5;
+
+/** Count top-level operations plus nested proposal_create ops. */
+export function countOperations(ops: Operation[], depth = 0): number {
+  if (depth > MAX_PROPOSAL_DEPTH) return ops.length;
+  let n = 0;
+  for (const op of ops) {
+    n += 1;
+    if (OPS_BY_ID.get(op[0])?.name === 'proposal_create') {
+      const inner = ((op[1].proposed_ops as { op?: Operation }[] | undefined) ?? [])
+        .map((w) => (w && typeof w === 'object' && 'op' in w ? w.op : w) as Operation)
+        .filter((x) => Array.isArray(x));
+      n += countOperations(inner, depth + 1);
+    }
+  }
+  return n;
+}
 
 /**
  * Normalize op names to ids (dApps may pass ["transfer", {...}]), recursively for

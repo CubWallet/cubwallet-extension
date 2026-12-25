@@ -41,7 +41,7 @@ export function swapQuoteChanged(frozen: FrozenSwapQuote, live: SwapRoutesView |
     || match.poolIds.join(',') !== frozen.route.poolIds.join(',');
 }
 
-export function frozenSwapSubmit(frozen: FrozenSwapQuote, accountId: string, allowUnverified: boolean) {
+export function frozenSwapSubmit(frozen: FrozenSwapQuote, accountId: string, allowUnverified: boolean, ackHighImpact = false) {
   return {
     type: 'executeSwapRoute' as const,
     account: accountId,
@@ -52,5 +52,6 @@ export function frozenSwapSubmit(frozen: FrozenSwapQuote, accountId: string, all
     pools: frozen.route.poolIds,
     minToReceive: frozen.route.minOut,
     allowUnverified,
+    ackHighImpact,
   };
 }

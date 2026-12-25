@@ -41,10 +41,10 @@ export interface CubUnsignedTransaction {
 
 export interface CubSignParams {
   /**
-   * 1–2100 operations. The wallet fills missing/zero fees, the reference block
+   * 1–50 operations. The wallet fills missing/zero fees, the reference block
    * and the transaction expiration (about 10 minutes after the current head).
    * Nested `proposal_create.proposed_ops` counts toward the same limits
-   * (max 2100 ops per level, max 3 levels of nesting).
+   * (max 50 ops per level, max 3 levels of nesting).
    * Omit this when `transaction` is set.
    */
   operations?: CubOperation[];

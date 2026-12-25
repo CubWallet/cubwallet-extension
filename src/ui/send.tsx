@@ -152,7 +152,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
 
   const expectedName = preview ? (preview.confirmName || account.name) : account.name;
   const gate = assessRiskAck({
-    high: !!(preview && (preview.simulation.highRisk || preview.requiresOwner)),
+    high: !!(preview && (preview.simulation.highRisk || preview.simulation.risk === 'high' || preview.requiresOwner)),
     requiresOwner: !!preview?.requiresOwner,
     typedName: typed,
     expectedName,
