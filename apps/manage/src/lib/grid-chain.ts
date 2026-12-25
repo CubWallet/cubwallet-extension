@@ -28,9 +28,21 @@ export function quotePerBaseFromBook(book: { bids?: Array<{ price?: string }>; a
   return trimPrice(mid);
 }
 
+/** Prefer bid/ask mid when both sides of the book are live; otherwise fall back to last trade. */
+export function quotePerBaseFromTickerQuote(ticker: {
+  latest?: string;
+  highest_bid?: string;
+  lowest_ask?: string;
+} | null | undefined): string | null {
+  const bid = Number(ticker?.highest_bid);
+  const ask = Number(ticker?.lowest_ask);
+  if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0) return trimPrice((bid + ask) / 2);
+  return quotePerBaseFromTicker(ticker?.latest);
+}
+
 export async function loadPairPrice(base: AssetRef, quote: AssetRef): Promise<string | null> {
-  const ticker = await chain.db<{ latest?: string } | null>('get_ticker', quote.symbol, base.symbol).catch(() => null);
-  const fromTicker = quotePerBaseFromTicker(ticker?.latest);
+  const ticker = await chain.db<{ latest?: string; highest_bid?: string; lowest_ask?: string } | null>('get_ticker', quote.symbol, base.symbol).catch(() => null);
+  const fromTicker = quotePerBaseFromTickerQuote(ticker);
   if (fromTicker) return fromTicker;
   const book = await chain.db<{ bids?: Array<{ price?: string }>; asks?: Array<{ price?: string }> }>('get_order_book', quote.symbol, base.symbol, 1).catch(() => null);
   return quotePerBaseFromBook(book);

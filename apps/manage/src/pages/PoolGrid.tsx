@@ -9,8 +9,8 @@ import { gridNftDataUri } from '../lib/grid-nft';
 import { GRID_PREVIEW_ACCOUNT, isGridNftPreview, previewGridPositions } from '../lib/grid-preview';
 import {
   GRID_MAX_CELLS, GRID_MIN_CELLS, allocateMarkBase, averageSpreadBps, buildGridConfig, buildGridOperations,
-  computeGridEarnings, decreaseGridOperations, deleteGridOperations, formatGridNftLabel, groupOrdersByGrid,
-  inPriceRange, increaseGridOperations, lockedFromOrders, newGridId, nextGridSeq,
+  computeGridEarnings, decreaseGridOperations, deleteGridOperations, formatGridNftLabel, gridPairFiatValue, gridRangeDepositSides, groupOrdersByGrid,
+  inPriceRange, increaseGridOperations, lockedAfterPlan, lockedFromOrders, newGridId, nextGridSeq,
   normalizeGridConfig, planGridFromDeposits, planRemainingGrid, previewDecrease, rangeRatio,
   scaledPriceText, type GridConfig, type GridPlan, type GridPosition, type LiveGridOrder,
 } from '../lib/grid-v3';
@@ -161,7 +161,7 @@ export function PoolGridPanel({ hideCreate, hideEmpty, onCount }: { hideCreate?:
             const quote = symbols[position.pair.assetB];
             const price = prices[`${position.pair.assetA}/${position.pair.assetB}`] ?? '';
             const inRange = price ? inPriceRange(price, position.config.min_price, position.config.max_price) : false;
-            const value = fiatValue(locked.amountA, base, locked.amountB, quote, fiat);
+            const value = fiatValue(locked.amountA, base, locked.amountB, quote, fiat, price);
             let excess = '';
             try {
               if (price && base && quote) {
@@ -187,7 +187,7 @@ export function PoolGridPanel({ hideCreate, hideEmpty, onCount }: { hideCreate?:
                   <div className="row-title" data-testid="grid-nft-seq">{base?.symbol ?? position.pair.assetA}/{quote?.symbol ?? position.pair.assetB} · {formatGridNftLabel(accountName, position.seq)}</div>
                   <div className="row-sub">{t('总估值', 'Value')} {formatMoney(value, s.currency)}</div>
                   <div className="row-sub">{t('锁定', 'Locked')} {formatAmount(locked.amountA, base?.precision ?? 5)} {base?.symbol ?? ''} · {formatAmount(locked.amountB, quote?.precision ?? 4)} {quote?.symbol ?? ''}</div>
-                  <div className="row-sub">{t('网格收益', 'Grid PnL')} {excess || '—'}</div>
+                  <div className="row-sub">{t('相对持仓超额收益', 'Excess vs HODL')} {excess || '—'}</div>
                   <div className="row-sub">{t(`活跃挂单 ${live.length}`, `${live.length} open orders`)}</div>
                 </div>
               </button>
@@ -380,7 +380,8 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
   const locked = lockedFromOrders(orders, position.pair.assetA, position.pair.assetB);
   const inRange = price ? inPriceRange(price, position.config.min_price, position.config.max_price) : false;
   const ratio = price ? rangeRatio(price, position.config.min_price, position.config.max_price) : 0;
-  const value = fiatValue(locked.amountA, base, locked.amountB, quote, fiat);
+  const value = fiatValue(locked.amountA, base, locked.amountB, quote, fiat, price);
+  const depositSides = price ? gridRangeDepositSides(price, position.config.min_price, position.config.max_price) : { needA: true, needB: true };
   let earn: ReturnType<typeof computeGridEarnings> | null = null;
   try {
     if (price && base && quote) {
@@ -397,6 +398,20 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
   const fullExit = percent === 100;
   let decreasePreview: ReturnType<typeof previewDecrease> | null = null;
   try { decreasePreview = previewDecrease(locked.amountA, locked.amountB, percent); } catch { decreasePreview = null; }
+  let remainPlan: GridPlan | null = null;
+  if (!fullExit && decreasePreview && base && quote && price) {
+    remainPlan = planRemainingGrid({
+      base, quote, minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
+      gridN: position.gridCount, remainA: decreasePreview.remainA, remainB: decreasePreview.remainB, markBase: position.markerBase,
+    });
+  }
+  const remainLocked = fullExit ? { amountA: '0', amountB: '0' } : lockedAfterPlan(remainPlan);
+  const actualWithdraw = decreasePreview ? {
+    withdrawA: (BigInt(locked.amountA) > BigInt(remainLocked.amountA) ? BigInt(locked.amountA) - BigInt(remainLocked.amountA) : 0n).toString(),
+    withdrawB: (BigInt(locked.amountB) > BigInt(remainLocked.amountB) ? BigInt(locked.amountB) - BigInt(remainLocked.amountB) : 0n).toString(),
+    remainA: remainLocked.amountA,
+    remainB: remainLocked.amountB,
+  } : null;
 
   const fillPct = (raw: string, precision: number, share: number, set: (v: string) => void) => {
     const v = (BigInt(raw || '0') * BigInt(share)) / 100n;
@@ -413,8 +428,8 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
 
   const increase = async () => {
     if (!s.viewed || !base || !quote || !price) return;
-    const addRawA = parseMaybe(addA, base.precision);
-    const addRawB = parseMaybe(addB, quote.precision);
+    const addRawA = depositSides.needA ? parseMaybe(addA, base.precision) : 0n;
+    const addRawB = depositSides.needB ? parseMaybe(addB, quote.precision) : 0n;
     const plan = planGridFromDeposits({
       base, quote, minPrice: position.minPrice, maxPrice: position.maxPrice, currentPrice: price,
       gridN: position.gridCount, depositA: (BigInt(locked.amountA) + addRawA).toString(),
@@ -523,13 +538,20 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
         </div>
         <div className="stack" id="grid-section-increase" data-testid="grid-increase">
             <h3>{t('增加资金', 'Increase liquidity')}</h3>
-            <AmountField label={t('追加资产 A', 'Add asset A')} value={addA} onChange={setAddA} unit={base?.symbol} icon={base?.symbol} testid="grid-add-a" />
+            {!depositSides.needA || !depositSides.needB ? (
+              <p className="small muted" data-testid="grid-add-range-hint">
+                {!depositSides.needA
+                  ? t(`现价高于区间上限，只会挂出 ${quote?.symbol ?? 'B'} 买单。${base?.symbol ?? 'A'} 当前无法锁定，请勿追加该侧；撤单后原锁定的 ${base?.symbol ?? 'A'} 会退回钱包。`, `Price is above the range, so only ${quote?.symbol ?? 'B'} bids are placed. ${base?.symbol ?? 'A'} cannot be locked now; do not add that side. Cancelled ${base?.symbol ?? 'A'} returns to the wallet.`)
+                  : t(`现价低于区间下限，只会挂出 ${base?.symbol ?? 'A'} 卖单。${quote?.symbol ?? 'B'} 当前无法锁定，请勿追加该侧；撤单后原锁定的 ${quote?.symbol ?? 'B'} 会退回钱包。`, `Price is below the range, so only ${base?.symbol ?? 'A'} asks are placed. ${quote?.symbol ?? 'B'} cannot be locked now; do not add that side. Cancelled ${quote?.symbol ?? 'B'} returns to the wallet.`)}
+              </p>
+            ) : null}
+            <AmountField label={t('追加资产 A', 'Add asset A')} value={depositSides.needA ? addA : ''} onChange={setAddA} unit={base?.symbol} icon={base?.symbol} testid="grid-add-a" disabled={!depositSides.needA} hint={!depositSides.needA ? t('当前区间外，这一侧不会挂单', 'Out of range: this side will not be placed') : undefined} />
             <div className="pct-row">
-              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-a-${n}`} onClick={() => base && fillPct(balances[base.id] ?? '0', base.precision, n, setAddA)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
+              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-a-${n}`} disabled={!depositSides.needA} onClick={() => base && fillPct(balances[base.id] ?? '0', base.precision, n, setAddA)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
-            <AmountField label={t('追加资产 B', 'Add asset B')} value={addB} onChange={setAddB} unit={quote?.symbol} icon={quote?.symbol} testid="grid-add-b" />
+            <AmountField label={t('追加资产 B', 'Add asset B')} value={depositSides.needB ? addB : ''} onChange={setAddB} unit={quote?.symbol} icon={quote?.symbol} testid="grid-add-b" disabled={!depositSides.needB} hint={!depositSides.needB ? t('当前区间外，这一侧不会挂单', 'Out of range: this side will not be placed') : undefined} />
             <div className="pct-row">
-              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} onClick={() => quote && fillPct(balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
+              {[25, 50, 75, 100].map((n) => <button key={n} type="button" className="ghost" data-testid={`grid-add-b-${n}`} disabled={!depositSides.needB} onClick={() => quote && fillPct(balances[quote.id] ?? '0', quote.precision, n, setAddB)}>{n === 100 ? t('全部', 'Max') : `${n}%`}</button>)}
             </div>
             <p className="small muted">{t('将撤销当前活跃挂单，把剩余资产与本次追加合并后，按原区间和格数重新挂出。', 'Open orders are cancelled, remaining assets are combined with the new deposit, and the same range and cell count are placed again.')}</p>
             <ProposeToggle />
@@ -544,12 +566,14 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
             </div>
             <AmountField label={t('自定义比例（1–100）', 'Custom percent (1–100)')} value={pct} onChange={setPct} testid="grid-dec-pct" />
             <p className="small muted" data-testid="grid-dec-full-hint">{t('提取 100%（全部）将撤销本仓位全部活跃限价单、资金全额退回账户，并同时删除该仓位 NFT。', 'Withdrawing 100% cancels every open order, returns all funds, and deletes this position NFT.')}</p>
-            {decreasePreview ? (
+            {actualWithdraw ? (
               <div className="kv" data-testid="grid-dec-preview">
-                <dt>{t('本次退回', 'Returned now')}</dt><dd>{formatAmount(decreasePreview.withdrawA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(decreasePreview.withdrawB, quote?.precision ?? 4)} {quote?.symbol}</dd>
-                <dt>{t('留在网格', 'Left in grid')}</dt><dd>{formatAmount(decreasePreview.remainA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(decreasePreview.remainB, quote?.precision ?? 4)} {quote?.symbol}</dd>
+                <dt>{t('本次退回', 'Returned now')}</dt><dd>{formatAmount(actualWithdraw.withdrawA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(actualWithdraw.withdrawB, quote?.precision ?? 4)} {quote?.symbol}</dd>
+                <dt>{t('留在网格', 'Left in grid')}</dt><dd>{formatAmount(actualWithdraw.remainA, base?.precision ?? 5)} {base?.symbol} · {formatAmount(actualWithdraw.remainB, quote?.precision ?? 4)} {quote?.symbol}</dd>
               </div>
             ) : <div className="banner bad">{t('提取比例须在 1% 到 100% 之间。', 'Withdraw percent must be between 1% and 100%.')}</div>}
+            {!fullExit && decreasePreview && !remainPlan ? <p className="small muted" data-testid="grid-dec-full-cancel-hint">{t('剩余资金太小，无法按原格数重挂，本次将撤销全部挂单并把资金退回钱包。', 'The remainder is too small to replace the grid, so every open order will be cancelled and funds returned.')}</p> : null}
+            {!fullExit && remainPlan && (remainPlan.needBase === '0' || remainPlan.needQuote === '0') && (BigInt(locked.amountA) > 0n && BigInt(locked.amountB) > 0n) ? <p className="small muted" data-testid="grid-dec-onesided-hint">{t('现价已超出区间，无法重挂的一侧剩余资金会退回钱包。', 'Price is outside the range, so leftover funds on the unused side return to the wallet.')}</p> : null}
             {fullExit ? <p className="warn" data-testid="grid-dec-delete-warn">{t('当前选择全部提取：提交后将删除该仓位 NFT。', 'Full exit selected: submitting will delete this position NFT.')}</p> : null}
             <ProposeToggle />
             <div className="actions">
@@ -563,14 +587,12 @@ function PositionDetail({ position, orders, symbols, price, balances, fiat, acco
   );
 }
 
-function fiatValue(amountA: string, base: AssetRef | undefined, amountB: string, quote: AssetRef | undefined, fiat: Record<string, number | null>): number | null {
+function fiatValue(amountA: string, base: AssetRef | undefined, amountB: string, quote: AssetRef | undefined, fiat: Record<string, number | null>, price?: string): number | null {
   if (!base || !quote) return null;
-  const pa = fiat[base.id];
-  const pb = fiat[quote.id];
-  if (pa == null && pb == null) return null;
-  const a = Number(amountA) / 10 ** base.precision;
-  const b = Number(amountB) / 10 ** quote.precision;
-  return (pa ?? 0) * a + (pb ?? 0) * b;
+  return gridPairFiatValue({
+    amountA, amountB, precisionA: base.precision, precisionB: quote.precision,
+    fiatA: fiat[base.id], fiatB: fiat[quote.id], price,
+  });
 }
 
 function LiveOrderRows({ orders, assetA, base, quote, price, t }: {

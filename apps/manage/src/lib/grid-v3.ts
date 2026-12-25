@@ -406,6 +406,74 @@ function addRaw(a: string, b: string): string {
   return (BigInt(rawOr(a, '0')) + BigInt(rawOr(b, '0'))).toString();
 }
 
+function subRawFloor(a: string, b: string): string {
+  const left = BigInt(rawOr(a, '0'));
+  const right = BigInt(rawOr(b, '0'));
+  return (left > right ? left - right : 0n).toString();
+}
+
+/** Net lock change after cancel-and-replace: surplus is deposited, shortfall is withdrawn. */
+export function gridLockedDelta(beforeA: string, beforeB: string, afterA: string, afterB: string): {
+  depositedA: string; depositedB: string; withdrawnA: string; withdrawnB: string;
+} {
+  return {
+    depositedA: subRawFloor(afterA, beforeA),
+    depositedB: subRawFloor(afterB, beforeB),
+    withdrawnA: subRawFloor(beforeA, afterA),
+    withdrawnB: subRawFloor(beforeB, afterB),
+  };
+}
+
+export function lockedAfterPlan(plan: GridPlan | null): { amountA: string; amountB: string } {
+  if (!plan) return { amountA: '0', amountB: '0' };
+  return { amountA: rawOr(plan.needBase, '0'), amountB: rawOr(plan.needQuote, '0') };
+}
+
+/**
+ * Which deposit sides the current price can actually lock.
+ * Above the range only quote bids are placed; below the range only base asks.
+ */
+export function gridRangeDepositSides(currentPrice: string, minScaled: string, maxScaled: string): { needA: boolean; needB: boolean } {
+  try {
+    const current = parsePrice(currentPrice);
+    const min = BigInt(minScaled);
+    const max = BigInt(maxScaled);
+    if (current > max) return { needA: false, needB: true };
+    if (current < min) return { needA: true, needB: false };
+    return { needA: true, needB: true };
+  } catch {
+    return { needA: true, needB: true };
+  }
+}
+
+/**
+ * Pair fiat value. `price` is quote per 1 base.
+ * If only one side has a fiat price, derive the other from the pair price.
+ * If both sides still cannot be priced, return null instead of treating a missing price as 0.
+ */
+export function gridPairFiatValue(input: {
+  amountA: string;
+  amountB: string;
+  precisionA: number;
+  precisionB: number;
+  fiatA: number | null | undefined;
+  fiatB: number | null | undefined;
+  price?: string | number | null;
+}): number | null {
+  const valid = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
+  let pa = valid(input.fiatA) ? input.fiatA : null;
+  let pb = valid(input.fiatB) ? input.fiatB : null;
+  const px = Number(input.price);
+  const hasPrice = Number.isFinite(px) && px > 0;
+  if (pa == null && pb != null && hasPrice) pa = pb * px;
+  if (pb == null && pa != null && hasPrice) pb = pa / px;
+  if (pa == null || pb == null) return null;
+  const a = Number(input.amountA) / 10 ** input.precisionA;
+  const b = Number(input.amountB) / 10 ** input.precisionB;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  return pa * a + pb * b;
+}
+
 export function parseRawAllowZero(text: string, precision: number): bigint {
   const t = String(text ?? '').trim();
   if (!t) return 0n;
@@ -992,16 +1060,21 @@ export function increaseGridOperations(input: {
   const addB = rawOr(input.addB, '0');
   if (BigInt(addA) <= 0n && BigInt(addB) <= 0n) throw new Error('请填写要追加的资产数量');
   const now = input.now ?? Math.floor(Date.now() / 1000);
+  const before = lockedFromOrders(input.orders, input.position.pair.assetA, input.position.pair.assetB);
+  const after = lockedAfterPlan(input.plan);
+  const delta = gridLockedDelta(before.amountA, before.amountB, after.amountA, after.amountB);
   const next = normalizeGridConfig({
     ...input.position.config,
-    da: addRaw(input.position.depositedA, addA),
-    db: addRaw(input.position.depositedB, addB),
-    wa: input.position.withdrawnA,
-    wb: input.position.withdrawnB,
+    da: addRaw(input.position.depositedA, delta.depositedA),
+    db: addRaw(input.position.depositedB, delta.depositedB),
+    wa: addRaw(input.position.withdrawnA, delta.withdrawnA),
+    wb: addRaw(input.position.withdrawnB, delta.withdrawnB),
+    aa: after.amountA,
+    ab: after.amountB,
     upd: now,
     sb: averageSpreadBps(input.plan),
     quote_per_grid: input.plan.quotePerGrid,
-    adj: pushAdjustment(input.position.adjustments, [now, 1, addA, addB]),
+    adj: pushAdjustment(input.position.adjustments, [now, 1, delta.depositedA, delta.depositedB]),
   }).config;
   const ops = [
     ...cancelOps(input.accountId, input.orders.map((o) => o.id)),
@@ -1040,16 +1113,22 @@ export function decreaseGridOperations(input: {
   if (!/^1\.2\.\d+$/.test(input.accountId)) throw new Error('挂单账户无效');
   if (!input.orders.length) throw new Error('当前没有可提取的挂单资产');
   const now = input.now ?? Math.floor(Date.now() / 1000);
+  const before = lockedFromOrders(input.orders, input.position.pair.assetA, input.position.pair.assetB);
+  const after = lockedAfterPlan(input.plan);
+  const withdrawnA = subRawFloor(before.amountA, after.amountA);
+  const withdrawnB = subRawFloor(before.amountB, after.amountB);
   const next = normalizeGridConfig({
     ...input.position.config,
     da: input.position.depositedA,
     db: input.position.depositedB,
-    wa: addRaw(input.position.withdrawnA, input.withdrawA),
-    wb: addRaw(input.position.withdrawnB, input.withdrawB),
+    wa: addRaw(input.position.withdrawnA, withdrawnA),
+    wb: addRaw(input.position.withdrawnB, withdrawnB),
+    aa: after.amountA,
+    ab: after.amountB,
     upd: now,
     sb: input.plan ? averageSpreadBps(input.plan) : input.position.spreadBps,
     quote_per_grid: input.plan?.quotePerGrid ?? input.position.quotePerGrid,
-    adj: pushAdjustment(input.position.adjustments, [now, 2, rawOr(input.withdrawA, '0'), rawOr(input.withdrawB, '0')]),
+    adj: pushAdjustment(input.position.adjustments, [now, 2, withdrawnA, withdrawnB]),
   }).config;
   const creates = input.plan ? createOps(input.plan, input.accountId) : [];
   return [
