@@ -3,8 +3,8 @@ import {
   displayAccountName, peekAccountName, readAccountNameCache, rememberAccountName, replaceAccountIds,
   requestAccountNames, resetAccountNameCache, resolveAccountNames, uniqueAccountIds, writeAccountNameCache,
 } from '../apps/p2p/src/lib/account-names';
-import { memoryCacheStore } from '../apps/p2p/src/lib/escache';
-import type { FetchLike } from '../apps/p2p/src/lib/reader';
+import { memoryCacheStore } from '../apps/p2p/src/lib/cache';
+import type { FetchLike } from '../apps/p2p/src/lib/chain';
 
 const API = 'https://node.example';
 

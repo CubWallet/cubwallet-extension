@@ -6,9 +6,9 @@
  * 刷新时先显示已缓存的名字，避免再挡首屏。查询失败时继续显示原来的账户号。
  */
 import { p2pConfig } from './config';
-import { browserCacheStore, type EsCacheStore } from './escache';
-import { ACCOUNT_RE } from './protocol';
-import { nodeCall, type FetchLike } from './reader';
+import { browserCacheStore, type CacheStore } from './cache';
+import { ACCOUNT_RE } from './format';
+import { nodeCall, type FetchLike } from './chain';
 
 export const ACCOUNT_NAME_CACHE_VERSION = 1;
 export const ACCOUNT_NAME_BATCH = 100;
@@ -18,7 +18,7 @@ export interface ResolveAccountNamesOptions {
   apiUrl?: string;
   fetchFn?: FetchLike;
   /** 传入则使用这份缓存；`null` 表示不读写持久化缓存。省略时在浏览器默认 fetch 下使用 localStorage。 */
-  store?: EsCacheStore | null;
+  store?: CacheStore | null;
 }
 
 const memory = new Map<string, string>();
@@ -29,9 +29,9 @@ const queued = new Set<string>();
 
 let hydrated = false;
 let pumping: Promise<void> | null = null;
-let activeStore: EsCacheStore | null | undefined;
+let activeStore: CacheStore | null | undefined;
 let activeFetch: FetchLike = fetch;
-let activeApi = p2pConfig.apiUrls[0] ?? '';
+let activeApi = p2pConfig.nodeUrl;
 
 export function isAccountId(value: string | null | undefined): value is string {
   return typeof value === 'string' && ACCOUNT_RE.test(value);
@@ -123,7 +123,7 @@ export async function resolveAccountNames(ids: readonly (string | null | undefin
   return out;
 }
 
-export function readAccountNameCache(store: EsCacheStore | null | undefined): Record<string, string> {
+export function readAccountNameCache(store: CacheStore | null | undefined): Record<string, string> {
   if (!store) return {};
   let raw: string | null;
   try { raw = store.getItem(ACCOUNT_NAME_CACHE_KEY); } catch { return {}; }
@@ -145,7 +145,7 @@ export function readAccountNameCache(store: EsCacheStore | null | undefined): Re
   }
 }
 
-export function writeAccountNameCache(store: EsCacheStore | null | undefined, names: ReadonlyMap<string, string> | Record<string, string>): void {
+export function writeAccountNameCache(store: CacheStore | null | undefined, names: ReadonlyMap<string, string> | Record<string, string>): void {
   if (!store) return;
   const entries = names instanceof Map ? [...names.entries()] : Object.entries(names);
   const payload: Record<string, string> = {};
@@ -161,7 +161,7 @@ export function writeAccountNameCache(store: EsCacheStore | null | undefined, na
 }
 
 /** 测试用：清空内存、失败记录和进行中的请求。 */
-export function resetAccountNameCache(options: { store?: EsCacheStore | null; hydrate?: boolean } = {}): void {
+export function resetAccountNameCache(options: { store?: CacheStore | null; hydrate?: boolean } = {}): void {
   memory.clear();
   failed.clear();
   inflight.clear();
@@ -193,7 +193,7 @@ async function pump(): Promise<void> {
 }
 
 async function fetchMissing(ids: readonly string[]): Promise<void> {
-  const api = activeApi;
+  const api = activeApi || p2pConfig.nodeUrl;
   if (!api) {
     for (const id of ids) failed.add(id);
     return;
@@ -236,7 +236,7 @@ function applyOptions(options: ResolveAccountNamesOptions): void {
   else if (activeStore === undefined) activeStore = defaultStore(options.fetchFn ?? activeFetch);
 }
 
-function defaultStore(fetchFn: FetchLike): EsCacheStore | null {
+function defaultStore(fetchFn: FetchLike): CacheStore | null {
   return fetchFn === fetch ? browserCacheStore() : null;
 }
 

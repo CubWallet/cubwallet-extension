@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import type { PageId } from '../lib/router';
 import { displayAccountName } from '../lib/account-names';
 import { useAccountName } from '../lib/account-names-ctx';
 import { useWallet } from '../lib/wallet-ctx';
+import { useSession } from '../lib/session-ctx';
 
 const WALLET_URL = 'https://github.com/CubWallet/cubwallet-extension/releases';
 
@@ -18,6 +19,11 @@ const NAV: { id: PageId; zh: string; en: string }[] = [
 export function Header({ page }: { page: PageId }) {
   const t = useT();
   const { lang, setLang } = useLang();
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => (localStorage.getItem('bts-p2p-theme') === 'light' ? 'light' : 'dark'));
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('bts-p2p-theme', theme);
+  }, [theme]);
   return (
     <header className="topbar" data-testid="topbar">
       <a className="brand" href="#/">
@@ -32,6 +38,7 @@ export function Header({ page }: { page: PageId }) {
         ))}
       </nav>
       <div className="top-right">
+        <button type="button" className="lang" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} data-testid="theme-toggle">{theme === 'dark' ? t('浅色', 'Light') : t('深色', 'Dark')}</button>
         <button type="button" className="lang" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} data-testid="lang-toggle">{lang === 'zh' ? 'EN' : '中文'}</button>
         <ConnectButton />
       </div>
@@ -42,6 +49,7 @@ export function Header({ page }: { page: PageId }) {
 function ConnectButton() {
   const t = useT();
   const w = useWallet();
+  const session = useSession();
   const [menu, setMenu] = useState(false);
   const resolved = useAccountName(w.account?.id);
   const shown = w.account?.name?.trim() || resolved;
@@ -52,6 +60,7 @@ function ConnectButton() {
   }
   return (
     <div className="acct-wrap">
+      {!session.session ? <button type="button" className="connect" data-testid="login" disabled={session.loggingIn} onClick={() => void session.login()}>{session.loggingIn ? t('请签名登录…', 'Sign to log in…') : t('登录', 'Log in')}</button> : null}
       <button type="button" className={`acct ${w.wrongNetwork ? 'warn' : ''}`} onClick={() => setMenu((open) => !open)} data-testid="account-chip">
         <span className="dot" />
         <span title={w.account.id}>{shown || displayAccountName(w.account.id)}</span>
@@ -59,7 +68,9 @@ function ConnectButton() {
       {menu ? (
         <div className="acct-menu" data-testid="account-menu">
           <div className="muted small">{w.account.id}</div>
-          <button type="button" onClick={() => { w.disconnect(); setMenu(false); }} data-testid="disconnect">{t('断开（仅本页）', 'Disconnect on this page')}</button>
+          {session.session ? <div className="muted small">{session.live ? t('实时已连接', 'Live') : t('实时未连接', 'Offline')}</div> : null}
+          {session.error ? <div className="hint warn-t">{session.error}</div> : null}
+          <button type="button" onClick={() => { session.logout(); w.disconnect(); setMenu(false); }} data-testid="disconnect">{t('断开（仅本页）', 'Disconnect on this page')}</button>
         </div>
       ) : null}
     </div>

@@ -24,7 +24,7 @@ export function App() {
         {route.page === 'ads' ? <AdsPage /> : route.page === 'orders' ? <OrdersPage /> : route.page === 'order' ? <OrderDetail id={route.id} /> : route.page === 'merchant' ? <MerchantPage /> : route.page === 'platform' ? <PlatformPage id={route.id} /> : route.page === 'arbiter' ? <ArbiterPage /> : route.page === 'shop' ? <MerchantPublic id={route.id} /> : <SoonPage page={route.page} />}
       </main>
       <footer className="foot">
-        <span className="muted small">BitShares {t('主网', 'mainnet')} · es.bitshares.dev</span>
+        <span className="muted small">BitShares {t('主网', 'mainnet')} · {t('订单服务', 'order service')}</span>
         <span className="grow" />
         <a className="small" href="https://github.com/CubWallet/cubwallet-extension" target="_blank" rel="noreferrer">GitHub</a>
       </footer>

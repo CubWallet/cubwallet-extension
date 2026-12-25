@@ -1,11 +1,10 @@
 /**
- * 收款信息：用订单聊天密钥做对称加密，聊天密钥再用双方备注公钥的 ECDH 封起来。
- * 页面拿不到备注私钥。window.bitshares 只有下面这些方法，没有加密或解密备注。
+ * 收款信息和聊天的对称加密。页面拿不到备注私钥。
+ * 密文改存订单后端，不再写到链上。
  */
 import { decryptMemo, encryptMemo, randomNonce } from '../../../../src/lib/memo';
 import { parsePublicKey, publicKeyFromPrivate, publicKeyToString } from '../../../../src/lib/keys';
 import { sha256 } from '@noble/hashes/sha2.js';
-import type { ChainOp } from './events';
 
 export const WALLET_PAGE_METHODS = [
   'bts_chainId',
@@ -18,33 +17,6 @@ export const WALLET_PAGE_METHODS = [
 
 export const MEMO_UNAVAILABLE = '当前钱包没有 bts_memoCrypt，不能用备注私钥做 ECDH。请换用带这个接口的小熊钱包。这一页不会要求粘贴私钥。';
 
-const chatKeys = new Map<string, Uint8Array>();
-
-export function rememberChatKey(orderId: string, hex: string) {
-  chatKeys.set(orderId, hexToBytes(hex));
-}
-
-export function rememberedChatKey(orderId: string): Uint8Array | undefined {
-  return chatKeys.get(orderId);
-}
-
-export interface ChatKeyHit { time: number; payer: string; to: string; from_key: string; to_key: string; nonce: string; cipher: string }
-
-/** 同一订单若几乎同时出现两把密钥，双方都用更早的那把；时间相同则按发送账户排序，结果稳定。 */
-export function chatKeyPeer(hit: ChatKeyHit, me: string): string {
-  return hit.payer === me ? hit.to_key : hit.from_key;
-}
-
-export function earliestPartyKey(records: readonly ChatKeyHit[], me: string, counterparty: string): ChatKeyHit | null {
-  const mine = records.filter((item) => (item.payer === me || item.payer === counterparty) && (item.to === me || item.to === counterparty));
-  return earliestChatKey(mine);
-}
-
-export function earliestChatKey(records: readonly ChatKeyHit[]): ChatKeyHit | null {
-  if (!records.length) return null;
-  return [...records].sort((a, b) => a.time - b.time || (a.payer < b.payer ? -1 : a.payer > b.payer ? 1 : 0))[0] ?? null;
-}
-
 export function packBody(kind: 'pay' | 'chat', text: string): string {
   return `${kind}\n${text}`;
 }
@@ -55,39 +27,6 @@ export function unpackBody(text: string): { kind: 'pay' | 'chat'; text: string }
   return { kind: 'chat', text };
 }
 
-/** 付款截止区块。用链头区块和链头时间，按 3 秒一块回推或前推。 */
-export function deadlineBlock(headBlock: number, headTime: number, deadlineTime: number, interval = 3): number {
-  if (!Number.isFinite(headBlock) || headBlock < 1) return 1;
-  const steps = Math.round((deadlineTime - headTime) / interval);
-  return Math.max(1, headBlock + steps);
-}
-
-export function chatKeyRecords(ops: readonly ChainOp[], orderId: string): ChatKeyHit[] {
-  const out: ChatKeyHit[] = [];
-  for (const op of ops) {
-    if (op.op.type !== 'custom' || !op.op.data || typeof op.op.data !== 'object') continue;
-    const data = op.op.data as { t?: unknown; o?: unknown; to?: unknown; from_key?: unknown; to_key?: unknown; nonce?: unknown; cipher?: unknown };
-    if (data.t !== 'chat_key' || data.o !== orderId) continue;
-    if (typeof data.to !== 'string' || typeof data.from_key !== 'string' || typeof data.to_key !== 'string' || typeof data.nonce !== 'string' || typeof data.cipher !== 'string') continue;
-    out.push({ time: op.blockTime, payer: op.op.payer, to: data.to, from_key: data.from_key, to_key: data.to_key, nonce: data.nonce, cipher: data.cipher });
-  }
-  return out;
-}
-
-export interface PaymentMessage { time: number; payer: string; nonce: string; cipher: string }
-
-export function paymentMessages(ops: readonly ChainOp[], orderId: string): PaymentMessage[] {
-  const out: PaymentMessage[] = [];
-  for (const op of ops) {
-    if (op.op.type !== 'custom' || !op.op.data || typeof op.op.data !== 'object') continue;
-    const data = op.op.data as { t?: unknown; o?: unknown; nonce?: unknown; cipher?: unknown };
-    if (data.t !== 'msg' || data.o !== orderId || typeof data.nonce !== 'string' || typeof data.cipher !== 'string') continue;
-    out.push({ time: op.blockTime, payer: op.op.payer, nonce: data.nonce, cipher: data.cipher });
-  }
-  return out;
-}
-
-/** 单元测试用。页面走 bts_memoCrypt，不把备注私钥交给这里。 */
 export async function sealChatKey(priv: Uint8Array, toMemoPub: string, prefix = 'BTS'): Promise<{ from_key: string; to_key: string; nonce: string; cipher: string; chatKey: Uint8Array }> {
   const chatKey = crypto.getRandomValues(new Uint8Array(32));
   const from = publicKeyToString(publicKeyFromPrivate(priv), prefix);

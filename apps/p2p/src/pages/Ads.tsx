@@ -1,20 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { p2pConfig, resolveConfig } from '../lib/config';
-import { unescrowedSellUsd } from '../lib/flow';
-import { adMatchesFilters, cnyLimit, formatUsdAmount, isDisplayAuthority, merchantCredit, parseAmountFilter, payWindowLabel, remainingAmount, requiredDeposit, sortAds, type ChainAuthority } from '../lib/listing';
-import type { OrderView } from '../lib/machine';
-import { ordersFromSnapshot } from '../lib/orders';
-import { BTS_ASSET, USD_ASSET, type PayMethod } from '../lib/protocol';
-import { loadAccounts, loadSnapshot, type ListedAd, type Snapshot } from '../lib/reader';
+import React, { useEffect, useMemo, useState } from 'react';
+import { listAds } from '../lib/api';
+import { p2pConfig } from '../lib/config';
+import { loadAccounts, type AccountView } from '../lib/chain';
+import { cnyLimit, formatUsdAmount, parseAmountFilter, payWindowLabel, type PayMethod } from '../lib/format';
+import { adMatchesFilters, isDisplayAuthority, sortAds, type ChainAuthority } from '../lib/listing';
+import type { Ad } from '../lib/types';
+import { useReloadClock } from '../lib/refresh';
 import { useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
+import { useSession } from '../lib/session-ctx';
 import { displayAccountName } from '../lib/account-names';
 import { useResolveAccountNames } from '../lib/account-names-ctx';
-import { AccountLabel, AccountNameList } from '../components/AccountLabel';
+import { AccountLabel } from '../components/AccountLabel';
 import { OrderDialog } from './OrderDialog';
-import { useReloadClock } from '../lib/refresh';
 
-/** 买入 = 商家出售 USD；卖出 = 商家收购 USD。 */
 type Intent = 'buy' | 'sell';
 const PAY_LABEL: Record<PayMethod, [string, string]> = {
   alipay: ['支付宝', 'Alipay'],
@@ -27,54 +26,45 @@ export function AdsPage() {
   const [intent, setIntent] = useState<Intent>('buy');
   const [amount, setAmount] = useState('');
   const [pay, setPay] = useState<PayMethod | ''>('');
-  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const [ads, setAds] = useState<Ad[] | null>(null);
+  const [accounts, setAccounts] = useState<Map<string, AccountView> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [accounts, setAccounts] = useState<Awaited<ReturnType<typeof loadAccounts>> | null>(null);
-  const [orders, setOrders] = useState<OrderView[] | null>(null);
-  const [ordering, setOrdering] = useState<ListedAd | null>(null);
+  const [ordering, setOrdering] = useState<Ad | null>(null);
   const wallet = useWallet();
+  const session = useSession();
   const [tick] = useReloadClock();
-  const snapRef = useRef(snap);
-  snapRef.current = snap;
+  const adSide = intent === 'buy' ? 'sell' : 'buy';
 
   useEffect(() => {
     let alive = true;
     setError(null);
-    setLoading((current) => current && snapRef.current == null);
-    loadSnapshot(p2pConfig, fetch, new Date(), {
-      onPartial: (next) => { if (alive) { setSnap(next); setLoading(false); } },
-    }).then((next) => { if (alive) setSnap(next); }).catch((e: Error) => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoading(false); });
+    listAds({ side: adSide }).then((rows) => { if (alive) setAds(rows); }).catch((e: Error) => { if (alive) { setError(e.message); setAds([]); } });
     return () => { alive = false; };
-  }, [tick]);
+  }, [adSide, tick, session.live]);
 
-  const resolved = useMemo(() => (snap ? resolveConfig(p2pConfig, snap.published) : null), [snap]);
-  const adSide = intent === 'buy' ? 'sell' : 'buy';
-
-  useEffect(() => {
-    if (!snap?.node || !resolved?.platform) { setAccounts(null); return; }
-    const ids = [...new Set(snap.ads.flatMap((ad) => [ad.account, ad.ad.deposit_account, ...ad.ad.arbiters.flatMap((item) => item.backup_arbiter ? [item.arbiter, item.backup_arbiter] : [item.arbiter])]))];
-    let alive = true;
-    loadAccounts(snap.node, ids).then((rows) => { if (alive) setAccounts(rows); }).catch(() => { if (alive) setAccounts(new Map()); });
-    return () => { alive = false; };
-  }, [snap, resolved?.platform]);
+  useEffect(() => session.subscribe((event) => {
+    if (event.type === 'order' || event.type === 'balance') {
+      listAds({ side: adSide }).then(setAds).catch(() => undefined);
+    }
+  }), [session, adSide]);
 
   useEffect(() => {
-    if (!snap || !resolved) return;
+    if (!ads?.length) { setAccounts(new Map()); return; }
+    const ids = [...new Set(ads.flatMap((ad) => [ad.merchant, ad.deposit_account, ad.trade_account].filter(Boolean)))];
     let alive = true;
-    const clock = snap.headTime ?? Math.floor(Date.now() / 1000);
-    ordersFromSnapshot(snap, { now: clock, platform: resolved.platform, foundation: resolved.foundation, arbiters: resolved.arbiters, ratingPublisher: resolved.ratingPublisher, limits: resolved.limits }).then((rows) => { if (alive) setOrders(rows); }).catch(() => { if (alive) setOrders([]); });
+    loadAccounts(ids).then((rows) => { if (alive) setAccounts(rows); }).catch(() => { if (alive) setAccounts(new Map()); });
     return () => { alive = false; };
-  }, [snap, resolved]);
-  const openCount = snap?.ads.filter((ad) => ad.ad.side === adSide && ad.ad.status === 'open').length ?? 0;
-  useResolveAccountNames(snap?.ads.flatMap((ad) => [ad.account, ...ad.ad.arbiters.flatMap((item) => item.backup_arbiter ? [item.arbiter, item.backup_arbiter] : [item.arbiter])]) ?? []);
+  }, [ads]);
+
+  useResolveAccountNames(ads?.flatMap((ad) => [ad.merchant, ad.arbiter, ad.trade_account, ad.deposit_account]) ?? []);
+
   const rows = useMemo(() => {
-    if (!snap || !resolved?.platform || !accounts) return [];
-    const visible = snap.ads.filter((ad) => ad.ad.side === adSide && passes(ad, resolved.platform!, resolved.arbiters, resolved.limits, accounts) && adMatchesFilters(ad.ad, { pay }));
+    if (!ads) return [];
+    const visible = ads.filter((ad) => ad.side === adSide && ad.status === 'open' && adMatchesFilters(ad, { pay }) && depositOk(ad, accounts));
     const amountCents = parseAmountFilter(amount);
-    const priced = amountCents == null ? visible : visible.filter((ad) => adMatchesFilters(ad.ad, { amountCents }));
+    const priced = amountCents == null ? visible : visible.filter((ad) => adMatchesFilters(ad, { amountCents }));
     return sortAds(priced, adSide);
-  }, [snap, resolved, accounts, adSide, pay, amount]);
+  }, [ads, accounts, adSide, pay, amount]);
 
   const amountInvalid = amount.trim() !== '' && parseAmountFilter(amount) === null;
   const payAll = intent === 'buy' ? t('所有支付方式', 'All payment methods') : t('所有收款方式', 'All receiving methods');
@@ -105,20 +95,10 @@ export function AdsPage() {
             {(Object.keys(PAY_LABEL) as PayMethod[]).map((id) => <option key={id} value={id}>{t(PAY_LABEL[id][0], PAY_LABEL[id][1])}</option>)}
           </select>
         </label>
-        <span className="grow" />
-        <label className="sort-field">{t('排序方式', 'Sort')}<select value="price" disabled data-testid="sort-price"><option value="price">{t('价格', 'Price')}</option></select></label>
       </div>
       {amountInvalid ? <p className="hint warn-t" data-testid="amount-invalid">{t('交易金额请填写 CNY，最多两位小数。', 'Enter the amount in CNY, with at most two decimal places.')}</p> : null}
-      {error ? <div className="banner bad" data-testid="load-error">{t('读取失败：', 'Could not read chain data: ')}{error}</div> : null}
-      {snap?.esPending ? <p className="hint" data-testid="es-pending">{t('广告已列出，正在补齐链上时间和订单记录…', 'Ads are listed. Filling in chain times and order records…')}</p> : null}
-      {resolved?.unconfigured ? (
-        <div className="banner warn" data-testid="platform-unset">
-          {t(
-            `平台账户还没设置，暂时不能核对商家的展示保证金，这 ${openCount} 条广告先不列出。`,
-            `The platform account is not set yet, so display deposits cannot be checked. ${openCount} ad(s) stay hidden.`,
-          )}
-        </div>
-      ) : null}
+      {error ? <div className="banner bad" data-testid="load-error">{t('读取广告失败：', 'Could not load ads: ')}{error}</div> : null}
+      {!session.live && session.session ? <p className="hint" data-testid="stream-fallback">{t('实时推送未连接，页面会定时刷新。', 'Live updates are offline. The page will refresh on a timer.')}</p> : null}
       <table className="ads" data-testid="ads-table">
         <thead>
           <tr>
@@ -130,38 +110,32 @@ export function AdsPage() {
           </tr>
         </thead>
         <tbody>
-          {loading ? <tr><td colSpan={5} className="muted" data-testid="ads-loading">{t('正在从链上读取…', 'Reading chain data…')}</td></tr> : null}
-          {!loading && rows.length === 0 ? <tr><td colSpan={5} className="muted" data-testid="ads-empty">{t('暂无广告', 'No ads')}</td></tr> : null}
+          {ads == null ? <tr><td colSpan={5} className="muted" data-testid="ads-loading">{t('正在读取广告…', 'Loading ads…')}</td></tr> : null}
+          {ads && rows.length === 0 ? <tr><td colSpan={5} className="muted" data-testid="ads-empty">{t('暂无广告', 'No ads')}</td></tr> : null}
           {rows.map((ad) => {
-            const resolved = displayAccountName(ad.account);
-            const name = resolved !== ad.account ? resolved : (accounts?.get(ad.account)?.name || ad.account);
-            const credit = orders ? merchantCredit(orders, ad.account, snap?.headTime ?? 0) : null;
-            const minCny = cnyLimit(ad.ad.min, ad.ad.price);
-            const maxCny = cnyLimit(ad.ad.max, ad.ad.price);
-            const left = remainingAmount(ad.ad.total, (orders ?? []).map((order) => ({ ad: order.order.ad, amount: order.order.amount.amount, state: order.state })), ad.ref);
+            const name = displayAccountName(ad.merchant);
+            const minCny = cnyLimit(ad.min, ad.price);
+            const maxCny = cnyLimit(ad.max, ad.price);
             return (
-              <tr key={ad.ref} data-testid="ad-row">
+              <tr key={ad.id} data-testid="ad-row">
                 <td>
                   <div className="who">
                     <span className="avatar" aria-hidden="true">{avatarChar(name)}</span>
                     <div>
-                      <div className="who-name"><AccountLabel id={ad.account} href={`#/m/${ad.account}`} /></div>
-                      <div className="muted small">{credit ? credit.trades : '—'} {t('成交量', 'trades')} | {credit?.rate == null ? '—' : `${(credit.rate * 100).toFixed(2)}%`} {t('成交率', 'completion')}</div>
-                      <div className="muted small">{t('仲裁人', 'Arbiters')} {ad.ad.arbiters.map((item, index) => (
-                        <span key={`${item.arbiter}-${index}`}>{index ? '、' : ''}<AccountNameList ids={item.backup_arbiter ? [item.arbiter, item.backup_arbiter] : [item.arbiter]} /></span>
-                      ))}</div>
+                      <div className="who-name"><AccountLabel id={ad.merchant} href={`#/m/${ad.merchant}`} /></div>
+                      <div className="muted small">{ad.trades ?? '—'} {t('成交量', 'trades')} | {ad.completion_rate == null ? '—' : `${(ad.completion_rate * 100).toFixed(2)}%`} {t('成交率', 'completion')}</div>
                     </div>
                   </div>
-                  <div className="pay-time muted small">{payWindowLabel(ad.ad.pay_secs)}</div>
+                  <div className="pay-time muted small">{payWindowLabel(ad.pay_secs || 3600)}</div>
                 </td>
-                <td><div className="price-lg">￥ {ad.ad.price}</div></td>
+                <td><div className="price-lg">￥ {ad.price}</div></td>
                 <td>
-                  <div>{formatUsdAmount(left.toString())} USD</div>
+                  <div>{formatUsdAmount(ad.remaining || ad.total)} USD</div>
                   <div className="muted small">{minCny ?? '—'} CNY - {maxCny ?? '—'} CNY</div>
                 </td>
                 <td>
                   <div className="pay-list">
-                    {ad.ad.pay.map((id) => (
+                    {ad.pay.map((id) => (
                       <span key={id} className="pay-item"><i className={`pay-bar ${id}`} />{t(PAY_LABEL[id][0], PAY_LABEL[id][1])}</span>
                     ))}
                   </div>
@@ -176,32 +150,17 @@ export function AdsPage() {
           })}
         </tbody>
       </table>
-      {ordering && resolved ? <OrderDialog ad={ordering} user={wallet.account?.id ?? null} orders={orders ?? []} resolved={resolved} headTime={snap?.headTime ?? null} merchantAvailable={merchantRoom(ordering, accounts, orders ?? [])} whitelistOk={passes(ordering, resolved.platform ?? '', resolved.arbiters, resolved.limits, accounts ?? new Map())} onClose={() => setOrdering(null)} sign={wallet.sign} /> : null}
+      {ordering ? <OrderDialog ad={ordering} user={wallet.account?.id ?? null} loggedIn={Boolean(session.session)} onNeedLogin={() => session.login()} onClose={() => setOrdering(null)} /> : null}
     </section>
   );
 }
 
-function merchantRoom(ad: ListedAd, accounts: Awaited<ReturnType<typeof loadAccounts>> | null, orders: readonly OrderView[]): bigint {
-  if (ad.ad.side !== 'sell') return BigInt(ad.ad.total);
-  const balance = BigInt(accounts?.get(ad.account)?.balances.find((item) => item.asset_id === USD_ASSET)?.amount ?? '0');
-  const left = balance - unescrowedSellUsd(orders, ad.account);
-  return left > 0n ? left : 0n;
-}
-
-function passes(ad: ListedAd, platform: string, arbiters: readonly string[], limits: ReturnType<typeof resolveConfig>['limits'], accounts: Map<string, { owner: unknown; active: unknown; balances: { asset_id: string; amount: string }[] }>): boolean {
-  if (ad.ad.status !== 'open') return false;
-  if (arbiters.length && ad.ad.arbiters.some((item) => !arbiters.includes(item.arbiter) || (item.backup_arbiter != null && !arbiters.includes(item.backup_arbiter)))) return false;
-  const deposit = accounts.get(ad.ad.deposit_account);
-  const merchant = accounts.get(ad.account);
-  if (!deposit || !merchant) return false;
-  if (!isDisplayAuthority(deposit.owner as ChainAuthority, ad.account, platform) || !isDisplayAuthority(deposit.active as ChainAuthority, ad.account, platform)) return false;
-  const bts = BigInt(deposit.balances.find((b) => b.asset_id === BTS_ASSET)?.amount ?? '0');
-  if (bts < requiredDeposit(ad.ad, limits)) return false;
-  if (ad.ad.side === 'sell') {
-    const usd = BigInt(merchant.balances.find((b) => b.asset_id === USD_ASSET)?.amount ?? '0');
-    if (usd < BigInt(ad.ad.total)) return false;
-  }
-  return true;
+function depositOk(ad: Ad, accounts: Map<string, AccountView> | null): boolean {
+  if (!accounts || accounts.size === 0) return true;
+  const deposit = accounts.get(ad.deposit_account);
+  if (!deposit) return true;
+  return isDisplayAuthority(deposit.owner as ChainAuthority, ad.merchant, p2pConfig.platformAccount)
+    && isDisplayAuthority(deposit.active as ChainAuthority, ad.merchant, p2pConfig.platformAccount);
 }
 
 function avatarChar(name: string): string {
