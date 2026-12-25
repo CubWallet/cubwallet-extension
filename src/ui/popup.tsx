@@ -29,30 +29,44 @@ const FULL = document.body.classList.contains('full');
 
 function App() {
   const [state, setState] = useState<WalletState | null>(null);
+  const [savedPopupRoute, setSavedPopupRoute] = useState<string | null | undefined>(FULL ? null : undefined);
   const refresh = useCallback(async (passive = false) => setState(await send<WalletState>({ type: 'getState', passive })), []);
   useEffect(() => {
     void refresh();
     const t = setInterval(() => void refresh(true), 15_000); // reflect auto-lock (passive: does not count as activity)
     return () => clearInterval(t);
   }, [refresh]);
+  useEffect(() => {
+    if (FULL) return;
+    let cancel = false;
+    void (async () => {
+      let saved: string | null = null;
+      try {
+        const r = await chrome.storage.session.get(POPUP_ROUTE_KEY);
+        saved = typeof r[POPUP_ROUTE_KEY] === 'string' ? r[POPUP_ROUTE_KEY] : null;
+      } catch { /* open on the hash alone */ }
+      if (!cancel) setSavedPopupRoute(saved);
+    })();
+    return () => { cancel = true; };
+  }, []);
 
   // once the full-page onboarding starts, keep it on screen until the user finishes (the
   // wallet becomes "initialized" at the password step, before the account / done steps)
   const [onboarding, setOnboarding] = useState(false);
   useEffect(() => { if (FULL && state && !state.initialized) setOnboarding(true); }, [state?.initialized]);
 
-  if (!state) return <div className="center">…</div>;
+  if (!state || savedPopupRoute === undefined) return <div className="center">…</div>;
   if (onboarding || (FULL && !state.initialized)) {
     return <Onboarding network={state.network} onFinished={() => { history.replaceState(null, '', location.pathname); setOnboarding(false); void refresh(); }} />;
   }
   if (!state.initialized) return <OpenOnboarding />;
   if (FULL && location.hash === '#onboarding') history.replaceState(null, '', location.pathname);
   if (!state.unlocked) return <Unlock onDone={setState} />;
-  return <Wallet state={state} setState={setState} />;
+  return <Wallet state={state} setState={setState} savedPopupRoute={savedPopupRoute} />;
 }
 
-function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletState) => void }) {
-  const [stack, setStack] = useState<Route[]>(() => parseHash(location.hash));
+function Wallet({ state, setState, savedPopupRoute }: { state: WalletState; setState: (s: WalletState) => void; savedPopupRoute: string | null }) {
+  const [stack, setStack] = useState<Route[]>(() => (FULL ? parseHash(location.hash) : routeAfterPopupLoad(location.hash, savedPopupRoute)));
   const route = stack[stack.length - 1] as Route;
   const stackRef = useRef(stack);
   stackRef.current = stack;
@@ -96,21 +110,12 @@ function Wallet({ state, setState }: { state: WalletState; setState: (s: WalletS
       setStack(seeded.stack);
       return;
     }
-    let cancel = false;
-    void (async () => {
-      let saved: string | null = null;
-      try {
-        const r = await chrome.storage.session.get(POPUP_ROUTE_KEY);
-        saved = typeof r[POPUP_ROUTE_KEY] === 'string' ? r[POPUP_ROUTE_KEY] : null;
-      } catch { /* open on the hash alone */ }
-      if (cancel) return;
-      const stack = routeAfterPopupLoad(location.hash, saved);
-      const h = topHash(stack);
-      if (location.hash !== h) history.replaceState(null, '', `${location.pathname}${h}`);
-      setStack(stack);
-    })();
-    return () => { cancel = true; };
-  }, []);
+    const restored = routeAfterPopupLoad(location.hash, savedPopupRoute);
+    const h = topHash(restored);
+    if (location.hash !== h) history.replaceState(null, '', `${location.pathname}${h}`);
+    setStack(restored);
+    return;
+  }, [savedPopupRoute]);
 
   useEffect(() => {
     if (!FULL) return;

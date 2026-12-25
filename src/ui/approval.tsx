@@ -114,7 +114,7 @@ function Connect({ view, busy, onApprove, onReject }: { view: ApprovalView; busy
             <li key={c.id}>
               <label>
                 <input type="checkbox" checked={sel.includes(c.id)} onChange={(e) => setSel(e.target.checked ? [...sel, c.id] : sel.filter((x) => x !== c.id))} />
-                {' '}{c.name} <span className="muted small">{c.id}{c.watchOnly ? t(' 观察', ' watch-only') : ''}</span>
+                {' '}{c.name}{c.watchOnly ? <span className="muted small">{t(' 观察', ' watch-only')}</span> : null}
               </label>
             </li>
           ))}
@@ -398,7 +398,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
           {(view.swaps ?? []).filter((w) => w.path === op.path).map((w) => <SwapBox key={w.path} check={w} view={view} />)}
         </React.Fragment>
       ))}
-      <div className="muted small" data-testid="tx-meta">{t('过期', 'Expires')} {formatProposalExpiration(String(tx.expiration ?? '')).local} <span className="muted">({t('链上', 'on chain')} {formatProposalExpiration(String(tx.expiration ?? '')).utc})</span> · ref_block {tx.ref_block_num}/{tx.ref_block_prefix} · chain_id {view.chainId}</div>
+      <div className="muted small" data-testid="tx-meta">{t('过期', 'Expires')} {formatProposalExpiration(String(tx.expiration ?? '')).local} <span className="muted">({t('链上', 'on chain')} {formatProposalExpiration(String(tx.expiration ?? '')).utc})</span> · {t('引用区块', 'Reference block')} {tx.ref_block_num}/{tx.ref_block_prefix} · {t('链标识', 'Chain id')} {view.chainId}</div>
       <button className="link" type="button" data-testid="raw-toggle" onClick={() => setShowRaw(!showRaw)}>{showRaw ? t('隐藏原始数据', 'Hide raw data') : t('查看原始数据', 'View raw data')}</button>
       {showRaw ? <pre className="raw" data-testid="raw-json">{JSON.stringify(tx, null, 2)}{'\n\nhex: '}{view.txHex}</pre> : null}
     </>

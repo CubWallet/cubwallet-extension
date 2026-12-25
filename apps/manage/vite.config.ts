@@ -4,6 +4,8 @@ import path from 'node:path';
 
 const LOGOS = path.resolve(import.meta.dirname, '../../assets/logos');
 const ICONS = path.resolve(import.meta.dirname, '../../static/asset-icons');
+/** Extension manage page lives under dist/manage and can reuse the wallet copies. */
+const EXTENSION_MANAGE = Boolean(process.env.MANAGE_OUT_DIR);
 
 function servePng(dir: string, prefix: string): Plugin {
   return {
@@ -19,6 +21,7 @@ function servePng(dir: string, prefix: string): Plugin {
       });
     },
     generateBundle() {
+      if (EXTENSION_MANAGE) return;
       for (const f of fs.readdirSync(dir)) {
         if (f.endsWith('.png')) this.emitFile({ type: 'asset', fileName: `${prefix}/${f}`, source: fs.readFileSync(path.join(dir, f)) });
       }
@@ -35,6 +38,10 @@ export default defineConfig({
   base: process.env.MANAGE_BASE ?? '/manage/',
   plugins: [servePng(LOGOS, 'logos'), servePng(ICONS, 'asset-icons')],
   esbuild: { jsx: 'automatic' },
+  define: {
+    __MANAGE_LOGO_BASE__: JSON.stringify(EXTENSION_MANAGE ? '../whitelist/logos' : './logos'),
+    __MANAGE_ICON_BASE__: JSON.stringify(EXTENSION_MANAGE ? '../asset-icons' : './asset-icons'),
+  },
   server: { port: 5210, host: '127.0.0.1', fs: { allow: [path.resolve(import.meta.dirname, '../..')] } },
   preview: { port: 5211, host: '127.0.0.1' },
   build: { outDir, emptyOutDir: true, target: 'es2022', sourcemap: false },

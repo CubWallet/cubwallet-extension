@@ -7,6 +7,9 @@ import { nodeWebSocketUrl } from './settings';
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 
+/** Handshake timeout. Request timeout stays on `timeoutMs` so a healthy node is not cut short. */
+export const CONNECT_TIMEOUT_MS = 4_000;
+
 export class ChainClient {
   private ws: WebSocket | null = null;
   private url: string | null = null;
@@ -19,7 +22,12 @@ export class ChainClient {
   /** connection order (user settings); defaults to the network's built-in list */
   nodes: string[];
 
-  constructor(readonly network: Network, private readonly timeoutMs = 10_000, nodes?: string[]) {
+  constructor(
+    readonly network: Network,
+    private readonly timeoutMs = 10_000,
+    nodes?: string[],
+    private readonly connectTimeoutMs = CONNECT_TIMEOUT_MS,
+  ) {
     this.nodes = nodes?.length ? [...nodes] : [...network.nodes];
   }
 
@@ -55,7 +63,7 @@ export class ChainClient {
     this.pending.clear();
   }
 
-  private openOne(url: string): Promise<WebSocket> {
+  private openOne(url: string, timeoutMs = this.connectTimeoutMs): Promise<WebSocket> {
     return new Promise((resolve, reject) => {
       let ws: WebSocket;
       try {
@@ -66,7 +74,7 @@ export class ChainClient {
       const t = setTimeout(() => {
         try { ws.close(); } catch { /* */ }
         reject(new Error(`timeout ${url}`));
-      }, this.timeoutMs);
+      }, timeoutMs);
       ws.onopen = () => {
         clearTimeout(t);
         resolve(ws);
@@ -76,6 +84,52 @@ export class ChainClient {
         reject(new Error(`connect failed ${url}`));
       };
     });
+  }
+
+  /** Read chain id on a socket that is not yet the active connection. */
+  private readChainId(ws: WebSocket): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const id = ++this.seq;
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error('timeout: get_chain_id'));
+      }, this.connectTimeoutMs);
+      const onMessage = (ev: MessageEvent) => {
+        let msg: any;
+        try { msg = JSON.parse(String(ev.data)); } catch { return; }
+        if (msg.id !== id) return;
+        cleanup();
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error).slice(0, 300)));
+        else resolve(String(msg.result ?? ''));
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error('connection closed'));
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        ws.removeEventListener('message', onMessage);
+        ws.removeEventListener('close', onClose);
+      };
+      ws.addEventListener('message', onMessage);
+      ws.addEventListener('close', onClose);
+      ws.send(JSON.stringify({ id, method: 'call', params: ['database', 'get_chain_id', []] }));
+    });
+  }
+
+  private async probeCandidate(url: string): Promise<{ ws: WebSocket; url: string }> {
+    const ws = await this.openOne(url);
+    try {
+      const chainId = await this.readChainId(ws);
+      if (chainId !== this.network.chainId) {
+        try { ws.close(); } catch { /* */ }
+        throw new Error(`chain_id mismatch at ${url}: ${chainId}`);
+      }
+      return { ws, url };
+    } catch (e) {
+      try { ws.close(); } catch { /* */ }
+      throw e;
+    }
   }
 
   private attach(ws: WebSocket, url: string) {
@@ -124,32 +178,45 @@ export class ChainClient {
     });
   }
 
-  /** Try nodes in order (preferred first); verify chain id before accepting a node. */
+  /** Probe candidate nodes in parallel; keep the first socket whose chain id matches. */
   async connect(preferred?: string | null): Promise<void> {
     if (this.connectedUrl) return;
     if (this.connecting) return this.connecting;
     const order = [...new Set([...(preferred ? [preferred] : []), ...this.nodes])];
     this.connecting = (async () => {
       const errors: string[] = [];
-      for (const url of order) {
-        try {
-          const ws = await this.openOne(url);
-          this.attach(ws, url);
-          const chainId = await this.rawCall('database', 'get_chain_id', []);
-          if (chainId !== this.network.chainId) {
-            this.close();
-            throw new Error(`chain_id mismatch at ${url}: ${chainId}`);
-          }
-          this.lastError = null;
+      const winner = await new Promise<{ ws: WebSocket; url: string }>((resolve, reject) => {
+        if (!order.length) {
+          reject(new Error('无法连接任何节点: '));
           return;
-        } catch (e) {
-          errors.push((e as Error).message);
-          this.close();
         }
-      }
-      this.lastError = errors.join('; ');
-      throw new Error(`无法连接任何节点: ${this.lastError}`);
-    })().finally(() => {
+        let pending = order.length;
+        let settled = false;
+        for (const url of order) {
+          void this.probeCandidate(url).then((hit) => {
+            if (settled) {
+              try { hit.ws.close(); } catch { /* */ }
+              return;
+            }
+            settled = true;
+            resolve(hit);
+          }, (e) => {
+            errors.push((e as Error).message);
+            pending -= 1;
+            if (!settled && pending === 0) {
+              reject(new Error(`无法连接任何节点: ${errors.join('; ')}`));
+            }
+          });
+        }
+      });
+      this.attach(winner.ws, winner.url);
+      this.lastError = null;
+    })().catch((e) => {
+      this.lastError = (e as Error).message.replace(/^无法连接任何节点: /, '');
+      throw e instanceof Error && e.message.startsWith('无法连接任何节点:')
+        ? e
+        : new Error(`无法连接任何节点: ${this.lastError}`);
+    }).finally(() => {
       this.connecting = null;
     });
     return this.connecting;

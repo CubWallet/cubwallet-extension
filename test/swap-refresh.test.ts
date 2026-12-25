@@ -5,11 +5,20 @@ import { join } from 'node:path';
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
 describe('swap quote auto refresh', () => {
-  it('refreshes wallet swap quotes every 1s and skips overlapping requests', () => {
+  it('refreshes wallet swap quotes every 1s on the form and skips overlapping requests', () => {
     const src = read('src/ui/swap.tsx');
-    expect(src).toContain('setInterval(() => { void refreshRoutes(true); }, 1000)');
+    expect(src).toContain("setInterval(() => { if (step !== 'confirm') void refreshRoutes(true); }, 1000)");
     expect(src).not.toContain('setInterval(() => { void refreshRoutes(); }, 20000)');
     expect(src).toContain('if (quoteBusy.current) { if (!fromPoll) quoteAgain.current = true; return Promise.resolve(); }');
+  });
+
+  it('freezes the confirmation quote and submits the frozen path and minimum', () => {
+    const src = read('src/ui/swap.tsx');
+    expect(src).toContain('freezeSwapQuote');
+    expect(src).toContain('frozenSwapSubmit');
+    expect(src).toContain('swap-quote-changed');
+    expect(src).toContain('报价已变化，请返回刷新');
+    expect(src).toContain("step === 'confirm' && frozen ? frozen.route : liveChosen");
   });
 
   it('refreshes trade-site swap pool quotes every 1s without overlapping requests', () => {

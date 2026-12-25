@@ -115,10 +115,14 @@ function dealInput(d: CreditDealView): CreditDealInput {
   };
 }
 
-export async function loadHomeDefi(c: ChainClient, accountId: string): Promise<HomeDefiView> {
+export async function loadHomeDefi(
+  c: ChainClient,
+  accountId: string,
+  knownBalances?: { asset_id: string; amount: string | number }[],
+): Promise<HomeDefiView> {
   if (!/^1\.2\.\d+$/.test(accountId)) throw biError('账户 ID 格式不正确', 'Invalid account id');
   const [balR, callR, offerR, borrowR, lendR] = await Promise.allSettled([
-    c.getAccountBalances(accountId),
+    knownBalances ? Promise.resolve(knownBalances) : c.getAccountBalances(accountId),
     loadCallPositionsBatch(c, [accountId]),
     loadCreditOffers(c, { ownerId: accountId }),
     loadCreditDeals(c, accountId, 'borrower'),
