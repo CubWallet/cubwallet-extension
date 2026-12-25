@@ -22,6 +22,8 @@ import { AssetBitBoxes } from '../components/asset-bits';
 import { buildAssetGlobalSettle, buildOverrideTransfer, chainIds } from '../lib/ops-build';
 import { shouldReloadDraft } from '../lib/draft-guard';
 import { formatGroupedNumber } from '../lib/display';
+import { assetFormDirty, assetPreviousFromChain } from '../lib/asset-draft';
+import { nextGeneration, pageScope, sameAsyncScope } from '../lib/async-guard';
 
 type Tab = 'mine' | 'create' | 'create-mpa' | 'holder';
 type IssuerTab = 'update' | 'issue' | 'fees' | 'feed' | 'advanced' | 'issuer';
@@ -47,6 +49,8 @@ export function AssetsPage() {
   const [editMaxFee, setEditMaxFee] = useState('');
   const [editPerms, setEditPerms] = useState(0);
   const [editFlags, setEditFlags] = useState(0);
+  const [loadedPerms, setLoadedPerms] = useState(0);
+  const [loadedFlags, setLoadedFlags] = useState(0);
   const [loadedFee, setLoadedFee] = useState('0');
   const [loadedMaxFee, setLoadedMaxFee] = useState('');
   const [wlAuth, setWlAuth] = useState('');
@@ -108,7 +112,13 @@ export function AssetsPage() {
   const [loadedSettleVol, setLoadedSettleVol] = useState('2000');
   const dirtyRef = React.useRef(false);
   const assetRef = React.useRef('');
+  const scopeRef = React.useRef('');
   const forceReloadRef = React.useRef(true);
+  const genRef = React.useRef(0);
+  const liveRef = React.useRef({ viewedId: '', network: s.network, generation: 0 });
+  const loadedNetworkRef = React.useRef(s.network);
+  const bootScopeRef = React.useRef<string | null>(null);
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
 
   useEffect(() => {
     if (s.route.mode === 'create-mpa') setTab('create-mpa');
@@ -143,28 +153,70 @@ export function AssetsPage() {
   }, [tab, issued, selectedId]);
 
   const managing = tab === 'mine' || tab === 'holder';
-  const assetFormDirty = editDesc !== loadedDesc || editSupply !== loadedSupply || editFee !== loadedFee || editMaxFee !== loadedMaxFee
-    || wlAuth !== loadedWlAuth || blAuth !== loadedBlAuth || wlMkt !== loadedWlMkt || blMkt !== loadedBlMkt
-    || mcr !== loadedMcr || mssr !== loadedMssr || producers !== loadedProducers || !!feedPx.trim()
-    || feedLife !== loadedFeedLife || minFeeds !== loadedMinFeeds || settleDelay !== loadedSettleDelay
-    || settleOffset !== loadedSettleOffset || settleVol !== loadedSettleVol;
-  dirtyRef.current = assetFormDirty;
+  const creating = tab === 'create' || tab === 'create-mpa';
+  const defaultCreatePerms = tab === 'create-mpa' ? (0x01 | 0x10 | 0x20 | 0x80) : 0x01;
+  const dirtyNow = assetFormDirty({
+    editDesc, loadedDesc, editSupply, loadedSupply, editFee, loadedFee, editMaxFee, loadedMaxFee,
+    wlAuth, loadedWlAuth, blAuth, loadedBlAuth, wlMkt, loadedWlMkt, blMkt, loadedBlMkt,
+    mcr, loadedMcr, mssr, loadedMssr, producers, loadedProducers, feedPx,
+    feedLife, loadedFeedLife, minFeeds, loadedMinFeeds, settleDelay, loadedSettleDelay,
+    settleOffset, loadedSettleOffset, settleVol, loadedSettleVol,
+    editPerms, loadedPerms, editFlags, loadedFlags,
+    createPerms: creating ? createPerms : undefined,
+    defaultCreatePerms: creating ? defaultCreatePerms : undefined,
+    createFlags: creating ? createFlags : undefined,
+    defaultCreateFlags: creating ? 0 : undefined,
+  });
+  dirtyRef.current = dirtyNow;
   useEffect(() => {
-    if (!selectedId || !managing) { setInfo(null); setIssuer(null); return; }
+    const scope = pageScope(s.viewed?.id ?? '', s.network);
+    const prev = bootScopeRef.current;
+    bootScopeRef.current = scope;
+    if (prev == null || prev === scope) return;
+    const prevAccount = prev.split(':')[0] ?? '';
+    const prevNetwork = prev.split(':')[1] ?? '';
+    if (prevNetwork === s.network && !prevAccount && s.viewed?.id) return;
+    setSelectedId('');
+    setInfo(null);
+    setIssuer(null);
+    assetRef.current = '';
+    scopeRef.current = '';
+    forceReloadRef.current = true;
+    dirtyRef.current = false;
+  }, [s.network, s.viewed?.id]);
+  useEffect(() => {
+    if (!selectedId || !managing) {
+      genRef.current = nextGeneration(genRef.current);
+      liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
+      setInfo(null); setIssuer(null); return;
+    }
     const assetChanged = assetRef.current !== selectedId;
+    const scope = pageScope(s.viewed?.id ?? '', s.network);
+    const accountChanged = scopeRef.current !== '' && scopeRef.current !== scope;
     assetRef.current = selectedId;
-    if (!shouldReloadDraft({ dirty: dirtyRef.current, accountChanged: false, assetChanged, force: forceReloadRef.current })) return;
+    scopeRef.current = scope;
+    if (!shouldReloadDraft({ dirty: dirtyRef.current, accountChanged, assetChanged, force: forceReloadRef.current })) return;
     forceReloadRef.current = false;
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation };
+    const viewedId = s.viewed?.id ?? '';
+    const network = s.network;
+    const stillLive = () => sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation });
     void lookupAsset(selectedId).then(async (a) => {
+      if (!stillLive()) return;
       if (!a) { setInfo(null); setIssuer(null); return; }
       const [full] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [a.id]);
+      if (!stillLive()) return;
       const row = full ?? a.raw;
+      loadedNetworkRef.current = network;
       setInfo(row);
       const opts = (row.options ?? {}) as Record<string, unknown>;
       const prec = Number(row.precision);
       const dynId = row.dynamic_asset_data_id ? String(row.dynamic_asset_data_id) : '';
       if (dynId) {
         const [dyn] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [dynId]);
+        if (!stillLive()) return;
         setAccumFees(plainAmount(String(dyn?.accumulated_fees ?? 0), prec));
         setFeePool(plainAmount(String(dyn?.fee_pool ?? 0), 5));
       } else { setAccumFees('0'); setFeePool('0'); }
@@ -182,12 +234,16 @@ export function AssetsPage() {
       setEditMaxFee(maxFeeWhole); setLoadedMaxFee(maxFeeWhole);
       setEditPerms(Number(opts.issuer_permissions ?? 0));
       setEditFlags(Number(opts.flags ?? 0));
+      setLoadedPerms(Number(opts.issuer_permissions ?? 0));
+      setLoadedFlags(Number(opts.flags ?? 0));
       const waIds = chainIds(opts.whitelist_authorities);
       const baIds = chainIds(opts.blacklist_authorities);
       const wmIds = chainIds(opts.whitelist_markets);
       const bmIds = chainIds(opts.blacklist_markets);
       const accLabels = await accountsById([...waIds, ...baIds]).catch(() => ({} as Record<string, AccountRef>));
+      if (!stillLive()) return;
       const assetLabels = await assetsById([...wmIds, ...bmIds]).catch(() => ({} as Record<string, AssetRef>));
+      if (!stillLive()) return;
       const wa = displayResolvedList(waIds, Object.fromEntries(Object.entries(accLabels).map(([id, acc]) => [id, acc.name])));
       const ba = displayResolvedList(baIds, Object.fromEntries(Object.entries(accLabels).map(([id, acc]) => [id, acc.name])));
       const wm = displayResolvedList(wmIds, Object.fromEntries(Object.entries(assetLabels).map(([id, ast]) => [id, ast.symbol])));
@@ -196,15 +252,19 @@ export function AssetsPage() {
       setWlMkt(wm); setLoadedWlMkt(wm); setBlMkt(bm); setLoadedBlMkt(bm);
       if (s.viewed) {
         const fullAcc = await loadFull(s.viewed.id).catch(() => ({} as Record<string, unknown>));
+        if (!stillLive()) return;
         const bals = (fullAcc.balances as Array<{ asset_type?: string; balance?: string }>) ?? [];
         setHolderBal(plainAmount(String(bals.find((b) => b.asset_type === a.id)?.balance ?? 0), prec));
       }
       const names = await accountsById([String(row.issuer ?? '')]);
+      if (!stillLive()) return;
       setIssuer(names[String(row.issuer ?? '')] ?? null);
       if (row.bitasset_data_id) {
         const [baObj] = await chain.db<Array<Record<string, unknown> | null>>('get_objects', [row.bitasset_data_id]);
+        if (!stillLive()) return;
         const backingId = String((baObj?.options as { short_backing_asset?: string } | undefined)?.short_backing_asset ?? '1.3.0');
         const [back] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [backingId]);
+        if (!stillLive()) return;
         const backRef = back?.id ? { id: String(back.id), symbol: String(back.symbol), precision: Number(back.precision) } : { id: backingId, symbol: backingId, precision: 5 };
         setBacking(backRef);
         const bao = (baObj?.options ?? {}) as Record<string, unknown>;
@@ -227,6 +287,7 @@ export function AssetsPage() {
         if (backRef.id === '1.3.0') setCoreRate(coreOneToOne());
         else {
           const ticker = await chain.db<TickerQuote>('get_ticker', 'BTS', backRef.symbol).catch(() => null);
+          if (!stillLive()) return;
           const mid = tickerMid(ticker);
           if (mid && mid > 0) setCoreRate(coreExchangeFromBtsPer(backRef.id, backRef.precision, mid));
           else if (feed.core_exchange_rate?.base?.amount && feed.core_exchange_rate?.quote?.amount) setCoreRate(feed.core_exchange_rate);
@@ -235,6 +296,7 @@ export function AssetsPage() {
         const producersIds = Array.isArray(baObj?.feeds) ? (baObj!.feeds as unknown[]).map((f) => Array.isArray(f) ? String(f[0]) : '').filter(Boolean) : [];
         if (producersIds.length) {
           const prodNames = await accountsById(producersIds);
+          if (!stillLive()) return;
           const nextProducers = producersIds.map((id) => prodNames[id]?.name ?? id).join(', ');
           setProducers(nextProducers);
           setLoadedProducers(nextProducers);
@@ -246,8 +308,11 @@ export function AssetsPage() {
         setBacking(null);
         setCoreRate(null);
       }
-    }).catch(() => { setInfo(null); setIssuer(null); });
-  }, [selectedId, managing, s.refreshKey]);
+    }).catch(() => {
+      if (!stillLive()) return;
+      setInfo(null); setIssuer(null);
+    });
+  }, [selectedId, managing, s.refreshKey, s.network, s.viewed?.id]);
 
   const shownIssued = useMemo(() => {
     const q = assetQ.trim().toUpperCase();
@@ -302,8 +367,6 @@ export function AssetsPage() {
     if (!info?.id) throw new Error(t('请先选择要管理的资产', 'Choose the asset to manage'));
     return info;
   };
-
-  const creating = tab === 'create' || tab === 'create-mpa';
 
   return (
     <div className="stack" data-testid="page-assets">
@@ -418,8 +481,18 @@ export function AssetsPage() {
                 />
                 <div className="actions"><button type="button" className="primary" data-testid="asset-update-go" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                   const a = needAsset();
-                  const opts = a.options as Record<string, unknown>;
-                  const prec = Number(a.precision);
+                  const [fresh] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [String(a.id)]);
+                  const previous = assetPreviousFromChain({
+                    loadedId: String(a.id), loadedSymbol: String(a.symbol ?? ''),
+                    loadedNetwork: loadedNetworkRef.current, liveNetwork: s.network, fresh,
+                  });
+                  const opts = ((fresh ?? a).options ?? {}) as Record<string, unknown>;
+                  const prec = Number((fresh ?? a).precision ?? a.precision);
+                  if (editFlags !== previous.previousFlags || editPerms !== previous.previousPermissions) {
+                    if (!(await confirmAction(t('确认修改该资产的发行人权限或标志？', 'Change this asset’s issuer permissions or flags?'), {
+                      danger: true, requireText: String(a.symbol ?? ''), requireHint: t('输入资产符号以确认', 'Type the asset symbol to confirm'),
+                    }))) return;
+                  }
                   const unchangedSupply = editSupply.trim() === loadedSupply;
                   const options: AssetOptionsInput = {
                     maxSupply: unchangedSupply || !editSupply.trim() ? BigInt(String(opts.max_supply ?? 0)) : wholeToSat(editSupply, prec),
@@ -435,7 +508,7 @@ export function AssetsPage() {
                     blacklistMarkets: blMkt.trim() === loadedBlMkt.trim() ? chainIds(opts.blacklist_markets) : await resolveAssetInputs(blMkt),
                     extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
                   };
-                  await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);
+                  await s.sign([buildAssetUpdate({ issuer: String((fresh ?? a).issuer ?? a.issuer), assetId: String(a.id), previousPermissions: previous.previousPermissions, previousFlags: previous.previousFlags, options, mpa: !!(fresh ?? a).bitasset_data_id })]);
                 })}>{submitText}</button></div>
               </>
             ) : null}
@@ -459,6 +532,7 @@ export function AssetsPage() {
                 <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy} onClick={() => void run(async () => {
                   const a = needAsset();
                   if (a.bitasset_data_id) throw new Error(t('智能币不能销毁', 'Smartcoins cannot be burned'));
+                  if (!(await confirmAction(t('确认销毁这些资产？此操作不可恢复。', 'Burn these tokens? This cannot be undone.'), { danger: true }))) return;
                   await s.sign([buildAssetReserve(s.viewed!.id, String(a.id), parseAmount(amount, Number(a.precision)))]);
                 })}>{submitText}</button></div>
               </>
@@ -577,21 +651,27 @@ export function AssetsPage() {
                   <div className="actions"><button type="button" className="primary" disabled={!s.canSign || busy || !isIssuer} onClick={() => void run(async () => {
                     const a = needAsset();
                     const opts = a.options as Record<string, unknown>;
+                    const [fresh] = await chain.db<Array<Record<string, unknown> | null>>('get_assets', [String(a.id)]);
+                    const previous = assetPreviousFromChain({
+                      loadedId: String(a.id), loadedSymbol: String(a.symbol ?? ''),
+                      loadedNetwork: loadedNetworkRef.current, liveNetwork: s.network, fresh,
+                    });
+                    const liveOpts = ((fresh ?? a).options ?? opts) as Record<string, unknown>;
                     const options: AssetOptionsInput = {
-                      maxSupply: BigInt(String(opts.max_supply ?? 0)),
-                      marketFeePercent: Number(opts.market_fee_percent ?? 0),
-                      maxMarketFee: BigInt(String(opts.max_market_fee ?? opts.max_supply ?? 0)),
-                      issuerPermissions: Number(opts.issuer_permissions ?? 0),
-                      flags: Number(opts.flags ?? 0),
-                      description: String(opts.description ?? ''),
-                      coreExchangeRate: opts.core_exchange_rate as AssetOptionsInput['coreExchangeRate'],
+                      maxSupply: BigInt(String(liveOpts.max_supply ?? 0)),
+                      marketFeePercent: Number(liveOpts.market_fee_percent ?? 0),
+                      maxMarketFee: BigInt(String(liveOpts.max_market_fee ?? liveOpts.max_supply ?? 0)),
+                      issuerPermissions: previous.previousPermissions,
+                      flags: previous.previousFlags,
+                      description: String(liveOpts.description ?? ''),
+                      coreExchangeRate: liveOpts.core_exchange_rate as AssetOptionsInput['coreExchangeRate'],
                       whitelistAuthorities: await resolveAccountInputs(wlAuth),
                       blacklistAuthorities: await resolveAccountInputs(blAuth),
                       whitelistMarkets: await resolveAssetInputs(wlMkt),
                       blacklistMarkets: await resolveAssetInputs(blMkt),
-                      extensions: opts.extensions && !Array.isArray(opts.extensions) ? opts.extensions as Record<string, unknown> : {},
+                      extensions: liveOpts.extensions && !Array.isArray(liveOpts.extensions) ? liveOpts.extensions as Record<string, unknown> : {},
                     };
-                    await s.sign([buildAssetUpdate({ issuer: String(a.issuer), assetId: String(a.id), previousPermissions: Number(opts.issuer_permissions ?? 0), previousFlags: Number(opts.flags ?? 0), options, mpa: !!a.bitasset_data_id })]);
+                    await s.sign([buildAssetUpdate({ issuer: String((fresh ?? a).issuer ?? a.issuer), assetId: String(a.id), previousPermissions: previous.previousPermissions, previousFlags: previous.previousFlags, options, mpa: !!(fresh ?? a).bitasset_data_id })]);
                   })}>{s.propose.on ? submitText : t('保存名单', 'Save lists')}</button></div>
                 </div>
                 <p className="small muted">{t('账户白名单管理已移到「账户权限」页，不再挂在所选资产下面。', 'Account whitelist management now lives on the Permissions page, not under the selected asset.')} <button type="button" className="ghost" onClick={() => s.go('permissions', { mode: 'whitelist' })}>{t('去账户权限', 'Open permissions')}</button></p>
@@ -640,6 +720,9 @@ export function AssetsPage() {
                   const a = needAsset();
                   const acc = await lookupAccount(newIssuer);
                   if (!acc) throw new Error(t('找不到账户', 'Account not found'));
+                  if (!(await confirmAction(t('确认转让该资产的发行人？', 'Transfer this asset’s issuer?'), {
+                    danger: true, requireText: String(a.symbol ?? ''), requireHint: t('输入资产符号以确认', 'Type the asset symbol to confirm'),
+                  }))) return;
                   await s.sign([buildAssetUpdateIssuer(String(a.issuer), String(a.id), acc.id)]);
                 })}>{submitText}</button></div>
               </>

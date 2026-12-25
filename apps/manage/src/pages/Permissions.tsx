@@ -7,7 +7,7 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AuthEditor } from '../components/auth';
-import { CapsuleTabs, DateTimeField, Icon, SubmitHint, TextField, useSubmitText } from '../components/ui';
+import { CapsuleTabs, DateTimeField, Icon, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import { loadCustomAuthorities, type CustomAuthView } from '../lib/account-lists';
 import { buildAccountWhitelist, buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, firstAuthAccount, WHITELIST_LISTING } from '../lib/ops-build';
 import { chainTimeToLocalInput, localInputToChainTime, nowLocalInput, plusDaysLocalInput } from '../lib/local-time';
@@ -15,6 +15,8 @@ import { ALL_OPS } from '../../../../src/lib/ops';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { buildPermissionUpdateBody, loadRecentAccountUpdates, memoKeyStatus, permissionDraftDirty, type AccountUpdateHistoryRow } from '../lib/permissions';
 import { shouldReloadDraft } from '../lib/draft-guard';
+import { nextGeneration, pageScope, sameAsyncScope } from '../lib/async-guard';
+import { permissionChainDrifted } from '../lib/permission-save';
 
 const COMMON_OPS = [0, 1, 2, 3, 6, 10, 11, 14, 15, 16, 17, 22, 23, 24, 25, 32, 33, 49, 50, 51, 52, 67, 68, 72, 73];
 
@@ -72,14 +74,35 @@ export function PermissionsPage() {
   const dirtyRef = React.useRef(false);
   const viewedRef = React.useRef<string>('');
   const forceReloadRef = React.useRef(true);
+  const genRef = React.useRef(0);
+  const liveRef = React.useRef({ viewedId: '', network: s.network, generation: 0 });
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
 
   useEffect(() => {
     if (!s.viewed) return;
-    const accountChanged = viewedRef.current !== s.viewed.id;
-    viewedRef.current = s.viewed.id;
+    const scope = pageScope(s.viewed.id, s.network);
+    const accountChanged = viewedRef.current !== scope;
+    viewedRef.current = scope;
+    if (accountChanged) {
+      forceReloadRef.current = true;
+      dirtyRef.current = false;
+      setAcc(null);
+      setOwner(null);
+      setActive(null);
+      setMemo('');
+      setLoadedOwner(null);
+      setLoadedActive(null);
+      setLoadedMemo('');
+    }
     if (!shouldReloadDraft({ dirty: dirtyRef.current, accountChanged, force: forceReloadRef.current })) return;
     forceReloadRef.current = false;
-    void loadAccountObject(s.viewed.id).then((a) => {
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+    const viewedId = s.viewed.id;
+    const network = s.network;
+    void loadAccountObject(viewedId).then((a) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       setAcc(a);
       const nextOwner = cloneAuthority(a.owner as Authority);
       const nextActive = cloneAuthority(a.active as Authority);
@@ -90,8 +113,11 @@ export function PermissionsPage() {
       setLoadedOwner(cloneAuthority(nextOwner));
       setLoadedActive(cloneAuthority(nextActive));
       setLoadedMemo(nextMemo);
-    }).catch((e) => setErr((e as Error).message));
-  }, [s.viewed?.id, s.refreshKey]);
+    }).catch((e) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+      setErr((e as Error).message);
+    });
+  }, [s.viewed?.id, s.network, s.refreshKey]);
   useEffect(() => {
     if (s.route.mode === 'ltm') { s.go('overview', { mode: 'ltm' }); return; }
     if (s.route.mode === 'custom') setTab('custom');
@@ -140,11 +166,21 @@ export function PermissionsPage() {
     if (!s.canSign) { setErr(s.signHint); return; }
     setBusy(true); setErr(null);
     try {
+      const latest = await loadAccountObject(s.viewed.id);
+      const liveOwner = cloneAuthority(latest.owner as Authority);
+      const liveActive = cloneAuthority(latest.active as Authority);
+      const liveMemo = String((latest.options as { memo_key?: string } | undefined)?.memo_key ?? '');
+      if (permissionChainDrifted({ loadedOwner, loadedActive, loadedMemo, liveOwner, liveActive, liveMemo })) {
+        throw new Error(t('链上权限已变化，请刷新后再保存', 'On-chain permissions changed. Refresh before saving.'));
+      }
+      if (!(await confirmAction(t('确认保存资金权限或账户权限？', 'Save active or owner permissions?'), {
+        danger: true, requireText: s.viewed.name, requireHint: t('输入账户名以确认', 'Type the account name to confirm'),
+      }))) return;
       const body = buildPermissionUpdateBody({
         accountId: s.viewed.id,
         owner, loadedOwner, active, loadedActive,
         memo, loadedMemo,
-        currentOptions: optionsOf(acc),
+        currentOptions: optionsOf(latest),
         prefix,
       });
       await s.sign([['account_update', body]]);
@@ -315,6 +351,7 @@ export function PermissionsPage() {
                     }}>{t('修改', 'Edit')}</button>
                     <button type="button" className="ghost" disabled={!s.canSign || busy} onClick={() => void (async () => {
                       if (!s.viewed) return;
+                      if (!(await confirmAction(c.enabled ? t('确认停用这条自定义权限？', 'Disable this custom authority?') : t('确认启用这条自定义权限？', 'Enable this custom authority?'), { danger: true }))) return;
                       setBusy(true); setErr(null);
                       try { await s.sign([buildCustomAuthorityUpdate({ account: s.viewed.id, authorityId: c.id, enabled: !c.enabled })]); }
                       catch (e) { setErr((e as Error).message); }
@@ -322,6 +359,7 @@ export function PermissionsPage() {
                     })()}>{c.enabled ? t('停用', 'Disable') : t('启用', 'Enable')}</button>
                     <button type="button" className="danger" disabled={!s.canSign || busy} onClick={() => void (async () => {
                       if (!s.viewed) return;
+                      if (!(await confirmAction(t('确认删除这条自定义权限？', 'Delete this custom authority?'), { danger: true }))) return;
                       setBusy(true); setErr(null);
                       try { await s.sign([buildCustomAuthorityDelete(s.viewed.id, c.id)]); }
                       catch (e) { setErr((e as Error).message); }

@@ -25,3 +25,9 @@ export function creditBorrowSlice(maxBorrow: bigint, pct: number): bigint {
   if (pct >= 100) return maxBorrow;
   return (maxBorrow * BigInt(Math.round(pct))) / 100n;
 }
+
+/** Percent buttons slice the plan cap, never the raw offer balance. */
+export function creditBorrowPercentCap(planMaxBorrow: bigint | null | undefined): bigint {
+  if (planMaxBorrow == null || planMaxBorrow <= 0n) return 0n;
+  return planMaxBorrow;
+}

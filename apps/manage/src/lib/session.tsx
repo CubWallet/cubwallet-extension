@@ -197,7 +197,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setNetworkState(n);
     setPinnedNode(readPinnedNode(n));
     writeRoute({ ...route, account: viewed?.name ?? route.account, network: n }, true);
-  }, [route, viewed]);
+    bump({ fresh: true });
+  }, [route, viewed, bump]);
 
   const probeNodes = useCallback(() => chain.probeNodes([...new Set([...(pinnedNode ? [pinnedNode] : []), ...autoProbeNodes(network)])]), [network, pinnedNode]);
   const switchNode = useCallback(async (url: string | null) => {

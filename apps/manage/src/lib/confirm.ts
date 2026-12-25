@@ -4,6 +4,9 @@ export type ConfirmRequest = {
   danger?: boolean;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** When set, the confirm button stays disabled until the typed text matches. */
+  requireText?: string;
+  requireHint?: string;
 };
 
 type PendingConfirm = {
@@ -25,6 +28,10 @@ export function subscribeConfirm(fn: () => void): () => void {
 
 export function currentConfirm(): ConfirmRequest | null {
   return pending?.req ?? null;
+}
+
+export function confirmTextMatches(typed: string, required: string): boolean {
+  return typed.trim().toLowerCase() === required.trim().toLowerCase();
 }
 
 export function resolveConfirm(ok: boolean) {

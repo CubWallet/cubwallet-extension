@@ -3,8 +3,9 @@ import { CapsuleTabs, EmptyState } from '../components/ui';
 import { PageSkeleton } from '../components/PageSkeleton';
 import {
   ACTIVITY_FILTERS, activityCsv, downloadText, explorerBlockUrl, explorerTxUrl, filterActivity,
-  loadActivityPage, mergeActivityRefresh, type ActivityKind, type ActivityRow,
+  activityPageScope, loadActivityPage, mergeActivityRefresh, type ActivityKind, type ActivityRow,
 } from '../lib/activity';
+import { nextGeneration, sameAsyncScope } from '../lib/async-guard';
 import { groupActivityByDate, groupActivityByTx, timelineActivityGroup } from '../lib/activity-group';
 import { attachTxids, lookupActivityTxids, shortTxid } from '../lib/activity-es';
 import { useLang, useT } from '../lib/i18n';
@@ -35,11 +36,15 @@ export function ActivityPage() {
   const [openTx, setOpenTx] = useState<string>('');
   const pagedRef = useRef(false);
   const viewedRef = useRef('');
+  const genRef = useRef(0);
+  const liveRef = useRef({ viewedId: '', network: s.network, generation: 0 });
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
 
-  const fillTxids = (pageRows: ActivityRow[]) => {
+  const fillTxids = (pageRows: ActivityRow[], viewedId: string, network: typeof s.network, generation: number) => {
     const missing = pageRows.filter((row) => !row.trxId).map((row) => row.id);
     if (!missing.length) return;
-    void lookupActivityTxids({ network: s.network, opIds: missing }).then((txids) => {
+    void lookupActivityTxids({ network, opIds: missing }).then((txids) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       if (!Object.keys(txids).length) return;
       setRows((cur) => attachTxids(cur, txids));
     });
@@ -47,24 +52,49 @@ export function ActivityPage() {
 
   const reload = (before: number | null, append: boolean) => {
     if (!s.viewed) { setRows([]); setNext(null); return; }
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+    const viewedId = s.viewed.id;
+    const network = s.network;
     setBusy(true); setErr(null);
-    void loadActivityPage(s.viewed.id, before).then((page) => {
+    void loadActivityPage(viewedId, before).then((page) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       setRows((cur) => append ? [...cur, ...page.rows] : page.rows);
       setNext(page.next);
-      fillTxids(page.rows);
-    }, (e) => setErr((e as Error).message)).finally(() => setBusy(false));
+      fillTxids(page.rows, viewedId, network, generation);
+    }, (e) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+      setErr((e as Error).message);
+    }).finally(() => {
+      if (sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) setBusy(false);
+    });
   };
 
   useEffect(() => {
-    const accountChanged = viewedRef.current !== (s.viewed?.id ?? '');
-    viewedRef.current = s.viewed?.id ?? '';
-    if (accountChanged) pagedRef.current = false;
+    const scope = activityPageScope(s.viewed?.id ?? '', s.network);
+    const accountChanged = viewedRef.current !== scope;
+    viewedRef.current = scope;
+    if (accountChanged) {
+      pagedRef.current = false;
+      setRows([]);
+      setNext(null);
+    }
     if (!s.viewed) { setRows([]); setNext(null); return; }
     if (pagedRef.current && !accountChanged) {
-      void loadActivityPage(s.viewed.id, null).then((page) => {
+      const generation = nextGeneration(genRef.current);
+      genRef.current = generation;
+      liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+      const viewedId = s.viewed.id;
+      const network = s.network;
+      void loadActivityPage(viewedId, null).then((page) => {
+        if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
         setRows((cur) => mergeActivityRefresh(cur, page.rows));
-        fillTxids(page.rows);
-      }, (e) => setErr((e as Error).message));
+        fillTxids(page.rows, viewedId, network, generation);
+      }, (e) => {
+        if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+        setErr((e as Error).message);
+      });
       return;
     }
     reload(null, false);

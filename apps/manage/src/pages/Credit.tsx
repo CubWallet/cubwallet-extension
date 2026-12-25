@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { borrowerCapText, collateralPerUnitText, sameBorrowerRows, sameCollateralRows, type BorrowerEditRow, type CollateralEditRow } from '../lib/credit-lists';
-import { creditBorrowSlice, creditFeeRiskTone, isHighCreditFee } from '../lib/credit-borrow';
+import { creditBorrowPercentCap, creditBorrowSlice, creditFeeRiskTone, isHighCreditFee } from '../lib/credit-borrow';
 import {
   AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditFee, creditOfferIdle, requiredCollateral, sortCreditOffers,
 } from '../../../../src/lib/credit';
@@ -477,8 +477,28 @@ function BorrowForm({ offers, offer, setOffer, busy, onSign, compact }: {
   }, [offer?.id, compact]);
 
   const fillBorrowPct = (pct: number) => {
-    if (!offer || !col) return;
-    const cap = BigInt(offer.currentBalance || '0');
+    if (!offer || !col || !s.viewed) return;
+    const loose = (input: string, precision: number) => {
+      const raw = input.trim();
+      if (!raw || /^0+(\.0+)?$/.test(raw)) return 0n;
+      try { return parseAmount(raw, precision); } catch { return 0n; }
+    };
+    const posted = loose(colAmt, col.precision);
+    const available = balances[col.assetId] ? BigInt(balances[col.assetId]!.amount || '0') : 0n;
+    const collateralForCap = posted > 0n ? posted : available > 0n ? available : (1n << 62n);
+    let cap = 0n;
+    try {
+      const capPlan = creditAcceptPlan({
+        collateral: collateralForCap, priceBase: BigInt(col.baseAmount), priceQuote: BigInt(col.quoteAmount),
+        offerBalance: BigInt(offer.currentBalance), minDeal: BigInt(offer.minDealAmount),
+        whitelist: offer.borrowers.length ? offer.borrowers.map((b) => ({ accountId: b.accountId, limit: BigInt(b.max) })) : null,
+        borrower: s.viewed.id, alreadyBorrowed: unpaid.amount, unpaidKnown: unpaid.known || offer.borrowers.length === 0,
+        borrow: 0n, feeRate: offer.feeRate,
+        minDurationSeconds: minHours.trim() === '' ? offer.maxDurationSeconds : Math.round(Number(minHours) * 3600),
+        maxDurationSeconds: offer.maxDurationSeconds,
+      });
+      cap = creditBorrowPercentCap(capPlan.maxBorrow);
+    } catch { cap = 0n; }
     const slice = creditBorrowSlice(cap, pct);
     const text = formatAmount(slice.toString(), offer.precision).replace(/,/g, '');
     setBorrowAmt(text);

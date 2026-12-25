@@ -27,6 +27,7 @@ import {
 } from '../lib/governance';
 import { CommitteeParamsPanel } from './CommitteeParams';
 import { shouldApplyRefreshDraft } from '../lib/draft-guard';
+import { nextGeneration, pageScope, sameAsyncScope } from '../lib/async-guard';
 
 type Tab = 'witnesses' | 'committee' | 'workers' | 'tickets';
 
@@ -56,6 +57,9 @@ export function GovernancePage() {
   const dirtyRef = React.useRef(false);
   const viewedRef = React.useRef('');
   const forceReloadRef = React.useRef(true);
+  const genRef = React.useRef(0);
+  const liveRef = React.useRef({ viewedId: '', network: s.network, generation: 0 });
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
 
   useEffect(() => {
     setTab(tabFromMode(s.route.mode));
@@ -63,10 +67,16 @@ export function GovernancePage() {
 
   const reloadVotes = (opts: { dirtyAtStart: boolean; accountChanged: boolean; force: boolean }) => {
     if (!s.viewed) { setInfo(null); return; }
-    void loadGovernanceBoard(s.viewed.id).then((v) => {
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+    const viewedId = s.viewed.id;
+    const network = s.network;
+    void loadGovernanceBoard(viewedId).then((v) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       setInfo(v);
       const nextVotes = [...(v.options.votes ?? [])];
-      const nextProxy = savedProxyName(v.options.voting_account, s.viewed!.id, v.proxyName);
+      const nextProxy = savedProxyName(v.options.voting_account, viewedId, v.proxyName);
       setSavedVotes(nextVotes);
       setSavedProxy(nextProxy);
       if (shouldApplyRefreshDraft({
@@ -77,11 +87,19 @@ export function GovernancePage() {
         setProxy(nextProxy);
       }
       setErr(null);
-    }, (e) => setErr((e as Error).message));
+    }, (e) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+      setErr((e as Error).message);
+    });
   };
   useEffect(() => {
-    const accountChanged = viewedRef.current !== (s.viewed?.id ?? '');
-    viewedRef.current = s.viewed?.id ?? '';
+    const scope = pageScope(s.viewed?.id ?? '', s.network);
+    const accountChanged = viewedRef.current !== scope;
+    viewedRef.current = scope;
+    if (accountChanged) {
+      dirtyRef.current = false;
+      forceReloadRef.current = true;
+    }
     const force = forceReloadRef.current;
     forceReloadRef.current = false;
     reloadVotes({ dirtyAtStart: dirtyRef.current, accountChanged, force });
@@ -398,10 +416,19 @@ function WitnessForm({ prefer, onClose }: { prefer: 'join' | 'update'; onClose: 
   dirtyRef.current = dirtyForm;
   const viewedRef = React.useRef('');
   const forceReloadRef = React.useRef(true);
+  const genRef = React.useRef(0);
+  const liveRef = React.useRef({ viewedId: '', network: s.network, generation: 0 });
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
   const reload = (opts: { dirtyAtStart: boolean; accountChanged: boolean; force: boolean }) => {
     if (!s.viewed) { setView(null); setLoading(false); return; }
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+    const viewedId = s.viewed.id;
+    const network = s.network;
     if (!view) setLoading(true); setErr(null);
-    void loadWitnessAccount(manageChain, s.viewed.id).then((v) => {
+    void loadWitnessAccount(manageChain, viewedId).then((v) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       setView(v);
       const nextUrl = v.witness?.url ?? '';
       const nextKey = v.witness?.signingKey ?? '';
@@ -414,11 +441,21 @@ function WitnessForm({ prefer, onClose }: { prefer: 'join' | 'update'; onClose: 
         setUrl(nextUrl);
         setSigningKey(nextKey);
       }
-    }, (e) => { setView(null); setErr((e as Error).message); }).finally(() => setLoading(false));
+    }, (e) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+      setView(null); setErr((e as Error).message);
+    }).finally(() => {
+      if (sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) setLoading(false);
+    });
   };
   useEffect(() => {
-    const accountChanged = viewedRef.current !== (s.viewed?.id ?? '');
-    viewedRef.current = s.viewed?.id ?? '';
+    const scope = pageScope(s.viewed?.id ?? '', s.network);
+    const accountChanged = viewedRef.current !== scope;
+    viewedRef.current = scope;
+    if (accountChanged) {
+      dirtyRef.current = false;
+      forceReloadRef.current = true;
+    }
     const force = forceReloadRef.current;
     forceReloadRef.current = false;
     reload({ dirtyAtStart: dirtyRef.current, accountChanged, force });
@@ -486,18 +523,33 @@ function CommitteeForm({ onClose }: { onClose: () => void }) {
   const dirtyRef = React.useRef(false);
   dirtyRef.current = url !== loadedUrl;
   const viewedRef = React.useRef('');
+  const genRef = React.useRef(0);
+  const liveRef = React.useRef({ viewedId: '', network: s.network, generation: 0 });
+  liveRef.current = { viewedId: s.viewed?.id ?? '', network: s.network, generation: genRef.current };
   useEffect(() => {
     if (!s.viewed) { setMember(null); setLoading(false); return; }
-    const accountChanged = viewedRef.current !== s.viewed.id;
-    viewedRef.current = s.viewed.id;
+    const scope = pageScope(s.viewed.id, s.network);
+    const accountChanged = viewedRef.current !== scope;
+    viewedRef.current = scope;
     const dirtyAtStart = dirtyRef.current;
+    const generation = nextGeneration(genRef.current);
+    genRef.current = generation;
+    liveRef.current = { viewedId: s.viewed.id, network: s.network, generation };
+    const viewedId = s.viewed.id;
+    const network = s.network;
     if (!member) setLoading(true);
-    void loadCommitteeMember(s.viewed.id).then((row) => {
+    void loadCommitteeMember(viewedId).then((row) => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
       setMember(row);
       const next = row?.url ?? '';
       setLoadedUrl(next);
       if (shouldApplyRefreshDraft({ dirtyAtStart, dirtyNow: dirtyRef.current, accountChanged })) setUrl(next);
-    }, () => setMember(null)).finally(() => setLoading(false));
+    }, () => {
+      if (!sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) return;
+      setMember(null);
+    }).finally(() => {
+      if (sameAsyncScope({ viewedId, network, generation, liveViewedId: liveRef.current.viewedId, liveNetwork: liveRef.current.network, liveGeneration: liveRef.current.generation })) setLoading(false);
+    });
   }, [s.viewed?.id, s.network, s.refreshKey]);
   return (
     <div className="subcard" data-testid="gov-committee-form">

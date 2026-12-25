@@ -9,7 +9,7 @@ import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
-import { AmountField, AssetIcon, CapsuleTabs, HelpTip, Icon, SubmitHint, TextField, useSubmitText } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, HelpTip, Icon, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
 import {
   applyFillAllShortcut, applyRepayShortcut, DEFAULT_RATIO_X1000, defaultFormState, fillAllAvailableAmount, formatCallPriceText,
   classifyCollateralRisk, collateralRiskLabel, debtPerCollateral, formatFeedPriceText, formatInitialRatio, formatRatioPercent, formatTargetAmount, isDefaultSmartSymbol,
@@ -302,6 +302,10 @@ export function StablecoinPage() {
       const ext = tcrExtensions(tcrValue, pos?.target);
       const currentTcr = pos?.target && pos.target > 0 ? pos.target : null;
       if (deltaCollateral === 0n && deltaDebt === 0n && tcrValue === currentTcr) throw new Error(t('请调整借款、抵押或目标抵押率', 'Change the debt, collateral, or target ratio'));
+      const mcr = market.mcr ?? 1750;
+      if (targetDebt > 0n && (risk === 'danger' || ratioX1000 < mcr)) {
+        if (!(await confirmAction(t('当前抵押率低于维持线，提交后仓位可能被强制清算。确认继续？', 'The collateral ratio is below the maintenance line. This position may be liquidated. Continue?'), { danger: true }))) return;
+      }
       await s.sign([['call_order_update', {
         fee: FEE, funding_account: s.viewed.id,
         delta_collateral: { amount: deltaCollateral.toString(), asset_id: market.backing.id },
@@ -321,6 +325,7 @@ export function StablecoinPage() {
       const blocked = settleBlocked(market);
       if (blocked) throw new Error(lang === 'en' ? blocked.en : blocked.zh);
       const amount = parseAmount(settleAmt, market.asset.precision);
+      if (!(await confirmAction(t('确认发起强制清算？', 'Confirm force settlement?'), { danger: true }))) return;
       await s.sign([buildAssetSettle(s.viewed.id, market.asset.id, amount)]);
       dirtyRef.current = false;
       forceReloadRef.current = true;

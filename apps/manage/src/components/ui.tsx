@@ -99,7 +99,7 @@ export function SubmitHint({ hint }: { hint?: string | null }) {
   return <p className="small muted" data-testid="submit-hint">{hint}</p>;
 }
 
-export function confirmAction(message: string, opts?: { title?: string; danger?: boolean; confirmLabel?: string; cancelLabel?: string }): Promise<boolean> {
+export function confirmAction(message: string, opts?: { title?: string; danger?: boolean; confirmLabel?: string; cancelLabel?: string; requireText?: string; requireHint?: string }): Promise<boolean> {
   return confirmActionAsync({ message, ...opts });
 }
 
