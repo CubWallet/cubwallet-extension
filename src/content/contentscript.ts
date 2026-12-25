@@ -9,6 +9,24 @@ const TO_PAGE = 'bts-wallet:to-page';
 let port: chrome.runtime.Port | null = null;
 let internalSeq = 0;
 const internal = new Map<number, (accounts: unknown[]) => void>();
+/** Page request ids waiting for a background response. */
+const inflight = new Set<number>();
+
+function disconnectError(): Promise<string> {
+  const zh = '扩展连接已断开,请重试';
+  const en = 'The extension disconnected. Try again';
+  return chrome.storage.local.get('settings').then((r) => {
+    return (r.settings as { preferences?: { language?: string } } | undefined)?.preferences?.language === 'en' ? en : zh;
+  }, () => zh);
+}
+
+function rejectInflight(error: string) {
+  for (const id of inflight) {
+    window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error } }, window.location.origin);
+  }
+  inflight.clear();
+  internal.clear();
+}
 
 function getPort(): chrome.runtime.Port {
   if (port) return port;
@@ -21,10 +39,13 @@ function getPort(): chrome.runtime.Port {
       if (done && !msg.error && Array.isArray(msg.result)) done(msg.result);
       return;
     }
+    if (msg && msg.type === 'response' && typeof msg.id === 'number') inflight.delete(msg.id);
     window.postMessage({ target: TO_PAGE, payload: msg }, window.location.origin);
   });
   p.onDisconnect.addListener(() => {
-    if (port === p) port = null;
+    if (port !== p) return;
+    port = null;
+    void disconnectError().then(rejectInflight);
   });
   port = p;
   return p;
@@ -36,6 +57,7 @@ window.addEventListener('message', (ev: MessageEvent) => {
   if (!d || d.target !== TO_CS) return;
   const { id, method, params } = d.payload ?? {};
   if (typeof id !== 'number' || typeof method !== 'string') return;
+  inflight.add(id);
   try {
     getPort().postMessage({ id, method, params });
   } catch {
@@ -43,6 +65,7 @@ window.addEventListener('message', (ev: MessageEvent) => {
     try {
       getPort().postMessage({ id, method, params });
     } catch (e) {
+      inflight.delete(id);
       const zh = '扩展连接失败';
       const en = 'Could not connect to the extension';
       void chrome.storage.local.get('settings').then((r) => {

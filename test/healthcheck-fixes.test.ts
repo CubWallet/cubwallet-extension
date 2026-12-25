@@ -54,6 +54,7 @@ describe('swap confirmation freeze', () => {
       pools: ['1.19.1'],
       minToReceive: '69650',
       allowUnverified: false,
+      ackHighImpact: false,
     });
   });
 

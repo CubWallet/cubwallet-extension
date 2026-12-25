@@ -11,6 +11,7 @@ import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
 import { PRICE_IMPACT_HIGH_BPS, PRICE_IMPACT_WARN_BPS, PoolObject, SwapAsset } from '../lib/swap';
 import { freezeSwapQuote, frozenSwapSubmit, swapQuoteChanged, type FrozenSwapQuote } from '../lib/swap-confirm';
+import { accountNameConfirmed } from '../lib/risk-ack';
 import { reserveNetworkFee } from '../lib/route';
 import type { BalanceView, SwapRouteFee, SwapRouteView, SwapRoutesView, WalletState } from '../lib/messages';
 import { useWhitelist } from './whitelist-store';
@@ -79,6 +80,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [picker, setPicker] = useState<'from' | 'to' | null>(null);
   const [ack, setAck] = useState(false);
   const [unverifiedAck, setUnverifiedAck] = useState(false);
+  const [typedName, setTypedName] = useState('');
   const [step, setStep] = useState<'form' | 'confirm' | 'success'>('form');
   const [frozen, setFrozen] = useState<FrozenSwapQuote | null>(null);
   const [quoteChanged, setQuoteChanged] = useState(false);
@@ -190,7 +192,9 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const impact = chosen?.priceImpactBps ?? 0;
   const high = impact >= PRICE_IMPACT_HIGH_BPS;
   const needsUnverified = !!chosen?.unverified;
-  const canSubmit = !!chosen && !!min && min > 0n && !!expected && expected > 0n && !insufficient && !feeShort && !amountErr && !account.watchOnly && (!high || ack) && (!needsUnverified || unverifiedAck) && !submit.busy && !!fromId && !!netFee && !(step === 'confirm' && quoteChanged);
+  const simHigh = !!(sim?.highRisk || sim?.risk === 'high');
+  const nameOk = !simHigh || accountNameConfirmed(typedName, sim?.confirmName || account.name);
+  const canSubmit = !!chosen && !!min && min > 0n && !!expected && expected > 0n && !insufficient && !feeShort && !amountErr && !account.watchOnly && (!high || ack) && (!needsUnverified || unverifiedAck) && !submit.busy && !!fromId && !!netFee && !(step === 'confirm' && quoteChanged) && (step !== 'confirm' || nameOk);
   const fmtA = (v: bigint | string, a: AssetLite | null) => (a ? `${formatAmount(v.toString(), a.precision)} ${a.symbol}` : v.toString());
   const rate = chosen && from && to && sell && sell > 0n ? Number(chosen.expectedOut) / 10 ** to.precision / (Number(sell) / 10 ** from.precision) : null;
 
@@ -223,7 +227,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const doSwap = () => submit.run(async () => {
     if (!frozen || quoteChanged) throw new Error(t('报价已变化，请返回刷新', 'The quote changed. Go back and refresh.'));
     setBefore({ from: balFrom ?? null, to: balTo ?? null, fromId: frozen.fromId, toId: frozen.toId });
-    const payload = frozenSwapSubmit(frozen, account.id, !!frozen.route.unverified && unverifiedAck);
+    const payload = { ...frozenSwapSubmit(frozen, account.id, !!frozen.route.unverified && unverifiedAck, high && ack), ackHighImpact: high && ack, ...(simHigh ? { confirmName: typedName } : {}) };
     const r = await send<{ txid: string }>(payload);
     setTxid(r.txid);
     setStep('success');
@@ -317,6 +321,12 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             ) : null}
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
             {needsUnverified ? <label className="ack"><input type="checkbox" data-testid="swap-unverified-ack" checked={unverifiedAck} onChange={(e) => setUnverifiedAck(e.target.checked)} /> {t('我了解中间资产未经验证,仍然继续', 'I understand the intermediate asset is unverified')}</label> : null}
+            {simHigh ? (
+              <>
+                <p className="risk-type-hint">{t(`请输入账户名「${sim?.confirmName || account.name}」以确认你了解后果。`, `Type the account name “${sim?.confirmName || account.name}” to confirm you understand the consequences.`)}</p>
+                <input className="risk-name" data-testid="swap-confirm-name" autoComplete="off" spellCheck={false} value={typedName} onChange={(e) => setTypedName(e.target.value)} placeholder={sim?.confirmName || account.name} />
+              </>
+            ) : null}
             <ErrorBox error={submit.error} />
             <DetailsFold>
               <dl className="kv-list">

@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { dappMethodTouchesAutoLock } from '../src/lib/dapp-activity';
 
 // Fake chrome.storage.session / chrome.alarms shared by every "service worker" instance in a test:
 // a worker restart loses closures but keeps storage.session and alarms, like the browser does.
@@ -226,5 +229,39 @@ describe('auto-lock controller', () => {
     vi.advanceTimersByTime(10 * MIN);
     await w.ctl.arm();
     expect(await w.store.getSessionDeadline()).toBe(Date.now() + 60 * MIN);
+  });
+});
+
+describe('dApp activity and auto-lock', () => {
+  it('does not treat read-only dApp probes as activity', () => {
+    expect(dappMethodTouchesAutoLock('bts_chainId')).toBe(false);
+    expect(dappMethodTouchesAutoLock('bts_accounts')).toBe(false);
+    expect(dappMethodTouchesAutoLock('ping')).toBe(false);
+  });
+
+  it('treats user and privileged dApp methods as activity', () => {
+    for (const method of ['bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast', 'bts_signMessage', 'bts_memoCrypt', 'bts_openAccountRekey']) {
+      expect(dappMethodTouchesAutoLock(method), method).toBe(true);
+    }
+  });
+
+  it('the dApp port no longer touches auto-lock on every message', () => {
+    const bg = readFileSync(join(__dirname, '..', 'src/background/index.ts'), 'utf8');
+    expect(bg).toContain('if (dappMethodTouchesAutoLock(msg.method)) void touch();');
+    const portHandler = bg.slice(bg.indexOf('port.onMessage.addListener'));
+    expect(portHandler).toContain('dappMethodTouchesAutoLock(msg.method)');
+    expect(portHandler).not.toMatch(/typeof msg\.method !== 'string'\) return;\s*void touch\(\);/);
+  });
+
+  it('read-only dApp traffic leaves the original lock deadline unchanged', async () => {
+    const w = await freshWorker();
+    await unlock(w);
+    const deadline = await w.store.getSessionDeadline();
+    vi.advanceTimersByTime(10 * MIN);
+    if (dappMethodTouchesAutoLock('bts_chainId') || dappMethodTouchesAutoLock('bts_accounts')) await w.ctl.touch();
+    expect(await w.store.getSessionDeadline()).toBe(deadline);
+    vi.advanceTimersByTime(5 * MIN);
+    await w.ctl.enforce();
+    expect(await w.store.getSessionKey()).toBeNull();
   });
 });

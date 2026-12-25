@@ -22,7 +22,7 @@ import {
   deserializeTransaction, normalizeOperations, serializeTransaction, Transaction, OPS_BY_ID, Operation, requiredAuthorities,
   mergeAuthorities, assertSignable, RequiredAuth,
 } from '../lib/ops';
-import { collectIds, collectMemos, compactOpLine, describeOperation, opTypeName } from '../lib/describe';
+import { collectIds, collectMemos, compactOpLine, describeOperation, describeTransaction, opTypeName } from '../lib/describe';
 import { groupRoutedSwaps, historyFacts } from '../lib/history-export';
 import { signTransactionBytes, transactionId } from '../lib/tx';
 import {
@@ -79,7 +79,11 @@ import { AssetLiquidity, poolLiquidity, PoolLite } from '../lib/asset-rank';
 import { marketMid, MarketMid } from '../lib/market-mid';
 import { bucketToPairCandle, type MarketBucket, type MarketCandle } from '../lib/market-candles';
 import { maxSpendable, maxSpendableDisplay } from '../lib/max-amount';
-import { simulateOperations, simulationToView, withoutEntireBalanceHighRisk, type SimulateCtx } from '../lib/simulate';
+import { escalateSimulationRisk, simulateOperations, simulationToView, withoutEntireBalanceHighRisk, type SimulateCtx } from '../lib/simulate';
+import { dappMethodTouchesAutoLock } from '../lib/dapp-activity';
+import { assessSuppliedFees, FEE_REJECT_MESSAGE, FEE_UNKNOWN_REASON, type FeeQuote } from '../lib/fee-guard';
+import { assertHighRiskConfirm, expectedSignerName, transactionIsHighRisk } from '../lib/sign-confirm';
+import { assertSwapRouteConfirm } from '../lib/swap-guard';
 import { accountUpdateIds, buildTxPreview, unavailablePreview, type PreviewCtx } from '../lib/tx-preview';
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalDisplayValue } from '../lib/prices';
 import {
@@ -999,6 +1003,64 @@ async function buildTransaction(n: NetworkId, operations: Operation[]): Promise<
   return { tx, bytes };
 }
 
+/** Compare supplied fees with get_required_fees. Does not rewrite operation bytes. */
+async function assessOperationFees(n: NetworkId, ops: Operation[]) {
+  const assets = [...new Set(ops.flatMap(function walk(o: Operation): string[] {
+    const id = String((o[1].fee as { asset_id?: string } | undefined)?.asset_id ?? '1.3.0');
+    const inner = OPS_BY_ID.get(o[0])?.name === 'proposal_create'
+      ? ((o[1].proposed_ops as { op: Operation }[] | undefined) ?? []).flatMap((w) => walk(w.op))
+      : [];
+    return [id, ...inner];
+  }))];
+  const quotes: FeeQuote[] = [];
+  const byAsset = new Map<string, unknown[] | null>();
+  for (const assetId of assets) {
+    try {
+      byAsset.set(assetId, await client(n).getRequiredFees(ops, assetId));
+    } catch {
+      byAsset.set(assetId, null);
+    }
+  }
+  const feeAmount = (op: Operation) => {
+    const fee = op[1].fee as { amount?: unknown; asset_id?: string } | undefined;
+    let amount = 0n;
+    try { amount = BigInt(String(fee?.amount ?? 0)); } catch { amount = 0n; }
+    return { amount, assetId: String(fee?.asset_id ?? '1.3.0') };
+  };
+  const requiredOf = (row: unknown): { amount: bigint; assetId: string } | null => {
+    const top = Array.isArray(row) ? row[0] : row;
+    if (!top || typeof top !== 'object') return null;
+    const fee = top as { amount?: unknown; asset_id?: unknown };
+    let amount = 0n;
+    try { amount = BigInt(String(fee.amount ?? 0)); } catch { amount = 0n; }
+    return { amount, assetId: String(fee.asset_id ?? '1.3.0') };
+  };
+  const walk = (list: Operation[], rowsFor: (assetId: string) => unknown[] | null, depth: number) => {
+    if (depth > 3) return;
+    list.forEach((op, i) => {
+      const supplied = feeAmount(op);
+      const rows = rowsFor(supplied.assetId);
+      const req = rows ? requiredOf(rows[i]) : null;
+      quotes.push({
+        supplied: supplied.amount,
+        suppliedAsset: supplied.assetId,
+        required: req ? req.amount : null,
+        requiredAsset: req ? req.assetId : null,
+      });
+      if (OPS_BY_ID.get(op[0])?.name === 'proposal_create') {
+        const inner = ((op[1].proposed_ops as { op: Operation }[] | undefined) ?? []).map((w) => w.op);
+        walk(inner, (assetId) => {
+          const parentRows = rowsFor(assetId);
+          const row = parentRows?.[i];
+          return Array.isArray(row) ? ((row[1] as unknown[]) ?? []) : null;
+        }, depth + 1);
+      }
+    });
+  };
+  walk(ops, (assetId) => byAsset.get(assetId) ?? null, 0);
+  return assessSuppliedFees(quotes);
+}
+
 // ---- plaintext memos: encrypted here, in the service worker, with the sender's memo key ----
 /** op name -> [sender field, recipient field, memo location] */
 const MEMO_ROUTES: Record<string, [string, string, 'memo' | 'extensions.memo']> = {
@@ -1362,7 +1424,7 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     if (!receiveAsset) return [];
     try { return [{ poolId: s.pool.id, receiveAsset, expected: BigInt(s.expectedReceive) }]; } catch { return []; }
   });
-  const simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes, { absentAssets, failed: assetFailed });
+  let simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes, { absentAssets, failed: assetFailed });
   let txError: string | undefined;
   try {
     await assertTxGuards(n, decoded);
@@ -1371,6 +1433,13 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
   }
   if (broadcast && assessed.refuseBroadcast && !txError) txError = assessed.noteZh || assessed.refuseBroadcast;
   if (dappAssessed && broadcast && !dappAssessed.weightSatisfied && !txError) txError = PARTIAL_WEIGHT_ZH;
+  try {
+    const fees = await assessOperationFees(n, decoded.operations);
+    if (fees.reject && !txError) txError = FEE_REJECT_MESSAGE;
+    if (fees.high) simulation = escalateSimulationRisk(simulation, fees.reasons, simulation.confirmName || accounts[signers[0]?.accountId ?? ''] || '');
+  } catch {
+    simulation = escalateSimulationRisk(simulation, [FEE_UNKNOWN_REASON], simulation.confirmName);
+  }
   const ownerAccounts = assessed.needsOwnerIds;
   const requiresOwner = assessed.needsOwner;
   const authNote = assessed.noteZh ? { zh: assessed.noteZh, en: assessed.noteEn } : undefined;
@@ -1963,12 +2032,31 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
   }
   if (!(await isUnlocked())) throw new Error(p.view.kind === 'message' ? dappText(lang, MSG.unlock) : '请先解锁');
   if (p.view.kind === 'sign' && p.view.txError) throw new Error(p.view.txError);
-  if (p.view.kind === 'sign' && p.view.requiresOwner) {
-    const expected = p.view.ownerAccounts?.[0] ? (p.view.accounts?.[p.view.ownerAccounts[0]] || p.view.ownerAccounts[0]) : (p.view.signers?.[0] && (p.view.accounts?.[p.view.signers[0].accountId] || p.view.signers[0].accountId)) || '';
-    if (!confirmName || confirmName.trim().toLowerCase() !== String(expected).trim().toLowerCase()) {
-      throw new Error('请输入账户名以确认使用 owner 私钥');
-    }
-    if (!ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
+  if (p.view.kind === 'sign') {
+    if (!p.bytes || !p.view.txHex) throw new Error('internal: bytes mismatch');
+    const decoded = deserializeTransaction(p.bytes, NETWORKS[p.view.network].prefix);
+    const fresh = await viewForSign(p.view.network, p.view.origin, decoded, p.bytes, !!p.view.broadcast, p.dappSign);
+    if (fresh.txError) throw new Error(fresh.txError);
+    const desc = describeTransaction(decoded, {
+      accounts: fresh.accounts ?? {},
+      assets: fresh.assets ?? {},
+      myAccounts: fresh.myAccounts ?? [],
+      proposals: (fresh.proposals ?? {}) as Record<string, { operations: Operation[]; expiration_time?: string } | null>,
+    });
+    const high = transactionIsHighRisk({
+      simHighRisk: fresh.simulation?.highRisk,
+      simRisk: fresh.simulation?.risk,
+      descRisk: desc.risk,
+      ops: decoded.operations,
+      requiresOwner: !!fresh.requiresOwner,
+    });
+    assertHighRiskConfirm({
+      high,
+      requiresOwner: !!fresh.requiresOwner,
+      confirmName,
+      expectedName: expectedSignerName({ ...fresh, simulation: fresh.simulation }),
+      ownerPassword,
+    });
   }
   if (p.view.kind === 'connect') {
     const meta = await store.getMeta();
@@ -2075,12 +2163,21 @@ async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer'
   const assessed = await signingAssessment(n, built.meta, auth);
   if (assessed.refuseBroadcast && !assessed.needsOwner) throw biError(assessed.noteZh || assessed.refuseBroadcast, assessed.noteEn || assessed.refuseBroadcast);
   const needOwner = assessed.needsOwner;
-  if (needOwner) {
-    if (!req.confirmName || req.confirmName.trim().toLowerCase() !== from.name.trim().toLowerCase()) {
-      throw new Error('请输入账户名以确认使用 owner 私钥');
-    }
-    if (!req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
-  }
+  const preview = await previewTransfer({ type: 'previewTransfer', from: req.from, to: req.to, assetId: req.assetId, amount: req.amount, memo: req.memo });
+  if (preview.txError) throw new Error(preview.txError);
+  const high = transactionIsHighRisk({
+    simHighRisk: preview.simulation.highRisk,
+    simRisk: preview.simulation.risk,
+    requiresOwner: preview.requiresOwner || needOwner,
+    ops: decoded.operations,
+  });
+  assertHighRiskConfirm({
+    high,
+    requiresOwner: needOwner,
+    confirmName: req.confirmName,
+    expectedName: preview.confirmName || from.name,
+    ownerPassword: req.ownerPassword,
+  });
   const { signed, txid } = await signBytes(n, bytes, req.ownerPassword);
   let brief = '转账';
   try {
@@ -2223,13 +2320,21 @@ async function executeWalletOps(req: Extract<UiRequest, { type: 'executeWalletOp
   const auth = txAuthorities(decoded.operations);
   const assessed = await signingAssessment(n, built.meta, auth);
   if (assessed.refuseBroadcast && !assessed.needsOwner) throw biError(assessed.noteZh || assessed.refuseBroadcast, assessed.noteEn || assessed.refuseBroadcast);
-  const needOwner = assessed.needsOwner;
-  if (needOwner) {
-    if (!req.confirmName || req.confirmName.trim().toLowerCase() !== acct.name.trim().toLowerCase()) {
-      throw new Error('请输入账户名以确认使用 owner 私钥');
-    }
-    if (!req.ownerPassword) throw new Error('请输入钱包密码以使用 owner 私钥');
-  }
+  const preview = await previewWalletOps({ type: 'previewWalletOps', accountId: req.accountId, operations: req.operations });
+  if (preview.txError) throw new Error(preview.txError);
+  const high = transactionIsHighRisk({
+    simHighRisk: preview.simulation.highRisk,
+    simRisk: preview.simulation.risk,
+    requiresOwner: preview.requiresOwner || assessed.needsOwner,
+    ops: decoded.operations,
+  });
+  assertHighRiskConfirm({
+    high,
+    requiresOwner: assessed.needsOwner,
+    confirmName: req.confirmName,
+    expectedName: preview.confirmName || acct.name,
+    ownerPassword: req.ownerPassword,
+  });
   const { signed, txid } = await signBytes(n, bytes, req.ownerPassword);
   let brief = '去中心化金融';
   try {
@@ -2854,6 +2959,29 @@ async function executeSwapRoute(req: Extract<UiRequest, { type: 'executeSwapRout
   if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
   if (!(await isUnlocked())) throw new Error('请先解锁');
   const { route, assets, onChainMin } = await requoteChosen(n, req);
+  assertSwapRouteConfirm({
+    priceImpactBps: route.priceImpactBps,
+    ackHighImpact: req.ackHighImpact,
+    unverified: route.unverified,
+    allowUnverified: req.allowUnverified,
+  });
+  const preview = await previewSwapRoute({
+    type: 'previewSwapRoute', account: req.account, fromAsset: req.fromAsset, toAsset: req.toAsset,
+    amount: req.amount, slippageBps: req.slippageBps, pools: req.pools, minToReceive: req.minToReceive,
+  });
+  const high = transactionIsHighRisk({
+    simHighRisk: preview.highRisk,
+    simRisk: preview.risk,
+    ops: routeOperations(acct.id, route, onChainMin),
+  });
+  if (high) {
+    assertHighRiskConfirm({
+      high: true,
+      requiresOwner: false,
+      confirmName: req.confirmName,
+      expectedName: preview.confirmName || acct.name,
+    });
+  }
   const ops = routeOperations(acct.id, route, onChainMin);
   const { bytes } = await buildTransaction(n, ops);
   const { signed, txid } = await signBytes(n, bytes);
@@ -4157,7 +4285,7 @@ chrome.runtime.onMessage.addListener((req: UiRequest, sender, sendResponse: (r: 
       sendResponse({ ok: false, error: 'forbidden' });
       return false;
     }
-    void touch();
+    if (dappMethodTouchesAutoLock(incoming.method)) void touch();
     ensureSettings().then(() => handleDapp(MANAGE_ORIGIN, incoming.method, incoming.params)).then(
       (result) => sendResponse({ ok: true, result }),
       (e) => {
@@ -4598,7 +4726,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onDisconnect.addListener(() => dappPorts.delete(port));
   port.onMessage.addListener((msg: { id: number; method: string; params?: unknown }) => {
     if (!msg || typeof msg.id !== 'number' || typeof msg.method !== 'string') return;
-    void touch();
+    if (dappMethodTouchesAutoLock(msg.method)) void touch();
     ensureSettings().then(() => handleDapp(origin, msg.method, msg.params)).then(
       (result) => port.postMessage({ type: 'response', id: msg.id, result }),
       (e) => {
