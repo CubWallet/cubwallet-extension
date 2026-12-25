@@ -9,7 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, LanguageSelect, usePrefs } from './prefs';
 import { BrandLogo, HelpTip, Toggle } from './kit';
-import { passwordStrength } from '../lib/password';
+import { MIN_NEW_PASSWORD_LENGTH, passwordStrength } from '../lib/password';
 import { CreateAccountFlow } from './create-account';
 import { ImportAccountForm } from './import-account';
 import { NodeList } from './networks';
@@ -75,7 +75,7 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
   const st = passwordStrength(pw);
   const labels = [t('太短', 'Too short'), t('弱', 'Weak'), t('中', 'Fair'), t('强', 'Strong'), t('很强', 'Very strong')];
   const mismatch = pw2.length > 0 && pw !== pw2;
-  const valid = pw.length >= 8 && pw === pw2 && ack;
+  const valid = pw.length >= MIN_NEW_PASSWORD_LENGTH && pw === pw2 && ack;
   return (
     <form className="ob-step" data-testid="ob-password" onSubmit={(e) => { e.preventDefault(); if (valid) void run(async () => { await send({ type: 'createWallet', password: pw }); const keep = pw; setPw(''); setPw2(''); onCreated(keep); }); }}>
       <button type="button" className="ob-back" data-testid="ob-back" aria-label={t('返回', 'Back')} onClick={onBack}>‹</button>
@@ -83,7 +83,7 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
       <label className="field">
         <span className="field-label">{t('新密码', 'New password')}</span>
         <input type={show ? 'text' : 'password'} data-testid="ob-pw" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" autoFocus />
-        <span className="hint">{t('至少 8 个字符', 'At least 8 characters')}</span>
+        <span className="hint">{t('至少 10 个字符', 'At least 10 characters')}</span>
       </label>
       {pw ? (
         <div className="strength" data-testid="ob-strength" data-score={st.score}>

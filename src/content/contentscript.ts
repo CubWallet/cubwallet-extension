@@ -2,7 +2,10 @@
  * Isolated-world content script: a dumb relay between the page (inpage provider)
  * and the service worker. Holds no state and no secrets. The origin seen by the
  * background comes from port.sender (set by the browser), not from page data.
+ * Language for the rare connection-failure message is read from the background.
  */
+import { CONTENT_SETTINGS_TYPE } from '../lib/content-settings';
+
 const TO_CS = 'bts-wallet:to-contentscript';
 const TO_PAGE = 'bts-wallet:to-page';
 
@@ -45,8 +48,8 @@ window.addEventListener('message', (ev: MessageEvent) => {
     } catch (e) {
       const zh = '扩展连接失败';
       const en = 'Could not connect to the extension';
-      void chrome.storage.local.get('settings').then((r) => {
-        const lang = (r.settings as { preferences?: { language?: string } } | undefined)?.preferences?.language === 'en' ? en : zh;
+      void chrome.runtime.sendMessage({ type: CONTENT_SETTINGS_TYPE }).then((r: { ok?: boolean; result?: { language?: string } } | undefined) => {
+        const lang = r?.ok && r.result?.language === 'en' ? en : zh;
         window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: lang } }, window.location.origin);
       }, () => {
         window.postMessage({ target: TO_PAGE, payload: { type: 'response', id, error: zh } }, window.location.origin);

@@ -97,6 +97,8 @@ const EXACT: Record<string, string> = {
   "审核期必须是非负整数(秒)": "The review period must be a non-negative integer (seconds)",
   "审核期必须短于提案有效期": "The review period must be shorter than the proposal lifetime",
   "密码错误": "Incorrect password",
+  "仅匹配到 owner 私钥时必须填写钱包密码": "Only an owner key matched; enter the wallet password to import it",
+  "没有可保存的私钥,已拒绝导入": "No private key could be stored, so the import was refused",
   "密钥角色无效": "The key role is invalid",
   "对象 ID 格式不正确": "The object id is not valid",
   "对象不存在": "The object does not exist",
@@ -316,6 +318,7 @@ const EXACT: Record<string, string> = {
   "钱包内提案不得设置特殊权限": "A proposal in this wallet must not set a special authority",
   "钱包内提案不能再嵌套提案": "A proposal in this wallet cannot contain another proposal",
   "钱包内权限提案不修改账户选项": "An authority proposal in this wallet does not change account options",
+  "钱包密码至少 10 位": "The wallet password must be at least 10 characters",
   "钱包密码至少 8 位": "The wallet password must be at least 8 characters",
   "钱包已存在": "A wallet already exists",
   "钱包已锁定": "The wallet is locked",
@@ -454,6 +457,7 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/^涉及理事会账户的提案必须设置审核期,至少 (\d+) 秒$/, 'A proposal that involves the committee account must set a review period of at least $1 seconds'],
   [/^审核期至少 (\d+) 秒$/, 'The review period must be at least $1 seconds'],
   [/^账户创建失败 \(HTTP (\d+)\)$/, 'Account creation failed (HTTP $1)'],
+  [/^密码尝试过于频繁,请 (\d+) 秒后再试$/, 'Too many password attempts; try again in $1 seconds'],
 ];
 
 function labeled(message: string): string | undefined {

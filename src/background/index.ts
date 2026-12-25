@@ -95,6 +95,10 @@ import type { Permissions } from './store';
 import { orderedPermitted, connectCandidates, grantAccount, revokeAccount, promoteAccount } from '../lib/dapp-accounts';
 import { assignMissingAccountLabels, nextDefaultAccountLabel, resolveAccountLabel } from '../lib/account-label';
 import { loadHomeDefi } from './home-defi';
+import { MIN_NEW_PASSWORD_LENGTH } from '../lib/password';
+import { assertWritableImportKeys } from '../lib/import-keys';
+import { CONTENT_SETTINGS_TYPE, contentSettingsView } from '../lib/content-settings';
+import { withPasswordAttempt } from './password-limit';
 
 // ---------------- chain clients ----------------
 const clients: Partial<Record<NetworkId, ChainClient>> = {};
@@ -195,8 +199,7 @@ chrome.runtime.onStartup.addListener(() => {
     const s = await ensureSettings();
     const meta = await store.getMeta();
     if (meta.network !== s.preferences.defaultNetwork) {
-      meta.network = s.preferences.defaultNetwork;
-      await store.setMeta(meta);
+      await store.mutateMeta((m) => { m.network = s.preferences.defaultNetwork; });
     }
     if ((await store.getPendingRekeys()).length) schedulePendingWatch();
   })();
@@ -345,30 +348,41 @@ chrome.idle.onStateChanged.addListener((s) => {
 });
 // session storage defaults to TRUSTED_CONTEXTS; set explicitly so content scripts can never read it
 // (Firefox has no setAccessLevel: its storage.session is never exposed to content scripts)
-void chrome.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+try {
+  void chrome.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+} catch { /* Firefox / test environments without setAccessLevel */ }
+// local storage defaults to TRUSTED_AND_UNTRUSTED_CONTEXTS, which lets content scripts read vault/meta.
+// Restrict it so only extension pages and the service worker can touch chrome.storage.local.
+try {
+  void chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+} catch { /* Firefox / test environments without setAccessLevel */ }
 
 async function unlockWithMigration(password: string) {
-  const blob = await store.getVaultBlob();
-  if (!blob) throw new Error('钱包未创建');
-  const { key, data } = await unlockVault(password, blob);
-  try {
-    const { main, owner, migrated } = extractOwnerKeys(data);
-    if (migrated) {
-      const rec = await store.getOwnerVault();
-      const existing = rec ? (await unlockOwnerRecord(password, rec)).data : { accounts: [] };
-      const next = await writeOwnerRecord(password, rec, mergeOwnerData(existing, owner));
-      await store.setOwnerVault(next);
-      await store.setVaultBlob(await encryptVault(main, key, blob.kdf));
-    }
-    await syncHasOwnerKey();
-    await syncHasBackupPhrase();
-    await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
-  } finally {
-    wipe(key);
-  }
+  await withPasswordAttempt(async () => {
+    await store.withStorageWriteLock(async () => {
+      const blob = await store.getVaultBlob();
+      if (!blob) throw new Error('钱包未创建');
+      const { key, data } = await unlockVault(password, blob);
+      try {
+        const { main, owner, migrated } = extractOwnerKeys(data);
+        if (migrated) {
+          const rec = await store.getOwnerVault();
+          const existing = rec ? (await unlockOwnerRecord(password, rec)).data : { accounts: [] };
+          const next = await writeOwnerRecord(password, rec, mergeOwnerData(existing, owner));
+          await store.setOwnerVault(next);
+          await store.setVaultBlob(await encryptVault(main, key, blob.kdf));
+        }
+        await syncHasOwnerKeyHeld();
+        await syncHasBackupPhraseHeld();
+        await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
+      } finally {
+        wipe(key);
+      }
+    });
+  });
 }
 
-async function withVault<T>(fn: (data: VaultData) => Promise<T> | T): Promise<T> {
+async function withVaultHeld<T>(fn: (data: VaultData) => Promise<T> | T): Promise<T> {
   const key = await store.getSessionKey();
   if (!key) throw new Error('钱包已锁定');
   const blob = await store.getVaultBlob();
@@ -379,6 +393,10 @@ async function withVault<T>(fn: (data: VaultData) => Promise<T> | T): Promise<T>
   } finally {
     wipe(key);
   }
+}
+
+async function withVault<T>(fn: (data: VaultData) => Promise<T> | T): Promise<T> {
+  return store.withStorageWriteLock(() => withVaultHeld(fn));
 }
 
 async function saveVault(data: VaultData) {
@@ -399,12 +417,10 @@ async function saveVault(data: VaultData) {
 async function ensureAccountLabels(): Promise<Meta> {
   const first = await store.getMeta();
   if (!assignMissingAccountLabels(first.accounts).changed) return first;
-  const latest = await store.getMeta();
-  const { accounts, changed } = assignMissingAccountLabels(latest.accounts);
-  if (!changed) return latest;
-  latest.accounts = accounts;
-  await store.setMeta(latest);
-  return latest;
+  return store.mutateMeta((latest) => {
+    const { accounts, changed } = assignMissingAccountLabels(latest.accounts);
+    if (changed) latest.accounts = accounts;
+  });
 }
 
 // ---------------- state ----------------
@@ -423,10 +439,10 @@ async function getState(): Promise<WalletState> {
 }
 
 function validatePassword(pw: string) {
-  if (typeof pw !== 'string' || pw.length < 8) throw new Error('钱包密码至少 8 位');
+  if (typeof pw !== 'string' || pw.length < MIN_NEW_PASSWORD_LENGTH) throw new Error('钱包密码至少 10 位');
 }
 
-async function syncHasOwnerKey() {
+async function syncHasOwnerKeyHeld() {
   const rec = await store.getOwnerVault();
   const index = rec?.index ?? [];
   const meta = await store.getMeta();
@@ -439,7 +455,11 @@ async function syncHasOwnerKey() {
   if (changed) await store.setMeta(meta);
 }
 
-async function syncHasBackupPhrase() {
+async function syncHasOwnerKey() {
+  return store.withStorageWriteLock(() => syncHasOwnerKeyHeld());
+}
+
+async function syncHasBackupPhraseHeld() {
   const rec = await store.getPhraseVault();
   const meta = await store.getMeta();
   let changed = false;
@@ -448,6 +468,10 @@ async function syncHasBackupPhrase() {
     if (!!a.hasBackupPhrase !== v) { a.hasBackupPhrase = v; changed = true; }
   }
   if (changed) await store.setMeta(meta);
+}
+
+async function syncHasBackupPhrase() {
+  return store.withStorageWriteLock(() => syncHasBackupPhraseHeld());
 }
 
 function samePubs(a: { role: string; pub: string }[], b: { role: string; pub: string }[]): boolean {
@@ -472,7 +496,12 @@ async function syncDerivedPubs(meta: Meta): Promise<void> {
       if (!samePubs(a.pubs, next)) { a.pubs = next; changed = true; }
     }
   });
-  if (changed) await store.setMeta(meta);
+  if (changed) await store.mutateMeta((latest) => {
+    for (const a of meta.accounts) {
+      const hit = latest.accounts.find((x) => x.id === a.id && x.network === a.network);
+      if (hit) hit.pubs = a.pubs;
+    }
+  });
 }
 
 /** Decrypt the phrase blob, keeping only entries still listed in the public index (removed accounts drop out). */
@@ -487,61 +516,76 @@ async function readPhraseData(password: string): Promise<{ rec: Awaited<ReturnTy
  * password is a valid 12-word phrase). Needs the wallet password; it is verified against the main vault.
  * Never logged, never returned to dApps.
  */
-async function persistBackupPhrase(walletPassword: string, account: { id: string; name: string }, chainId: string, phrase: string, verified = false) {
+async function persistBackupPhraseHeld(walletPassword: string, account: { id: string; name: string }, chainId: string, phrase: string, verified = false) {
   if (!verified) await verifyWalletPassword(walletPassword);
   const { rec, data } = await readPhraseData(walletPassword);
   const next = upsertPhrase(data, { id: account.id, name: account.name, chainId, phrase });
   await store.setPhraseVault(await writePhraseRecord(walletPassword, rec, next));
-  await syncHasBackupPhrase();
+  await syncHasBackupPhraseHeld();
 }
 
-async function persistOwnerKeys(password: string, add: VaultData) {
+async function persistBackupPhrase(walletPassword: string, account: { id: string; name: string }, chainId: string, phrase: string, verified = false) {
+  if (!verified) await verifyWalletPassword(walletPassword);
+  return store.withStorageWriteLock(() => persistBackupPhraseHeld(walletPassword, account, chainId, phrase, true));
+}
+
+async function persistOwnerKeysHeld(password: string, add: VaultData) {
   const rec = await store.getOwnerVault();
   const existing = rec ? (await unlockOwnerRecord(password, rec)).data : { accounts: [] };
   const next = await writeOwnerRecord(password, rec, mergeOwnerData(existing, add));
   await store.setOwnerVault(next.index.length ? next : null);
-  await syncHasOwnerKey();
+  await syncHasOwnerKeyHeld();
+}
+
+async function persistOwnerKeys(password: string, add: VaultData) {
+  return store.withStorageWriteLock(() => persistOwnerKeysHeld(password, add));
 }
 
 async function addAccountToWallet(network: NetworkId, chainAccount: any, keys: { role: KeyRole; priv: Uint8Array }[], watchOnly: boolean, walletPassword?: string) {
-  const meta = await ensureAccountLabels();
+  assertWritableImportKeys(keys, watchOnly, walletPassword);
+  if (!watchOnly && keys.some((k) => k.role === 'owner') && walletPassword) await verifyWalletPassword(walletPassword);
+  await ensureAccountLabels();
   const net = NETWORKS[network];
-  const existing = meta.accounts.find((a) => a.id === chainAccount.id && a.network === network);
   const pubs = keys.map((k) => ({ role: k.role, pub: publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix) }));
-  if (!watchOnly) {
-    const ownerKeys = keys.filter((k) => k.role === 'owner');
-    const rest = keys.filter((k) => k.role !== 'owner');
-    if (ownerKeys.length && walletPassword) {
-      const accKeys = ownerKeys.map((k) => ({ role: 'owner' as const, priv: bytesToHex(k.priv), pub: publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix) }));
-      await persistOwnerKeys(walletPassword, { accounts: [{ id: chainAccount.id, name: chainAccount.name, chainId: net.chainId, keys: accKeys }] });
+  let entry!: AccountMeta;
+  await store.withStorageWriteLock(async () => {
+    if (!watchOnly) {
+      const ownerKeys = keys.filter((k) => k.role === 'owner');
+      const rest = keys.filter((k) => k.role !== 'owner');
+      if (ownerKeys.length && walletPassword) {
+        const accKeys = ownerKeys.map((k) => ({ role: 'owner' as const, priv: bytesToHex(k.priv), pub: publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix) }));
+        await persistOwnerKeysHeld(walletPassword, { accounts: [{ id: chainAccount.id, name: chainAccount.name, chainId: net.chainId, keys: accKeys }] });
+      }
+      if (rest.length) {
+        await withVaultHeld(async (data) => {
+          let acc = data.accounts.find((a) => a.id === chainAccount.id && a.chainId === net.chainId);
+          if (!acc) {
+            acc = { id: chainAccount.id, name: chainAccount.name, chainId: net.chainId, keys: [] };
+            data.accounts.push(acc);
+          }
+          for (const k of rest) {
+            const pub = publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix);
+            if (!acc.keys.some((x) => x.pub === pub && x.role === k.role)) acc.keys.push({ role: k.role, priv: bytesToHex(k.priv), pub });
+          }
+          await saveVault(data);
+        });
+      }
     }
-    if (rest.length) {
-      await withVault(async (data) => {
-        let acc = data.accounts.find((a) => a.id === chainAccount.id && a.chainId === net.chainId);
-        if (!acc) {
-          acc = { id: chainAccount.id, name: chainAccount.name, chainId: net.chainId, keys: [] };
-          data.accounts.push(acc);
-        }
-        for (const k of rest) {
-          const pub = publicKeyToString(publicKeyFromPrivate(k.priv), net.prefix);
-          if (!acc.keys.some((x) => x.pub === pub && x.role === k.role)) acc.keys.push({ role: k.role, priv: bytesToHex(k.priv), pub });
-        }
-        await saveVault(data);
-      });
+    const meta = await store.getMeta();
+    const existing = meta.accounts.find((a) => a.id === chainAccount.id && a.network === network);
+    entry = existing ?? { id: chainAccount.id, name: chainAccount.name, network, watchOnly, pubs: [] };
+    entry.watchOnly = existing ? existing.watchOnly && watchOnly : watchOnly;
+    for (const p of pubs) if (!entry.pubs.some((x) => x.pub === p.pub && x.role === p.role)) entry.pubs.push(p);
+    const rec = await store.getOwnerVault();
+    entry.hasOwnerKey = !!rec?.index.some((x) => x.id === entry.id && x.chainId === net.chainId);
+    entry.hasBackupPhrase = hasPhraseIn((await store.getPhraseVault())?.index, entry.id, net.chainId);
+    if (!existing) {
+      entry.label = nextDefaultAccountLabel(meta.accounts.filter((a) => a.network === network).map((a) => a.label));
+      meta.accounts.push(entry);
     }
-  }
-  const entry: AccountMeta = existing ?? { id: chainAccount.id, name: chainAccount.name, network, watchOnly, pubs: [] };
-  entry.watchOnly = existing ? existing.watchOnly && watchOnly : watchOnly;
-  for (const p of pubs) if (!entry.pubs.some((x) => x.pub === p.pub && x.role === p.role)) entry.pubs.push(p);
-  const rec = await store.getOwnerVault();
-  entry.hasOwnerKey = !!rec?.index.some((x) => x.id === entry.id && x.chainId === net.chainId);
-  entry.hasBackupPhrase = hasPhraseIn((await store.getPhraseVault())?.index, entry.id, net.chainId);
-  if (!existing) {
-    entry.label = nextDefaultAccountLabel(meta.accounts.filter((a) => a.network === network).map((a) => a.label));
-    meta.accounts.push(entry);
-  }
-  meta.selected[network] = entry.id;
-  await store.setMeta(meta);
+    meta.selected[network] = entry.id;
+    await store.setMeta(meta);
+  });
   void pokeDapps();
   return entry;
 }
@@ -569,6 +613,7 @@ async function importAccountPassword(name: string, password: string, walletPassw
       for (const r of rolesMatching(acc, pub)) keys.push({ role: r, priv });
     }
     if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('账户名或密码不正确(派生公钥与链上权限不匹配)');
+    if (!requireOwnerKey) assertWritableImportKeys(keys, false, walletPassword);
     if (requireOwnerKey) {
       if (!walletPassword) throw new Error('创建账户需要输入钱包密码以保存 owner 私钥');
       if (!keys.some((k) => k.role === 'owner')) throw new Error('创建账户后未能保存 owner 私钥');
@@ -600,14 +645,19 @@ async function importWif(wif: string, walletPassword?: string) {
     const ids = [...new Set(refs)];
     if (ids.length === 0) throw new Error('该私钥没有关联任何链上账户');
     const accounts = await client(meta.network).getObjects(ids);
-    const added: AccountMeta[] = [];
+    const pending: { acc: any; roles: KeyRole[] }[] = [];
     for (const acc of accounts) {
       if (!acc) continue;
       const roles = rolesMatching(acc, pub);
       if (roles.length === 0) continue;
-      added.push(await addAccountToWallet(meta.network, acc, roles.map((role) => ({ role, priv })), false, walletPassword));
+      pending.push({ acc, roles });
     }
-    if (added.length === 0) throw new Error('该私钥不是任何账户的 owner/active/memo 密钥');
+    if (pending.length === 0) throw new Error('该私钥不是任何账户的 owner/active/memo 密钥');
+    for (const row of pending) assertWritableImportKeys(row.roles.map((role) => ({ role })), false, walletPassword);
+    const added: AccountMeta[] = [];
+    for (const row of pending) {
+      added.push(await addAccountToWallet(meta.network, row.acc, row.roles.map((role) => ({ role, priv })), false, walletPassword));
+    }
     return added;
   } finally {
     wipe(priv);
@@ -665,6 +715,7 @@ async function importBrainKey(phrase: string, accountId: string, walletPassword?
       }
     }
     if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('该助记词与所选账户的权限不匹配');
+    assertWritableImportKeys(keys, false, walletPassword);
     return await addAccountToWallet(meta.network, acc, keys, false, walletPassword);
   } finally {
     for (const k of derived) wipe(k.priv);
@@ -679,32 +730,35 @@ async function addWatchOnly(name: string) {
 }
 
 async function removeAccount(id: string) {
-  const meta = await store.getMeta();
-  const net = NETWORKS[meta.network];
-  await withVault(async (data) => {
-    data.accounts = data.accounts.filter((a) => !(a.id === id && a.chainId === net.chainId));
-    await saveVault(data);
+  await store.withStorageWriteLock(async () => {
+    const meta = await store.getMeta();
+    const net = NETWORKS[meta.network];
+    await withVaultHeld(async (data) => {
+      data.accounts = data.accounts.filter((a) => !(a.id === id && a.chainId === net.chainId));
+      await saveVault(data);
+    });
+    meta.accounts = meta.accounts.filter((a) => !(a.id === id && a.network === meta.network));
+    if (meta.selected[meta.network] === id) delete meta.selected[meta.network];
+    await store.setMeta(meta);
+    // Backup phrase: drop it from the public index now (it can no longer be revealed or re-attached);
+    // the ciphertext entry is pruned the next time the phrase blob is re-encrypted with the password.
+    const prec = await store.getPhraseVault();
+    if (prec && hasPhraseIn(prec.index, id, net.chainId)) {
+      await store.setPhraseVault({ ...prec, index: prec.index.filter((x) => !(x.id === id && x.chainId === net.chainId)) });
+    }
   });
-  meta.accounts = meta.accounts.filter((a) => !(a.id === id && a.network === meta.network));
-  if (meta.selected[meta.network] === id) delete meta.selected[meta.network];
-  await store.setMeta(meta);
   void pokeDapps();
-  // Backup phrase: drop it from the public index now (it can no longer be revealed or re-attached);
-  // the ciphertext entry is pruned the next time the phrase blob is re-encrypted with the password.
-  const prec = await store.getPhraseVault();
-  if (prec && hasPhraseIn(prec.index, id, net.chainId)) {
-    await store.setPhraseVault({ ...prec, index: prec.index.filter((x) => !(x.id === id && x.chainId === net.chainId)) });
-  }
 }
 
 // ---------------- account extras: rename, contacts, password, keys, registration ----------------
 async function renameAccount(id: string, label: string) {
-  const meta = await ensureAccountLabels();
-  const acc = meta.accounts.find((a) => a.id === id && a.network === meta.network);
-  if (!acc) throw new Error('账户不存在');
-  const others = meta.accounts.filter((a) => a.network === meta.network && a.id !== id).map((a) => a.label);
-  acc.label = resolveAccountLabel(label, others);
-  await store.setMeta(meta);
+  await ensureAccountLabels();
+  await store.mutateMeta((latest) => {
+    const hit = latest.accounts.find((a) => a.id === id && a.network === latest.network);
+    if (!hit) throw new Error('账户不存在');
+    const rest = latest.accounts.filter((a) => a.network === latest.network && a.id !== id).map((a) => a.label);
+    hit.label = resolveAccountLabel(label, rest);
+  });
 }
 
 async function saveContact(c: Contact, original?: string) {
@@ -723,67 +777,75 @@ async function saveContact(c: Contact, original?: string) {
 
 async function changePassword(oldPassword: string, newPassword: string) {
   validatePassword(newPassword);
-  const blob = await store.getVaultBlob();
-  if (!blob) throw new Error('钱包未创建');
-  const { key: oldKey, data } = await unlockVault(oldPassword, blob); // throws '密码错误'
-  wipe(oldKey);
-  const rec = await store.getOwnerVault();
-  let ownerData: VaultData | null = null;
-  if (rec) ownerData = (await unlockOwnerRecord(oldPassword, rec)).data;
-  const phraseRec = await store.getPhraseVault();
-  const nextPhraseRec = phraseRec ? await rekeyPhraseRecord(oldPassword, newPassword, phraseRec) : null;
-  const { blob: nb, key } = await createVault(newPassword, data);
-  await store.setVaultBlob(nb);
-  if (ownerData) await store.setOwnerVault(await createOwnerRecord(newPassword, ownerData));
-  if (phraseRec) await store.setPhraseVault(nextPhraseRec);
-  const rekeys = await store.getPendingRekeys();
-  if (rekeys.length) {
-    const nextRekeys = [];
-    for (const job of rekeys) {
-      if (!job.phraseRecord) { nextRekeys.push(job); continue; }
-      const data = await unlockPhraseRecord(oldPassword, job.phraseRecord);
-      nextRekeys.push({ ...job, phraseRecord: await createPhraseRecord(newPassword, data) });
-    }
-    await store.setPendingRekeys(nextRekeys);
-  }
-  await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
-  wipe(key);
+  await withPasswordAttempt(async () => {
+    await store.withStorageWriteLock(async () => {
+      const blob = await store.getVaultBlob();
+      if (!blob) throw new Error('钱包未创建');
+      const { key: oldKey, data } = await unlockVault(oldPassword, blob); // throws '密码错误'
+      wipe(oldKey);
+      const rec = await store.getOwnerVault();
+      let ownerData: VaultData | null = null;
+      if (rec) ownerData = (await unlockOwnerRecord(oldPassword, rec)).data;
+      const phraseRec = await store.getPhraseVault();
+      const nextPhraseRec = phraseRec ? await rekeyPhraseRecord(oldPassword, newPassword, phraseRec) : null;
+      const { blob: nb, key } = await createVault(newPassword, data);
+      await store.setVaultBlob(nb);
+      if (ownerData) await store.setOwnerVault(await createOwnerRecord(newPassword, ownerData));
+      if (phraseRec) await store.setPhraseVault(nextPhraseRec);
+      const rekeys = await store.getPendingRekeys();
+      if (rekeys.length) {
+        const nextRekeys = [];
+        for (const job of rekeys) {
+          if (!job.phraseRecord) { nextRekeys.push(job); continue; }
+          const phraseData = await unlockPhraseRecord(oldPassword, job.phraseRecord);
+          nextRekeys.push({ ...job, phraseRecord: await createPhraseRecord(newPassword, phraseData) });
+        }
+        await store.setPendingRekeys(nextRekeys);
+      }
+      await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
+      wipe(key);
+    });
+  });
   await armAutoLock();
 }
 
 async function verifyWalletPassword(password: string): Promise<true> {
-  const blob = await store.getVaultBlob();
-  if (!blob) throw new Error('钱包未创建');
-  const { key } = await unlockVault(password, blob);
-  wipe(key);
-  return true;
+  return withPasswordAttempt(async () => {
+    const blob = await store.getVaultBlob();
+    if (!blob) throw new Error('钱包未创建');
+    const { key } = await unlockVault(password, blob);
+    wipe(key);
+    return true as const;
+  });
 }
 
 async function revealKeys(accountId: string, password: string): Promise<RevealedKey[]> {
-  const blob = await store.getVaultBlob();
-  if (!blob) throw new Error('钱包未创建');
-  const meta = await store.getMeta();
-  const net = NETWORKS[meta.network];
-  const { key, data } = await unlockVault(password, blob); // password re-check every time
-  wipe(key);
-  const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
-  const keys = [...(acc?.keys ?? [])];
-  const rec = await store.getOwnerVault();
-  if (rec) {
-    const od = await unlockOwnerRecord(password, rec);
-    keys.push(...ownerKeysFor(od.data, accountId, net.chainId));
-  }
-  if (!keys.length) throw new Error('该账户没有保存私钥(观察账户)');
-  return keys.map((k) => {
-    const priv = hexToBytes(k.priv);
-    try {
-      let pub: string;
-      try { pub = publicKeyToString(publicKeyFromPrivate(priv), net.prefix); }
-      catch { throw new Error('保存的私钥无法推导出公钥'); }
-      return { role: k.role, pub, wif: privateKeyToWif(priv) };
-    } finally {
-      wipe(priv);
+  return withPasswordAttempt(async () => {
+    const blob = await store.getVaultBlob();
+    if (!blob) throw new Error('钱包未创建');
+    const meta = await store.getMeta();
+    const net = NETWORKS[meta.network];
+    const { key, data } = await unlockVault(password, blob); // password re-check every time
+    wipe(key);
+    const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
+    const keys = [...(acc?.keys ?? [])];
+    const rec = await store.getOwnerVault();
+    if (rec) {
+      const od = await unlockOwnerRecord(password, rec);
+      keys.push(...ownerKeysFor(od.data, accountId, net.chainId));
     }
+    if (!keys.length) throw new Error('该账户没有保存私钥(观察账户)');
+    return keys.map((k) => {
+      const priv = hexToBytes(k.priv);
+      try {
+        let pub: string;
+        try { pub = publicKeyToString(publicKeyFromPrivate(priv), net.prefix); }
+        catch { throw new Error('保存的私钥无法推导出公钥'); }
+        return { role: k.role, pub, wif: privateKeyToWif(priv) };
+      } finally {
+        wipe(priv);
+      }
+    });
   });
 }
 
@@ -800,19 +862,21 @@ async function revealBackupPhrase(accountId: string, password: string): Promise<
 
 async function removeOwnerKey(accountId: string, password: string) {
   await verifyWalletPassword(password);
-  const meta = await store.getMeta();
-  const net = NETWORKS[meta.network];
-  const rec = await store.getOwnerVault();
-  if (!rec) throw new Error('没有单独保存的 owner 私钥');
-  const od = await unlockOwnerRecord(password, rec);
-  const nextData = removeOwnerFromData(od.data, accountId, net.chainId);
-  if (nextData.accounts.length === od.data.accounts.length) throw new Error('该账户没有保存 owner 私钥');
-  const next = await writeOwnerRecord(password, rec, nextData);
-  await store.setOwnerVault(next.index.length ? next : null);
-  const acc = meta.accounts.find((a) => a.id === accountId && a.network === meta.network);
-  if (acc) acc.pubs = acc.pubs.filter((p) => p.role !== 'owner');
-  await store.setMeta(meta);
-  await syncHasOwnerKey();
+  await store.withStorageWriteLock(async () => {
+    const meta = await store.getMeta();
+    const net = NETWORKS[meta.network];
+    const rec = await store.getOwnerVault();
+    if (!rec) throw new Error('没有单独保存的 owner 私钥');
+    const od = await unlockOwnerRecord(password, rec);
+    const nextData = removeOwnerFromData(od.data, accountId, net.chainId);
+    if (nextData.accounts.length === od.data.accounts.length) throw new Error('该账户没有保存 owner 私钥');
+    const next = await writeOwnerRecord(password, rec, nextData);
+    await store.setOwnerVault(next.index.length ? next : null);
+    const acc = meta.accounts.find((a) => a.id === accountId && a.network === meta.network);
+    if (acc) acc.pubs = acc.pubs.filter((p) => p.role !== 'owner');
+    await store.setMeta(meta);
+    await syncHasOwnerKeyHeld();
+  });
   return getState();
 }
 
@@ -3380,74 +3444,78 @@ async function previewAccountRekey(req: Extract<UiRequest, { type: 'previewAccou
 }
 
 async function storeReplacementKeys(accountId: string, keys: ReplacementKeys, walletPassword: string, n: NetworkId) {
-  const meta = await store.getMeta();
-  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
-  if (!acct) throw new Error('账户不在本钱包中');
-  const net = NETWORKS[n];
-  await persistOwnerKeys(walletPassword, {
-    accounts: [{
-      id: acct.id, name: acct.name, chainId: net.chainId,
-      keys: [{ role: 'owner', priv: bytesToHex(keys.owner.priv), pub: keys.owner.pub }],
-    }],
-  });
-  await withVault(async (data) => {
-    let acc = data.accounts.find((a) => a.id === acct.id && a.chainId === net.chainId);
-    if (!acc) {
-      acc = { id: acct.id, name: acct.name, chainId: net.chainId, keys: [] };
-      data.accounts.push(acc);
-    }
-    for (const k of [keys.active, keys.memo]) {
-      if (!acc.keys.some((x) => x.pub === k.pub && x.role === k.role)) {
-        acc.keys.push({ role: k.role, priv: bytesToHex(k.priv), pub: k.pub });
+  await store.withStorageWriteLock(async () => {
+    const meta = await store.getMeta();
+    const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+    if (!acct) throw new Error('账户不在本钱包中');
+    const net = NETWORKS[n];
+    await persistOwnerKeysHeld(walletPassword, {
+      accounts: [{
+        id: acct.id, name: acct.name, chainId: net.chainId,
+        keys: [{ role: 'owner', priv: bytesToHex(keys.owner.priv), pub: keys.owner.pub }],
+      }],
+    });
+    await withVaultHeld(async (data) => {
+      let acc = data.accounts.find((a) => a.id === acct.id && a.chainId === net.chainId);
+      if (!acc) {
+        acc = { id: acct.id, name: acct.name, chainId: net.chainId, keys: [] };
+        data.accounts.push(acc);
       }
+      for (const k of [keys.active, keys.memo]) {
+        if (!acc.keys.some((x) => x.pub === k.pub && x.role === k.role)) {
+          acc.keys.push({ role: k.role, priv: bytesToHex(k.priv), pub: k.pub });
+        }
+      }
+      await saveVault(data);
+    });
+    // Keep the old pubs until the chain confirms the update. Add the new ones so signing can use them.
+    const meta2 = await store.getMeta();
+    const entry = meta2.accounts.find((a) => a.id === accountId && a.network === n);
+    if (entry) {
+      for (const p of [
+        { role: 'owner' as const, pub: keys.owner.pub },
+        { role: 'active' as const, pub: keys.active.pub },
+        { role: 'memo' as const, pub: keys.memo.pub },
+      ]) {
+        if (!entry.pubs.some((x) => x.role === p.role && x.pub === p.pub)) entry.pubs.push(p);
+      }
+      await store.setMeta(meta2);
     }
-    await saveVault(data);
   });
-  // Keep the old pubs until the chain confirms the update. Add the new ones so signing can use them.
-  const meta2 = await store.getMeta();
-  const entry = meta2.accounts.find((a) => a.id === accountId && a.network === n);
-  if (entry) {
-    for (const p of [
-      { role: 'owner' as const, pub: keys.owner.pub },
-      { role: 'active' as const, pub: keys.active.pub },
-      { role: 'memo' as const, pub: keys.memo.pub },
-    ]) {
-      if (!entry.pubs.some((x) => x.role === p.role && x.pub === p.pub)) entry.pubs.push(p);
-    }
-    await store.setMeta(meta2);
-  }
 }
 
 async function pruneAccountKeys(accountId: string, keep: { owner: string; active: string; memo: string }, walletPassword: string | null, n: NetworkId) {
-  const meta = await store.getMeta();
-  const net = NETWORKS[n];
-  const rec = await store.getOwnerVault();
-  if (rec && walletPassword) {
-    const od = await unlockOwnerRecord(walletPassword, rec);
-    const accounts = od.data.accounts.map((a) => {
-      if (a.id !== accountId || a.chainId !== net.chainId) return a;
-      return { ...a, keys: a.keys.filter((k) => k.role === 'owner' && k.pub === keep.owner) };
-    }).filter((a) => a.keys.length > 0);
-    const next = await writeOwnerRecord(walletPassword, rec, { accounts });
-    await store.setOwnerVault(next.index.length ? next : null);
-  }
-  if (await isUnlocked()) {
-    await withVault(async (data) => {
-      const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
-      if (acc) acc.keys = acc.keys.filter((k) => (k.role === 'active' && k.pub === keep.active) || (k.role === 'memo' && k.pub === keep.memo));
-      await saveVault(data);
-    });
-  }
-  const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
-  if (acct) {
-    acct.pubs = [
-      { role: 'owner', pub: keep.owner },
-      { role: 'active', pub: keep.active },
-      { role: 'memo', pub: keep.memo },
-    ];
-    await store.setMeta(meta);
-  }
-  await syncHasOwnerKey();
+  await store.withStorageWriteLock(async () => {
+    const meta = await store.getMeta();
+    const net = NETWORKS[n];
+    const rec = await store.getOwnerVault();
+    if (rec && walletPassword) {
+      const od = await unlockOwnerRecord(walletPassword, rec);
+      const accounts = od.data.accounts.map((a) => {
+        if (a.id !== accountId || a.chainId !== net.chainId) return a;
+        return { ...a, keys: a.keys.filter((k) => k.role === 'owner' && k.pub === keep.owner) };
+      }).filter((a) => a.keys.length > 0);
+      const next = await writeOwnerRecord(walletPassword, rec, { accounts });
+      await store.setOwnerVault(next.index.length ? next : null);
+    }
+    if (await isUnlocked()) {
+      await withVaultHeld(async (data) => {
+        const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
+        if (acc) acc.keys = acc.keys.filter((k) => (k.role === 'active' && k.pub === keep.active) || (k.role === 'memo' && k.pub === keep.memo));
+        await saveVault(data);
+      });
+    }
+    const acct = meta.accounts.find((a) => a.id === accountId && a.network === n);
+    if (acct) {
+      acct.pubs = [
+        { role: 'owner', pub: keep.owner },
+        { role: 'active', pub: keep.active },
+        { role: 'memo', pub: keep.memo },
+      ];
+      await store.setMeta(meta);
+    }
+    await syncHasOwnerKeyHeld();
+  });
 }
 
 async function rememberPendingRekey(job: store.PendingRekey) {
@@ -3505,11 +3573,13 @@ async function updateBackupPhraseAfterRekey(account: { id: string; name: string 
     await persistBackupPhrase(walletPassword, account, chainId, phrase, true);
     return;
   }
-  const { rec, data } = await readPhraseData(walletPassword);
-  if (!rec || !hasPhraseIn(rec.index, account.id, chainId)) return;
-  const next = removePhraseFromData(data, account.id, chainId);
-  await store.setPhraseVault(await writePhraseRecord(walletPassword, rec, next));
-  await syncHasBackupPhrase();
+  await store.withStorageWriteLock(async () => {
+    const { rec, data } = await readPhraseData(walletPassword);
+    if (!rec || !hasPhraseIn(rec.index, account.id, chainId)) return;
+    const next = removePhraseFromData(data, account.id, chainId);
+    await store.setPhraseVault(await writePhraseRecord(walletPassword, rec, next));
+    await syncHasBackupPhraseHeld();
+  });
 }
 
 async function executeAccountRekey(req: Extract<UiRequest, { type: 'executeAccountRekey' }>): Promise<{ txid: string }> {
@@ -3810,9 +3880,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       if (autoLockMinutes !== undefined) {
         const m = Number(autoLockMinutes);
         if (!(Number.isInteger(m) && m >= 1 && m <= 240)) throw new Error('自动锁定时间需在 1~240 分钟');
-        const meta = await store.getMeta();
-        meta.autoLockMinutes = m;
-        await store.setMeta(meta);
+        await store.mutateMeta((meta) => { meta.autoLockMinutes = m; });
         await armAutoLock();
       }
       const s = await ensureSettings();
@@ -3850,12 +3918,14 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     case 'getState':
       return getState();
     case 'createWallet': {
-      if (await store.getVaultBlob()) throw new Error('钱包已存在');
       validatePassword(req.password);
-      const { blob, key } = await createVault(req.password, { accounts: [] });
-      await store.setVaultBlob(blob);
-      await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
-      wipe(key);
+      await store.withStorageWriteLock(async () => {
+        if (await store.getVaultBlob()) throw new Error('钱包已存在');
+        const { blob, key } = await createVault(req.password, { accounts: [] });
+        await store.setVaultBlob(blob);
+        await store.setSessionKey(key, store.lockDeadlineFor((await store.getMeta()).autoLockMinutes));
+        wipe(key);
+      });
       await armAutoLock();
       return getState();
     }
@@ -3872,9 +3942,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return getState();
     case 'setNetwork': {
       if (!NETWORKS[req.network]) throw new Error('unknown network');
-      const meta = await store.getMeta();
-      meta.network = req.network;
-      await store.setMeta(meta);
+      await store.mutateMeta((meta) => { meta.network = req.network; });
       broadcastToDapps({ event: 'chainChanged', data: { chainId: NETWORKS[req.network].chainId, network: req.network } });
       void pokeDapps(); // permissions are per network, so the visible accounts change too
       void runAlertScan();
@@ -3883,17 +3951,15 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     case 'setAutoLock': {
       const m = Math.floor(req.minutes);
       if (!(m >= 1 && m <= 240)) throw new Error('自动锁定时间需在 1~240 分钟');
-      const meta = await store.getMeta();
-      meta.autoLockMinutes = m;
-      await store.setMeta(meta);
+      await store.mutateMeta((meta) => { meta.autoLockMinutes = m; });
       await armAutoLock();
       return getState();
     }
     case 'selectAccount': {
-      const meta = await store.getMeta();
-      if (!meta.accounts.some((a) => a.id === req.id && a.network === meta.network)) throw new Error('账户不存在');
-      meta.selected[meta.network] = req.id;
-      await store.setMeta(meta);
+      const meta = await store.mutateMeta((m) => {
+        if (!m.accounts.some((a) => a.id === req.id && a.network === m.network)) throw new Error('账户不存在');
+        m.selected[m.network] = req.id;
+      });
       // remember the new account as "last used" for every site it is granted to; sites that were not
       // granted it keep what they had
       const perms0 = await store.getPermissions();
@@ -4147,6 +4213,19 @@ async function handleUi(req: UiRequest): Promise<unknown> {
 }
 
 chrome.runtime.onMessage.addListener((req: UiRequest, sender, sendResponse: (r: UiResponse) => void) => {
+  // Read-only language/theme for content scripts. Does not renew the auto-lock timer.
+  if (req && (req as { type?: string }).type === CONTENT_SETTINGS_TYPE) {
+    if (sender.id !== chrome.runtime.id) {
+      sendResponse({ ok: false, error: 'forbidden' });
+      return false;
+    }
+    void ensureSettings().then((s) => {
+      sendResponse({ ok: true, result: contentSettingsView(s.preferences) });
+    }, () => {
+      sendResponse({ ok: true, result: contentSettingsView(undefined) });
+    });
+    return true;
+  }
   if (!isExtensionPage(sender)) {
     sendResponse({ ok: false, error: 'forbidden' });
     return false;
@@ -4574,8 +4653,7 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       if (!hit) throw new Error('账户未授权给此站点');
       const current = await store.getMeta();
       if (current.selected[n] !== hit.id) {
-        current.selected[n] = hit.id;
-        await store.setMeta(current);
+        await store.mutateMeta((meta) => { meta.selected[n] = hit.id; });
         void pokeDapps();
       }
       await openHomeTab('#/settings/rekey');
