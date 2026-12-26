@@ -25,12 +25,16 @@ import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 const id = new URLSearchParams(location.search).get('id') ?? '';
 const RISK_LABEL_EN: Record<string, string> = { normal: 'Normal', caution: 'Caution', high: 'High' };
 
+/** 结果已经回到 dApp。确认窗立刻关掉；若浏览器拦住 window.close，后台会再关一次。 */
+function closeApprovalUi() {
+  window.close();
+}
+
 function App() {
   const t = useT();
   const { lang } = usePrefs();
   const [view, setView] = useState<ApprovalView | null>(null);
   const [state, setState] = useState<WalletState | null>(null);
-  const [done, setDone] = useState<string | null>(null);
   const { busy, error, run } = useAsync();
   const load = async () => {
     setState(await send({ type: 'getState' }));
@@ -45,36 +49,32 @@ function App() {
     document.title = t('小熊钱包 - 确认', 'CubWallet - Confirm');
   }, [lang, t]);
 
-  if (done) return <div className="page"><h1>{t('完成', 'Done')}</h1><div className="ok" data-testid="done">{done}</div><button onClick={() => window.close()}>{t('关闭', 'Close')}</button></div>;
-  if (error && !view) return <div className="page"><ErrorBox error={error} /><button onClick={() => window.close()}>{t('关闭', 'Close')}</button></div>;
+  if (error && !view) return <div className="page"><ErrorBox error={error} /><button onClick={() => closeApprovalUi()}>{t('关闭', 'Close')}</button></div>;
   if (!view || !state) return <div className="center">{t('加载中…', 'Loading…')}</div>;
   if (!state.unlocked) return <UnlockInline onDone={() => void run(load)} origin={view.origin} />;
 
-  const reject = () => run(async () => { await send({ type: 'resolveApproval', id, approved: false }); window.close(); });
+  const reject = () => run(async () => { await send({ type: 'resolveApproval', id, approved: false }); closeApprovalUi(); });
   return (
     <div className="approval-page">
       {view.kind === 'connect' ? (
         <Connect view={view} busy={busy} onApprove={(ids) => run(async () => {
           await send({ type: 'resolveApproval', id, approved: true, accountIds: ids });
-          setDone(t('已授权连接', 'Connected'));
-          setTimeout(() => window.close(), 1200);
+          closeApprovalUi();
         })} onReject={reject} />
       ) : view.kind === 'memo' ? (
         <MemoCrypt view={view} busy={busy} onApprove={() => run(async () => {
           await send({ type: 'resolveApproval', id, approved: true });
-          setDone(t('已完成备注加解密', 'Memo cryptography finished'));
+          closeApprovalUi();
         })} onReject={reject} />
       ) : view.kind === 'message' ? (
         <SignMessage view={view} busy={busy} onApprove={() => run(async () => {
           await send({ type: 'resolveApproval', id, approved: true });
-          setDone(t('消息已签名', 'Message signed'));
+          closeApprovalUi();
         })} onReject={reject} />
       ) : (
         <Sign view={view} busy={busy} onApprove={(extra) => run(async () => {
-          const r = await send<{ txid: string; broadcasted: boolean }>({ type: 'resolveApproval', id, approved: true, ownerPassword: extra?.ownerPassword, confirmName: extra?.confirmName });
-          setDone(r.broadcasted
-            ? t(`交易已广播,txid: ${r.txid}`, `Broadcasted, txid: ${r.txid}`)
-            : t(`已签名(未广播),txid: ${r.txid}`, `Signed (not broadcast), txid: ${r.txid}`));
+          await send({ type: 'resolveApproval', id, approved: true, ownerPassword: extra?.ownerPassword, confirmName: extra?.confirmName });
+          closeApprovalUi();
         })} onReject={reject} />
       )}
       <ErrorBox error={error} />
