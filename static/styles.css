@@ -923,7 +923,18 @@ html.is-scrolling .os-thumb { opacity: 1; transition-duration: .1s; }
 .popover.site-popover { left: 12px; right: 12px; top: 100%; margin-top: 4px; min-width: 0; }
 .site-pop-body { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
 .site-pop-body p { margin: 0; }
+.site-pop-actions { width: 100%; flex-direction: column; align-items: stretch; }
+.site-pop-actions > button { flex: none; width: 100%; }
 .site-legend { display: flex; align-items: center; gap: 6px; }
+.list li.perm-site { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.perm-site-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; width: 100%; min-width: 0; }
+.perm-active { display: inline-flex; align-items: center; gap: 6px; }
+.perm-connect-current, .perm-revoke { align-self: flex-start; }
+.perm-accounts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.perm-accounts li { display: block; padding: 4px 0; border: 0; }
+.perm-accounts label { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; }
+.perm-accounts .grow { min-width: 0; word-break: break-word; }
+.perm-account-hint { margin: 0; }
 
 .picker { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .pick-list { list-style: none; margin: 0; padding: 0; max-height: 180px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }

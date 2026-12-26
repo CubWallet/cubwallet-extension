@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { renderSVG } from 'uqr';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { Avatar, CopyChip, Icon, IconButton, PageHeader } from './kit';
 import { ConnDot } from './site-status';
 import { networkTitle, type NetworkId } from '../lib/networks';
+import { connectCandidates, type Permissions } from '../lib/dapp-accounts';
 import type { AssetDetails, Contact, NameCheck, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { headerPrimaryName, parseReceiveRouteArg, receiveAssetNote } from './product-copy';
@@ -87,25 +88,77 @@ export function ContactsScreen({ nav }: { nav: Nav }) {
   );
 }
 
-export function PermissionsScreen({ nav, state }: { nav: Nav; state?: WalletState }) {
+export function PermissionsScreen({ nav, state, focusOrigin }: { nav: Nav; state?: WalletState; focusOrigin?: string }) {
   const t = useT();
   const { lang } = usePrefs();
-  const [perms, setPerms] = useState<Record<string, Record<string, string[]>> | null>(null);
-  const { error, run } = useAsync();
+  const [perms, setPerms] = useState<Permissions | null>(null);
+  const { busy, error, run } = useAsync();
+  const focusRef = useRef<HTMLLIElement | null>(null);
   useEffect(() => { void run(async () => setPerms(await send({ type: 'listPermissions' }))); }, []);
+  useEffect(() => {
+    if (!focusOrigin || !perms) return;
+    focusRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [focusOrigin, perms]);
+  const networkAccounts = state
+    ? connectCandidates(state.accounts.filter((a) => a.network === state.network), state.selectedAccountId)
+    : [];
+  const setAccount = (origin: string, accountId: string, connected: boolean) => run(async () => {
+    setPerms(await send({ type: 'setSiteAccount', origin, accountId, connected }));
+  });
   return (
     <div className="screen" data-testid="permissions">
       <PageHeader title={t('已连接站点', 'Connected sites')} hint={t('这些网站可以读取你授权的账户名并请求签名（每笔交易仍需你确认）。', 'These sites can see the accounts you approved and request signatures (every transaction still needs your approval).')} onBack={nav.back} />
       <div className="screen-body">
         {perms && Object.keys(perms).length === 0 ? <div className="empty"><Icon name="shield" size={28} /><p>{t('没有已连接的站点', 'No connected sites')}</p></div> : null}
         <ul className="list">
-          {Object.entries(perms ?? {}).map(([origin, nets]) => (
-            <li key={origin} data-testid="perm-row">
-              <span className="grow"><b className="break">{origin}</b><span className="menu-sub">{Object.entries(nets).map(([n, ids]) => `${networkTitle(n as NetworkId, lang)}: ${ids.map((id) => (n === state?.network ? state.accounts.find((a) => a.id === id)?.name : undefined) ?? t('已授权账户', 'Approved account')).join(', ')}`).join(' · ')}</span>
-                {state ? <span className="small" data-testid="perm-active">{(nets[state.network] ?? []).includes(state.selectedAccountId ?? '') ? <><ConnDot on /> {t('当前账户已连接', 'Current account connected')}</> : (nets[state.network] ?? []).length ? <><ConnDot on={false} /> {t('当前账户未连接', 'Current account not connected')}</> : null}</span> : null}</span>
-              <button className="small-btn danger" data-testid="perm-revoke" onClick={() => void run(async () => setPerms(await send({ type: 'revokePermission', origin })))}>{t('断开', 'Disconnect')}</button>
-            </li>
-          ))}
+          {Object.entries(perms ?? {}).map(([origin, nets]) => {
+            const granted = state ? (nets[state.network] ?? []) : [];
+            const currentId = state?.selectedAccountId ?? '';
+            const currentConnected = !!currentId && granted.includes(currentId);
+            const otherNets = Object.entries(nets).filter(([n]) => n !== state?.network);
+            const focused = !!focusOrigin && origin === focusOrigin;
+            return (
+              <li key={origin} className={`perm-site${focused ? ' sel' : ''}`} data-testid="perm-row" data-origin={origin} ref={focused ? focusRef : undefined}>
+                <div className="perm-site-head">
+                  <b className="break">{origin}</b>
+                  {state ? (
+                    <span className="small perm-active" data-testid="perm-active">
+                      {currentConnected
+                        ? <><ConnDot on /> {t('当前账户已连接', 'Current account connected')}</>
+                        : granted.length
+                          ? <><ConnDot on={false} /> {t('当前账户未连接', 'Current account not connected')}</>
+                          : <span className="muted">{t('当前网络尚未授权账户', 'No accounts approved on this network')}</span>}
+                    </span>
+                  ) : null}
+                </div>
+                {state && granted.length > 0 && !currentConnected && currentId ? (
+                  <button type="button" className="primary small-btn perm-connect-current" data-testid="perm-connect-current" disabled={busy} onClick={() => void setAccount(origin, currentId, true)}>{t('连接当前账户', 'Connect current account')}</button>
+                ) : null}
+                {state && granted.length > 0 ? (
+                  <>
+                    <div className="small muted">{t('当前网络账户', 'Accounts on this network')}</div>
+                    <ul className="perm-accounts" data-testid="perm-accounts">
+                      {networkAccounts.map((a) => {
+                        const on = granted.includes(a.id);
+                        const primary = headerPrimaryName(a);
+                        return (
+                          <li key={a.id}>
+                            <label>
+                              <input type="checkbox" data-testid="perm-account" data-account={a.id} checked={on} disabled={busy} onChange={(e) => void setAccount(origin, a.id, e.target.checked)} />
+                              <span className="grow">{primary}{primary !== a.name ? <span className="menu-sub"> {a.name}</span> : null}{a.watchOnly ? <span className="muted small">{t(' 观察', ' watch-only')}</span> : null}</span>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <p className="small muted perm-account-hint">{t('取消全部勾选后，该网站在当前网络的授权会被撤销。', 'Unchecking every account revokes this site on the current network.')}</p>
+                  </>
+                ) : null}
+                {otherNets.length ? <span className="menu-sub">{otherNets.map(([n, ids]) => `${networkTitle(n as NetworkId, lang)}: ${ids.map((id) => state?.accounts.find((a) => a.id === id)?.name ?? t('已授权账户', 'Approved account')).join(', ')}`).join(' · ')}</span> : null}
+                <button className="small-btn danger perm-revoke" data-testid="perm-revoke" disabled={busy} onClick={() => void run(async () => setPerms(await send({ type: 'revokePermission', origin })))}>{t('断开', 'Disconnect')}</button>
+              </li>
+            );
+          })}
         </ul>
         <ErrorBox error={error} />
       </div>

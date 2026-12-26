@@ -4,6 +4,7 @@ import { usePrefs, useT } from './prefs';
 import { siteFollowNote } from './product-copy';
 import { siteAccess, type Permissions, type SiteAccess } from '../lib/dapp-accounts';
 import type { WalletState } from '../lib/messages';
+import type { Nav } from './nav';
 import { LAST_WEB_TAB_KEY, orderedWebTabIds, type TabCandidate } from './full-site';
 
 async function askOrigin(tabId: number): Promise<string | null> {
@@ -91,7 +92,7 @@ export function WithConnDot({ site, accountId, children }: { site: SiteView; acc
 }
 
 /** Connect or disconnect the current account. Opened from the header avatar dot, not a second header line. */
-export function SiteConnectPanel({ state, site, onClose }: { state: WalletState; site: SiteView; onClose: () => void }) {
+export function SiteConnectPanel({ state, site, nav, onClose }: { state: WalletState; site: SiteView; nav: Nav; onClose: () => void }) {
   const t = useT();
   const { lang } = usePrefs();
   const { busy, error, run } = useAsync();
@@ -103,6 +104,7 @@ export function SiteConnectPanel({ state, site, onClose }: { state: WalletState;
     await site.reload();
     onClose();
   });
+  const manage = () => { onClose(); nav.go('permissions', site.origin!); };
   return (
     <div className="popover site-popover" data-testid="site-popover">
       <div className="site-pop-body">
@@ -114,8 +116,11 @@ export function SiteConnectPanel({ state, site, onClose }: { state: WalletState;
               ? t(`账户 ${account.name} 没有连接此站点。网页仍然只能看到你之前授权的账户。`, `${account.name} is not connected to this site. The page still only sees the accounts you connected before.`)
               : t('此站点尚未连接。请在网页里点击「连接钱包」。', 'This site is not connected. Use the site’s connect button.')}
         </p>
-        {site.access === 'other' ? <button type="button" className="primary small-btn" data-testid="site-connect" disabled={busy} onClick={() => void set(true)}>{t(`连接 ${account.name}`, `Connect ${account.name}`)}</button> : null}
-        {on ? <button type="button" className="small-btn danger" data-testid="site-disconnect" disabled={busy} onClick={() => void set(false)}>{t(`断开 ${account.name}`, `Disconnect ${account.name}`)}</button> : null}
+        <div className="row wrap site-pop-actions">
+          {site.access === 'other' ? <button type="button" className="primary small-btn" data-testid="site-connect" disabled={busy} onClick={() => void set(true)}>{t('连接当前账户', 'Connect current account')}</button> : null}
+          {on ? <button type="button" className="small-btn danger" data-testid="site-disconnect" disabled={busy} onClick={() => void set(false)}>{t(`断开 ${account.name}`, `Disconnect ${account.name}`)}</button> : null}
+          {site.access !== 'none' ? <button type="button" className="small-btn" data-testid="site-manage" disabled={busy} onClick={manage}>{t('管理账户授权', 'Manage account access')}</button> : null}
+        </div>
         <ErrorBox error={error} />
       </div>
     </div>
