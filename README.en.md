@@ -56,7 +56,7 @@ Please do not open a public issue for vulnerabilities. Report them privately thr
 
 ### Chrome
 
-1. Download `cubwallet-chrome-<version>.zip` (for example `cubwallet-chrome-0.78.0.zip`) from [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) and unzip it (`manifest.json` should be at the zip root). You can verify the zip against `SHA256SUMS` from the same release: put the zip and `SHA256SUMS` in one directory and run `sha256sum -c SHA256SUMS`.
+1. Download `cubwallet-chrome-<version>.zip` (for example `cubwallet-chrome-0.79.0.zip`) from [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest) and unzip it (`manifest.json` should be at the zip root). You can verify the zip against `SHA256SUMS` from the same release: put the zip and `SHA256SUMS` in one directory and run `sha256sum -c SHA256SUMS`.
 2. Open `chrome://extensions` and enable Developer mode.
 3. Click “Load unpacked” and select the unzipped folder.
 4. A first-time install opens the create / import wallet page.
@@ -65,7 +65,7 @@ The extension ID is fixed by the public key in the manifest: `fcbagonpcgehhmhffl
 
 ### Firefox
 
-Firefox uses a separate package, `cubwallet-firefox-<version>.zip` (for example `cubwallet-firefox-0.78.0.zip`; desktop Firefox 128 or later), with the same wallet features as the Chrome build. The package is not signed by Mozilla and is not listed on addons.mozilla.org (AMO), so regular Firefox can only load it temporarily:
+Firefox uses a separate package, `cubwallet-firefox-<version>.zip` (for example `cubwallet-firefox-0.79.0.zip`; desktop Firefox 128 or later), with the same wallet features as the Chrome build. The package is not signed by Mozilla and is not listed on addons.mozilla.org (AMO), so regular Firefox can only load it temporarily:
 
 1. Download `cubwallet-firefox-<version>.zip` from [Releases](https://github.com/CubWallet/cubwallet-extension/releases/latest). No need to unzip it. The same `SHA256SUMS` file covers this zip.
 2. Open `about:debugging#/runtime/this-firefox` in Firefox.
