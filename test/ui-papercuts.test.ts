@@ -35,6 +35,7 @@ describe('home header account name', () => {
     const panel = read('src/ui/site-status.tsx');
     expect(panel).toContain('data-testid="site-connect"');
     expect(panel).toContain('data-testid="site-disconnect"');
+    expect(panel).toContain('data-testid="site-manage"');
     expect(panel).not.toContain('site-chip-text');
   });
 });

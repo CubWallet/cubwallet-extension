@@ -78,7 +78,7 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
       </div>
       {drawer && <Drawer state={state} nav={nav} full={full} onClose={() => setDrawer(false)} />}
       </div>
-      {siteOpen && account && site.origin ? <SiteConnectPanel state={state} site={site} onClose={() => setSiteOpen(false)} /> : null}
+      {siteOpen && account && site.origin ? <SiteConnectPanel state={state} site={site} nav={nav} onClose={() => setSiteOpen(false)} /> : null}
     </header>
   );
 }

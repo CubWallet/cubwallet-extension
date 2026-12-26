@@ -178,7 +178,7 @@ function Wallet({ state, setState, savedPopupRoute }: { state: WalletState; setS
     case 'asset-burn': body = <AssetHolderScreen state={state} nav={nav} assetId={route.arg ?? ''} kind="burn" />; break;
     case 'asset-blackhole': body = <AssetHolderScreen state={state} nav={nav} assetId={route.arg ?? ''} kind="blackhole" />; break;
     case 'contacts': body = <ContactsScreen nav={nav} />; break;
-    case 'permissions': body = <PermissionsScreen nav={nav} state={state} />; break;
+    case 'permissions': body = <PermissionsScreen nav={nav} state={state} focusOrigin={route.arg} />; break;
     case 'networks': body = <NetworksScreen state={state} onState={setState} onBack={nav.back} initialManage={route.arg === 'manage'} />; break;
     case 'settings': body = <SettingsScreen state={state} nav={nav} page={route.arg as SettingsPage | undefined} />; break;
     case 'help': body = <HelpScreen nav={nav} />; break;

@@ -57,6 +57,11 @@ describe('grant / revoke one account', () => {
     expect(p['https://a.example']!.mainnet).toEqual(['1.2.1']);
     expect(grantAccount(n, 'https://a.example', 'mainnet', '1.2.3')).toBe(n);
   });
+  it('granting the current account after a switch puts it first for the site', () => {
+    const p: Permissions = { 'https://a.example': { mainnet: ['1.2.1'] } };
+    const n = promoteAccount(grantAccount(p, 'https://a.example', 'mainnet', '1.2.3'), 'mainnet', '1.2.3');
+    expect(ids(orderedPermitted(wallet, n['https://a.example']!.mainnet, 'mainnet', '1.2.3'))).toEqual(['1.2.3', '1.2.1']);
+  });
   it('revoke removes one account, then the network, then the origin', () => {
     let p: Permissions = { 'https://a.example': { mainnet: ['1.2.1', '1.2.2'], testnet: ['1.2.9'] } };
     p = revokeAccount(p, 'https://a.example', 'mainnet', '1.2.1');
