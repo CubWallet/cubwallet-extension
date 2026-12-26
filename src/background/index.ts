@@ -14,6 +14,10 @@ import { deriveBrainKeySet } from '../lib/brain-key';
 import { accountNameError, isCheapName } from '../lib/account-name';
 import { phrasePublicKeys } from '../lib/backup';
 import { popupBounds } from '../lib/popup-position';
+import {
+  APPROVAL_DISMISS_DELAY_MS, approvalIdFromUrl, dismissApprovalWindow, dismissOrphanApprovalWindows,
+  type ApprovalWindowCloser, type OpenApprovalWindow,
+} from '../lib/approval-window';
 import { faucetRequestBody, faucetRegisterUrl } from '../lib/faucet';
 import { encryptMemo, decryptMemo, randomNonce } from '../lib/memo';
 import { parseMemoRequest } from '../lib/memo-request';
@@ -1215,6 +1219,7 @@ interface Pending {
   memoJob?: import('../lib/memo-request').MemoRequest;
   dappSign?: DappSignJob;
   windowId?: number;
+  tabId?: number;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -1222,13 +1227,58 @@ interface Pending {
 const pending = new Map<string, Pending>();
 const APPROVAL_TIMEOUT_MS = 5 * 60 * 1000;
 
-async function openApproval(view: ApprovalView): Promise<unknown> {
-  for (const p of pending.values()) if (p.view.origin === view.origin) throw new Error('该站点已有待处理的请求');
+function chromeApprovalWindows(): ApprovalWindowCloser {
+  return {
+    removeWindow: (windowId) => chrome.windows.remove(windowId),
+    removeTab: (tabId) => chrome.tabs.remove(tabId),
+    async listOpen() {
+      const wins = await chrome.windows.getAll({ populate: true });
+      const open: OpenApprovalWindow[] = [];
+      for (const win of wins) {
+        if (win.id == null) continue;
+        for (const tab of win.tabs ?? []) {
+          const approvalId = approvalIdFromUrl(tab.url ?? tab.pendingUrl);
+          if (!approvalId) continue;
+          open.push({ windowId: win.id, tabId: tab.id, approvalId });
+        }
+      }
+      return open;
+    },
+  };
+}
+
+function scheduleDismissApproval(id: string, ref: { windowId?: number; tabId?: number }, immediate = false) {
+  const run = () => { void dismissApprovalWindow(chromeApprovalWindows(), id, ref); };
+  if (immediate) run();
+  else setTimeout(run, APPROVAL_DISMISS_DELAY_MS);
+}
+
+/** 窗口已被用户关掉、但 onRemoved 没对上 windowId 时，清掉卡住的待处理请求，并扫掉已结束的残留确认窗。 */
+async function reclaimStaleApprovals() {
+  for (const [id, p] of [...pending.entries()]) {
+    if (p.windowId == null) continue;
+    try {
+      await chrome.windows.get(p.windowId);
+    } catch {
+      await closeApproval(id, p);
+    }
+  }
+  await dismissOrphanApprovalWindows(chromeApprovalWindows(), new Set(pending.keys()));
+}
+
+async function openApproval(view: ApprovalView, attach?: (p: Pending) => void): Promise<unknown> {
+  await reclaimStaleApprovals();
+  for (const p of pending.values()) {
+    if (p.view.origin !== view.origin) continue;
+    if (p.windowId != null) void chrome.windows.update(p.windowId, { focused: true }).catch(() => undefined);
+    throw new Error('该站点已有待处理的请求');
+  }
   if (pending.size >= 5) throw new Error('待处理请求过多');
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => finish(view.id, new Error('请求超时')), APPROVAL_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(view.id, new Error('请求超时'), true), APPROVAL_TIMEOUT_MS);
     const p: Pending = { view, resolve, reject, timer };
     pending.set(view.id, p);
+    attach?.(p);
     chrome.windows
       .getLastFocused({ windowTypes: ['normal'] })
       .catch(() => null)
@@ -1239,18 +1289,33 @@ async function openApproval(view: ApprovalView): Promise<unknown> {
         // the system.display permission) -> fall back to Chrome's default placement.
         return chrome.windows.create({ ...opts, ...b }).catch(() => chrome.windows.create({ ...opts, width: b.width, height: b.height }));
       })
-      .then((w) => {
-        p.windowId = w?.id;
+      .then(async (w) => {
+        const current = pending.get(view.id);
+        const ref = { windowId: w?.id, tabId: w?.tabs?.[0]?.id };
+        if (!current) {
+          await dismissApprovalWindow(chromeApprovalWindows(), view.id, ref);
+          return;
+        }
+        current.windowId = w?.id;
+        current.tabId = w?.tabs?.[0]?.id;
+        if (w?.id == null) return;
+        try {
+          await chrome.windows.get(w.id);
+        } catch {
+          void closeApproval(view.id, current);
+        }
       })
-      .catch((e) => finish(view.id, e as Error));
+      .catch((e) => finish(view.id, e as Error, true));
   });
 }
 
-function finish(id: string, result: Error | { value: unknown }) {
+function finish(id: string, result: Error | { value: unknown }, immediateDismiss = false) {
   const p = pending.get(id);
   if (!p) return;
   pending.delete(id);
   clearTimeout(p.timer);
+  // 先结束 dApp 请求，再关窗，避免 onRemoved 把已完成的请求误判为用户关闭。
+  scheduleDismissApproval(id, { windowId: p.windowId, tabId: p.tabId }, immediateDismiss);
   if (result instanceof Error) p.reject(result);
   else p.resolve(result.value);
 }
@@ -4602,10 +4667,7 @@ async function openMessageApproval(origin: string, n: NetworkId, meta: Awaited<R
       alsoAuthority: memoKeyAlsoAuthority(chain.memoPub, chain.activePubs, chain.ownerPubs),
     },
   };
-  const pr = openApproval(view);
-  const row = pending.get(view.id);
-  if (row) row.messageBytes = prepared.bytes;
-  return pr;
+  return openApproval(view, (row) => { row.messageBytes = prepared.bytes; });
 }
 
 async function openMemoApproval(origin: string, n: NetworkId, params: unknown): Promise<unknown> {
@@ -4628,10 +4690,7 @@ async function openMemoApproval(origin: string, n: NetworkId, params: unknown): 
       preview: prepared.text ? prepared.text.slice(0, 180) : undefined,
     },
   };
-  const pr = openApproval(view);
-  const row = pending.get(view.id);
-  if (row) row.memoJob = prepared;
-  return pr;
+  return openApproval(view, (row) => { row.memoJob = prepared; });
 }
 
 async function runMemoJob(p: Pending): Promise<unknown> {
@@ -4759,13 +4818,10 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       }
       const dappSign: DappSignJob = { mode: incoming ? 'transaction' : 'legacy', existingSignatures, requestedSigners };
       const view = await viewForSign(n, origin, tx!, bytes!, method === 'bts_signAndBroadcast', dappSign);
-      const pr = openApproval(view);
-      const p = pending.get(view.id);
-      if (p) {
+      return openApproval(view, (p) => {
         p.bytes = bytes!;
         p.dappSign = dappSign;
-      }
-      return pr;
+      });
     }
     case 'bts_signMessage':
       return openMessageApproval(origin, n, meta, params);
