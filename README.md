@@ -83,6 +83,17 @@ Firefox 使用单独的安装包 `cubwallet-firefox-<版本号>.zip`（例如 `c
 
 Firefox 版的附加组件 ID 为 `cubwallet@cubwallet.github.io`。Firefox 和 Chrome 的钱包数据互不相通，在 Firefox 中需要重新创建或导入账户。
 
+## Android App
+
+仓库内提供可安装的安卓版（`apps/android`）。它复用扩展的钱包核心与界面，并内置 DApp 浏览器。构建需要 Node.js 22、JDK 21 和 Android SDK 36：
+
+```bash
+npm ci
+npm run android:apk
+```
+
+Debug APK 位于 `apps/android/android/app/build/outputs/apk/debug/app-debug.apk`。说明见 [apps/android/README.md](apps/android/README.md)。
+
 ## 从源码构建
 
 需要 [Node.js 22](https://nodejs.org/)，以及 Chrome 116+ 或 Firefox 128+。

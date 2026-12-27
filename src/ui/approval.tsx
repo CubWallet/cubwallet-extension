@@ -22,17 +22,29 @@ import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 
-const id = new URLSearchParams(location.search).get('id') ?? '';
 const RISK_LABEL_EN: Record<string, string> = { normal: 'Normal', caution: 'Caution', high: 'High' };
+
+/** 扩展确认窗从 URL 取 id；安卓 App 覆盖层通过全局变量传入同一请求 id。 */
+export function readApprovalId(): string {
+  const fromUrl = new URLSearchParams(location.search).get('id');
+  if (fromUrl) return fromUrl;
+  const fromHost = (globalThis as { __CUB_APPROVAL_ID__?: unknown }).__CUB_APPROVAL_ID__;
+  return typeof fromHost === 'string' ? fromHost : '';
+}
 
 /** 结果已经回到 dApp。确认窗立刻关掉；若浏览器拦住 window.close，后台会再关一次。 */
 function closeApprovalUi() {
+  if (document.body.classList.contains('android')) {
+    window.dispatchEvent(new Event('cw:approval-closed'));
+    return;
+  }
   window.close();
 }
 
 function App() {
   const t = useT();
   const { lang } = usePrefs();
+  const id = readApprovalId();
   const [view, setView] = useState<ApprovalView | null>(null);
   const [state, setState] = useState<WalletState | null>(null);
   const { busy, error, run } = useAsync();
@@ -569,4 +581,13 @@ function SwapBox({ check, view }: { check: SwapCheck; view: ApprovalView }) {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<PrefsProvider><App /></PrefsProvider>);
+export function mountApproval(root: HTMLElement) {
+  const reactRoot = createRoot(root);
+  reactRoot.render(<PrefsProvider><App /></PrefsProvider>);
+  return reactRoot;
+}
+
+if (typeof document !== 'undefined' && document.body?.classList.contains('approval')) {
+  const el = document.getElementById('root');
+  if (el) mountApproval(el);
+}
