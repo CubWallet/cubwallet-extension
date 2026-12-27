@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CubWallet</string>
+    <string name="title_activity_main">CubWallet</string>
+    <string name="package_name">io.cubwallet.mobile</string>
+    <string name="custom_url_scheme">io.cubwallet.mobile</string>
+</resources>
