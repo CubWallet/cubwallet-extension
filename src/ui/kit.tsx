@@ -287,11 +287,12 @@ export function CopyClearButton({ text, label, testid = 'copy-clear' }: { text: 
 
 /** Centered success card after an in-wallet broadcast (swap / send). */
 export function TxSuccess({
-  title, message, txid, txUrl, pendingLabel, doneLabel, onDone, onBack, pageTestId, cardTestId, txidTestId, doneTestId, status, confirmedLabel, failedLabel, children,
+  title, message, txid, txUrl, pendingLabel, doneLabel, onDone, onBack, pageTestId, cardTestId, txidTestId, doneTestId, status, confirmedLabel, failedLabel, error, children,
 }: {
   status?: string;
   confirmedLabel?: string;
   failedLabel?: string;
+  error?: string | null;
   children?: React.ReactNode;
   title: string;
   message: string;
@@ -318,6 +319,7 @@ export function TxSuccess({
             : status === 'failed'
               ? <span className="tx-status status-failed" data-testid="tx-status" data-status="failed">{failedLabel ?? pendingLabel}</span>
               : <span className="tx-status status-pending" data-testid="tx-status" data-status="pending">{pendingLabel}</span>}
+          {status === 'failed' && error ? <div className="error" data-testid="tx-fail-reason">{error}</div> : null}
           {txUrl
             ? <a href={txUrl} target="_blank" rel="noreferrer noopener" data-testid={txidTestId}>{txid}</a>
             : <span className="mono" data-testid={txidTestId}>{txid}</span>}

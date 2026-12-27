@@ -13,6 +13,7 @@
  */
 import type { ChainClient } from '../lib/chain';
 import { badgeForAlerts, capNotices, mergeAccountSlices, normalizeAlertMemory, planAlerts, type AccountAlertSlice, type AlertMemory } from '../lib/alerts';
+import { badgeForPendingApprovals } from '../lib/approval-queue';
 import {
   ACTIVITY_MAX_PAGES, ACTIVITY_PAGE_SIZE, activityHeadKey, applyHistoryRead, collectActivityCandidates, describeActivity,
   mergeActivityFeed, needOlderHistory, normalizeActivityMemory, oldestOpInstance, packActivityNotes, pruneActivityMemory,
@@ -69,6 +70,26 @@ export async function setAlertBadge(text: string, color: string) {
     await a.setBadgeText({ text });
     if (text && a.setBadgeBackgroundColor) await a.setBadgeBackgroundColor({ color });
   } catch { /* older Firefox builds expose browser.action; ignore if the call is unavailable */ }
+}
+
+let lastAlertBadge = { text: '', color: '#5c6b7a' };
+let pendingApprovalCount = 0;
+
+async function paintWalletBadge() {
+  const badge = badgeForPendingApprovals(pendingApprovalCount, lastAlertBadge);
+  await setAlertBadge(badge.text, badge.color);
+}
+
+/** Remember the proposal / liquidation badge and paint it unless confirmations are queued. */
+export async function publishAlertBadge(text: string, color: string) {
+  lastAlertBadge = { text, color };
+  await paintWalletBadge();
+}
+
+/** When more than one dApp confirmation is waiting, the toolbar badge shows that count. */
+export async function publishPendingApprovalCount(count: number) {
+  pendingApprovalCount = Math.max(0, count);
+  await paintWalletBadge();
 }
 
 async function loadMemory(): Promise<AlertMemory> {
@@ -361,7 +382,7 @@ async function scanAlerts(): Promise<HomeAlerts> {
     activityMemory.feed = pruned.feed;
     await saveActivityMemory(activityMemory);
     const badge = badgeForAlerts(plan.proposalCount, plan.dangerCount, plan.nearCount);
-    await setAlertBadge(badge.text, badge.color);
+    await publishAlertBadge(badge.text, badge.color);
     const en = prefs.language === 'en';
     await notifyPlan(plan, en);
     await notifyActivity(activityNotes);

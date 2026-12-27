@@ -43,7 +43,8 @@ import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
 import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
-import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, getHomeAlertsPreferCache, openAlertNotification, runAlertScan } from './alerts';
+import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, getHomeAlertsPreferCache, openAlertNotification, publishPendingApprovalCount, runAlertScan } from './alerts';
+import { approvalQueueMeta } from '../lib/approval-queue';
 import { isInternalPage, LAST_WEB_TAB_KEY, shouldRememberWebTab } from '../ui/full-site';
 import { MANAGE_EVENT_TYPE, MANAGE_ORIGIN, isManageOrigin, isManagePageUrl, isManageRpcMethod, isManageRpcRequest } from '../lib/manage-bridge';
 import { assertVotingOnlyUpdate, buildVotingOptions } from '../lib/voting';
@@ -1264,6 +1265,21 @@ async function reclaimStaleApprovals() {
     }
   }
   await dismissOrphanApprovalWindows(chromeApprovalWindows(), new Set(pending.keys()));
+  void publishPendingApprovalCount(pending.size);
+}
+
+async function focusNextApproval() {
+  for (const p of pending.values()) {
+    if (p.windowId == null) continue;
+    try {
+      await chrome.windows.update(p.windowId, { focused: true });
+      return;
+    } catch { /* window may already be gone */ }
+  }
+}
+
+function syncApprovalBadge() {
+  void publishPendingApprovalCount(pending.size);
 }
 
 async function openApproval(view: ApprovalView, attach?: (p: Pending) => void): Promise<unknown> {
@@ -1278,6 +1294,7 @@ async function openApproval(view: ApprovalView, attach?: (p: Pending) => void): 
     const timer = setTimeout(() => finish(view.id, new Error('请求超时'), true), APPROVAL_TIMEOUT_MS);
     const p: Pending = { view, resolve, reject, timer };
     pending.set(view.id, p);
+    syncApprovalBadge();
     attach?.(p);
     chrome.windows
       .getLastFocused({ windowTypes: ['normal'] })
@@ -1316,6 +1333,8 @@ function finish(id: string, result: Error | { value: unknown }, immediateDismiss
   clearTimeout(p.timer);
   // 先结束 dApp 请求，再关窗，避免 onRemoved 把已完成的请求误判为用户关闭。
   scheduleDismissApproval(id, { windowId: p.windowId, tabId: p.tabId }, immediateDismiss);
+  syncApprovalBadge();
+  if (pending.size) void focusNextApproval();
   if (result instanceof Error) p.reject(result);
   else p.resolve(result.value);
 }
@@ -1352,12 +1371,20 @@ async function assertTxGuards(n: NetworkId, tx: { expiration: string }) {
   assertTxTiming(tx.expiration, head);
 }
 
+async function loadRecipientAccount(n: NetworkId, raw: string): Promise<any | null> {
+  const q = String(raw ?? '').trim();
+  if (!q) return null;
+  if (/^1\.2\.\d+$/.test(q)) {
+    const [acc] = await client(n).getObjects([q]);
+    return acc ?? null;
+  }
+  return client(n).getAccountByName(q.toLowerCase());
+}
+
 async function resolveAccountExact(raw: string): Promise<{ name: string; id: string } | null> {
   const meta = await store.getMeta();
-  const name = String(raw ?? '').trim().toLowerCase();
-  if (!name) return null;
-  const acc = await client(meta.network).getAccountByName(name);
-  return acc ? { name: acc.name, id: acc.id } : null;
+  const acc = await loadRecipientAccount(meta.network, raw);
+  return acc?.name && acc?.id ? { name: String(acc.name), id: String(acc.id) } : null;
 }
 
 async function getAssetDetails(assetId: string, accountId?: string): Promise<AssetDetails> {
@@ -2239,7 +2266,7 @@ async function buildInternalTransfer(req: { from: string; to: string; assetId: s
   const n = meta.network;
   const from = meta.accounts.find((a) => a.id === req.from && a.network === n);
   if (!from || from.watchOnly) throw new Error('该账户没有私钥(观察账户)');
-  const to = await client(n).getAccountByName(req.to.trim().toLowerCase());
+  const to = await loadRecipientAccount(n, req.to);
   if (!to) throw new Error('收款账户不存在');
   const asset = (await resolveAssets(n, [req.assetId]))[req.assetId];
   if (!asset) throw new Error('资产不存在');
@@ -2833,7 +2860,7 @@ async function estimateTransferFee(req: Extract<import('../lib/messages').UiRequ
   let toId = from.id;
   if (req.to && req.to.trim()) {
     try {
-      const acc = await client(n).getAccountByName(req.to.trim().toLowerCase());
+      const acc = await loadRecipientAccount(n, req.to);
       if (acc?.id) toId = acc.id;
     } catch { /* estimate against self */ }
   }
@@ -2862,6 +2889,7 @@ async function estimateTransferFee(req: Extract<import('../lib/messages').UiRequ
     max: max.toString(),
     maxDisplay: maxSpendableDisplay(balance, feeAmt, same, precision),
     precision,
+    feePrecision: (await resolveAssets(n, [feeAsset]))[feeAsset]?.precision ?? (feeAsset === '1.3.0' ? 5 : 0),
   };
 }
 
@@ -4369,7 +4397,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
           p.view.message.blockReason = blockFromChainError(e);
         }
       }
-      return p.view;
+      const queue = approvalQueueMeta([...pending.keys()], req.id);
+      return { ...p.view, pendingCount: queue.pendingCount, pendingIndex: queue.pendingIndex };
     }
     case 'resolveApproval':
       return resolveApproval(req.id, req.approved, req.accountIds, req.ownerPassword, req.confirmName);

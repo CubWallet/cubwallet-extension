@@ -19,6 +19,9 @@ import { activityEventLine, type ActivityEvent } from '../lib/activity-alerts';
 import { connectedSiteLine, disconnectedSiteLine, headerAccountLayout, headerPrimaryName, watchOnlyNote } from './product-copy';
 import { HomeDefiPanel } from './home-defi';
 import { readHomeBalances, readHomeDefi, writeHomeBalances, writeHomeDefi } from './home-cache';
+import { splitSmallHomeAssets } from '../lib/home-assets';
+import { nodeHealth } from '../lib/node-status';
+import type { NodeProbe } from '../lib/chain';
 
 export function Header({ state, nav, full }: { state: WalletState; nav: Nav; full: boolean }) {
   const t = useT();
@@ -28,10 +31,25 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
   const [siteOpen, setSiteOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
   const site = useSite(state);
+  const [nodeProbe, setNodeProbe] = useState<NodeProbe | null>(null);
   const layout = headerAccountLayout(account);
   const connected = !!(account && site.origin && site.has(account.id));
   const connLabel = site.origin ? (connected ? connectedSiteLine(site.origin, lang) : disconnectedSiteLine(site.origin, lang)) : '';
   useEffect(() => { setSiteOpen(false); }, [account?.id, site.origin, state.network]);
+  useEffect(() => {
+    const url = state.node;
+    if (!url) { setNodeProbe(null); return; }
+    let stop = false;
+    const probe = () => {
+      void send<NodeProbe>({ type: 'testNode', network: state.network, url }).then(
+        (r) => { if (!stop) setNodeProbe(r); },
+        () => { if (!stop) setNodeProbe({ url, ok: false, error: 'unreachable' }); },
+      );
+    };
+    probe();
+    const timer = window.setInterval(probe, 15_000);
+    return () => { stop = true; window.clearInterval(timer); };
+  }, [state.node, state.network]);
   useEffect(() => {
     if (!siteOpen) return;
     const onDoc = (e: MouseEvent) => {
@@ -69,8 +87,8 @@ export function Header({ state, nav, full }: { state: WalletState; nav: Nav; ful
         ) : null}
       </div>
       <div className="topbar-right">
-        <button type="button" className={`net-pill ${state.network}`} data-testid="network-pill" data-node={state.node ?? ''} title={t('选择网络', 'Select network')} onClick={() => nav.go('networks')}>
-          <span className={`net-dot ${state.network}`} />{state.network === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}
+        <button type="button" className={`net-pill ${state.network}`} data-testid="network-pill" data-node={state.node ?? ''} data-health={nodeHealth(!!state.node, nodeProbe)} title={t('选择网络', 'Select network')} onClick={() => nav.go('networks')}>
+          <span className={`net-dot ${nodeHealth(!!state.node, nodeProbe)}`} data-testid="node-health" />{state.network === 'mainnet' ? t('主网', 'Mainnet') : t('测试网', 'Testnet')}
         </button>
         {tradeAvailable(state.network) ? <IconButton icon="candles" label={t('CubWallet Trade 交易站', 'CubWallet Trade')} testid="trade-open" onClick={() => openTrade()} /> : null}
         <IconButton icon="wrench" label={t('BitShares 工具', 'BitShares Tools')} testid="tool-open" onClick={() => openToolSite()} />
@@ -118,6 +136,8 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const currency = settings?.preferences.currency ?? 'CNY';
   const [balances, setBalances] = useState<BalanceView[] | null>(() => (account ? readHomeBalances(state.network, account.id) : null));
   const [balanceFailed, setBalanceFailed] = useState(false);
+  const [balanceStale, setBalanceStale] = useState(false);
+  const [showSmall, setShowSmall] = useState(false);
   const [alerts, setAlerts] = useState<HomeAlerts | null>(null);
   const [assetTab, setAssetTab] = useState<'tokens' | 'defi'>('tokens');
   const [defi, setDefi] = useState<HomeDefiView | null>(() => (account ? readHomeDefi(state.network, account.id) : null));
@@ -132,12 +152,16 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     writeHomeBalances(state.network, id, rows);
     setBalances(rows);
     setBalanceFailed(false);
+    setBalanceStale(false);
   };
   const loadBalances = (id: string) => run(async () => {
     try {
       applyBalances(id, await send({ type: 'getBalances', accountId: id }));
     } catch (e) {
-      if (accountIdRef.current === id && !readHomeBalances(state.network, id)) setBalanceFailed(true);
+      if (accountIdRef.current === id) {
+        if (readHomeBalances(state.network, id)) setBalanceStale(true);
+        else setBalanceFailed(true);
+      }
       throw e;
     }
   });
@@ -145,6 +169,8 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     const cached = account ? readHomeBalances(state.network, account.id) : null;
     setBalances(cached);
     setBalanceFailed(false);
+    setBalanceStale(false);
+    setShowSmall(false);
     setPrices(null);
     if (account) void loadBalances(account.id);
     if (!account) return;
@@ -182,7 +208,14 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     return () => { stop = true; };
   }, [account?.id, state.network]);
   // refresh after any wallet transaction is included (swap, order, transfer…), and when the popup regains focus
-  const refresh = () => { if (account) void send<BalanceView[]>({ type: 'getBalances', accountId: account.id }).then((rows) => applyBalances(account.id, rows), () => {}); };
+  const refresh = () => {
+    if (!account) return;
+    const id = account.id;
+    void send<BalanceView[]>({ type: 'getBalances', accountId: id }).then(
+      (rows) => applyBalances(id, rows),
+      () => { if (accountIdRef.current === id && readHomeBalances(state.network, id)) setBalanceStale(true); },
+    );
+  };
   const refreshDefi = () => {
     if (!account) return;
     const id = account.id;
@@ -193,9 +226,21 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   };
   useTxSettled(() => { refresh(); refreshDefi(); setTimeout(() => { refresh(); refreshDefi(); }, 3000); });
   useEffect(() => {
-    const onVis = () => { if (document.visibilityState === 'visible') { refresh(); refreshDefi(); } };
+    let timer: number | null = null;
+    const stop = () => { if (timer != null) { window.clearInterval(timer); timer = null; } };
+    const start = () => {
+      if (timer != null) return;
+      timer = window.setInterval(() => {
+        if (document.visibilityState === 'visible') refresh();
+      }, 12_000);
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') { refresh(); refreshDefi(); start(); }
+      else stop();
+    };
+    if (document.visibilityState === 'visible') start();
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    return () => { stop(); document.removeEventListener('visibilitychange', onVis); };
   }, [account?.id]);
   useEffect(() => {
     const ids = new Set<string>();
@@ -224,7 +269,9 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const core = balances?.find((b) => b.asset_id === '1.3.0');
   const hideZero = settings?.preferences.hideZeroBalances ?? false;
   const tokenBalances = tokenRowsExcludingLp(balances ?? [], defi?.lpShareAssetIds ?? []);
-  const shown = tokenBalances.filter((b) => !hideZero || b.amount !== '0');
+  const visible = tokenBalances.filter((b) => !hideZero || b.amount !== '0');
+  const { main, small } = splitSmallHomeAssets(visible, prices?.assets ?? null);
+  const shown = showSmall ? [...main, ...small] : main;
   const fiatOf = (b: BalanceView): string | null => {
     if (currency === 'none') return null;
     const unit = prices?.assets[b.asset_id];
@@ -256,6 +303,9 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
         <div className="balance-big" data-testid="core-balance">{balances ? formatAmount(core?.amount ?? '0', core?.precision ?? 5) : (balanceFailed || error ? t('读取失败', 'Could not load') : '…')} <span>{net.coreSymbol}</span></div>
         {balanceFailed || (!balances && error) ? (
           <button type="button" className="small-btn" data-testid="balance-retry" onClick={() => { setBalanceFailed(false); void loadBalances(account.id); }}>{t('重试', 'Retry')}</button>
+        ) : null}
+        {balanceStale && balances ? (
+          <button type="button" className="link small" data-testid="balance-stale" onClick={() => { setBalanceStale(false); void loadBalances(account.id); }}>{t('数据可能已过期 · 重试', 'Data may be stale · Retry')}</button>
         ) : null}
         {totalFiat ? <div className="fiat-total" data-testid="fiat-total">{totalFiat}</div> : null}
         {account.watchOnly ? <div className="small muted" data-testid="watch-only-note">{watchOnlyNote(lang)}</div> : null}
@@ -296,7 +346,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
           <>
             <ErrorBox error={error} />
             {balances === null && !error && !balanceFailed ? <div className="small muted center-text">{t('正在从节点读取余额…', 'Loading balances…')}</div> : null}
-            {balances && shown.length === 0 ? <div className="empty">{t('没有余额', 'No balances')}</div> : null}
+            {balances && shown.length === 0 && small.length === 0 ? <div className="empty">{t('没有余额', 'No balances')}</div> : null}
             <ul className="asset-list" data-testid="balances">
               {shown.map((b) => (
                 <li key={b.asset_id}>
@@ -308,7 +358,12 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
                 </li>
               ))}
             </ul>
-            {balances && hideZero && shown.length < tokenBalances.length ? <div className="small muted center-text">{t(`已隐藏 ${tokenBalances.length - shown.length} 个零余额资产`, `${tokenBalances.length - shown.length} zero balances hidden`)}</div> : null}
+            {small.length ? (
+              <button type="button" className="small-btn dust-toggle" data-testid="toggle-small-assets" onClick={() => setShowSmall((v) => !v)}>
+                {showSmall ? t('收起小额资产', 'Hide small balances') : t(`显示小额资产 (${small.length})`, `Show small balances (${small.length})`)}
+              </button>
+            ) : null}
+            {balances && hideZero && visible.length < tokenBalances.length ? <div className="small muted center-text">{t(`已隐藏 ${tokenBalances.length - visible.length} 个零余额资产`, `${tokenBalances.length - visible.length} zero balances hidden`)}</div> : null}
           </>
         )}
       </div>

@@ -23,6 +23,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
   const explorer = useExplorer(state.network);
   const [q, setQ] = useState('');
   const [menu, setMenu] = useState<string | null>(null);
+  const [copyFlash, setCopyFlash] = useState<{ id: string; kind: 'name' | 'id'; ok: boolean } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const { error, run } = useAsync();
@@ -67,8 +68,18 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
               {menu === a.id && (
                 <div className="popover" data-testid="account-popover">
                   <MenuRow icon="wrench" label={t('重命名(本地备注名)', 'Rename (local label)')} testid="acct-rename" right={<span />} onClick={() => { setMenu(null); setRenaming({ id: a.id, value: a.label ?? '' }); }} />
-                  <MenuRow icon="copy" label={t('复制账户名', 'Copy account name')} right={<span />} onClick={() => { void navigator.clipboard.writeText(a.name); setMenu(null); }} />
-                  <MenuRow icon="copy" label={t('复制账户编号', 'Copy account id')} testid="acct-copy-id" right={<span />} onClick={() => { void navigator.clipboard.writeText(a.id); setMenu(null); }} />
+                  <MenuRow icon="copy" label={copyFlash?.id === a.id && copyFlash.kind === 'name' ? (copyFlash.ok ? t('已复制 ✓', 'Copied ✓') : t('复制失败', 'Copy failed')) : t('复制账户名', 'Copy account name')} testid="acct-copy-name" right={<span />} onClick={() => {
+                    void navigator.clipboard.writeText(a.name).then(() => {
+                      setCopyFlash({ id: a.id, kind: 'name', ok: true });
+                      window.setTimeout(() => { setCopyFlash(null); setMenu(null); }, 1000);
+                    }, () => { setCopyFlash({ id: a.id, kind: 'name', ok: false }); });
+                  }} />
+                  <MenuRow icon="copy" label={copyFlash?.id === a.id && copyFlash.kind === 'id' ? (copyFlash.ok ? t('已复制 ✓', 'Copied ✓') : t('复制失败', 'Copy failed')) : t('复制账户编号', 'Copy account id')} testid="acct-copy-id" right={<span />} onClick={() => {
+                    void navigator.clipboard.writeText(a.id).then(() => {
+                      setCopyFlash({ id: a.id, kind: 'id', ok: true });
+                      window.setTimeout(() => { setCopyFlash(null); setMenu(null); }, 1000);
+                    }, () => { setCopyFlash({ id: a.id, kind: 'id', ok: false }); });
+                  }} />
                   {explorer('account', a.name) ? <MenuRow icon="external" label={t('在区块浏览器查看', 'View on explorer')} testid="acct-explorer" right={<span />} onClick={() => { window.open(explorer('account', a.name)!, '_blank', 'noopener'); setMenu(null); }} /> : null}
                   {!a.watchOnly ? <MenuRow icon="key" label={t('账户详情 / 导出私钥 / 备份短语', 'Details / private key / backup phrase')} testid="acct-details" right={<span />} onClick={() => { setMenu(null); nav.go('reveal', a.id); }} /> : null}
                   <MenuRow icon="close" danger label={t('从钱包移除', 'Remove from wallet')} testid="acct-remove" right={<span />} onClick={() => { setMenu(null); setRemoving(a.id); }} />

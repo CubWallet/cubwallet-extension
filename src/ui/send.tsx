@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { send, useAsync, ErrorBox } from './common';
+import { send, useAsync, useTxRecord, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { useWhitelist } from './whitelist-store';
 import { AssetIcon, Avatar, Icon, PageHeader, TxSuccess, VerifiedBadge } from './kit';
@@ -11,14 +11,16 @@ import { formatAmount } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { formatFiatFixed } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
-import { acceptAccountLookup } from '../lib/account-lookup';
+import { acceptAccountLookup, normalizeAccountQuery } from '../lib/account-lookup';
+import { clearSendDraft, readSendDraft, writeSendDraft } from '../lib/send-draft';
 import type { BalanceView, Contact, RecentRecipient, TransferPreview, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { headerPrimaryName } from './product-copy';
 
 type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
 type Step = 'form' | 'confirm' | 'success';
-type FeeInfo = { maxDisplay: string; feeSameAsset: boolean; fee: string; feeAsset: string };
+type FeeInfo = { maxDisplay: string; feeSameAsset: boolean; fee: string; feeAsset: string; feePrecision?: number };
+type ResolvedTo = { name: string; id: string } | 'missing' | 'error' | null;
 
 function unitPriceOf(assetId: string, prices: PriceMap | null, currency: string): number | null {
   const unit = prices?.[assetId];
@@ -68,7 +70,8 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const [assetId, setAssetId] = useState(initialAsset || '');
   const [amount, setAmount] = useState('');
   const [memo, setMemo] = useState('');
-  const [resolved, setResolved] = useState<{ name: string; id: string } | 'missing' | null>(null);
+  const [resolved, setResolved] = useState<ResolvedTo>(null);
+  const [lookupTick, setLookupTick] = useState(0);
   const [feeInfo, setFeeInfo] = useState<FeeInfo | null>(null);
   const [assetQuery, setAssetQuery] = useState('');
   const [picking, setPicking] = useState(false);
@@ -76,12 +79,15 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const [preview, setPreview] = useState<TransferPreview | null>(null);
   const [txid, setTxid] = useState<string | null>(null);
   const [typed, setTyped] = useState('');
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
   const pw = useOwnerPassword();
   const load = useAsync();
   const submit = useAsync();
   const lookupGen = useRef(0);
   const whitelist = useWhitelist(state.network);
   const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
+  const txRecord = useTxRecord(txid);
 
   const spendable = balances.filter((b) => {
     try { return BigInt(b.amount) > 0n; } catch { return b.amount !== '0'; }
@@ -96,6 +102,27 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
     void send<RecentRecipient[]>({ type: 'listRecentRecipients' }).then(setRecent, () => {});
   }, [account.id]);
   useEffect(() => {
+    let stop = false;
+    setDraftReady(false);
+    setDraftRestored(false);
+    void readSendDraft(account.id).then((draft) => {
+      if (stop) return;
+      if (draft) {
+        setTo(draft.to);
+        if (draft.assetId) setAssetId(draft.assetId);
+        setAmount(draft.amount);
+        setMemo(draft.memo);
+        setDraftRestored(true);
+      }
+      setDraftReady(true);
+    });
+    return () => { stop = true; };
+  }, [account.id]);
+  useEffect(() => {
+    if (!draftReady) return;
+    void writeSendDraft(account.id, { to, assetId, amount, memo });
+  }, [account.id, to, assetId, amount, memo, draftReady]);
+  useEffect(() => {
     if (!spendable.length) return;
     if (assetId && spendable.some((b) => b.asset_id === assetId)) return;
     if (initialAsset && spendable.some((b) => b.asset_id === initialAsset)) setAssetId(initialAsset);
@@ -106,7 +133,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
     void send<{ assets: PriceMap }>({ type: 'getPrices', assetIds: spendable.map((b) => b.asset_id) }).then((r) => setPrices(r.assets), () => setPrices(null));
   }, [balances, currency, state.network]);
   useEffect(() => {
-    const q = to.trim().toLowerCase();
+    const q = normalizeAccountQuery(to);
     const gen = ++lookupGen.current;
     if (!q) { setResolved(null); return; }
     const h = setTimeout(() => {
@@ -114,12 +141,13 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
         const next = acceptAccountLookup(to, q, gen, lookupGen.current, row);
         if (next !== 'stale') setResolved(next);
       }, () => {
-        const next = acceptAccountLookup(to, q, gen, lookupGen.current, null);
-        if (next !== 'stale') setResolved(next);
+        if (gen !== lookupGen.current) return;
+        if (normalizeAccountQuery(to) !== q) return;
+        setResolved('error');
       });
     }, 250);
     return () => { lookupGen.current += 1; clearTimeout(h); };
-  }, [to]);
+  }, [to, lookupTick]);
   useEffect(() => {
     if (!assetId) { setFeeInfo(null); return; }
     const h = setTimeout(() => {
@@ -147,8 +175,11 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const amountOk = !!(bal && tryParseAmount(amount, bal.precision) && !tooMuch);
   const feeAssetBal = spendable.find((b) => b.asset_id === (feeInfo?.feeAsset ?? '1.3.0'));
   const feeUnpaid = !!(feeInfo && !feeInfo.feeSameAsset && BigInt(feeInfo.fee) > 0n && BigInt(feeAssetBal?.amount ?? '0') < BigInt(feeInfo.fee));
-  const recipientOk = resolved !== null && resolved !== 'missing';
+  const recipientOk = resolved !== null && resolved !== 'missing' && resolved !== 'error';
   const canContinue = amountOk && !feeUnpaid && !submit.busy && !!feeInfo && recipientOk;
+  const resolvedAccount = resolved && resolved !== 'missing' && resolved !== 'error' ? resolved : null;
+  const ownHit = resolvedAccount ? others.find((a) => a.id === resolvedAccount.id || a.name === resolvedAccount.name) : undefined;
+  const sendingToSelf = !!(resolvedAccount && (resolvedAccount.id === account.id || resolvedAccount.name === account.name));
 
   const expectedName = preview ? (preview.confirmName || account.name) : account.name;
   const gate = assessRiskAck({
@@ -175,9 +206,15 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
     if (!preview || !payload) return;
     void submit.run(async () => {
       const r = await send<{ txid: string }>({ type: 'executeTransfer', from: account.id, to, assetId, amount, memo: memo || undefined, ownerPassword: payload.ownerPassword, confirmName: payload.confirmName });
+      await clearSendDraft(account.id);
+      setDraftRestored(false);
       setTxid(r.txid);
       setStep('success');
     });
+  };
+  const cancelSend = () => {
+    void clearSendDraft(account.id);
+    nav.back();
   };
   const backToForm = () => { setStep('form'); setPreview(null); setTyped(''); pw.reset(); submit.setError(null); };
   const txUrl = txid ? explorer('tx', txid) : null;
@@ -186,9 +223,11 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
   const recentShown = recent.filter((r) => r.name !== account.name && !others.some((a) => a.name === r.name));
   const contactsShown = contacts.filter((c) => c.name !== account.name && !others.some((a) => a.name === c.name) && !recentShown.some((r) => r.name === c.name));
   const showPeople = !to.trim();
+  const feePrecision = feeInfo?.feePrecision ?? (feeInfo?.feeAsset === '1.3.0' || !feeInfo ? 5 : (spendable.find((b) => b.asset_id === feeInfo.feeAsset)?.precision ?? 5));
   const feeSym = feeInfo?.feeAsset === '1.3.0' || !feeInfo ? 'BTS' : (spendable.find((b) => b.asset_id === feeInfo.feeAsset)?.symbol ?? feeInfo.feeAsset);
 
   if (step === 'success' && txid) {
+    const failReason = txRecord.status === 'failed' && txRecord.error ? localizeError(txRecord.error, lang) : null;
     return (
       <TxSuccess
         title={t('发送成功', 'Transfer submitted')}
@@ -199,6 +238,10 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
         doneLabel={t('完成', 'Done')}
         onBack={nav.back}
         onDone={nav.back}
+        status={txRecord.status}
+        confirmedLabel={t('已上链', 'Confirmed')}
+        failedLabel={t('失败', 'Failed')}
+        error={failReason}
         pageTestId="send-success-page"
         cardTestId="send-success"
         txidTestId="send-txid"
@@ -311,13 +354,22 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
     <div className="screen send-flow" data-testid="send-screen">
       <PageHeader title={t('发送', 'Send')} onBack={nav.back} />
       <div className="screen-body send-body send-form-step" data-testid="send-form">
+        {draftRestored ? <div className="note small" data-testid="send-draft-restored">{t('已恢复未完成的转账', 'Restored an unfinished transfer')}</div> : null}
         <label className="field">
           <span className="field-label">{t('收款账户', 'To')}</span>
-          <input className="send-to-input" data-testid="send-to" value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('输入账户名', 'Enter an account name')} autoComplete="off" spellCheck={false} autoFocus />
-          {resolved && resolved !== 'missing' ? (
-            <div className="send-to-resolved ok" data-testid="send-to-resolved"><Avatar name={resolved.name} size={22} /> {resolved.name}</div>
+          <input className="send-to-input" data-testid="send-to" value={to} onChange={(e) => setTo(e.target.value)} placeholder={t('输入账户名或编号', 'Enter an account name or id')} autoComplete="off" spellCheck={false} autoFocus />
+          {resolvedAccount ? (
+            <div className="send-to-resolved ok" data-testid="send-to-resolved"><Avatar name={resolvedAccount.name} size={22} /> {resolvedAccount.name}</div>
           ) : null}
           {resolved === 'missing' && to.trim() ? <div className="error" data-testid="send-to-missing">{t('账户不存在', 'Account does not exist')}</div> : null}
+          {resolved === 'error' && to.trim() ? (
+            <div className="error send-to-retry" data-testid="send-to-lookup-error">
+              <span>{t('暂时无法校验收款账户，请检查节点', 'Could not verify the recipient. Check the node.')}</span>
+              <button type="button" className="small-btn" data-testid="send-to-retry" onClick={() => setLookupTick((n) => n + 1)}>{t('重试', 'Retry')}</button>
+            </div>
+          ) : null}
+          {sendingToSelf ? <div className="warn" data-testid="send-to-self">{t('收款账户就是当前账户', 'The recipient is the current account')}</div> : null}
+          {!sendingToSelf && ownHit ? <div className="note small" data-testid="send-to-own">{t(`这是你的账户：${ownHit.label || ownHit.name}`, `This is your account: ${ownHit.label || ownHit.name}`)}</div> : null}
         </label>
         {showPeople && others.length ? (
           <div>
@@ -382,6 +434,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
               {bal ? <button type="button" className="link" data-testid="send-max" onClick={fillMax}>{t('最大', 'Max')}</button> : null}
             </span>
           </div>
+          {feeInfo ? <div className="small muted" data-testid="send-fee-estimate">{t(`预估手续费 ${formatAmount(feeInfo.fee, feePrecision)} ${feeSym}`, `Estimated fee ${formatAmount(feeInfo.fee, feePrecision)} ${feeSym}`)}</div> : null}
         </label>
         {balances.length > 0 && spendable.length === 0 ? <div className="hint" data-testid="send-no-asset">{t('没有可发送的余额', 'No spendable balance')}</div> : null}
 
@@ -394,7 +447,7 @@ export function SendScreen({ state, nav, assetId: initialAsset }: { state: Walle
         <ErrorBox error={submit.error || load.error} />
       </div>
       <div className="send-footer">
-        <button type="button" data-testid="send-cancel" onClick={nav.back}>{t('取消', 'Cancel')}</button>
+        <button type="button" data-testid="send-cancel" onClick={cancelSend}>{t('取消', 'Cancel')}</button>
         <button type="button" className="primary" data-testid="send-next" disabled={!canContinue} onClick={() => void goConfirm()}>{submit.busy ? t('构建交易…', 'Building…') : t('继续', 'Continue')}</button>
       </div>
     </div>
