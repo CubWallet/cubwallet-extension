@@ -19,6 +19,10 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             apps/mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
       - name: Install root dependencies
         run: npm ci
       - name: Install mobile dependencies
@@ -57,6 +61,7 @@ jobs:
         working-directory: apps/mobile/android
         run: |
           chmod +x ./gradlew
+          java -version
           ./gradlew assembleDebug --no-daemon
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
