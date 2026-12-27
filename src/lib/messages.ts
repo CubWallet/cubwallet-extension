@@ -140,6 +140,10 @@ export interface ApprovalView {
     purpose: string;
     preview?: string;
   };
+  /** 当前待处理确认请求总数（含本窗）。仅在读取时填入。 */
+  pendingCount?: number;
+  /** 本窗在待处理队列中的序号，从 1 开始。 */
+  pendingIndex?: number;
 }
 
 /** UI -> background request (extension pages only). */

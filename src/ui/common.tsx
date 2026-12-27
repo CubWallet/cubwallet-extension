@@ -37,7 +37,7 @@ export function Field(props: { label: string; children: React.ReactNode; hint?: 
   );
 }
 
-type PendingLite = { txid: string; status: 'pending' | 'completed' | 'failed' | string };
+type PendingLite = { txid: string; status: 'pending' | 'completed' | 'failed' | string; error?: string };
 
 /**
  * Calls `onSettled(txid)` whenever a wallet-broadcast transaction is included in a block (the service
@@ -60,20 +60,30 @@ export function useTxSettled(onSettled: (txid: string) => void) {
   }, []);
 }
 
-/** Status of one broadcast transaction ('pending' until included, then 'completed' or 'failed'). */
-export function useTxStatus(txid: string | null): string {
-  const [status, setStatus] = useState('pending');
+export interface TxRecord {
+  status: string;
+  error: string | null;
+}
+
+/** Status and recorded failure reason of one broadcast transaction. */
+export function useTxRecord(txid: string | null): TxRecord {
+  const [rec, setRec] = useState<TxRecord>({ status: 'pending', error: null });
   useEffect(() => {
-    setStatus('pending');
+    setRec({ status: 'pending', error: null });
     if (!txid || typeof chrome === 'undefined' || !chrome.storage?.local) return;
     const read = () => void chrome.storage.local.get('pendingTxs').then((r) => {
       const hit = ((r.pendingTxs ?? []) as PendingLite[]).find((x) => x.txid === txid);
-      if (hit) setStatus(hit.status);
+      if (hit) setRec({ status: hit.status, error: hit.error ?? null });
     });
     read();
     const fn = (changes: Record<string, chrome.storage.StorageChange>, area: string) => { if (area === 'local' && changes.pendingTxs) read(); };
     chrome.storage.onChanged.addListener(fn);
     return () => chrome.storage.onChanged.removeListener(fn);
   }, [txid]);
-  return status;
+  return rec;
+}
+
+/** Status of one broadcast transaction ('pending' until included, then 'completed' or 'failed'). */
+export function useTxStatus(txid: string | null): string {
+  return useTxRecord(txid).status;
 }

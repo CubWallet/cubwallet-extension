@@ -21,6 +21,8 @@ import {
 import { ChangePreview } from './change-preview';
 import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
+import { PasswordField, cooldownErrorText, usePasswordCooldown } from './unlock-fields';
+import { approvalQueueLabel } from '../lib/approval-queue';
 
 const id = new URLSearchParams(location.search).get('id') ?? '';
 const RISK_LABEL_EN: Record<string, string> = { normal: 'Normal', caution: 'Caution', high: 'High' };
@@ -51,11 +53,20 @@ function App() {
 
   if (error && !view) return <div className="page"><ErrorBox error={error} /><button onClick={() => closeApprovalUi()}>{t('关闭', 'Close')}</button></div>;
   if (!view || !state) return <div className="center">{t('加载中…', 'Loading…')}</div>;
-  if (!state.unlocked) return <UnlockInline onDone={() => void run(load)} origin={view.origin} />;
+  const queueLabel = approvalQueueLabel({ pendingCount: view.pendingCount ?? 1, pendingIndex: view.pendingIndex ?? 1 }, lang);
+  if (!state.unlocked) {
+    return (
+      <div className="approval-page">
+        {queueLabel ? <div className="approval-queue" data-testid="approval-queue">{queueLabel}</div> : null}
+        <UnlockInline onDone={() => void run(load)} origin={view.origin} />
+      </div>
+    );
+  }
 
   const reject = () => run(async () => { await send({ type: 'resolveApproval', id, approved: false }); closeApprovalUi(); });
   return (
     <div className="approval-page">
+      {queueLabel ? <div className="approval-queue" data-testid="approval-queue">{queueLabel}</div> : null}
       {view.kind === 'connect' ? (
         <Connect view={view} busy={busy} onApprove={(ids) => run(async () => {
           await send({ type: 'resolveApproval', id, approved: true, accountIds: ids });
@@ -84,15 +95,18 @@ function App() {
 
 function UnlockInline({ onDone, origin }: { onDone: () => void; origin: string }) {
   const t = useT();
+  const { lang } = usePrefs();
   const [pw, setPw] = useState('');
   const { busy, error, run } = useAsync();
+  const cooldown = usePasswordCooldown(error);
+  const shownError = cooldownErrorText(error, cooldown, lang);
   return (
-    <form className="page" data-testid="unlock-inline" onSubmit={(e) => { e.preventDefault(); void run(async () => { await send({ type: 'unlock', password: pw }); onDone(); }); }}>
+    <form className="page" data-testid="unlock-inline" onSubmit={(e) => { e.preventDefault(); if (cooldown > 0) return; void run(async () => { await send({ type: 'unlock', password: pw }); onDone(); }); }}>
       <h1>{t('解锁以继续', 'Unlock to continue')}</h1>
       <p className="muted">{t(`${origin} 发起了一个请求。请先解锁钱包。`, `${origin} sent a request. Unlock the wallet first.`)}</p>
-      <Field label={t('钱包密码', 'Wallet password')}><input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus /></Field>
-      <ErrorBox error={error} />
-      <button className="primary" disabled={busy} type="submit">{t('解锁', 'Unlock')}</button>
+      <Field label={t('钱包密码', 'Wallet password')}><PasswordField value={pw} onChange={setPw} autoFocus testid="unlock-inline-pw" /></Field>
+      <ErrorBox error={shownError} />
+      <button className="primary" disabled={busy || cooldown > 0} type="submit">{t('解锁', 'Unlock')}</button>
     </form>
   );
 }

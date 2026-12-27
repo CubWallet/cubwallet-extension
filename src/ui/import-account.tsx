@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT } from './prefs';
 import { HelpTip, Tabs } from './kit';
+import { PasswordField } from './unlock-fields';
+import { backupPhraseWordHint } from '../lib/import-phrase';
 import { networkTitle, NetworkId } from '../lib/networks';
 import type { AccountMeta, BrainKeyHit } from '../lib/messages';
 
@@ -17,6 +19,7 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
   const [picked, setPicked] = useState<string | null>(null);
   const [walletPw, setWalletPw] = useState(initialWalletPw ?? '');
   const { busy, error, run, setError } = useAsync();
+  const wordHint = mode === 'password' ? backupPhraseWordHint(secret) : null;
   const items: [ImportMode, string][] = [
     ['password', t('账户名 + 密码', 'Name + password')],
     ['brain', t('助记词 / 脑密钥', 'Mnemonic / brain key')],
@@ -58,7 +61,7 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
       {mode !== 'watch' ? (
         <label className="field">
           <span className="field-label">{t('钱包密码(保存 owner 私钥和备份短语时需要)', 'Wallet password (required to store the owner key and backup phrase)')}</span>
-          <input type="password" data-testid="imp-wallet-pw" value={walletPw} onChange={(e) => setWalletPw(e.target.value)} autoComplete="current-password" />
+          <PasswordField testid="imp-wallet-pw" value={walletPw} onChange={setWalletPw} autoComplete="current-password" />
           <span className="hint page-title-row">{t('密码用途', 'Why the password')}<HelpTip text={t('owner 私钥(以及用账户名 + 12 词导入时的备份短语)会单独加密保存。若不填写,只保存 active / memo 私钥。若匹配到的密钥只有 owner,必须填写钱包密码,否则无法导入。', 'The owner key (and the backup phrase, when you import with account name + 12 words) is stored in a separate encrypted blob. Leave empty to store only active / memo keys. If the matched keys are owner-only, the wallet password is required or the import is refused.')} /></span>
         </label>
       ) : null}
@@ -72,7 +75,8 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
       {mode === 'password' && (
         <label className="field">
           <span className="field-label">{t('账户密码或 12 词备份短语', 'Account password or 12-word backup phrase')}</span>
-          <input type="password" data-testid="imp-secret" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" />
+          <PasswordField testid="imp-secret" value={secret} onChange={setSecret} autoComplete="off" />
+          {wordHint != null ? <span className="hint" data-testid="imp-word-hint">{t(`当前 ${wordHint} 个单词，备份短语应为 12 个`, `Currently ${wordHint} words; a backup phrase should have 12`)}</span> : null}
           <span className="hint page-title-row">{t('派生规则', 'Derivation')}<HelpTip text={t('参考钱包「账户名 + 密码」登录规则派生 owner / active / memo。', 'Reference-wallet "account + password" key derivation (owner / active / memo).')} /></span>
         </label>
       )}
@@ -104,7 +108,7 @@ export function ImportAccountForm({ network, onImported, allowWatch = true, comp
       {mode === 'wif' && (
         <label className="field">
           <span className="field-label">{t('WIF 私钥', 'WIF private key')}</span>
-          <input type="password" data-testid="imp-secret" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="5K…" autoComplete="off" />
+          <PasswordField testid="imp-secret" value={secret} onChange={setSecret} placeholder="5K…" autoComplete="off" />
           <span className="hint page-title-row">{t('账户查找', 'Account lookup')}<HelpTip text={t('导入时按这把私钥在链上查找对应账户。', 'The matching account is looked up on chain from this key.')} /></span>
         </label>
       )}

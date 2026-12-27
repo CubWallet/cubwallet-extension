@@ -76,6 +76,7 @@ describe('recipient lookup race', () => {
     expect(acceptAccountLookup('bob', 'alice', 1, 2, null)).toBe('stale');
     expect(acceptAccountLookup('bob', 'alice', 1, 2, { name: 'alice', id: '1.2.1' })).toBe('stale');
     expect(acceptAccountLookup('bob', 'bob', 2, 2, { name: 'bob', id: '1.2.2' })).toEqual({ name: 'bob', id: '1.2.2' });
+    expect(acceptAccountLookup('1.2.2', '1.2.2', 2, 2, { name: 'bob', id: '1.2.2' })).toEqual({ name: 'bob', id: '1.2.2' });
     expect(acceptAccountLookup('bob', 'bob', 2, 2, null)).toBe('missing');
     expect(acceptAccountLookup('carol', 'bob', 2, 2, { name: 'bob', id: '1.2.2' })).toBe('stale');
   });
