@@ -20,7 +20,7 @@ type Side = 'buy' | 'sell';
 export interface PanelProps {
   token: ChainAsset; quote: ChainAsset; poolIds: string[];
   book: { bid?: number; ask?: number } ; last?: number | null; poolPrice?: number | null;
-  pickedPrice?: { v: number; n: number } | null;
+  pickedPrice?: { v: number; amount: string; n: number } | null;
   mode: 'swap' | 'limit'; setMode: (m: 'swap' | 'limit') => void;
   submitBlocked?: string | null;
 }
@@ -184,7 +184,7 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice, sub
   const [tpForever, setTpForever] = useState(true);
   useEffect(() => { if (!touched) { setPrice(formatOrderPrice(mid.mid, Math.max(quote.precision, 8))); setPctPick('market'); setPriceInv(false); setInvDraft(null); } }, [mid.mid, touched, quote.precision]);
   useEffect(() => { setTouched(false); setAmount(''); setPriceInv(false); setInvDraft(null); setPctPick('market'); }, [token.id, quote.id]);
-  useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); setTouched(true); setPriceInv(false); setInvDraft(null); } }, [pickedPrice, quote.precision]);
+  useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); if (pickedPrice.amount) setAmount(pickedPrice.amount); setTouched(true); setPriceInv(false); setInvDraft(null); } }, [pickedPrice, quote.precision]);
   let calc: { sell: bigint; receive: bigint } | null = null, err = '';
   try { if (amount && price) calc = limitOrderAmounts(side, parseAmount(amount, token.precision), price, token.precision, quote.precision); } catch (e) { err = shownError(e, t); }
   let takeProfit: { mode: 'once' | 'loop'; spreadPercent: number; sizePercent: number; expirationSeconds: number } | null = null;

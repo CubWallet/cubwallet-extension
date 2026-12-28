@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { bucketToCandle, groupCandles, bookSide, limitOrderAmounts, orderPrice, toChainTime, fromChainTime, fmtPrice, spread, TIMEFRAMES, expirationIn } from '../apps/trade/src/lib/market';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { bucketToCandle, groupCandles, bookSide, bookClickFill, displayedBookLevel, displayedBookRows, formatBookAmount, limitOrderAmounts, orderPrice, toChainTime, fromChainTime, fmtPrice, spread, TIMEFRAMES, expirationIn } from '../apps/trade/src/lib/market';
 import { swapPrice, swapsToCandles, deepestPool } from '../apps/trade/src/lib/poolhist';
 import { parseRoute, href } from '../apps/trade/src/lib/router';
 import { swapOp, limitOrderOp, cancelOrderOp } from '../apps/trade/src/lib/wallet';
@@ -42,6 +44,66 @@ describe('trade: market math', () => {
     const r = bookSide([{ price: '0.08', quote: '10', base: '0.8' }, { price: '0.079', quote: '5', base: '0.395' }]);
     expect(r[1]).toEqual({ price: 0.079, amount: 5, total: 0.395, cum: 15 });
     expect(spread(0.079, 0.08)!.pct).toBeCloseTo(1.25);
+  });
+  it('limit click on 卖1 / 卖3 fills that ask price and asks 1..N cumulative size', () => {
+    // get_order_book asks are best-first: 卖1 cheapest, then 卖2, 卖3.
+    const asks = bookSide([
+      { price: '1.01', quote: '1.5', base: '1.515' },
+      { price: '1.02', quote: '2.25', base: '2.295' },
+      { price: '1.03', quote: '3', base: '3.09' },
+      { price: '1.04', quote: '9', base: '9.36' },
+    ]);
+    const shown = displayedBookRows(asks, 'asks');
+    expect(shown.map((r) => r.price)).toEqual([1.04, 1.03, 1.02, 1.01]);
+    // 卖1 is the bottom visible ask (closest to mid); 卖3 is two rows above it.
+    expect(displayedBookLevel('asks', shown.length - 1, shown.length)).toBe(1);
+    expect(displayedBookLevel('asks', shown.length - 3, shown.length)).toBe(3);
+    expect(shown[shown.length - 1]!.price).toBe(1.01);
+    expect(shown[shown.length - 3]!.price).toBe(1.03);
+    expect(bookClickFill(asks, 1, 5)).toEqual({ price: 1.01, amount: '1.5' });
+    expect(bookClickFill(asks, 3, 5)).toEqual({ price: 1.03, amount: '6.75' }); // 1.5+2.25+3, not 卖3+卖4
+    expect(bookClickFill(asks, 3, 5)!.amount).not.toBe('3');
+  });
+  it('limit click on 买1 / 买3 fills that bid price and bids 1..N cumulative size', () => {
+    // get_order_book bids are best-first: 买1 highest, then 买2, 买3.
+    const bids = bookSide([
+      { price: '0.99', quote: '4', base: '3.96' },
+      { price: '0.98', quote: '1.25', base: '1.225' },
+      { price: '0.97', quote: '2.5', base: '2.425' },
+      { price: '0.96', quote: '8', base: '7.68' },
+    ]);
+    const shown = displayedBookRows(bids, 'bids');
+    expect(shown.map((r) => r.price)).toEqual([0.99, 0.98, 0.97, 0.96]);
+    expect(displayedBookLevel('bids', 0, shown.length)).toBe(1);
+    expect(displayedBookLevel('bids', 2, shown.length)).toBe(3);
+    expect(shown[0]!.price).toBe(0.99);
+    expect(shown[2]!.price).toBe(0.97);
+    expect(bookClickFill(bids, 1, 5)).toEqual({ price: 0.99, amount: '4' });
+    expect(bookClickFill(bids, 3, 5)).toEqual({ price: 0.97, amount: '7.75' }); // 4+1.25+2.5, not 买3+买4
+    expect(bookClickFill(bids, 3, 5)!.amount).not.toBe('2.5');
+  });
+  it('book click amount formatting drops float tails and trailing zeros', () => {
+    expect(0.1 + 0.2).not.toBe(0.3);
+    const asks = bookSide([
+      { price: '1', quote: '0.1', base: '0.1' },
+      { price: '1.1', quote: '0.2', base: '0.22' },
+      { price: '1.2', quote: '0.3', base: '0.36' },
+    ]);
+    expect(bookClickFill(asks, 2, 1)).toEqual({ price: 1.1, amount: '0.3' });
+    expect(bookClickFill(asks, 3, 1)).toEqual({ price: 1.2, amount: '0.6' });
+    expect(formatBookAmount(0.1 + 0.2, 1)).toBe('0.3');
+    expect(formatBookAmount(1.23000, 5)).toBe('1.23');
+    expect(formatBookAmount(10, 5)).toBe('10');
+  });
+  it('token page and limit form wire book clicks to price plus cumulative amount', () => {
+    const page = readFileSync(join(__dirname, '../apps/trade/src/pages/Token.tsx'), 'utf8');
+    const panel = readFileSync(join(__dirname, '../apps/trade/src/components/TradePanel.tsx'), 'utf8');
+    expect(page).toContain("displayedBookRows(asks, 'asks')");
+    expect(page).toContain("displayedBookLevel('asks', displayIndex, shownAsks.length)");
+    expect(page).toContain("displayedBookLevel('bids', displayIndex, shownBids.length)");
+    expect(page).toContain('setMode(\'limit\')');
+    expect(panel).toContain('setAmount(pickedPrice.amount)');
+    expect(panel).toContain('data-testid="limit-total"');
   });
   it('limit order amounts: sell floors the receive, buy rounds the payment up', () => {
     // sell 1.0001 DEFI at 0.0791 BTS
