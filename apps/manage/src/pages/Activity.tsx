@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CapsuleTabs, EmptyState } from '../components/ui';
+import { CapsuleTabs, EmptyState, HelpTip } from '../components/ui';
 import { PageSkeleton } from '../components/PageSkeleton';
 import {
   ACTIVITY_FILTERS, activityCsv, downloadText, explorerBlockUrl, explorerTxUrl, filterActivity,
@@ -123,7 +123,7 @@ export function ActivityPage() {
       <section className="card stack">
         <div className="page-head">
           <div>
-            <h2>{t('交易记录', 'Activity')}</h2>
+            <h2 className="page-title-row">{t('交易记录', 'Activity')}<HelpTip text={t('这里列出当前账户近期的链上操作，包括转账、成交、流动池、借贷、提案和治理。可按类型筛选，或导出 CSV。', 'This lists recent on-chain operations for the current account, including transfers, trades, pools, credit, proposals, and governance. Filter by type or export CSV.')} /></h2>
           </div>
           <button type="button" className="ghost" data-testid="activity-csv" disabled={!shown.length} onClick={() => downloadText(`cubwallet-activity-${s.viewed?.name ?? 'account'}.csv`, activityCsv(shown, zh))}>
             {t('导出 CSV', 'Export CSV')}

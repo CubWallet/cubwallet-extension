@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { ChainIdNote, PageHeader, Tabs, TxSuccess, shortId } from './kit';
+import { ChainIdNote, HelpTip, PageHeader, Tabs, TxSuccess, shortId } from './kit';
+import { gloss } from '../lib/glossary';
 import { parseAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { canonicalAuthority, cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, type Authority } from '../lib/authority';
@@ -264,9 +265,9 @@ function ProposalCreate({ accountId, account, watchOnly, busy, onRun }: { accoun
       )}
       <div className="form-card">
         <div className="field-row">
-          <label className="field grow"><span className="field-label">{t('有效期(天)', 'Lifetime (days)')}</span>
+          <label className="field grow"><span className="field-label page-title-row">{t('有效期(天)', 'Lifetime (days)')}<HelpTip text={gloss(t, 'proposalLifetime')} /></span>
             <input data-testid="proposal-days" value={days} onChange={(e) => setDays(e.target.value)} inputMode="decimal" /></label>
-          <label className="field grow"><span className="field-label">{t('审核期(秒,可选)', 'Review (s, optional)')}</span>
+          <label className="field grow"><span className="field-label page-title-row">{t('审核期(秒,可选)', 'Review (s, optional)')}<HelpTip text={gloss(t, 'reviewPeriod')} /></span>
             <input data-testid="proposal-review" value={review} onChange={(e) => { setReview(e.target.value); setReviewTouched(true); }} inputMode="numeric" placeholder={t('不设置', 'none')} /></label>
         </div>
         <span className="hint">{committeeTarget

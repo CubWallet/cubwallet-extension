@@ -10,6 +10,7 @@ import { useLang, useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AmountField, AssetIcon, CapsuleTabs, HelpTip, Icon, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import {
   applyFillAllShortcut, applyRepayShortcut, DEFAULT_RATIO_X1000, defaultFormState, fillAllAvailableAmount, formatCallPriceText,
   classifyCollateralRisk, collateralRiskLabel, debtPerCollateral, formatFeedPriceText, formatInitialRatio, formatRatioPercent, formatTargetAmount, isDefaultSmartSymbol,
@@ -369,7 +370,7 @@ export function StablecoinPage() {
       <section className="card">
         <div className="page-head">
           <div>
-            <h2 className="page-title-row">{t('智能币', 'Smartcoins')}<HelpTip text={t('用抵押资产借入 USD、EUR、CNY 或其他链上智能币。当喂价下降到强平触发价时，系统将会自动出售您的抵押资产用于归还借款。锁定借款金额时，抵押率会随抵押物数量变化；锁定抵押率时，借款金额会随抵押物数量变化。', 'Borrow USD, EUR, CNY or another smartcoin against collateral. When the feed falls to the call price, the system sells your collateral to repay the debt. Locking the borrow amount lets the ratio follow collateral; locking the ratio lets the borrow amount follow collateral.')} /></h2>
+            <h2 className="page-title-row">{t('智能币', 'Smartcoins')}<HelpTip text={gloss(t, 'smartcoin')} /></h2>
           </div>
         </div>
         <CapsuleTabs value={tab} onChange={setTab} items={tabs} testid="smartcoin-tabs" />
@@ -389,10 +390,11 @@ export function StablecoinPage() {
           <div className="price-overview" data-testid="smartcoin-prices">
             <div>
               {t('当前喂价', 'Feed price')} <b className={`risk-${risk}`} data-testid="smartcoin-feed" title={feedPrice != null ? String(feedPrice) : undefined}>{feedText}</b> {market ? `${market.asset.symbol} / ${market.backing.symbol}` : ''}
-              <HelpTip text={t('喂价是 1 单位抵押资产可兑换的智能币数量。', 'The feed is how many smartcoin units one collateral unit is worth.')} />
+              <HelpTip text={gloss(t, 'feed')} />
             </div>
             <div>
               {t('强平价格', 'Call price')} <b className={`risk-${risk}`} data-testid="smartcoin-call" title={callPriceNum != null && Number.isFinite(callPriceNum) ? String(callPriceNum) : undefined}>{callText}</b> {market ? `${market.asset.symbol} / ${market.backing.symbol}` : ''}
+              <HelpTip text={gloss(t, 'callPrice')} />
             </div>
             {parsed && !('error' in parsed) && parsed.debt > 0n ? (
               <div className={`risk-badge risk-${risk}`} data-testid="smartcoin-risk">{collateralRiskLabel(risk, lang !== 'en')}</div>
@@ -407,7 +409,7 @@ export function StablecoinPage() {
             <div className="smart-position-card" data-testid="smartcoin-position">
               <div className="smart-position-grid">
                 <div>
-                  <div className="muted small">{t('抵押', 'Collateral')}</div>
+                  <div className="muted small page-title-row">{t('抵押', 'Collateral')}<HelpTip text={gloss(t, 'collateral')} /></div>
                   <div className="row-title">{formatDisplayAmount(pos.collateral, market.backing.precision)} {market.backing.symbol}</div>
                 </div>
                 <div>
@@ -415,7 +417,7 @@ export function StablecoinPage() {
                   <div className="row-title">{formatDisplayAmount(pos.debt, market.asset.precision)} {market.asset.symbol}</div>
                 </div>
                 <div>
-                  <div className="muted small">{t('健康度', 'Health')}</div>
+                  <div className="muted small page-title-row">{t('健康度', 'Health')}<HelpTip text={gloss(t, 'collateralRatio')} /></div>
                   <div className="row-title">{formatRatioPercent(ratioX1000)}</div>
                 </div>
               </div>
@@ -499,11 +501,13 @@ export function StablecoinPage() {
             <div className="smart-block-head">
               <div className="smart-block-title">
                 <LockBtn locked={lock === 'ratio'} onClick={() => onLock('ratio')} testid="smartcoin-lock-ratio" label={t('锁定抵押率', 'Lock collateral ratio')} />
-                <span>{t('抵押率', 'Collateral ratio')} <b className={`risk-${risk}`} data-testid="smartcoin-ratio">{formatRatioPercent(ratioX1000)}</b></span>
+                <span className="page-title-row">{t('抵押率', 'Collateral ratio')} <b className={`risk-${risk}`} data-testid="smartcoin-ratio">{formatRatioPercent(ratioX1000)}</b><HelpTip text={gloss(t, 'collateralRatio')} /></span>
               </div>
-              <span className="muted">
+              <span className="muted page-title-row">
                 {t('初始抵押率', 'Initial ratio')} <b data-testid="smartcoin-icr">{formatInitialRatio(market?.icr ?? market?.mcr)}</b>
-                <HelpTip text={t('初始抵押率是开仓时要求达到的抵押百分比；没有单独设置时显示维持抵押率。', 'The initial ratio is the collateral percent required to open a position. If unset, the maintenance ratio is shown.')} />
+                <HelpTip text={gloss(t, 'icr')} />
+                <span> · {t('维持抵押率', 'Maintenance')} {formatRatioPercent(market?.mcr ?? 1750)}</span>
+                <HelpTip text={gloss(t, 'mcr')} />
               </span>
             </div>
             <input
@@ -527,7 +531,7 @@ export function StablecoinPage() {
                 <div className="smart-block-head">
                   <div className="smart-block-title">
                     <span>{t('目标抵押率', 'Target ratio')} <b data-testid="smartcoin-tcr-label">{tcrValue == null ? t('未设置', 'Not set') : formatRatioPercent(tcrValue)}</b></span>
-                    <HelpTip text={t('目标抵押率用于链上自动调整债仓。滑到最左侧表示不设置。', 'The target ratio lets the chain adjust the position. The leftmost slider value leaves it unset.')} />
+                    <HelpTip text={gloss(t, 'tcr')} />
                   </div>
                 </div>
                 <input
@@ -564,7 +568,7 @@ export function StablecoinPage() {
 
       {tab === 'settle' ? (
         <section className="card">
-          <h3 className="page-title-row">{t('强制清算', 'Force settle')}<HelpTip text={t('清算是持有人发起的强制清算，只有智能币支持。', 'Settle is holder-initiated force settlement. Only smartcoins support it.')} /></h3>
+          <h3 className="page-title-row">{t('强制清算', 'Force settle')}<HelpTip text={gloss(t, 'forceSettle')} /></h3>
           <div className="stack" style={{ marginTop: 16 }}>
             <AmountField label={t('清算数量', 'Amount to settle')} value={settleAmt} onChange={(v) => { markDirty(); setSettleAmt(v); }} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="settle-amount" hint={`${t('可用', 'Available')} ${market ? formatDisplayAmount(debtBal, market.asset.precision) : '0'}`} />
             <div className="pct-row"><button type="button" className="ghost" data-testid="settle-amount-all" disabled={!market} onClick={() => {
@@ -573,7 +577,7 @@ export function StablecoinPage() {
               setSettleAmt(fillAllAvailableAmount(debtBal, market.asset.precision));
             }}>{t('全部', 'All')}</button></div>
             {market && settleAmt ? <p className="small muted">{t('预计取回抵押', 'Estimated collateral')} {(() => { try { const p = estimateSettlePayout({ amount: parseAmount(settleAmt, market.asset.precision), debtAssetId: market.asset.id, globallySettled: market.globallySettled, offsetPercent: market.offsetPercent, feed: market.feed }); return p != null ? formatDisplayAmount(p.toString(), market.backing.precision) : '—'; } catch { return '—'; } })()} {market.backing.symbol}</p> : null}
-            <h3>{t('待处理的强制清算', 'Pending force settlements')}</h3>
+            <h3 className="page-title-row">{t('待处理的强制清算', 'Pending force settlements')}<HelpTip text={gloss(t, 'forceSettleDelay')} /></h3>
             <div className="stack" data-testid="settle-pending">
               {pending.length === 0 ? <p className="muted">{t('当前没有待处理的强制清算。', 'No pending force settlements.')}</p> : pending.map((row) => (
                 <div key={row.id || row.settlementDate} className="subcard" data-testid="settle-pending-row">
@@ -591,7 +595,8 @@ export function StablecoinPage() {
 
       {tab === 'bid' ? (
         <section className="card">
-          <h3>{t('竞拍抵押物', 'Bid collateral')}</h3>
+          <h3 className="page-title-row">{t('竞拍抵押物', 'Bid collateral')}<HelpTip text={gloss(t, 'bidCollateral')} /></h3>
+          {market?.globallySettled ? <p className="small muted page-title-row">{t('全局清算', 'Global settlement')}<HelpTip text={gloss(t, 'globalSettle')} /></p> : null}
           <div className="stack" style={{ marginTop: 16 }}>
             <AmountField label={t('抵押数量', 'Collateral amount')} value={bidCol} onChange={(v) => { markDirty(); setBidCol(v); }} unit={market?.backing.symbol} icon={market?.backing.symbol} testid="smartcoin-col" />
             <AmountField label={t('债务数量', 'Debt amount')} value={bidDebt} onChange={(v) => { markDirty(); setBidDebt(v); }} unit={market?.asset.symbol} icon={market?.asset.symbol} testid="smartcoin-debt" />

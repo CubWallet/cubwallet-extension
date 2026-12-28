@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { ChainIdNote, HelpTip, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount } from '../lib/amount';
 import {
   AUTO_REPAY, chainTimePlus, collateralPriceFromPerUnit, collateralReleased, creditAcceptPlan, creditCreateTerms, creditFee, creditOfferIdle, sortCreditOffers,
@@ -113,7 +114,7 @@ export function CreditScreen({ state, accountId, watchOnly, onBack }: { state: W
 
   return (
     <div className="screen" data-testid="defi-credit">
-      <PageHeader title={t('借贷', 'Credit')} onBack={onBack} />
+      <PageHeader title={t('借贷', 'Credit')} hint={gloss(t, 'creditFee')} onBack={onBack} />
       <div className="screen-body">
         <div className="seg-tabs wrap" data-testid="credit-tabs">
           {([['browse', t('报价', 'Offers')], ['mine', t('我的报价', 'My offers')], ['borrow', t('借款', 'Borrow')], ['deals', t('合约', 'Deals')]] as const).map(([k, lab]) => (
@@ -245,9 +246,9 @@ function CreateOffer({ accountId, watchOnly, balances, propose, flow }: {
       <label className="field"><span className="field-label">{t('数量', 'Amount')}</span>
         <input data-testid="credit-create-amount" value={amount} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" /></label>
       <div className="field-row">
-        <label className="field grow"><span className="field-label">{t('费率(百万分比)', 'Fee rate (millionths)')}</span>
+        <label className="field grow"><span className="field-label page-title-row">{t('费率(百万分比)', 'Fee rate (millionths)')}<HelpTip text={gloss(t, 'creditFee')} /></span>
           <input data-testid="credit-fee-rate" value={feeRate} onChange={(e) => setFeeRate(e.target.value.trim())} inputMode="numeric" /></label>
-        <label className="field grow"><span className="field-label">{t('最长期限(天)', 'Max duration (days)')}</span>
+        <label className="field grow"><span className="field-label page-title-row">{t('最长期限(天)', 'Max duration (days)')}<HelpTip text={gloss(t, 'creditDuration')} /></span>
           <input data-testid="credit-days" value={days} onChange={(e) => setDays(e.target.value.trim())} inputMode="decimal" /></label>
       </div>
       <label className="field"><span className="field-label">{t('最小成交(可 0)', 'Minimum deal (0 allowed)')}</span>
@@ -255,18 +256,18 @@ function CreateOffer({ accountId, watchOnly, balances, propose, flow }: {
       <label className="check-line"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> {t('立即启用', 'Enabled now')}</label>
       <label className="field"><span className="field-label">{t('自动关闭(天后)', 'Auto-disable after (days)')}</span>
         <input value={disableDays} onChange={(e) => setDisableDays(e.target.value.trim())} inputMode="decimal" /></label>
-      <label className="field"><span className="field-label">{t('可接受抵押(可选)', 'Acceptable collateral (optional)')}</span>
+      <label className="field"><span className="field-label page-title-row">{t('可接受抵押(可选)', 'Acceptable collateral (optional)')}<HelpTip text={gloss(t, 'creditCollateral')} /></span>
         <select value={colAsset} onChange={(e) => setColAsset(e.target.value)}>
           <option value="">{t('暂不限制抵押物', 'No collateral type yet')}</option>
           {balances.filter((b) => b.asset_id !== asset.asset_id).map((b) => <option key={b.asset_id} value={b.asset_id}>{b.symbol}</option>)}
         </select></label>
-      {colAsset ? <label className="field"><span className="field-label">{t('每 1 单位借款需要的抵押', 'Collateral required per 1 borrowed')}</span>
+      {colAsset ? <label className="field"><span className="field-label page-title-row">{t('每 1 单位借款需要的抵押', 'Collateral required per 1 borrowed')}<HelpTip text={gloss(t, 'creditCollateral')} /></span>
         <input data-testid="credit-per-unit" value={perUnit} onChange={(e) => setPerUnit(e.target.value.trim())} inputMode="decimal" /></label> : null}
       <label className="field"><span className="field-label">{t('指定借款人(空则任何人)', 'Allowed borrower (empty = anyone)')}</span>
         <input value={borrower} onChange={(e) => setBorrower(e.target.value)} spellCheck={false} placeholder="account-name" /></label>
       {borrower ? <label className="field"><span className="field-label">{t('该借款人上限', 'Cap for that borrower')}</span>
         <input value={borrowerMax} onChange={(e) => setBorrowerMax(e.target.value.trim())} inputMode="decimal" /></label> : null}
-      <p className="small muted page-title-row">{t('费率说明', 'Fee notes')}<HelpTip text={t('费率按还款金额一次性计算,10000 = 1%。抵押价格的 base 是借款资产。', 'The fee is a one-time percent of the repaid amount; 10000 = 1%. The price base is the debt asset.')} /></p>
+      <p className="small muted page-title-row">{t('费率说明', 'Fee notes')}<HelpTip text={gloss(t, 'creditFee')} /></p>
       {propose.bar}
       <ErrorBox error={flow.previewRun.error} />
       <button type="button" className="primary" data-testid="credit-create-go" disabled={watchOnly || !amount} onClick={() => void submit().catch((e) => flow.previewRun.setError(failText(e, t)))}>{t('继续', 'Continue')}</button>
@@ -437,7 +438,7 @@ function BorrowForm(props: {
           </label>
           <label className="field"><span className="field-label">{t('可接受的最短期限(小时,默认为报价最长)', 'Minimum duration you accept (hours, default is the offer max)')}</span>
             <input data-testid="credit-min-hours" value={props.minHours} onChange={(e) => props.setMinHours(e.target.value.trim())} inputMode="decimal" placeholder={String(offer.maxDurationSeconds / 3600)} /></label>
-          <label className="field"><span className="field-label">{t('自动还款', 'Auto-repay')}</span>
+          <label className="field"><span className="field-label page-title-row">{t('自动还款', 'Auto-repay')}<HelpTip text={gloss(t, 'autoRepay')} /></span>
             <select data-testid="credit-auto" value={props.autoRepay} onChange={(e) => props.setAutoRepay(Number(e.target.value))}>
               {AUTO_REPAY.map((a) => <option key={a.id} value={a.id}>{t(a.zh, a.en)}</option>)}
             </select></label>
@@ -493,7 +494,7 @@ function Deals(props: {
               <button type="button" onClick={() => props.setRepayAmt(formatAmount(deal.debtAmount, deal.debtPrecision).replace(/,/g, ''))}>{t('全部', 'All')}</button>
             </div></label>
           {fee != null ? <p className="small" data-testid="credit-repay-fee">{t('借贷费', 'Credit fee')} {formatAmount(fee.toString(), deal.debtPrecision)} {deal.debtSymbol}{released != null ? ` · ${t('退回抵押', 'Collateral back')} ${formatAmount(released.toString(), deal.collateralPrecision)} ${deal.collateralSymbol}` : ''}</p> : null}
-          <label className="field"><span className="field-label">{t('自动还款', 'Auto-repay')}</span>
+          <label className="field"><span className="field-label page-title-row">{t('自动还款', 'Auto-repay')}<HelpTip text={gloss(t, 'autoRepay')} /></span>
             <select data-testid="credit-deal-auto" defaultValue={deal.autoRepay} id="credit-deal-auto">
               {AUTO_REPAY.map((a) => <option key={a.id} value={a.id}>{t(a.zh, a.en)}</option>)}
             </select></label>

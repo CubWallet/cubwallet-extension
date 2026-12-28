@@ -3,7 +3,8 @@ import { parseAmount } from '../../../../src/lib/amount';
 import { canonicalAuthority, cloneAuthority, PROPOSAL_AUTHORITY_REVIEW, sameAuthority, validateAuthority, type Authority } from '../../../../src/lib/authority';
 import { expirationFromHead, formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import { AuthEditor } from '../components/auth';
-import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, HelpTip, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { PROPOSABLE_OPS } from '../../../../src/lib/defi-ops';
 import { OPS_BY_NAME } from '../../../../src/lib/ops';
 import { loadVestingBalances, type VestingRowView } from '../../../../src/background/extra-data';
@@ -90,7 +91,7 @@ export function ProposalsPage() {
   return (
     <div className="stack" data-testid="page-proposals">
       <section className="card">
-        <div className="page-head"><h2>{t('多签', 'Multi-sig')}</h2></div>
+        <div className="page-head"><h2 className="page-title-row">{t('多签', 'Multi-sig')}<HelpTip text={gloss(t, 'reviewPeriod')} /></h2></div>
         <CapsuleTabs value={tab} onChange={(next) => { setTab(next); s.go('proposals', { mode: next === 'create' ? 'create' : 'list' }); }} items={[['list', t('多签交易列表', 'Multi-sig list')], ['create', t('发起多签交易', 'New multi-sig')]]} testid="proposal-tabs" />
         <p className="muted">{t('批准只用当前账户签名。需要 owner 时，扩展会要求再次输入钱包密码。', 'Approvals are signed by the current account. Owner approvals make the extension ask for the wallet password again.')}</p>
       </section>
@@ -379,8 +380,8 @@ function ProposalCreate({ busy, setBusy, err, setErr }: { busy: boolean; setBusy
         </>
       )}
       <div className="two-col">
-        <AmountField label={t('有效期（天）', 'Lifetime (days)')} value={days} onChange={setDays} testid="proposal-days" />
-        <AmountField label={t('审核期（秒，可选）', 'Review (s, optional)')} value={review} onChange={(v) => { setReview(v); setReviewTouched(true); }} testid="proposal-review" />
+        <AmountField label={t('有效期（天）', 'Lifetime (days)')} value={days} onChange={setDays} testid="proposal-days" tip={gloss(t, 'proposalLifetime')} />
+        <AmountField label={t('审核期（秒，可选）', 'Review (s, optional)')} value={review} onChange={(v) => { setReview(v); setReviewTouched(true); }} testid="proposal-review" tip={gloss(t, 'reviewPeriod')} />
       </div>
       {committeeTarget && (params?.committeeReview ?? 0) > 0 ? <p className="small muted">{t(`涉及理事会账户，审核期至少 ${params?.committeeReview} 秒。`, `Committee account: review period of at least ${params?.committeeReview} s is required.`)}</p> : null}
       {kind === 'authority' && !committeeTarget ? <p className="small muted">{t('修改权限默认审核期 1 小时。批准足够后链上自动执行。', 'Permission changes default to a 1 hour review. The proposal executes once approvals are enough.')}</p> : null}

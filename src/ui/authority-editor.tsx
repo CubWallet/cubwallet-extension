@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { send } from './common';
 import { useT } from './prefs';
-import { Icon, shortId } from './kit';
+import { HelpTip, Icon, shortId } from './kit';
+import { gloss } from '../lib/glossary';
 import { shownError } from '../lib/amount';
 import { totalWeight, type Authority } from '../lib/authority';
 
@@ -60,9 +61,9 @@ export function AuthorityEditor({
   return (
     <div className="auth-editor" data-testid={testid ?? `auth-${role}`}>
       <div className="auth-head">
-        <span className="field-label">{t('阈值', 'Threshold')}</span>
+        <span className="field-label page-title-row">{t('阈值', 'Threshold')}<HelpTip text={gloss(t, 'threshold')} /></span>
         <input className="auth-num" data-testid={`auth-${role}-threshold`} inputMode="numeric" value={String(value.weight_threshold)} onChange={(e) => onChange({ ...value, weight_threshold: num(e.target.value) })} />
-        <span className={`auth-sum ${ok ? '' : 'bad-text'}`} data-testid={`auth-${role}-sum`}>{t('权重合计', 'Total')} {total}{mineWeight ? ` · ${t('本钱包', 'wallet')} ${mineWeight}` : ''}</span>
+        <span className={`auth-sum ${ok ? '' : 'bad-text'} page-title-row`} data-testid={`auth-${role}-sum`}>{t('权重合计', 'Total')} {total}{mineWeight ? ` · ${t('本钱包', 'wallet')} ${mineWeight}` : ''}<HelpTip text={gloss(t, 'weight')} /></span>
       </div>
       <ul className="auth-list">
         {value.key_auths.map(([k, w]) => (

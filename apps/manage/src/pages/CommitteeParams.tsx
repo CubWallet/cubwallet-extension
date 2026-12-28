@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { SubmitHint, useSubmitText } from '../components/ui';
+import { HelpTip, SubmitHint, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { chain } from '../lib/chain';
 import { buildCommitteeParamsProposal, prettyParameters } from '../lib/committee-params';
 import { useT } from '../lib/i18n';
@@ -26,7 +27,7 @@ export function CommitteeParamsPanel() {
   return (
     <div className="subcard" data-testid="committee-params">
       <div className="page-head">
-        <h3>{t('修改全局链参数（提案）', 'Update global chain parameters (proposal)')}</h3>
+        <h3 className="page-title-row">{t('修改全局链参数（提案）', 'Update global chain parameters (proposal)')}<HelpTip text={gloss(t, 'committee')} /></h3>
         <button type="button" className="ghost" data-testid="committee-params-toggle" onClick={() => setOpen((v) => !v)}>{open ? t('收起', 'Close') : t('展开', 'Open')}</button>
       </div>
       {open ? (

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { HelpTip as SharedHelpTip } from '../lib/help-tip';
 import { IdenticonMark } from '../lib/identicon-mark';
 import { AssetIdenticonMark } from '../lib/asset-identicon-mark';
 import { assetIconUrl } from '../lib/asset-icons';
@@ -74,23 +75,7 @@ export function Toggle({ checked, onChange, testid, label }: { checked: boolean;
 }
 
 export function HelpTip({ text, testid }: { text: string; testid?: string }) {
-  const [open, setOpen] = useState(false);
-  const wrap = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', close);
-    window.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', close); window.removeEventListener('keydown', onKey); };
-  }, [open]);
-  return (
-    <span className="help-tip-wrap" ref={wrap}>
-      <button type="button" className="help-tip" title={text} aria-label={text} aria-expanded={open} data-testid={testid ?? 'help-tip'}
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}>ⓘ</button>
-      {open ? <span className="help-tip-pop" role="tooltip">{text}</span> : null}
-    </span>
-  );
+  return <SharedHelpTip text={text} testid={testid} />;
 }
 
 export function ChainIdNote({ id, label }: { id: string; label?: string }) {

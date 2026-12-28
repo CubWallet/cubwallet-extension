@@ -8,7 +8,8 @@ import { loadAccountTickets } from '../../../../src/background/extra-data';
 import { loadWitnessAccount } from '../../../../src/background/defi-data';
 import type { VoteCandidate, WitnessAccountView } from '../../../../src/lib/messages';
 import type { TicketChoice } from '../../../../src/lib/pickers';
-import { AmountField, AssetIcon, CapsuleTabs, DateTimeField, EmptyState, Icon, Pager, SubmitHint, TextField, useSubmitText } from '../components/ui';
+import { AmountField, AssetIcon, CapsuleTabs, DateTimeField, EmptyState, HelpTip, Icon, Pager, SubmitHint, TextField, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { manageChain } from '../lib/chain-client';
 import { loadCommitteeMember, lookupAccount, lookupAsset, type AssetRef } from '../lib/data';
 import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
@@ -153,10 +154,11 @@ export function GovernancePage() {
       <section className="card stack" data-testid="gov-header">
         <div className="gov-head">
           <div>
-            <h2 className="page-title-row">{t('治理 / 投票', 'Governance / Voting')}</h2>
+            <h2 className="page-title-row">{t('治理 / 投票', 'Governance / Voting')}<HelpTip text={gloss(t, 'votingPower')} /></h2>
             {info ? (
               <p className="small muted" data-testid="vote-power">
                 {t('投票权（含锁仓票）', 'Voting power (incl. tickets)')} {formatAmount(info.power.total, 5)} BTS
+                <HelpTip text={gloss(t, 'votingPower')} />
                 {' · '}{t('余额 / 挂单中 / 锁仓票', 'Balance / in orders / tickets')} {formatAmount(info.power.balance, 5)} / {formatAmount(info.power.inOrders, 5)} / {formatAmount(info.power.tickets, 5)}
               </p>
             ) : null}
@@ -164,7 +166,7 @@ export function GovernancePage() {
           <button type="button" className="primary" data-testid="gov-create-lock" onClick={() => { setTicketCreate(true); changeTab('tickets'); }}>{t('创建锁仓票', 'Create lock')}</button>
         </div>
         <div className="gov-proxy">
-          <TextField label={t('投票代理', 'Voting proxy')} value={proxy} onChange={(v) => { dirtyRef.current = true; setProxy(v); }} testid="vote-proxy" placeholder={t('输入代理账户名，留空表示自己投票', 'Proxy account name; leave empty to vote yourself')} />
+          <TextField label={t('投票代理', 'Voting proxy')} value={proxy} onChange={(v) => { dirtyRef.current = true; setProxy(v); }} testid="vote-proxy" placeholder={t('输入代理账户名，留空表示自己投票', 'Proxy account name; leave empty to vote yourself')} tip={gloss(t, 'votingProxy')} />
           <div className="gov-proxy-actions">
             <button type="button" className="primary" data-testid="vote-save" disabled={!dirty || busy || !info} onClick={() => void submitVotes()}>{s.propose.on ? submitText : t('保存更改', 'Save changes')}</button>
             <button type="button" className="ghost" data-testid="vote-reset" disabled={!dirty || busy} onClick={resetDraft}>{t('重置', 'Reset')}</button>
@@ -232,6 +234,7 @@ function WitnessesTab({ info, votes, onToggle }: { info: GovernanceBoard | null;
   const shown = pageSlice(rows, clampPage(page, rows.length, GOV_PAGE_SIZE), GOV_PAGE_SIZE);
   return (
     <section className="card stack" data-testid="gov-witnesses">
+      <h3 className="page-title-row">{t('见证人', 'Witnesses')}<HelpTip text={gloss(t, 'witness')} /></h3>
       <div className="gov-toolbar">
         <label className="gov-filter"><input data-testid="vote-search-witness" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} placeholder={t('筛选...', 'Filter...')} /></label>
         <div className="row-actions">
@@ -258,6 +261,7 @@ function CommitteeTab({ info, votes, onToggle }: { info: GovernanceBoard | null;
   const shown = pageSlice(rows, clampPage(page, rows.length, GOV_PAGE_SIZE), GOV_PAGE_SIZE);
   return (
     <section className="card stack" data-testid="gov-committee">
+      <h3 className="page-title-row">{t('理事会', 'Committee')}<HelpTip text={gloss(t, 'committee')} /></h3>
       <div className="gov-toolbar">
         <label className="gov-filter"><input data-testid="vote-search-committee" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} placeholder={t('筛选...', 'Filter...')} /></label>
         <div className="row-actions">
@@ -330,6 +334,7 @@ function WorkersTab({ info, votes, onToggle }: { info: GovernanceBoard | null; v
   const missing = existingWorkerVotes(votes).filter((id) => !(info?.workers ?? []).some((w) => w.voteFor === id));
   return (
     <section className="card stack" data-testid="gov-workers">
+      <h3 className="page-title-row">{t('预算项目', 'Workers')}<HelpTip text={gloss(t, 'workers')} /></h3>
       <div className="gov-toolbar">
         <label className="gov-filter"><input data-testid="vote-search-worker" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} placeholder={t('筛选...', 'Filter...')} /></label>
         <div className="gov-worker-filters">
@@ -477,14 +482,14 @@ function WitnessForm({ prefer, onClose }: { prefer: 'join' | 'update'; onClose: 
   return (
     <div className="subcard" data-testid="gov-witness">
       <div className="page-head">
-        <h3>{witness || prefer === 'update' ? t('更新见证人', 'Update witness') : t('加入见证人', 'Join witnesses')}</h3>
+        <h3 className="page-title-row">{witness || prefer === 'update' ? t('更新见证人', 'Update witness') : t('加入见证人', 'Join witnesses')}<HelpTip text={gloss(t, 'witness')} /></h3>
         <button type="button" className="ghost" onClick={onClose}>{t('收起', 'Close')}</button>
       </div>
       {loading ? <p className="muted">{t('正在读取见证人信息…', 'Loading witness information…')}</p> : null}
       {!loading && err && !view ? <div className="banner bad">{err}</div> : null}
       {view && !witness && !view.isLifetime ? (
         <div data-testid="witness-need-ltm">
-          <p>{t('创建见证人需要终身会员。请先到总览页完成升级。', 'Creating a witness requires a lifetime membership. Upgrade on the overview page first.')}</p>
+          <p className="page-title-row">{t('创建见证人需要终身会员。请先到总览页完成升级。', 'Creating a witness requires a lifetime membership. Upgrade on the overview page first.')}<HelpTip text={gloss(t, 'ltm')} /></p>
           <div className="actions"><button type="button" className="ghost" onClick={() => s.go('overview', { mode: 'ltm' })}>{t('去升级终身会员', 'Upgrade to lifetime member')}</button></div>
         </div>
       ) : null}
@@ -554,7 +559,7 @@ function CommitteeForm({ onClose }: { onClose: () => void }) {
   return (
     <div className="subcard" data-testid="gov-committee-form">
       <div className="page-head">
-        <h3>{member ? t('更新理事会成员', 'Update committee member') : t('加入理事会', 'Join committee')}</h3>
+        <h3 className="page-title-row">{member ? t('更新理事会成员', 'Update committee member') : t('加入理事会', 'Join committee')}<HelpTip text={gloss(t, 'committee')} /></h3>
         <button type="button" className="ghost" onClick={onClose}>{t('收起', 'Close')}</button>
       </div>
       {loading ? <p className="muted">{t('正在查询理事会身份…', 'Checking committee membership…')}</p> : null}
@@ -601,7 +606,7 @@ function WorkerCreateForm({ onClose }: { onClose: () => void }) {
   return (
     <div className="subcard" data-testid="gov-worker">
       <div className="page-head">
-        <h3>{t('创建新预算项目', 'Create new worker')}</h3>
+        <h3 className="page-title-row">{t('创建新预算项目', 'Create new worker')}<HelpTip text={gloss(t, 'workers')} /></h3>
         <button type="button" className="ghost" onClick={onClose}>{t('收起', 'Close')}</button>
       </div>
       <p className="muted">{t('预算项目按日薪从工人预算支付。锁仓发放会把日薪先放入锁仓余额。', 'A worker is paid daily from the worker budget. Vesting pay is placed in a vesting balance first.')}</p>
@@ -696,7 +701,7 @@ function TicketsPanel({ startCreate, onCreateConsumed }: { startCreate?: boolean
   return (
     <section className="card stack" data-testid="gov-tickets">
       <div className="page-head">
-        <h3>{mode === 'create' ? t('新建锁仓', 'New lock') : t('我的锁仓票', 'My lock tickets')}</h3>
+        <h3 className="page-title-row">{mode === 'create' ? t('新建锁仓', 'New lock') : t('我的锁仓票', 'My lock tickets')}<HelpTip text={gloss(t, 'lockTickets')} /></h3>
         <button type="button" className="primary" data-testid="lock-create-open" onClick={() => { setMode(mode === 'create' ? 'list' : 'create'); setTicketId(''); setAmount(''); setTarget('1'); }}>{mode === 'create' ? t('返回我的锁仓票', 'Back to my tickets') : t('新建锁仓', 'New lock')}</button>
       </div>
       {mode === 'list' ? (

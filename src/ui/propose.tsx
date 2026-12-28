@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { send } from './common';
 import { useT } from './prefs';
+import { HelpTip } from './kit';
+import { gloss } from '../lib/glossary';
 import { buildProposalCreate, expirationFromHead } from '../lib/proposal-wrap';
 import type { ProposalParams } from '../lib/messages';
 
@@ -35,7 +37,7 @@ export function usePropose(accountId: string, accounts: { id: string; name: stri
     <div className="form-card" data-testid="propose-bar">
       <label className="check-line">
         <input type="checkbox" data-testid="propose-toggle" checked={on} onChange={(e) => setOn(e.target.checked)} />
-        {t('改为提案(批准足够后才执行)', 'Submit as a proposal (runs after enough approvals)')}
+        {t('改为提案(批准足够后才执行)', 'Submit as a proposal (runs after enough approvals)')}<HelpTip text={gloss(t, 'reviewPeriod')} />
       </label>
       {on ? (
         <div className="stack">
@@ -45,9 +47,9 @@ export function usePropose(accountId: string, accounts: { id: string; name: stri
             </select>
           </label>
           <div className="field-row">
-            <label className="field grow"><span className="field-label">{t('有效期(天)', 'Lifetime (days)')}</span>
+            <label className="field grow"><span className="field-label page-title-row">{t('有效期(天)', 'Lifetime (days)')}<HelpTip text={gloss(t, 'proposalLifetime')} /></span>
               <input data-testid="propose-days" value={days} onChange={(e) => setDays(e.target.value.trim())} inputMode="decimal" /></label>
-            <label className="field grow"><span className="field-label">{t('审核期(秒,可空)', 'Review period (seconds, optional)')}</span>
+            <label className="field grow"><span className="field-label page-title-row">{t('审核期(秒,可空)', 'Review period (seconds, optional)')}<HelpTip text={gloss(t, 'reviewPeriod')} /></span>
               <input data-testid="propose-review" value={review} onChange={(e) => setReview(e.target.value.trim())} inputMode="numeric" placeholder={t('无', 'none')} /></label>
           </div>
         </div>

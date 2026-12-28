@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { ChainIdNote, ColumnLayer, HelpTip, PageHeader, Tabs, TxSuccess, shortId } from './kit';
+import { gloss } from '../lib/glossary';
 import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
 import { localizeError } from '../lib/error-en';
 import { ChangePreview } from './change-preview';
@@ -86,10 +87,10 @@ export function SecurityScreen({ state, accountId, onBack, openRekey }: { state:
   const reset = () => { if (view) { setOwner(cloneAuthority(view.owner)); setActive(cloneAuthority(view.active)); setMemoKey(view.memoKey); } };
 
   const roleIntro = tab === 'owner'
-    ? t('owner 是最高权限,可以修改 owner 和 active。修改它需要 owner 私钥(钱包密码单独保护)。', 'Owner is the top authority and can change owner and active. Changing it needs the owner key (protected by the wallet password).')
+    ? gloss(t, 'ownerAuth')
     : tab === 'active'
-      ? t('active 用于转账、交易和日常操作。阈值大于 1 时为多签账户。', 'Active signs transfers, trades and daily operations. A threshold above 1 makes it multi-sig.')
-      : t('备注公钥用于加密和解密转账备注,不影响资金控制。', 'The memo key encrypts and decrypts transfer memos; it does not control funds.');
+      ? gloss(t, 'activeAuth')
+      : gloss(t, 'memoKey');
 
   return (
     <div className="screen" data-testid="security-screen">
@@ -125,7 +126,7 @@ export function SecurityScreen({ state, accountId, onBack, openRekey }: { state:
               </>
             ) : (
               <div className="auth-editor" data-testid="memo-editor">
-                <label className="field"><span className="field-label">{t('备注公钥', 'Memo public key')}</span>
+                <label className="field"><span className="field-label page-title-row">{t('备注公钥', 'Memo public key')}<HelpTip text={gloss(t, 'memoKey')} /></span>
                   <input className="mono" data-testid="memo-key" value={memoKey} onChange={(e) => setMemoKey(e.target.value.trim())} spellCheck={false} />
                   <span className="hint">{walletPubs.has(memoKey) ? t('本钱包持有该私钥', 'Held by this wallet') : t('本钱包没有该私钥', 'Not held by this wallet')}{memoKey !== view.memoKey ? ` · ${t('当前', 'current')} ${shortId(view.memoKey, 10, 6)}` : ''}</span>
                 </label>

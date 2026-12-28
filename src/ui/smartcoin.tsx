@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { HelpTip, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { applyDeltas, asBig, collateralRatioX1000, formatRatioPct, percentToRatio, ratioWarning } from '../lib/smartcoin';
 import type { AssetRef, CallPositionView, SmartcoinState, WalletState } from '../lib/messages';
@@ -121,12 +122,12 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
 
   return (
     <div className="screen" data-testid="defi-smartcoin">
-      <PageHeader title={t('智能币', 'Smartcoins')} onBack={onBack} />
+      <PageHeader title={t('智能币', 'Smartcoins')} hint={gloss(t, 'smartcoin')} onBack={onBack} />
       <div className="screen-body">
         <ErrorBox error={load.error} />
         {data?.positions.length ? (
           <div className="defi-section" data-testid="smartcoin-positions">
-            <h3 className="defi-sub">{t('当前债仓', 'Open positions')}</h3>
+            <h3 className="defi-sub page-title-row">{t('当前债仓', 'Open positions')}<HelpTip text={gloss(t, 'collateralRatio')} /></h3>
             {data.positions.map((p: CallPositionView) => (
               <button type="button" key={p.id} className={`position-card level-${p.level}`} data-testid="smartcoin-position" onClick={() => setAssetId(p.debtAsset.id)}>
                 <b>{formatAmount(p.debt, p.debtAsset.precision)} {p.debtAsset.symbol}</b>
@@ -153,8 +154,8 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
         {market ? (
           <>
             <dl className="kv-list" data-testid="smartcoin-market">
-              <dt>{t('喂价', 'Feed')}</dt><dd>{market.feedText}</dd>
-              <dt>MCR / MSSR</dt><dd>{formatRatioPct(market.mcr)} / {formatRatioPct(market.mssr)}</dd>
+              <dt className="page-title-row">{t('喂价', 'Feed')}<HelpTip text={gloss(t, 'feed')} /></dt><dd>{market.feedText}</dd>
+              <dt className="page-title-row">MCR / MSSR<HelpTip text={`${gloss(t, 'mcr')} ${gloss(t, 'mssr')}`} /></dt><dd>{formatRatioPct(market.mcr)} / {formatRatioPct(market.mssr)}</dd>
             </dl>
             {market.feedExpired ? <div className="error" data-testid="smartcoin-feed-expired">{t('喂价可能已过期,请谨慎操作。', 'The price feed may be expired. Proceed with caution.')}</div> : null}
             {market.globallySettled ? (
@@ -171,9 +172,13 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
                 ))}
             </div>
             {mode === 'settle' ? <SettleForm state={state} accountId={accountId} watchOnly={watchOnly} assetId={assetId} embedded onBack={onBack} /> : null}
+            {mode === 'bid' ? <p className="small muted page-title-row">{t('竞价抵押', 'Bid collateral')}<HelpTip text={gloss(t, 'bidCollateral')} /></p> : null}
+            {mode === 'borrow' || mode === 'add' || mode === 'remove' || mode === 'repay' ? (
+              <p className="small muted page-title-row">{t('初始质押率', 'Initial collateral ratio')}<HelpTip text={gloss(t, 'icr')} /></p>
+            ) : null}
 
             {mode !== 'settle' && showCol ? (
-              <label className="field"><span className="field-label">{colLabel}</span>
+              <label className="field"><span className="field-label page-title-row">{colLabel}<HelpTip text={gloss(t, 'collateral')} /></span>
                 <input data-testid="smartcoin-collateral" value={colStr} onChange={(e) => setColStr(e.target.value)} inputMode="decimal" placeholder="0" />
                 <span className="hint">{t('可用', 'Available')} {formatAmount(bal(market.backing.id)?.amount ?? '0', market.backing.precision)} {market.backing.symbol}</span>
               </label>
@@ -185,7 +190,7 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
               </label>
             ) : null}
             {mode !== 'settle' && showTcr ? (
-              <label className="field"><span className="field-label">{t('目标抵押率 % (可选)', 'Target collateral ratio % (optional)')}</span>
+              <label className="field"><span className="field-label page-title-row">{t('目标抵押率 % (可选)', 'Target collateral ratio % (optional)')}<HelpTip text={gloss(t, 'tcr')} /></span>
                 <input data-testid="smartcoin-tcr" value={tcrStr} onChange={(e) => setTcrStr(e.target.value)} inputMode="decimal" placeholder={String(market.mcr / 10 + 20)} />
                 <span className="hint page-title-row">{t('可选', 'Optional')}<HelpTip text={t('单位为百分比。留空表示不修改。', 'Entered as a percent. Leave blank to leave it unchanged.')} /></span>
               </label>
@@ -193,8 +198,9 @@ export function SmartcoinScreen({ state, accountId, watchOnly, onBack }: { state
 
             {mode !== 'settle' && preview && 'error' in preview ? <div className="error">{preview.error}</div> : null}
             {mode !== 'settle' && mode !== 'bid' && preview && !('error' in preview) && preview.cr != null ? (
-              <p className={`small ratio ${preview.warn?.level ?? 'ok'}`} data-testid="smartcoin-next-cr">
+              <p className={`small ratio ${preview.warn?.level ?? 'ok'} page-title-row`} data-testid="smartcoin-next-cr">
                 {t('操作后抵押率', 'Resulting ratio')} {formatRatioPct(preview.cr)}
+                <HelpTip text={gloss(t, 'collateralRatio')} />
                 {preview.warn ? ` — ${t(preview.warn.zh, preview.warn.en)}` : ''}
               </p>
             ) : null}

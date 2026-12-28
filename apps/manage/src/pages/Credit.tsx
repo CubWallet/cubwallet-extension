@@ -10,7 +10,8 @@ import { formatProposalExpiration } from '../../../../src/lib/proposal-wrap';
 import {
   loadCreditDeals, loadCreditOffers, loadUnpaidOnOffer, type CreditDealView, type CreditOfferView,
 } from '../../../../src/background/extra-data';
-import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, ChainIdNote, CheckRow, ConnectSubmit, EmptyState, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { AccountAvatar, AmountField, AssetIcon, AssetPickerField, CapsuleTabs, ChainIdNote, CheckRow, ConnectSubmit, EmptyState, HelpTip, Pager, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { ProposeToggle } from '../components/propose';
 import { ActionDrawer } from '../components/ActionDrawer';
 import { manageChain } from '../lib/chain-client';
@@ -115,7 +116,7 @@ export function CreditPage() {
   return (
     <div className="stack" data-testid="page-credit">
       <section className="card">
-        <div className="page-head"><h2>{t('借贷', 'Credit')}</h2></div>
+        <div className="page-head"><h2 className="page-title-row">{t('借贷', 'Credit')}<HelpTip text={gloss(t, 'creditFee')} /></h2></div>
         <CapsuleTabs value={tab} onChange={(v) => { setTab(v); setPage(0); setQuery(''); setCreating(false); }} items={[['browse', t('市场借款', 'Market borrow')], ['mine', t('我的报价', 'My offers')], ['deals', t('合约', 'Deals')]]} testid="credit-tabs" />
       </section>
       {tab === 'browse' ? (
@@ -232,8 +233,8 @@ function CreateOffer({ asset, busy, onSign }: { asset: AssetRef | null; busy: bo
       <AssetPickerField label={t('借出资产', 'Asset to lend')} value={lend} onChange={setLend} />
       <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={lend?.symbol} icon={lend?.symbol} testid="credit-create-amount" />
       <div className="two-col">
-        <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="credit-fee-rate" hint={t('例如 1 表示 1%。', 'For example, 1 means 1%.')} />
-        <AmountField label={t('最长期限（天）', 'Max duration (days)')} value={days} onChange={setDays} testid="credit-days" hint={t(`最多 ${CREDIT_MAX_DAYS} 天`, `At most ${CREDIT_MAX_DAYS} days`)} />
+        <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="credit-fee-rate" hint={t('例如 1 表示 1%。', 'For example, 1 means 1%.')} tip={gloss(t, 'creditFee')} />
+        <AmountField label={t('最长期限（天）', 'Max duration (days)')} value={days} onChange={setDays} testid="credit-days" hint={t(`最多 ${CREDIT_MAX_DAYS} 天`, `At most ${CREDIT_MAX_DAYS} days`)} tip={gloss(t, 'creditDuration')} />
       </div>
       <AmountField label={t('最小成交（可 0）', 'Minimum deal (0 allowed)')} value={minDeal} onChange={setMinDeal} />
       <CheckRow checked={enabled} onChange={() => setEnabled((v) => !v)} title={t('立即启用', 'Enabled now')} />
@@ -241,7 +242,7 @@ function CreateOffer({ asset, busy, onSign }: { asset: AssetRef | null; busy: bo
       {cols.map((row, i) => (
         <div key={i} className="stack">
           <AssetPickerField label={t('可接受抵押（必填）', 'Acceptable collateral (required)')} value={row.asset} onChange={(a) => setCols((cur) => cur.map((x, j) => j === i ? { ...x, asset: a } : x))} exclude={lend?.id} />
-          {row.asset ? <AmountField label={t('每 1 单位借款需要的抵押', 'Collateral required per 1 borrowed')} value={row.perUnit} onChange={(v) => setCols((cur) => cur.map((x, j) => j === i ? { ...x, perUnit: v } : x))} unit={row.asset.symbol} icon={row.asset.symbol} testid={i === 0 ? 'credit-per-unit' : undefined} /> : null}
+          {row.asset ? <AmountField label={t('每 1 单位借款需要的抵押', 'Collateral required per 1 borrowed')} value={row.perUnit} onChange={(v) => setCols((cur) => cur.map((x, j) => j === i ? { ...x, perUnit: v } : x))} unit={row.asset.symbol} icon={row.asset.symbol} testid={i === 0 ? 'credit-per-unit' : undefined} tip={gloss(t, 'creditCollateral')} /> : null}
         </div>
       ))}
       <div className="actions"><button type="button" className="ghost" onClick={() => setCols((cur) => [...cur, { asset: null, perUnit: '' }])}>{t('添加抵押', 'Add collateral')}</button></div>
@@ -627,7 +628,7 @@ function Deals({ deals, role, setRole, query, setQuery, page, setPage, busy, onS
               </button>
               {role === 'borrower' ? (
                 <div className="credit-auto-inline" data-testid="credit-auto-inline">
-                  <span className="small muted">{t('自动还款', 'Auto-repay')}: {(AUTO_REPAY.find((a) => a.id === d.autoRepay) ?? AUTO_REPAY[0])![lang === 'en' ? 'en' : 'zh']}</span>
+                  <span className="small muted page-title-row">{t('自动还款', 'Auto-repay')}<HelpTip text={gloss(t, 'autoRepay')} />: {(AUTO_REPAY.find((a) => a.id === d.autoRepay) ?? AUTO_REPAY[0])![lang === 'en' ? 'en' : 'zh']}</span>
                   <select data-testid={`credit-auto-${d.id}`} value={d.autoRepay} disabled={!s.canSign || busy} onChange={(e) => {
                     const next = Number(e.target.value);
                     void onSign([buildCreditDealUpdate(s.viewed!.id, d.id, next)]).catch((err) => setErr((err as Error).message));

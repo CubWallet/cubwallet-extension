@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { ChainIdNote, HelpTip, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { shownError } from '../lib/amount';
 import { NETWORKS } from '../lib/networks';
 import { buildWitnessCreate, buildWitnessUpdate } from '../lib/witness-ops';
@@ -110,13 +111,13 @@ export function WitnessScreen({ state, accountId, watchOnly, onBack }: { state: 
 
   return (
     <div className="screen" data-testid="defi-witness-form">
-      <PageHeader title={t('见证人', 'Witness')} onBack={onBack} />
+      <PageHeader title={t('见证人', 'Witness')} hint={gloss(t, 'witness')} onBack={onBack} />
       <div className="screen-body">
         <ErrorBox error={load.error} />
         {load.busy && !view ? <p className="small muted">{t('正在读取见证人…', 'Loading witness…')}</p> : null}
         {view && !witness && !view.isLifetime ? (
           <div data-testid="witness-need-ltm">
-            <p>{t('创建见证人需要终身会员。请先在「升级终身会员」完成升级,然后回到这里。', 'Creating a witness requires a lifetime membership. Upgrade under "Upgrade to lifetime member", then come back here.')}</p>
+            <p className="page-title-row">{t('创建见证人需要终身会员。请先在「升级终身会员」完成升级,然后回到这里。', 'Creating a witness requires a lifetime membership. Upgrade under "Upgrade to lifetime member", then come back here.')}<HelpTip text={gloss(t, 'ltm')} /></p>
             <button type="button" data-testid="witness-refresh" onClick={() => void reload()}>{t('重新检查', 'Check again')}</button>
           </div>
         ) : null}

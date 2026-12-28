@@ -188,8 +188,13 @@ describe('manage smartcoin page copy', () => {
     expect(page).toContain('call_order_update');
     expect(page).toContain('target_collateral_ratio');
     expect(page).toContain('lookupDefaultSmartcoins');
-    expect(page).toContain('当喂价下降到强平触发价时');
+    expect(page).toContain("gloss(t, 'smartcoin')");
+    expect(page).toContain("gloss(t, 'feed')");
+    expect(page).toContain("gloss(t, 'icr')");
+    expect(page).toContain("gloss(t, 'mcr')");
+    expect(page).toContain("gloss(t, 'forceSettle')");
     expect(page).toContain('HelpTip');
+    expect(read('../src/lib/glossary.ts')).toContain('当喂价下降到强平触发价时');
     expect(page).not.toContain("t('请先选择一条债仓，或搜索一种智能币。'");
     const nav = read('../apps/manage/src/lib/nav.ts');
     expect(nav).toContain("zh: '智能币'");

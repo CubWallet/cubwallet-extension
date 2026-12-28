@@ -4,7 +4,8 @@ import { accountsById, lookupAccount, type AccountRef } from '../lib/data';
 import { useT } from '../lib/i18n';
 import { classifyAuthInput, parseThreshold, parseWeight } from '../lib/permissions';
 import { useSession } from '../lib/session';
-import { Icon } from './ui';
+import { HelpTip, Icon } from './ui';
+import { gloss } from '../../../../src/lib/glossary';
 
 type MemberKind = 'key' | 'account' | 'address';
 
@@ -107,7 +108,7 @@ export function AuthEditor({
       <h3>{label}</h3>
       {description ? <p className="muted">{description}</p> : null}
       <label className="perm-threshold">
-        <span>{t('阈值', 'Threshold')}</span>
+        <span className="page-title-row">{t('阈值', 'Threshold')}<HelpTip text={gloss(t, 'threshold')} /></span>
         <input
           data-testid="perm-threshold"
           inputMode="numeric"
@@ -148,7 +149,7 @@ export function AuthEditor({
             <tr>
               <th className="perm-col-icon" />
               <th>{t('账户 / 公钥 / 地址', 'Account / key / address')}</th>
-              <th>{t('权重', 'Weight')}</th>
+              <th className="page-title-row">{t('权重', 'Weight')}<HelpTip text={gloss(t, 'weight')} /></th>
               <th>{t('操作', 'Action')}</th>
             </tr>
           </thead>

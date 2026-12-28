@@ -13,6 +13,7 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AccountAvatar, AssetIcon, CapsuleTabs, Donut, HelpTip, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { VestingBalancesCard } from '../components/VestingBalances';
 
 const ALLOC_LABEL: Record<AllocationSlice['id'], [string, string]> = {
@@ -136,15 +137,19 @@ export function OverviewPage() {
                 <h1>{data.account.name}</h1>
                 <div className="hero-ltm" data-testid="overview-ltm" id="overview-ltm">
                   {lifetime == null ? null : lifetime ? (
-                    <span className="ltm-badge ok" data-testid="ltm-already" title={t('该账户已经是终身会员。', 'This account is already a lifetime member.')}>{t('终身会员', 'Lifetime member')}</span>
+                    <>
+                      <span className="ltm-badge ok" data-testid="ltm-already">{t('终身会员', 'Lifetime member')}</span>
+                      <HelpTip text={gloss(t, 'ltmAlready')} testid="ltm-help" />
+                    </>
                   ) : (
                     <>
                       <span className="ltm-badge">{t('普通会员', 'Basic member')}</span>
+                      <HelpTip text={gloss(t, 'ltmUpgrade')} testid="ltm-help" />
                       <button
                         type="button"
                         className="ltm-upgrade"
                         data-testid="ltm-continue"
-                        title={!s.canSign && s.signHint ? s.signHint : t('升级为终身会员需支付一次性会费，之后不必再缴年费。', 'Upgrading requires a one-time fee and no annual fee afterwards.')}
+                        title={!s.canSign && s.signHint ? s.signHint : undefined}
                         disabled={!s.canSign || ltmBusy}
                         onClick={() => void (async () => {
                           if (!s.viewed) return;
@@ -160,6 +165,8 @@ export function OverviewPage() {
                 </div>
               </div>
               <div className="muted">{t('公开账户', 'Public account')}</div>
+              {lifetime === false ? <p className="small muted" data-testid="ltm-benefits">{gloss(t, 'ltmUpgrade')}</p> : null}
+              {lifetime === true ? <p className="small muted" data-testid="ltm-benefits">{gloss(t, 'ltmAlready')}</p> : null}
               {ltmErr ? <div className="small bad" data-testid="ltm-error">{ltmErr}</div> : null}
             </div>
           </div>
@@ -240,7 +247,7 @@ export function OverviewPage() {
           </div>
         ) : (
           <div className="pos-list">
-            <h3>{t('智能币', 'Smartcoins')}</h3>
+            <h3 className="page-title-row">{t('智能币', 'Smartcoins')}<HelpTip text={gloss(t, 'smartcoin')} /></h3>
             {data.calls.length === 0 ? <p className="muted">{t('没有债仓', 'No debt positions')}</p> : data.calls.map((c) => (
               <button key={c.debt.id} type="button" className="pos-row" onClick={() => s.go('stablecoin', { asset: c.debt.id })}>
                 <AssetIcon symbol={c.debt.symbol} />
@@ -263,7 +270,7 @@ export function OverviewPage() {
               </button>
               );
             })}
-            <h3>{t('锁仓票', 'Lock tickets')}</h3>
+            <h3 className="page-title-row">{t('锁仓票', 'Lock tickets')}<HelpTip text={gloss(t, 'lockTickets')} /></h3>
             {ticketRow || BigInt(lockedBts || '0') > 0n ? (
               <button type="button" className="pos-row" data-testid="overview-tickets" onClick={() => s.go('governance', { mode: 'tickets' })}>
                 <AssetIcon symbol="BTS" />
@@ -274,7 +281,7 @@ export function OverviewPage() {
                 <span className="ghost">{formatMoney(ticketFiat, currency)}</span>
               </button>
             ) : <p className="muted">{t('没有锁仓票', 'No lock tickets')}</p>}
-            <h3>{t('借贷', 'Credit')}</h3>
+            <h3 className="page-title-row">{t('借贷', 'Credit')}<HelpTip text={gloss(t, 'creditFee')} /></h3>
             {data.credit.length === 0 ? (
               <button type="button" className="pos-row" data-testid="overview-credit-open" onClick={() => s.go('credit', { mode: 'mine' })}>
                 <AssetIcon symbol="BTS" />
@@ -288,19 +295,19 @@ export function OverviewPage() {
                 <span className="ghost">{t('管理', 'Manage')}</span>
               </button>
             ))}
-            <h3>{t('我的闪电贷资金池', 'My flash-loan funds')}</h3>
+            <h3 className="page-title-row">{t('我的闪电贷资金池', 'My flash-loan funds')}<HelpTip text={gloss(t, 'flashLoan')} /></h3>
             <button type="button" className="pos-row" data-testid="overview-flash" onClick={() => s.go('flash', { mode: 'mine' })}>
               <AssetIcon symbol="BTS" />
               <div><div className="row-title">{t('我的资金池', 'My funds')}</div><div className="row-sub">{flashCount} {t('个', '')}</div></div>
               <span className="ghost">{t('管理', 'Manage')}</span>
             </button>
-            <h3>{t('待处理提案', 'Open proposals')}</h3>
+            <h3 className="page-title-row">{t('待处理提案', 'Open proposals')}<HelpTip text={gloss(t, 'reviewPeriod')} /></h3>
             <button type="button" className="pos-row" data-testid="overview-proposals" onClick={() => s.go('proposals')}>
               <AssetIcon symbol="BTS" />
               <div><div className="row-title">{t('多签交易', 'Multi-sig')}</div><div className="row-sub">{proposalCount} {t('条待处理', 'open')}</div></div>
               <span className="ghost">{t('管理', 'Manage')}</span>
             </button>
-            <h3>{t('挂单', 'Open orders')}</h3>
+            <h3 className="page-title-row">{t('挂单', 'Open orders')}<HelpTip text={gloss(t, 'limitOrder')} /></h3>
             {data.orders.length === 0 ? <p className="muted">{t('没有挂单', 'No open orders')}</p> : data.orders.map((o) => (
               <div key={o.id} className="pos-row"><AssetIcon symbol={o.sellSymbol} /><div><div className="row-title">{o.sellSymbol} → {o.receiveSymbol}</div><div className="row-sub">{formatDisplayAmount(o.sell, o.sellPrecision)} {o.sellSymbol}</div></div></div>
             ))}

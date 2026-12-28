@@ -11,6 +11,8 @@ import {
   chainInfo, connectedAccounts, cosignTransaction, requestAccounts, waitForProvider,
   walletMissingMessage, walletUnauthorizedMessage, type Account, type Provider,
 } from './lib/wallet';
+import { HelpTip } from '../../../src/lib/help-tip';
+import { GLOSSARY } from '../../../src/lib/glossary';
 
 const EXPIRY_CHOICES = [
   { sec: DEFAULT_EXPIRATION_SEC, label: '50 分钟（默认，当前小熊钱包可签）' },
@@ -213,7 +215,7 @@ export function App() {
 
       <main className="page">
         <div>
-          <h1>BitShares 多签协作</h1>
+          <h1 className="label-row">BitShares 多签协作<HelpTip text={GLOSSARY.safeWeight.zh} /></h1>
           <p className="muted">在链下收集签名。页面只构造交易、恢复签名公钥并广播，私钥始终留在小熊钱包里。</p>
         </div>
 
@@ -224,12 +226,12 @@ export function App() {
             <label>收款账户<input value={to} onChange={(e) => setTo(e.target.value)} placeholder="账户名或 1.2.x" /></label>
             <label>资产<input value={asset} onChange={(e) => setAsset(e.target.value)} placeholder="BTS 或 1.3.x" /></label>
             <label>数量<input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="例如 1.5" /></label>
-            <label>过期时间
+            <label><span className="label-row">过期时间<HelpTip text={GLOSSARY.safeExpiry.zh} /></span>
               <select value={expirationSec} onChange={(e) => setExpirationSec(Number(e.target.value))}>
                 {EXPIRY_CHOICES.map((item) => <option key={item.sec} value={item.sec}>{item.label}</option>)}
               </select>
             </label>
-            <label>备注（可选）<input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="需要钱包加密付款账户备注" /></label>
+            <label><span className="label-row">备注（可选）<HelpTip text={GLOSSARY.safeMemo.zh} /></span><input value={memo} onChange={(e) => setMemo(e.target.value)} placeholder="需要钱包加密付款账户备注" /></label>
           </div>
           {expirationSec > WALLET_MAX_EXPIRATION_SEC ? (
             <p className="muted small">链上允许最长约 1 天。当前小熊钱包会拒绝签署距链头超过 1 小时的交易；若要用钱包补签，请改选 50 分钟或 1 小时。</p>
@@ -283,7 +285,7 @@ export function App() {
                 <div className="row">
                   <b className="mono">{row.id}</b>
                   {row.status === 'broadcasted' ? <span className="tag ok">已上链 {row.txid}</span> : expired ? <span className="tag bad">已过期</span> : <span className="tag warn">待签</span>}
-                  <span className="muted small">过期 {row.transaction.expiration} UTC · {expired ? '已过期' : countdown(row.transaction.expiration, now)}</span>
+                  <span className="muted small label-row">过期 {row.transaction.expiration} UTC · {expired ? '已过期' : countdown(row.transaction.expiration, now)}<HelpTip text={GLOSSARY.safeExpiry.zh} /></span>
                 </div>
                 {walletTooLong ? <p className="muted small">当前小熊钱包不能签署距链头超过 1 小时的交易。这笔交易的过期时间超过 1 小时，钱包补签会被拒绝。</p> : null}
                 {(view?.operations ?? []).map((op, i) => (
@@ -294,7 +296,7 @@ export function App() {
                 ))}
                 {(view?.authorities ?? []).map((auth) => (
                   <div key={`${auth.accountId}-${auth.role}`} className="small">
-                    {auth.accountName}（{auth.accountId}）{auth.role === 'owner' ? ' owner' : ' active'} 权重 {auth.have} / 阈值 {auth.threshold}
+                    <span className="label-row">{auth.accountName}（{auth.accountId}）{auth.role === 'owner' ? ' owner' : ' active'} 权重 {auth.have} / 阈值 {auth.threshold}<HelpTip text={`${GLOSSARY.weight.zh} ${GLOSSARY.threshold.zh}`} /></span>
                     {auth.enough ? ' · 已满足' : ' · 未满足'}
                     <div className="muted">
                       {auth.members.map((m) => `${m.kind === 'account' ? m.name : m.id} 权重 ${m.weight}${m.signed ? ' 已签' : ''}`).join('； ')}

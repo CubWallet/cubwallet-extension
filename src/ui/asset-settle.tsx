@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { HelpTip, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { GRAPHENE_100_PERCENT } from '../lib/asset-ops';
 import { buildAssetSettle, estimateSettlePayout } from '../lib/holder-ops';
@@ -89,15 +90,15 @@ export function SettleForm({
           <dl className="kv-list" data-testid="settle-meta">
             <dt>{t('可用余额', 'Available balance')}</dt>
             <dd data-testid="settle-balance">{formatAmount(info.balance, info.asset.precision)} {info.asset.symbol}</dd>
-            <dt>{t('清算延迟', 'Settlement delay')}</dt>
+            <dt className="page-title-row">{t('清算延迟', 'Settlement delay')}<HelpTip text={gloss(t, 'forceSettleDelay')} /></dt>
             <dd data-testid="settle-delay">{info.globallySettled ? t('全局清算后立即从结算基金兑付', 'Paid immediately from the settlement fund after global settlement') : delayText(info.forceSettlementDelaySec, t)}</dd>
-            <dt>{t('清算偏移', 'Settlement offset')}</dt>
+            <dt className="page-title-row">{t('清算偏移', 'Settlement offset')}<HelpTip text={gloss(t, 'forceSettleOffset')} /></dt>
             <dd data-testid="settle-offset">{pct(info.forceSettlementOffsetPercent)} <span className="muted">({info.forceSettlementOffsetPercent} / {GRAPHENE_100_PERCENT})</span></dd>
-            <dt>{t('每期最大清算量', 'Max settlement volume')}</dt>
+            <dt className="page-title-row">{t('每期最大清算量', 'Max settlement volume')}<HelpTip text={gloss(t, 'forceSettleVolume')} /></dt>
             <dd>{pct(info.maximumForceSettlementVolume)}</dd>
-            <dt>{t('喂价', 'Feed')}</dt>
+            <dt className="page-title-row">{t('喂价', 'Feed')}<HelpTip text={gloss(t, 'feed')} /></dt>
             <dd>{info.feedText}</dd>
-            <dt>{t('抵押资产', 'Collateral')}</dt>
+            <dt className="page-title-row">{t('抵押资产', 'Collateral')}<HelpTip text={gloss(t, 'backing')} /></dt>
             <dd>{info.backing.symbol}</dd>
           </dl>
           {info.globallySettled ? (
@@ -117,7 +118,7 @@ export function SettleForm({
               </ul>
             </div>
           ) : <p className="small muted" data-testid="settle-pending-empty">{t('当前账户没有该资产的待处理强制清算。', 'This account has no pending force settlement for this asset.')}</p>}
-          <p className="small muted page-title-row">{t('清算说明', 'Settlement notes')}<HelpTip text={t('数量会按喂价换成抵押资产;实际到账取决于到期时的喂价、清算偏移、手续费和每期清算量上限。', 'The amount is converted to collateral at the feed; the actual payout depends on the feed at fill time, the offset, fees, and the volume cap.')} /></p>
+          <p className="small muted page-title-row">{t('清算说明', 'Settlement notes')}<HelpTip text={gloss(t, 'forceSettle')} /></p>
           {info.forceSettleFeePercent ? <p className="small muted">{t(`该资产还设置了强制清算手续费 ${pct(info.forceSettleFeePercent)}。`, `This asset also charges a force-settlement fee of ${pct(info.forceSettleFeePercent)}.`)}</p> : null}
           <label className="field"><span className="field-label">{t('清算数量', 'Amount to settle')}</span>
             <input data-testid="settle-amount" value={amt} onChange={(e) => setAmt(e.target.value.trim())} inputMode="decimal" placeholder="0" />
@@ -140,7 +141,7 @@ export function SettleForm({
   if (embedded) return <div data-testid="smartcoin-settle">{body}</div>;
   return (
     <div className="screen" data-testid="asset-settle">
-      <PageHeader title={info ? t(`清算 ${info.asset.symbol}`, `Settle ${info.asset.symbol}`) : t('清算', 'Settle')} onBack={onBack} />
+      <PageHeader title={info ? t(`清算 ${info.asset.symbol}`, `Settle ${info.asset.symbol}`) : t('清算', 'Settle')} hint={gloss(t, 'forceSettle')} onBack={onBack} />
       <div className="screen-body">{body}</div>
     </div>
   );

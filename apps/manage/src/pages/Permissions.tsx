@@ -7,7 +7,8 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { FEE } from '../lib/wallet';
 import { AuthEditor } from '../components/auth';
-import { CapsuleTabs, DateTimeField, Icon, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { CapsuleTabs, DateTimeField, HelpTip, Icon, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { loadCustomAuthorities, type CustomAuthView } from '../lib/account-lists';
 import { buildAccountWhitelist, buildCustomAuthorityCreate, buildCustomAuthorityDelete, buildCustomAuthorityUpdate, firstAuthAccount, WHITELIST_LISTING } from '../lib/ops-build';
 import { chainTimeToLocalInput, localInputToChainTime, nowLocalInput, plusDaysLocalInput } from '../lib/local-time';
@@ -226,7 +227,7 @@ export function PermissionsPage() {
       <section className="card">
         <div className="page-head">
           <div>
-            <h2>{t('账户权限', 'Account permissions')}</h2>
+            <h2 className="page-title-row">{t('账户权限', 'Account permissions')}<HelpTip text={gloss(t, 'ownerAuth')} /></h2>
           </div>
         </div>
         <div className="perm-tabbar">
@@ -243,7 +244,7 @@ export function PermissionsPage() {
         {tab === 'active' && active ? (
           <AuthEditor
             label={t('资金权限', 'Active')}
-            description={t('资金权限决定谁可以动用该账户的资金。可用于设置多签。', 'Active permissions define the accounts that have permission to spend funds for this account. They can be used to set up a multi-signature scheme.')}
+            description={gloss(t, 'activeAuth')}
             value={active}
             onChange={setActive}
             testid="perm-active-editor"
@@ -252,7 +253,7 @@ export function PermissionsPage() {
         {tab === 'owner' && owner ? (
           <AuthEditor
             label={t('账户权限', 'Owner')}
-            description={t('账户权限决定谁能控制该账户。所有者可以覆盖全部密钥并更改任何账户设置。', 'Owner permissions define who has control over the account. Owners may overwrite all keys and change any account settings.')}
+            description={gloss(t, 'ownerAuth')}
             value={owner}
             onChange={setOwner}
             testid="perm-owner-editor"
@@ -260,7 +261,7 @@ export function PermissionsPage() {
         ) : null}
         {tab === 'memo' ? (
           <div className="stack" data-testid="perm-memo-editor">
-            <h3>{t('备注密钥', 'Memo key')}</h3>
+            <h3 className="page-title-row">{t('备注密钥', 'Memo key')}<HelpTip text={gloss(t, 'memoKey')} /></h3>
             <p className="muted">{t('备注密钥用于接收加密备注。解密备注需要控制对应的备注私钥。', 'The memo key is where you receive memos. To decode the memos you need to control the private key for the memo key.')}</p>
             <p className="muted">{t('使用没有花费权限的公私钥对，可以把备注的只读访问权交给第三方。', 'By using a public/private key pair without spending authority, you may give read-only access to your memos to third parties.')}</p>
             <div className="perm-memo-row">
@@ -312,7 +313,7 @@ export function PermissionsPage() {
         ) : null}
         {tab === 'whitelist' ? (
           <div className="stack" data-testid="perm-whitelist">
-            <h3>{t('账户白名单管理', 'Account whitelist')}</h3>
+            <h3 className="page-title-row">{t('账户白名单管理', 'Account whitelist')}<HelpTip text={gloss(t, 'accountWhitelist')} /></h3>
             <p className="muted">{t('这是账户级名单操作，与某一个发行资产无关。', 'This is an account-level listing action and is not tied to a selected issued asset.')}</p>
             <TextField label={t('目标账户', 'Account to list')} value={listAcc} onChange={setListAcc} testid="whitelist-account" />
             <CapsuleTabs value={listing} onChange={setListing} items={WHITELIST_LISTING.map((x) => [String(x.id), t(x.zh, x.en)])} />
@@ -330,7 +331,7 @@ export function PermissionsPage() {
         ) : null}
         {tab === 'custom' ? (
           <div className="stack" data-testid="perm-custom">
-            <p className="muted">{t('自定义权限允许指定账户在有效期内执行某一种操作。创建和修改需要 owner 权限。', 'A custom authority lets a chosen account perform one operation during a time window. Create and update need owner authority.')}</p>
+            <p className="muted page-title-row">{t('自定义权限', 'Custom authority')}<HelpTip text={gloss(t, 'customAuth')} /></p>
             {customNote ? <div className="banner">{customNote}</div> : null}
             <div className="stack" data-testid="custom-auth-list">
               {customs.length === 0 ? <p className="muted">{t('当前账户没有自定义权限。', 'This account has no custom authorities.')}</p> : customs.map((c) => (
@@ -431,7 +432,9 @@ export function PermissionsPage() {
             <TextField label={t('输入账户名确认', 'Type the account name to confirm')} value={confirmName} onChange={setConfirmName} testid="perm-confirm-name" />
             <div className="actions">
               <button type="button" className="danger" data-testid="perm-destroy" disabled={!s.canSign || busy} onClick={() => void submitHolder('destroy')}>{t('销毁账户', 'Destroy account')}</button>
+              <HelpTip text={gloss(t, 'destroyAccount')} />
               <button type="button" className="danger" data-testid="perm-abandon" disabled={!s.canSign || busy} onClick={() => void submitHolder('abandon')}>{t('放弃账户', 'Abandon account')}</button>
+              <HelpTip text={gloss(t, 'abandonAccount')} />
             </div>
             <TextField label={t('转移给账户', 'Transfer to account')} value={transferTo} onChange={setTransferTo} testid="perm-transfer-to" />
             <div className="actions"><button type="button" className="danger" data-testid="perm-transfer" disabled={!s.canSign || busy} onClick={() => void submitHolder('transfer')}>{t('转移账户权限', 'Transfer authority')}</button></div>

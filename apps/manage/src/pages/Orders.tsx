@@ -144,7 +144,7 @@ export function OrdersPage() {
       <section className="card stack">
         <div className="page-head">
           <div>
-            <h2 className="page-title-row">{t('挂单管理', 'Open orders')}<HelpTip text={t('列出当前账户的活跃限价单。网格策略单可跳到自定义区间仓位。', 'Lists this account’s live limit orders. Grid strategy orders can open the custom-range position.')} /></h2>
+            <h2 className="page-title-row">{t('挂单管理', 'Open orders')}<HelpTip text={t('列出当前账户的活跃限价单。限价单不一定在价格到达时立即成交，挂单会冻结资产直到成交、取消或过期。网格策略单可跳到自定义区间仓位。', 'Lists this account’s live limit orders. A limit order may not fill as soon as the price is reached; funds stay locked until the order fills, is cancelled, or expires. Grid strategy orders can open the custom-range position.')} /></h2>
           </div>
         </div>
         <div className="two-col">

@@ -238,8 +238,12 @@ a.head-block-capsule:hover { border-color: var(--accent); color: var(--accent); 
 .chip { border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 8px 14px; text-align: center; }
 .chip.on { background: var(--chip-on); color: var(--chip-on-ink); border-color: var(--chip-on); }
 .chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.help-tip { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; cursor: help; vertical-align: middle; }
+.help-tip-wrap { position: relative; display: inline-flex; align-items: center; flex: none; vertical-align: middle; }
+.help-tip { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; padding: 0; border: 0; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 700; line-height: 1; cursor: help; vertical-align: middle; }
+.help-tip:hover, .help-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.help-tip-pop { position: fixed; z-index: 80; width: min(280px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); box-shadow: var(--shadow); font-size: 12px; font-weight: 400; line-height: 1.5; white-space: normal; text-align: left; pointer-events: auto; }
 .page-title-row { display: flex; align-items: center; gap: 4px; }
+.amount-label { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .row-action { color: var(--accent); font-weight: 650; padding: 6px 8px; border-radius: 10px; }
 .row-action:hover { background: var(--accent-soft); }
 .chain-id-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; }

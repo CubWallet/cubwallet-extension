@@ -11,7 +11,8 @@ describe('extension UI cleanup: tips and hidden chain ids', () => {
     expect(kit).toContain('export function HelpTip');
     expect(kit).toContain('export function ChainIdNote');
     expect(kit).toContain('hint?: string');
-    expect(kit).toContain('ⓘ');
+    expect(read('src/lib/help-tip.tsx')).toContain('ⓘ');
+    expect(read('src/lib/help-tip.tsx')).toContain('createPortal');
     const css = read('static/styles.css');
     expect(css).toContain('.help-tip');
     expect(css).toContain('.help-tip-pop');
