@@ -7,7 +7,8 @@ import { useT } from '../lib/i18n';
 import { useSession } from '../lib/session';
 import { parseSignedAmount } from '../lib/signed-amount';
 import { FEE } from '../lib/wallet';
-import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { AmountField, AssetIcon, AssetPickerField, CapsuleTabs, EmptyState, HelpTip, SubmitHint, TextField, confirmAction, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { ProposeToggle } from '../components/propose';
 
 type Kind = 'mine' | 'create' | 'test';
@@ -135,7 +136,7 @@ export function FlashPage() {
   return (
     <div className="stack" data-testid="page-flash">
       <section className="card">
-        <div className="page-head"><h2>{t('闪电贷', 'Flash loans')}</h2></div>
+        <div className="page-head"><h2 className="page-title-row">{t('闪电贷', 'Flash loans')}<HelpTip text={gloss(t, 'flashLoan')} /></h2></div>
         <CapsuleTabs value={kind} onChange={switchKind} items={[['mine', t('我的资金池', 'My funds')], ['create', t('创建', 'Create')], ['test', t('借款并还款（测试）', 'Borrow and repay (test)')]]} testid="flash-tabs" />
         {kind === 'test' ? <p className="muted" data-testid="flash-test-note">{t('测试 / 开发者用途：借款和还款会放在同一笔交易里，用来验证资金池是否可用。', 'Test / developer use: borrow and repay are placed in the same transaction to check that a fund works.')}</p> : null}
       </section>
@@ -160,7 +161,7 @@ export function FlashPage() {
               {editId === f.id ? (
                 <div className="stack" data-testid="flash-edit-form">
                   <AmountField label={t('数量变化（正数增加，可用负号减少）', 'Delta (positive adds, minus withdraws)')} value={amount} onChange={setAmount} unit={f.symbol} icon={f.symbol} testid="flash-amount" />
-                  <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="flash-fee" hint={t('费率没变时不会提交费率字段。', 'An unchanged fee rate is not submitted.')} />
+                  <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="flash-fee" hint={t('费率没变时不会提交费率字段。', 'An unchanged fee rate is not submitted.')} tip={gloss(t, 'flashFee')} />
                   <ProposeToggle />
                   <div className="actions"><button type="button" className="primary" data-testid="flash-submit" disabled={!s.canSign || busy} onClick={() => void signUpdate(f)}>{submitText}</button></div>
                 </div>
@@ -175,7 +176,7 @@ export function FlashPage() {
         <section className="card stack">
           <AssetPickerField label={t('资产', 'Asset')} value={asset} onChange={setAsset} testid="flash-asset" />
           <AmountField label={t('数量', 'Amount')} value={amount} onChange={setAmount} unit={asset?.symbol} icon={asset?.symbol} testid="flash-amount" />
-          <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="flash-fee" hint={t('例如 0.01 表示 0.01%，1 表示 1%', 'For example 0.01 means 0.01%, and 1 means 1%')} />
+          <AmountField label={t('费率（%）', 'Fee rate (%)')} value={feeRate} onChange={setFeeRate} testid="flash-fee" hint={t('例如 0.01 表示 0.01%，1 表示 1%', 'For example 0.01 means 0.01%, and 1 means 1%')} tip={gloss(t, 'flashFee')} />
           {err ? <div className="banner bad">{err}</div> : null}
           <ProposeToggle />
           <div className="actions"><button type="button" className="primary" data-testid="flash-submit" disabled={!s.canSign || busy} onClick={() => void signCreate()}>{submitText}</button></div>

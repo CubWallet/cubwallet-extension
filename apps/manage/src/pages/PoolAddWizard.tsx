@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { quoteDeposit } from '../../../../src/lib/swap';
 import { GridOrderBook } from '../components/grid-order-book';
-import { AmountField, AssetIcon, AssetPickerField, SubmitHint, useSubmitText } from '../components/ui';
+import { AmountField, AssetIcon, AssetPickerField, HelpTip, SubmitHint, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { ProposeToggle } from '../components/propose';
 import { loadPool, lookupAsset, type AssetRef, type PoolChoice } from '../lib/data';
 import { estimateGridFees, estimateRequiredBtsFee, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
@@ -427,7 +428,7 @@ export function PoolAddWizard({
       <section className="card uni-main stack">
         {step === 1 ? (
           <>
-            <h2>{t('新建仓位', 'New position')}</h2>
+            <h2 className="page-title-row">{t('新建仓位', 'New position')}<HelpTip text={gloss(t, 'poolV3')} /></h2>
             <div className="quick-pairs">
               {QUICK_PAIRS.map(([a, b]) => (
                 <button key={`${a}-${b}`} type="button" className="ghost" data-testid={`quick-pair-${a}-${b}`} onClick={() => pickQuick(a, b)}>{a}/{b}</button>

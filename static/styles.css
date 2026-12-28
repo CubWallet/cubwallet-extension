@@ -188,7 +188,7 @@ body.full .app-col {
 .help-tip-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
 .help-tip { border: none; background: none; color: var(--fg2); padding: 0 2px; font-size: 13px; line-height: 1; cursor: pointer; border-radius: 50%; }
 .help-tip:hover, .help-tip:focus-visible { color: var(--accent); outline: none; }
-.help-tip-pop { position: absolute; z-index: 20; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: min(260px, 72vw); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: left; }
+.help-tip-pop { position: fixed; z-index: 80; width: min(280px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); box-shadow: var(--shadow); font-size: 12px; font-weight: 400; line-height: 1.45; white-space: normal; text-align: left; pointer-events: auto; }
 .chain-id-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 [data-testid=receive-screen] .btn { white-space: nowrap; }
 .chain-id-note code { font-size: 12px; }

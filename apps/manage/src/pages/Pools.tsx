@@ -428,7 +428,7 @@ export function PoolsPage() {
       <section className="card">
         <div className="page-head">
           <div>
-            <h2 className="page-title-row">{t('流动池', 'Pools')}<HelpTip text={t('V2 是全区间兑换池。V3 用网格仓位覆盖自定义价格区间。', 'V2 is a full-range swap pool. V3 uses a grid position to cover a custom price band.')} /></h2>
+            <h2 className="page-title-row">{t('流动池', 'Pools')}<HelpTip text={t('V2 是全区间兑换池，注资时两种资产按当前储备比例同时存入。V3 用网格仓位覆盖自定义价格区间。', 'V2 is a full-range swap pool; a deposit adds both assets in the current reserve ratio. V3 uses a grid position to cover a custom price band.')} /></h2>
           </div>
           <div className="pool-head-actions">
             <LiveRefreshBar />
@@ -527,9 +527,9 @@ export function PoolsPage() {
                   <thead>
                     <tr>
                       <th>{t('流动池', 'Pool')}</th>
-                      <th><button type="button" className={`pool-sort-th ${sortKey === 'tvl' ? 'on' : ''}`} title={zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN} onClick={() => toggleSort('tvl')}>{t('TVL', 'TVL')}</button></th>
-                      <th><button type="button" className={`pool-sort-th ${sortKey === 'volume' ? 'on' : ''}`} title={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN} onClick={() => toggleSort('volume')}>{t('24h 成交量', '24h volume')}</button></th>
-                      <th><button type="button" className={`pool-sort-th ${sortKey === 'apr' ? 'on' : ''}`} title={zh ? POOL_APR_TOOLTIP_ZH : POOL_APR_TOOLTIP_EN} onClick={() => toggleSort('apr')}>{t('估算 APR', 'Est. APR')}</button></th>
+                      <th><span className="page-title-row"><button type="button" className={`pool-sort-th ${sortKey === 'tvl' ? 'on' : ''}`} onClick={() => toggleSort('tvl')}>{t('TVL', 'TVL')}</button><HelpTip text={zh ? POOL_TVL_TOOLTIP_ZH : POOL_TVL_TOOLTIP_EN} /></span></th>
+                      <th><span className="page-title-row"><button type="button" className={`pool-sort-th ${sortKey === 'volume' ? 'on' : ''}`} onClick={() => toggleSort('volume')}>{t('24h 成交量', '24h volume')}</button><HelpTip text={zh ? POOL_VOLUME_TOOLTIP_ZH : POOL_VOLUME_TOOLTIP_EN} /></span></th>
+                      <th><span className="page-title-row"><button type="button" className={`pool-sort-th ${sortKey === 'apr' ? 'on' : ''}`} onClick={() => toggleSort('apr')}>{t('估算 APR', 'Est. APR')}</button><HelpTip text={zh ? POOL_APR_TOOLTIP_ZH : POOL_APR_TOOLTIP_EN} /></span></th>
                       <th><button type="button" className={`pool-sort-th ${sortKey === 'fee' ? 'on' : ''}`} onClick={() => toggleSort('fee')}>{t('手续费', 'Fee')}</button></th>
                       <th></th>
                     </tr>

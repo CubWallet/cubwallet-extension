@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { HelpTip, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { HTLC_ALGOS, algoFromVariant, generatePreimage, parsePreimageHex, preimageMatches, prepareHtlcHash, type HtlcAlgo } from '../lib/htlc';
@@ -159,7 +160,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
 
   return (
     <div className="screen" data-testid="defi-htlc">
-      <PageHeader title={t('哈希时间锁', 'HTLC')} onBack={onBack} />
+      <PageHeader title={t('哈希时间锁', 'HTLC')} hint={gloss(t, 'htlc')} onBack={onBack} />
       <div className="screen-body">
         <div className="seg-tabs wrap" data-testid="htlc-tabs">
           {([['list', t('列表', 'List')], ['create', t('创建', 'Create')], ['redeem', t('兑付', 'Redeem')], ['extend', t('延长', 'Extend')]] as const).map(([k, lab]) => (
@@ -201,7 +202,7 @@ export function HtlcScreen({ state, accountId, watchOnly, onBack }: { state: Wal
               <button type="button" className={mode === 'generate' ? 'pill on' : 'pill'} data-testid="htlc-gen" onClick={() => setMode('generate')}>{t('本地生成原像', 'Generate preimage locally')}</button>
               <button type="button" className={mode === 'hash' ? 'pill on' : 'pill'} data-testid="htlc-hash-mode" onClick={() => setMode('hash')}>{t('我已有哈希', 'I have a hash')}</button>
             </div>
-            <label className="field"><span className="field-label">{t('原像长度(字节)', 'Preimage size (bytes)')}</span>
+            <label className="field"><span className="field-label page-title-row">{t('原像长度(字节)', 'Preimage size (bytes)')}<HelpTip text={gloss(t, 'htlcPreimage')} /></span>
               <input data-testid="htlc-size" value={preimageSize} onChange={(e) => setPreimageSize(e.target.value.trim())} inputMode="numeric" /></label>
             {mode === 'hash' ? (
               <label className="field"><span className="field-label">{t('原像哈希(十六进制)', 'Preimage hash (hex)')}</span>

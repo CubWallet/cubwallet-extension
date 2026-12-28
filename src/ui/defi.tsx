@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { HelpTip, Icon, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { NETWORKS } from '../lib/networks';
 import { TICKET_TYPES, buildFlashLoanPair, feeRatePercent, fundFeeAmount } from '../lib/defi-ops';
@@ -132,7 +133,7 @@ export function DefiScreen({ state, nav, initial }: { state: WalletState; nav: N
           </button>
           <button type="button" className="defi-card" data-testid="defi-ltm" onClick={() => openManage({ account: account.name, network: state.network, section: 'overview', mode: 'ltm' })}>
             <span className="action-icon"><Icon name="shield" /></span>
-            <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b></span>
+            <span className="grow left"><b>{t('升级终身会员', 'Upgrade to lifetime member')}</b><span className="menu-sub">{t('手续费返还 80%，推荐用户也可带来返现', '80% fee cashback, plus referral cashback')}</span></span>
             <Icon name="right" size={16} />
           </button>
           <button type="button" className="defi-card" data-testid="defi-vesting" onClick={() => open('vesting')}>
@@ -192,7 +193,7 @@ function LockForm({ state, accountId, watchOnly, onBack }: { state: WalletState;
   };
   return (
     <div className="screen" data-testid="defi-lock-form">
-      <PageHeader title={t('锁仓', 'Lock')} onBack={onBack} />
+      <PageHeader title={t('锁仓', 'Lock')} hint={gloss(t, 'lockTickets')} onBack={onBack} />
       <div className="screen-body">
         <div className="seg-tabs" data-testid="lock-mode">
           <button type="button" className={`seg ${mode === 'create' ? 'active' : ''}`} data-testid="lock-create-tab" onClick={() => setMode('create')}>{t('新建锁仓', 'New lock')}</button>
@@ -314,7 +315,7 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
   })();
   return (
     <div className="screen" data-testid="defi-flash-form">
-      <PageHeader title={t('闪电贷', 'Flash loan')} onBack={onBack} />
+      <PageHeader title={t('闪电贷', 'Flash loan')} hint={gloss(t, 'flashLoan')} onBack={onBack} />
       <div className="screen-body">
         <div className="seg-tabs wrap" data-testid="flash-kind">
           {([['borrow', t('借款并还款', 'Borrow and repay')], ['create', t('创建资金池', 'Create fund')], ['update', t('修改资金池', 'Update fund')], ['delete', t('删除资金池', 'Delete fund')]] as const).map(([k, lab]) => (
@@ -349,7 +350,7 @@ function FlashForm({ state, accountId, watchOnly, onBack }: { state: WalletState
         {kind === 'create' || kind === 'update' || kind === 'borrow' ? (
           <label className="field"><span className="field-label">{t('费率(百万分比)', 'Fee rate (millionths)')}</span>
             <input data-testid="flash-fee-rate" value={feeRate} onChange={(e) => setFeeRate(e.target.value)} inputMode="numeric" />
-            <span className="hint page-title-row">{t('费率单位', 'Fee units')}<HelpTip text={t('10000 = 1%。借款时用于计算同一笔交易中的还款费用。', '10000 = 1%. Used to compute the repay fee in the same transaction.')} /></span>
+            <span className="hint page-title-row">{t('费率单位', 'Fee units')}<HelpTip text={gloss(t, 'flashFee')} /></span>
           </label>
         ) : null}
         {borrowFee != null ? <div className="small" data-testid="flash-fee-preview">{t('预计资金池费用', 'Estimated fund fee')} {formatAmount(borrowFee.toString(), precision)} {symbol}</div> : null}
@@ -382,11 +383,14 @@ function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; ac
         {load.busy && !status ? <div className="small muted">{t('正在读取会费…', 'Loading fee…')}</div> : null}
         <ErrorBox error={load.error} />
         {status?.isLifetime ? (
-          <div className="ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div>
+          <>
+            <div className="ok" data-testid="ltm-already">{t('该账户已经是终身会员。', 'This account is already a lifetime member.')}</div>
+            <p className="small muted" data-testid="ltm-benefits">{gloss(t, 'ltmAlready')}</p>
+          </>
         ) : status ? (
           <>
             <p>{t('升级为终身会员需要支付一次性会费,之后不必再缴年费。', 'Upgrading to a lifetime member requires a one-time fee; no annual fee afterwards.')}</p>
-            <div className="info-note" data-testid="ltm-cashback">{t('成为终身会员后,你支付的所有手续费都可返还 80%。市场有推荐奖励时,你和你推荐的用户挂单成交,你也能拿到奖励。', 'As a lifetime member, 80% of every fee you pay comes back to you. Where a market offers referral rewards, you also earn them when your orders, or those of users you referred, are filled.')}</div>
+            <div className="info-note" data-testid="ltm-cashback">{gloss(t, 'ltmUpgrade')}</div>
             <dl className="kv-list">
               <dt>{t('终身会费', 'Lifetime fee')}</dt>
               <dd data-testid="ltm-fee">{formatAmount(status.fee, status.feePrecision)} {status.feeSymbol}</dd>

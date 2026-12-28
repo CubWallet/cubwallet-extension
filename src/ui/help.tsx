@@ -90,7 +90,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
             <li>{t('提案 / 多签:发起转账或权限修改提案,查看并批准、撤销或删除与你相关的提案。', 'Proposals / multi-sig: propose a transfer or permission change; review, approve, revoke or delete proposals that involve you.')}</li>
             <li>{t('账户权限:查看和修改 active / owner 权限、多签阈值与备注密钥,支持在钱包内轮换密钥。', 'Account permissions: view and edit active / owner authorities, multi-sig thresholds and the memo key; rotate keys inside the wallet.')}</li>
             <li>{t('同一页底部可以销毁账户、放弃账户、把权限转给另一个账户,或用新的助记词 / 私钥更新 owner、active 和备注密钥。这些都是高风险操作。', 'At the bottom of the same page you can destroy the account, abandon it, transfer authority to another account, or replace owner, active and memo with a new phrase or private key. These are high-risk actions.')}</li>
-            <li>{t('升级终身会员:支付一次性会费,成为终身会员。', 'Upgrade to lifetime member: pay the one-time fee to become a lifetime member.')}</li>
+            <li>{t('升级终身会员:支付一次性会费,永久生效。自己支付的链上手续费可返还 80%;邀请或推荐的用户产生手续费时,你也可以获得推荐返现,并可作为链上注册人。', 'Upgrade to lifetime member: pay a one-time fee that stays in effect. 80% of the chain fees you pay comes back, and users you invite or refer can earn you referral cashback. You can also act as an on-chain registrar.')}</li>
             <li>{t('闪电贷:创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。流动池、投票票和闪电贷资金池可以从列表里选,也可以手动填 ID。', 'Flash loan: create or manage a fund; a borrow always includes the matching repay in the same transaction. Pools, tickets and flash-loan funds can be picked from a list, or entered as an id.')}</li>
             <li>{t('解锁后,有备注密钥时会在历史记录列表里显示解密后的备注,解密内容不会被保存。', 'While unlocked, memos are decrypted in the history list when the memo key is available; the plaintext is not stored.')}</li>
           </ul>

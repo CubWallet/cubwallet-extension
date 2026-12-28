@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useTxSettled, useTxStatus, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { HelpTip, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, shownError } from '../lib/amount';
 import {
   DEFAULT_SHARE_PRECISION, DEFAULT_TAKER_FEE_TEXT, DEFAULT_WITHDRAWAL_FEE_TEXT,
@@ -242,7 +243,7 @@ export function PoolCreateScreen({
           <>
             {ctx && !ctx.isLifetime ? (
               <div className="warn" data-testid="pool-need-ltm">
-                <div>{t('创建份额资产需要终身会员。可以改用已有的合格资产,或先升级。', 'Creating a share asset requires a lifetime member. Use an eligible asset you already issued, or upgrade first.')}</div>
+                <div className="page-title-row">{t('创建份额资产需要终身会员。可以改用已有的合格资产,或先升级。', 'Creating a share asset requires a lifetime member. Use an eligible asset you already issued, or upgrade first.')}<HelpTip text={gloss(t, 'ltm')} /></div>
                 <button type="button" className="small-btn" data-testid="pool-upgrade" onClick={onUpgrade}>{t('去升级终身会员', 'Upgrade to lifetime member')}</button>
               </div>
             ) : null}

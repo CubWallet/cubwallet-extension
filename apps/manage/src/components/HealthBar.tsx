@@ -1,5 +1,6 @@
 import React from 'react';
 import { healthMeterFill, healthToneLabel, type HealthBarModel, type HealthTone } from '../lib/health-bar';
+import { HelpTip } from './ui';
 
 export function HealthBar({
   model, zh, kind = 'ratio', caption, testid,
@@ -37,7 +38,7 @@ export function HealthBar({
       </div>
       <div className="health-scale">
         <span>{zh ? '危险' : 'Danger'}</span>
-        <span className="health-liq-label" style={{ left: `${model.liquidationPct}%` }}>{zh ? '清算线' : 'Liquidation'}</span>
+        <span className="health-liq-label page-title-row" style={{ left: `${model.liquidationPct}%` }}>{zh ? '清算线' : 'Liquidation'}<HelpTip text={zh ? '清算线对应当前维持质押率。抵押率落到这条线或更低时，仓位可能被强平。' : 'The liquidation line matches the maintenance collateral ratio. At or below this line the position may be margin-called.'} /></span>
         <span>{zh ? '安全' : 'Safe'}</span>
       </div>
     </div>

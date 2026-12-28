@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
-import { PageHeader, TxSuccess } from './kit';
+import { HelpTip, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, shownError } from '../lib/amount';
 import { buildVotingOptions, diffVotes, isSelfVoting, PROXY_TO_SELF, type VoteKind } from '../lib/voting';
 import { existingWorkerVotes } from '../lib/workers';
@@ -109,33 +110,33 @@ export function VotingScreen({ state, accountId, watchOnly, onBack }: { state: W
 
   return (
     <div className="screen" data-testid="defi-voting">
-      <PageHeader title={t('投票', 'Voting')} onBack={onBack} />
+      <PageHeader title={t('投票', 'Voting')} hint={gloss(t, 'votingPower')} onBack={onBack} />
       <div className="screen-body">
         <ErrorBox error={load.error} />
         {info ? (
           <>
             <dl className="kv-list" data-testid="vote-power">
-              <dt>{t('投票权(含锁仓票)', 'Voting power (incl. tickets)')}</dt>
+              <dt className="page-title-row">{t('投票权(含锁仓票)', 'Voting power (incl. tickets)')}<HelpTip text={gloss(t, 'votingPower')} /></dt>
               <dd>{formatAmount(info.power.total, prec)} BTS</dd>
               <dt>{t('余额 / 挂单中 / 锁仓票', 'Balance / in orders / tickets')}</dt>
               <dd>{formatAmount(info.power.balance, prec)} / {formatAmount(info.power.inOrders, prec)} / {formatAmount(info.power.tickets, prec)}</dd>
             </dl>
-            <label className="ack"><input type="checkbox" data-testid="vote-use-proxy" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} /> {t('将投票权委托给代理', 'Delegate voting to a proxy')}</label>
+            <label className="ack page-title-row"><input type="checkbox" data-testid="vote-use-proxy" checked={useProxy} onChange={(e) => setUseProxy(e.target.checked)} /> {t('将投票权委托给代理', 'Delegate voting to a proxy')}<HelpTip text={gloss(t, 'votingProxy')} /></label>
             {useProxy ? (
               <label className="field"><span className="field-label">{t('代理账户', 'Proxy account')}</span>
                 <input data-testid="vote-proxy" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="account-name" spellCheck={false} />
               </label>
             ) : (
               <>
-                <h3 className="defi-sub">{t('见证人', 'Witnesses')}</h3>
+                <h3 className="defi-sub page-title-row">{t('见证人', 'Witnesses')}<HelpTip text={gloss(t, 'witness')} /></h3>
                 <label className="search"><input data-testid="vote-search-witness" placeholder={t('搜索见证人', 'Search witnesses')} value={qW} onChange={(e) => setQW(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search('witness', qW); }} /></label>
                 <button type="button" className="small-btn" onClick={() => search('witness', qW)}>{t('搜索', 'Search')}</button>
                 {list(info.witnesses, extraW, 'witness')}
-                <h3 className="defi-sub">{t('理事会', 'Committee')}</h3>
+                <h3 className="defi-sub page-title-row">{t('理事会', 'Committee')}<HelpTip text={gloss(t, 'committee')} /></h3>
                 <label className="search"><input data-testid="vote-search-committee" placeholder={t('搜索理事', 'Search committee')} value={qC} onChange={(e) => setQC(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') search('committee', qC); }} /></label>
                 <button type="button" className="small-btn" onClick={() => search('committee', qC)}>{t('搜索', 'Search')}</button>
                 {list(info.committee, extraC, 'committee')}
-                <h3 className="defi-sub">{t('预算项目', 'Workers')}</h3>
+                <h3 className="defi-sub page-title-row">{t('预算项目', 'Workers')}<HelpTip text={gloss(t, 'workers')} /></h3>
                 <p className="small muted" data-testid="worker-budget">{t('本期剩余预算', 'Budget left this period')} {formatAmount(info.workerBudget || '0', prec)} BTS</p>
                 {info.workersNote ? <p className="small warn" data-testid="workers-note">{info.workersNote}</p> : null}
                 <label className="search"><input data-testid="vote-search-worker" placeholder={t('搜索预算项目', 'Search workers')} value={qWorker} onChange={(e) => { setQWorker(e.target.value); setWorkerShown(20); }} /></label>

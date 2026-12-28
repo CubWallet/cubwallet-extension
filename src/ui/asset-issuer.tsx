@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { ChainIdNote, HelpTip, PageHeader, TxSuccess } from './kit';
+import { flagGloss, gloss } from '../lib/glossary';
 import { formatAmount } from '../lib/amount';
 import { ASSET_FLAG_BITS } from '../lib/asset-info';
 import {
@@ -90,20 +91,20 @@ function CreateAsset({ state, accountId, watchOnly, onBack }: { state: WalletSta
         <label className="field"><span className="field-label">{t('符号', 'Symbol')}</span>
           <input data-testid="asset-symbol" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="MY.COIN" spellCheck={false} /></label>
         <div className="field-row">
-          <label className="field grow"><span className="field-label">{t('精度 0–12', 'Precision 0–12')}</span>
+          <label className="field grow"><span className="field-label page-title-row">{t('精度 0–12', 'Precision 0–12')}<HelpTip text={gloss(t, 'precision')} /></span>
             <input data-testid="asset-precision" value={precision} onChange={(e) => setPrecision(e.target.value.trim())} inputMode="numeric" /></label>
-          <label className="field grow"><span className="field-label">{t('最大供应量', 'Max supply')}</span>
+          <label className="field grow"><span className="field-label page-title-row">{t('最大供应量', 'Max supply')}<HelpTip text={gloss(t, 'maxSupply')} /></span>
             <input data-testid="asset-supply" value={supply} onChange={(e) => setSupply(e.target.value.trim())} inputMode="decimal" /></label>
         </div>
         <label className="field"><span className="field-label">{t('描述', 'Description')}</span>
           <input data-testid="asset-desc" value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
         <div className="field-row">
-          <label className="field grow"><span className="field-label">{t('市场手续费 %', 'Market fee %')}</span>
+          <label className="field grow"><span className="field-label page-title-row">{t('市场手续费 %', 'Market fee %')}<HelpTip text={gloss(t, 'marketFee')} /></span>
             <input data-testid="asset-fee" value={feePct} onChange={(e) => setFeePct(e.target.value.trim())} inputMode="decimal" /></label>
-          <label className="field grow"><span className="field-label">{t('1 资产兑换多少 BTS', 'BTS per 1 asset')}</span>
+          <label className="field grow"><span className="field-label page-title-row">{t('1 资产兑换多少 BTS', 'BTS per 1 asset')}<HelpTip text={gloss(t, 'coreRate')} /></span>
             <input data-testid="asset-cer" value={cer} onChange={(e) => setCer(e.target.value.trim())} inputMode="decimal" /></label>
         </div>
-        <label className="check-line"><input type="checkbox" data-testid="asset-mpa" checked={mpa} onChange={(e) => { setMpa(e.target.checked); if (!e.target.checked) setPerms((p) => p & UIA_PERMISSION_MASK); }} /> {t('创建智能资产(抵押稳定币)', 'Create a smartcoin (bitasset)')}</label>
+        <label className="check-line page-title-row"><input type="checkbox" data-testid="asset-mpa" checked={mpa} onChange={(e) => { setMpa(e.target.checked); if (!e.target.checked) setPerms((p) => p & UIA_PERMISSION_MASK); }} /> {t('创建智能资产(抵押稳定币)', 'Create a smartcoin (bitasset)')}<HelpTip text={gloss(t, 'smartcoin')} /></label>
         <BitBoxes bits={mpa ? ASSET_FLAG_BITS.filter((b) => (b.bit & ALL_PERMISSION_MASK) !== 0) : UIA_BITS} perms={perms} flags={flags} onPerm={(bit, on) => toggle(bit, on, 'p')} onFlag={(bit, on) => toggle(bit, on, 'f')} locked={new Set()} />
         {propose.bar}
         <ErrorBox error={err || flow.previewRun.error} />
@@ -147,7 +148,7 @@ function ManageAsset({ state, accountId, watchOnly, assetId, onBack, onCreate }:
         {info && !info.youAreIssuer ? <div className="warn" data-testid="asset-not-issuer">{t('当前账户不是该资产的发行人。', 'This account is not the issuer of this asset.')}</div> : null}
         {info && info.youAreIssuer ? (
           <>
-            <p className="small muted">{info.symbol} · {t('手续费池', 'Fee pool')} {info.feePool} · {t('累计手续费', 'Accumulated fees')} {info.accumulatedFees}</p>
+            <p className="small muted page-title-row">{info.symbol} · {t('手续费池', 'Fee pool')} {info.feePool} · {t('累计手续费', 'Accumulated fees')} {info.accumulatedFees}<HelpTip text={gloss(t, 'feePool')} /></p>
             <ChainIdNote id={info.id} />
             <div className="seg-pills scroll" data-testid="asset-tabs">
               {(['update', 'issue', 'burn', 'fees', 'feed', 'issuer'] as const).filter((k) => k !== 'feed' || info.isBitasset).map((k) => (
@@ -195,7 +196,7 @@ function BitBoxes({ bits, perms, flags, onPerm, onFlag, locked }: { bits: { bit:
         const flagOn = (flags & b.bit) !== 0;
         return (
           <div key={b.bit} className="perm-row" data-testid={`asset-bit-${b.bit}`}>
-            <span className="perm-name">{t(b.zh, b.en)}</span>
+            <span className="perm-name page-title-row">{t(b.zh, b.en)}<HelpTip text={flagGloss(t, b.bit)} /></span>
             <label><input type="checkbox" data-testid={`perm-${b.bit}`} checked={permOn} disabled={locked.has(b.bit)} onChange={(e) => onPerm(b.bit, e.target.checked)} /> {t('允许以后修改', 'Can change later')}</label>
             {showAssetFlagControl(perms, flags, b.bit) ? (
               <label><input type="checkbox" data-testid={`flag-${b.bit}`} checked={flagOn} onChange={(e) => onFlag(b.bit, e.target.checked)} /> {t('当前开启', 'Enabled now')}</label>
@@ -244,12 +245,12 @@ function UpdateForm({ info, lang, onRun }: { info: IssuerAssetView; lang: 'zh' |
     <div data-testid="asset-update-form">
       <label className="field"><span className="field-label">{t('描述', 'Description')}</span>
         <input data-testid="asset-update-desc" value={desc} onChange={(e) => setDesc(e.target.value)} /></label>
-      <label className="field"><span className="field-label">{t('新的最大供应量(留空保持不变)', 'New max supply (blank keeps current)')}</span>
+      <label className="field"><span className="field-label page-title-row">{t('新的最大供应量(留空保持不变)', 'New max supply (blank keeps current)')}<HelpTip text={gloss(t, 'maxSupply')} /></span>
         <input data-testid="asset-update-supply" value={supply} onChange={(e) => setSupply(e.target.value.trim())} inputMode="decimal" placeholder={info.maxSupply} /></label>
-      <label className="field"><span className="field-label">{t('市场手续费 %', 'Market fee %')}</span>
+      <label className="field"><span className="field-label page-title-row">{t('市场手续费 %', 'Market fee %')}<HelpTip text={gloss(t, 'marketFee')} /></span>
         <input data-testid="asset-update-fee" value={feePct} onChange={(e) => setFeePct(e.target.value.trim())} inputMode="decimal" /></label>
       <BitBoxes bits={bits} perms={perms} flags={flags} locked={locked} onPerm={(bit, on) => { setPerms(on ? perms | bit : perms & ~bit); if (!on) setFlags((f) => f & ~bit); }} onFlag={(bit, on) => setFlags(on ? flags | bit : flags & ~bit)} />
-      {info.isBitasset ? <p className="small muted page-title-row">{t('智能资产', 'Smartcoin')}<HelpTip text={t('智能资产的喂价和背书参数在「喂价」里修改。', 'Smartcoin feed and backing options are edited under Feeds.')} /></p> : null}
+      {info.isBitasset ? <p className="small muted page-title-row">{t('智能资产', 'Smartcoin')}<HelpTip text={gloss(t, 'smartcoin')} /></p> : null}
       <ErrorBox error={err} />
       <button type="button" className="primary" data-testid="asset-update-go" onClick={() => { setErr(null); void Promise.resolve().then(submit).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('继续', 'Continue')}</button>
     </div>
@@ -262,7 +263,7 @@ function AmountForm({ info, lang, test, warn, onRun }: { info: IssuerAssetView; 
   const [err, setErr] = useState<string | null>(null);
   return (
     <div>
-      {warn ? <p className="small warn-text">{warn}</p> : null}
+      {warn ? <p className="small warn-text page-title-row">{warn}<HelpTip text={gloss(t, 'burn')} /></p> : null}
       <label className="field"><span className="field-label">{t('数量', 'Amount')}</span>
         <input data-testid={`asset-${test}-amount`} value={amt} onChange={(e) => setAmt(e.target.value.trim())} inputMode="decimal" /></label>
       <ErrorBox error={err} />
@@ -310,7 +311,7 @@ function FeeForms({ info, accountId, onRun }: { info: IssuerAssetView; accountId
   };
   return (
     <div data-testid="asset-fee-forms">
-      <p className="small muted">{t('手续费池', 'Fee pool')} {info.feePool} BTS · {t('可提取的市场手续费', 'Claimable market fees')} {info.accumulatedFees}</p>
+      <p className="small muted page-title-row">{t('手续费池', 'Fee pool')} {info.feePool} BTS · {t('可提取的市场手续费', 'Claimable market fees')} {info.accumulatedFees}<HelpTip text={gloss(t, 'feePool')} /></p>
       <label className="field"><span className="field-label">{t('注入核心资产 (BTS)', 'Add core asset (BTS)')}</span>
         <input data-testid="asset-fund-amount" value={fund} onChange={(e) => setFund(e.target.value.trim())} inputMode="decimal" /></label>
       <button type="button" data-testid="asset-fund-go" onClick={() => go('fund')}>{t('注资', 'Fund pool')}</button>
@@ -370,23 +371,24 @@ function FeedForms({ info, accountId, onRun }: { info: IssuerAssetView; accountI
   };
   return (
     <div data-testid="asset-feed-form">
-      <p className="small muted">{t('当前喂价人', 'Feed producers')}: {names || t('无', 'none')}</p>
+      <p className="small muted page-title-row">{t('当前喂价人', 'Feed producers')}: {names || t('无', 'none')}<HelpTip text={gloss(t, 'feedProducers')} /></p>
       {info.youCanPublishFeed ? (
         <>
-          <label className="field"><span className="field-label">{t('喂价: 1 资产等于多少背书资产', 'Feed: backing units per 1 asset')}</span>
+          <label className="field"><span className="field-label page-title-row">{t('喂价: 1 资产等于多少背书资产', 'Feed: backing units per 1 asset')}<HelpTip text={gloss(t, 'feed')} /></span>
             <input data-testid="asset-feed-price" value={price} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" /></label>
           <div className="field-row">
-            <label className="field grow"><span className="field-label">MCR %</span>
+            <label className="field grow"><span className="field-label page-title-row">MCR %<HelpTip text={gloss(t, 'mcr')} /></span>
               <input data-testid="asset-feed-mcr" value={mcr} onChange={(e) => setMcr(e.target.value.trim())} inputMode="decimal" /></label>
-            <label className="field grow"><span className="field-label">MSSR %</span>
+            <label className="field grow"><span className="field-label page-title-row">MSSR %<HelpTip text={gloss(t, 'mssr')} /></span>
               <input data-testid="asset-feed-mssr" value={mssr} onChange={(e) => setMssr(e.target.value.trim())} inputMode="decimal" /></label>
           </div>
           <button type="button" data-testid="asset-feed-go" disabled={!price.trim()} onClick={() => { setErr(null); void Promise.resolve().then(publish).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('发布喂价', 'Publish feed')}</button>
         </>
       ) : <p className="small muted">{t('当前账户不在喂价人列表中,不能发布喂价。', 'This account is not a feed producer, so it cannot publish a feed.')}</p>}
-      <label className="field"><span className="field-label">{t('喂价人(账户名或 ID,逗号分隔)', 'Feed producers (names or ids, comma-separated)')}</span>
+      <label className="field"><span className="field-label page-title-row">{t('喂价人(账户名或 ID,逗号分隔)', 'Feed producers (names or ids, comma-separated)')}<HelpTip text={gloss(t, 'feedProducers')} /></span>
         <input data-testid="asset-producers" value={producers} onChange={(e) => setProducers(e.target.value)} spellCheck={false} /></label>
       <button type="button" data-testid="asset-producers-go" onClick={() => { setErr(null); void Promise.resolve().then(saveProducers).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('更新喂价人', 'Update feed producers')}</button>
+      <p className="small muted page-title-row">{t('更新智能资产参数', 'Update bitasset options')}<HelpTip text={`${gloss(t, 'feedLifetime')} ${gloss(t, 'forceSettleDelay')}`} /></p>
       <button type="button" data-testid="asset-bitasset-go" onClick={() => { setErr(null); void Promise.resolve().then(bit).catch((e) => setErr(assetErrorText(e, lang))); }}>{t('更新智能资产参数', 'Update bitasset options')}</button>
       <ErrorBox error={err} />
     </div>

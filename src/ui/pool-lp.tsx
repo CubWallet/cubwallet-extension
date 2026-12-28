@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, useTxSettled, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { AssetIcon, ChainIdNote, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { proportionalDeposit, quoteDeposit, quoteWithdraw } from '../lib/swap';
 import type { PoolLiquidityView, WalletState } from '../lib/messages';
@@ -121,7 +122,7 @@ export function PoolLpScreen({ state, accountId, watchOnly, onBack, initialPoolI
   );
   return (
     <div className="screen" data-testid="defi-pool-form">
-      <PageHeader title={t('流动池注资 / 撤资', 'Pool deposit / withdraw')} onBack={onBack} />
+      <PageHeader title={t('流动池注资 / 撤资', 'Pool deposit / withdraw')} hint={gloss(t, 'poolV2')} onBack={onBack} />
       <div className="screen-body">
         {onCreate ? <button type="button" className="small-btn" data-testid="pool-create-entry" onClick={onCreate}>{t('创建流动池', 'Create liquidity pool')}</button> : null}
         <ObjectPicker

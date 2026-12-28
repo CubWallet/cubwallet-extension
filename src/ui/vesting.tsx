@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { ChainIdNote, PageHeader, TxSuccess } from './kit';
+import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { VESTING_KIND_LABEL } from '../lib/vesting';
@@ -46,7 +47,7 @@ export function VestingScreen({ state, accountId, watchOnly, onBack }: { state: 
 
   return (
     <div className="screen" data-testid="defi-vesting">
-      <PageHeader title={t('锁仓余额', 'Vesting balances')} hint={t('可提取数量按链上规则用当前时间计算。类型由锁仓策略推断:线性为预算项目,与手续费返还周期一致的为返还,一天的币天为见证人报酬。', 'Withdrawable amounts use chain time. The kind is inferred from the policy: linear is a worker, the cashback period is cashback, and a one-day coin-days balance is witness pay.')} onBack={onBack} />
+      <PageHeader title={t('锁仓余额', 'Vesting balances')} hint={gloss(t, 'vesting')} onBack={onBack} />
       <div className="screen-body">
         <ErrorBox error={load.error} />
         {book?.note.unsupported ? <div className="warn" data-testid="vesting-unsupported">{t('当前节点没有锁仓余额接口。', 'This node has no vesting-balance API.')}</div> : null}

@@ -10,6 +10,9 @@ import { useSession } from '../lib/session';
 import { isGlobalReadonlyHint } from '../lib/display';
 import { confirmAction as confirmActionAsync } from '../lib/confirm';
 import { useToast } from '../lib/toast-provider';
+import { HelpTip } from '../../../../src/lib/help-tip';
+
+export { HelpTip };
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   const d = PATHS[name] ?? PATHS.info;
@@ -80,10 +83,10 @@ export function CapsuleTabs<T extends string>({ value, onChange, items, testid }
   );
 }
 
-export function AmountField({ label, value, onChange, unit, icon, testid, hint, disabled }: { label: string; value: string; onChange: (v: string) => void; unit?: string; icon?: string; testid?: string; hint?: string; disabled?: boolean }) {
+export function AmountField({ label, value, onChange, unit, icon, testid, hint, disabled, tip }: { label: string; value: string; onChange: (v: string) => void; unit?: string; icon?: string; testid?: string; hint?: string; disabled?: boolean; tip?: string }) {
   return (
     <label className="amount-field">
-      <span className="amount-label">{label}</span>
+      <span className="amount-label">{label}{tip ? <HelpTip text={tip} /> : null}</span>
       <span className="amount-box">
         {icon ? <AssetIcon symbol={icon} size={28} /> : null}
         <input data-testid={testid} value={value} onChange={(e) => onChange(e.target.value.trim())} inputMode="decimal" placeholder="0" disabled={disabled} />
@@ -101,10 +104,6 @@ export function SubmitHint({ hint }: { hint?: string | null }) {
 
 export function confirmAction(message: string, opts?: { title?: string; danger?: boolean; confirmLabel?: string; cancelLabel?: string; requireText?: string; requireHint?: string }): Promise<boolean> {
   return confirmActionAsync({ message, ...opts });
-}
-
-export function HelpTip({ text }: { text: string }) {
-  return <span className="help-tip" title={text} aria-label={text} tabIndex={0}>ⓘ</span>;
 }
 
 export function PercentRow({ onPick, testidPrefix, disabled, maxTestid }: { onPick: (pct: number) => void; testidPrefix?: string; disabled?: boolean; maxTestid?: string }) {
@@ -184,10 +183,10 @@ export function ConnectSubmit({
   );
 }
 
-export function TextField({ label, value, onChange, testid, placeholder }: { label: string; value: string; onChange: (v: string) => void; testid?: string; placeholder?: string }) {
+export function TextField({ label, value, onChange, testid, placeholder, tip }: { label: string; value: string; onChange: (v: string) => void; testid?: string; placeholder?: string; tip?: string }) {
   return (
     <label className="amount-field">
-      <span className="amount-label">{label}</span>
+      <span className="amount-label">{label}{tip ? <HelpTip text={tip} /> : null}</span>
       <span className="amount-box">
         <input data-testid={testid} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} spellCheck={false} />
       </span>

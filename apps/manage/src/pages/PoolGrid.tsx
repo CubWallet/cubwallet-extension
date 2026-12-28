@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatAmount, plainAmount } from '../../../../src/lib/amount';
 import { GridOrderBook } from '../components/grid-order-book';
-import { AmountField, AssetPickerField, CapsuleTabs, EmptyState, SubmitHint, confirmAction, useSubmitText } from '../components/ui';
+import { AmountField, AssetPickerField, CapsuleTabs, EmptyState, HelpTip, SubmitHint, confirmAction, useSubmitText } from '../components/ui';
+import { gloss } from '../../../../src/lib/glossary';
 import { ProposeToggle } from '../components/propose';
 import { lookupAsset, type AssetRef } from '../lib/data';
 import { estimateGridFees, loadAccountAssetBalances, loadGridAccountState, loadLiveGridOrders, loadPairPrice } from '../lib/grid-chain';
@@ -144,7 +145,7 @@ export function PoolGridPanel({ hideCreate, hideEmpty, onCount }: { hideCreate?:
       <section className="card stack">
         <div className="page-head">
           <div>
-            <h3>{t('自定义区间 · 仓位 NFT', 'Custom range · Position NFTs')}</h3>
+            <h3 className="page-title-row">{t('自定义区间 · 仓位 NFT', 'Custom range · Position NFTs')}<HelpTip text={gloss(t, 'poolV3')} /></h3>
             <p className="muted">{t('1 个仓位 NFT 对应 1 个网格策略。底层用限价单网格模拟 Uniswap V3 自定义区间，仓位元数据写在链上 custom 记录里。', 'One position NFT is one grid strategy. Limit orders simulate a Uniswap V3 custom range, and position metadata is stored in an on-chain custom record.')}</p>
           </div>
           {hideCreate ? null : <button type="button" className="primary" data-testid="grid-nft-create" onClick={openCreate}>{t('新建仓位 NFT', 'New position NFT')}</button>}
@@ -289,7 +290,7 @@ function CreatePositionForm({ usedMarks, nextSeq, accountName, balances, onBack,
     <div className="stack" data-testid="grid-nft-create-form">
       <section className="card stack">
         <div className="page-head">
-          <h3>{t('新建仓位 NFT', 'New position NFT')}</h3>
+          <h3 className="page-title-row">{t('新建仓位 NFT', 'New position NFT')}<HelpTip text={gloss(t, 'poolV3')} /></h3>
           <button type="button" className="ghost" onClick={onBack}>{t('返回列表', 'Back to list')}</button>
         </div>
         <div className="two-col">

@@ -118,7 +118,7 @@ export function VestingBalancesCard() {
   return (
     <section className="card" data-testid="overview-vesting" id="overview-vesting">
       <div className="page-head">
-        <h2 className="page-title-row">{t('锁仓余额', 'Vesting balances')}<HelpTip text={t('可提取数量按链上规则和当前链上时间计算。提取后资金进入当前账户的可用余额。', 'Withdrawable amounts follow chain rules and chain time. Withdrawn funds go to this account’s available balance.')} /></h2>
+        <h2 className="page-title-row">{t('锁仓余额', 'Vesting balances')}<HelpTip text={t('锁仓余额按链上策略分期释放，包括手续费返还、见证人报酬和预算项目锁仓发放。可提取数量按链上规则和当前链上时间计算。提取后资金进入当前账户的可用余额。', 'A vesting balance unlocks over time, including fee cashback, witness pay, and worker vesting. Withdrawable amounts follow chain rules and chain time. Withdrawn funds go to this account’s available balance.')} /></h2>
         <span className="muted">{rows.length} {t('笔', '')}</span>
       </div>
       {book?.note.error && !book.note.unsupported ? <div className="banner">{book.note.error}</div> : null}
