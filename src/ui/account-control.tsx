@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { ColumnLayer, PageHeader, Tabs, TxSuccess, shortId } from './kit';
-import { gloss } from '../lib/glossary';
 import { ChangePreview } from './change-preview';
 import { AuthNote, ConfirmFooter, txErrorAside } from './confirm-card';
 import { localizeError } from '../lib/error-en';
@@ -124,7 +123,7 @@ function ControlFlow({ state, accountId, accountName, kind, ownerSecret, saveOwn
   }
   return (
     <div className="confirm-box" data-testid={`control-form-${kind}`}>
-      <PageHeader title={t(title[0], title[1])} hint={kind === 'destroy' ? gloss(t, 'destroyAccount') : kind === 'abandon' ? gloss(t, 'abandonAccount') : undefined} onBack={onBack} />
+      <PageHeader title={t(title[0], title[1])} onBack={onBack} />
       {consequences(kind, t).map((line) => <p key={line} className="warn small">{line}</p>)}
       {kind === 'transfer' ? (
         <label className="field"><span className="field-label">{t('接收权限的账户名或 1.2.x', 'Account name or 1.2.x that will receive authority')}</span>

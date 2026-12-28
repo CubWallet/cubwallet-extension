@@ -137,14 +137,10 @@ export function OverviewPage() {
                 <h1>{data.account.name}</h1>
                 <div className="hero-ltm" data-testid="overview-ltm" id="overview-ltm">
                   {lifetime == null ? null : lifetime ? (
-                    <>
-                      <span className="ltm-badge ok" data-testid="ltm-already">{t('终身会员', 'Lifetime member')}</span>
-                      <HelpTip text={gloss(t, 'ltmAlready')} testid="ltm-help" />
-                    </>
+                    <span className="ltm-badge ok" data-testid="ltm-already">{t('终身会员', 'Lifetime member')}</span>
                   ) : (
                     <>
                       <span className="ltm-badge">{t('普通会员', 'Basic member')}</span>
-                      <HelpTip text={gloss(t, 'ltmUpgrade')} testid="ltm-help" />
                       <button
                         type="button"
                         className="ltm-upgrade"

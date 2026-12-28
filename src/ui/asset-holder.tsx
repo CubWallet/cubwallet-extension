@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer } from './prefs';
 import { PageHeader, TxSuccess } from './kit';
-import { gloss } from '../lib/glossary';
 import { formatAmount, parseAmount, shownError } from '../lib/amount';
 import { buildAssetReserve } from '../lib/asset-ops';
 import { NULL_ACCOUNT_ID, NULL_ACCOUNT_NAME } from '../lib/account-control';
@@ -31,7 +30,7 @@ export function AssetHolderScreen({ state, nav, assetId, kind }: { state: Wallet
   if (!account) {
     return (
       <div className="screen" data-testid={kind === 'burn' ? 'asset-burn' : 'asset-blackhole'}>
-        <PageHeader title={title} hint={kind === 'burn' ? gloss(t, 'burn') : gloss(t, 'blackhole')} onBack={nav.back} />
+        <PageHeader title={title} onBack={nav.back} />
         <div className="screen-body"><p className="muted">{t('请先添加账户。', 'Add an account first.')}</p></div>
       </div>
     );
@@ -76,7 +75,7 @@ export function AssetHolderScreen({ state, nav, assetId, kind }: { state: Wallet
 
   return (
     <div className="screen" data-testid={kind === 'burn' ? 'asset-burn' : 'asset-blackhole'}>
-      <PageHeader title={info ? `${title} ${info.symbol}` : title} hint={kind === 'burn' ? gloss(t, 'burn') : gloss(t, 'blackhole')} onBack={nav.back} />
+      <PageHeader title={info ? `${title} ${info.symbol}` : title} onBack={nav.back} />
       <div className="screen-body">
         <ErrorBox error={load.error} />
         {load.busy && !info ? <p className="small muted">{t('正在加载…', 'Loading…')}</p> : null}

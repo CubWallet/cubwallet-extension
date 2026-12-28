@@ -112,9 +112,12 @@ describe('help tips on manage, wallet, and safe screens', () => {
     expect(stable).toContain("gloss(t, 'mcr')");
     expect(stable).toContain("gloss(t, 'forceSettle')");
     const overview = read('apps/manage/src/pages/Overview.tsx');
-    expect(overview).toContain('ltm-help');
     expect(overview).toContain('ltm-benefits');
     expect(overview).toContain("gloss(t, 'ltmUpgrade')");
+    expect(overview).toContain("gloss(t, 'ltmAlready')");
+    expect(overview).not.toContain('ltm-help');
+    expect(overview).not.toContain("HelpTip text={gloss(t, 'ltmUpgrade')}");
+    expect(overview).not.toContain("HelpTip text={gloss(t, 'ltmAlready')}");
     expect(read('src/lib/glossary.ts')).toContain('80%');
     for (const file of [
       'apps/manage/src/pages/Permissions.tsx',
@@ -137,7 +140,12 @@ describe('help tips on manage, wallet, and safe screens', () => {
       expect(read(file), file).toMatch(/HelpTip|hint=\{gloss/);
     }
     expect(read('src/ui/smartcoin.tsx')).toContain("gloss(t, 'icr')");
-    expect(read('src/ui/defi.tsx')).toContain("gloss(t, 'ltm')");
+    const defi = read('src/ui/defi.tsx');
+    expect(defi).toContain("gloss(t, 'ltmAlready')");
+    expect(defi).toContain("gloss(t, 'ltmUpgrade')");
+    expect(defi).not.toContain("HelpTip text={gloss(t, 'ltmUpgrade')}");
+    expect(read('apps/manage/src/pages/Permissions.tsx')).toContain("description={gloss(t, 'ownerAuth')}");
+    expect(read('apps/manage/src/pages/Permissions.tsx')).not.toContain("HelpTip text={gloss(t, 'ownerAuth')}");
     expect(read('apps/safe/src/App.tsx')).toContain('GLOSSARY.safeExpiry.zh');
     expect(read('apps/manage/src/pages/Permissions.tsx')).not.toContain("t('终身会员', 'Lifetime member')");
   });

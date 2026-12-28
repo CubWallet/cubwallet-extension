@@ -378,7 +378,7 @@ function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; ac
   }
   return (
     <div className="screen" data-testid="defi-ltm-form">
-      <PageHeader title={t('升级终身会员', 'Upgrade to lifetime member')} hint={gloss(t, 'ltm')} onBack={onBack} />
+      <PageHeader title={t('升级终身会员', 'Upgrade to lifetime member')} onBack={onBack} />
       <div className="screen-body">
         {load.busy && !status ? <div className="small muted">{t('正在读取会费…', 'Loading fee…')}</div> : null}
         <ErrorBox error={load.error} />
@@ -389,7 +389,7 @@ function LtmForm({ state, account, watchOnly, onBack }: { state: WalletState; ac
           </>
         ) : status ? (
           <>
-            <p className="page-title-row">{t('升级为终身会员需要支付一次性会费,之后不必再缴年费。', 'Upgrading to a lifetime member requires a one-time fee; no annual fee afterwards.')}<HelpTip text={gloss(t, 'ltmUpgrade')} /></p>
+            <p>{t('升级为终身会员需要支付一次性会费,之后不必再缴年费。', 'Upgrading to a lifetime member requires a one-time fee; no annual fee afterwards.')}</p>
             <div className="info-note" data-testid="ltm-cashback">{gloss(t, 'ltmUpgrade')}</div>
             <dl className="kv-list">
               <dt>{t('终身会费', 'Lifetime fee')}</dt>

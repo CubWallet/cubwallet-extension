@@ -227,7 +227,7 @@ export function PermissionsPage() {
       <section className="card">
         <div className="page-head">
           <div>
-            <h2 className="page-title-row">{t('账户权限', 'Account permissions')}<HelpTip text={gloss(t, 'ownerAuth')} /></h2>
+            <h2>{t('账户权限', 'Account permissions')}</h2>
           </div>
         </div>
         <div className="perm-tabbar">

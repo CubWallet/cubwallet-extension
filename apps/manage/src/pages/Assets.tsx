@@ -541,7 +541,7 @@ export function AssetsPage() {
             ) : null}
             {tab === 'holder' && holderTab === 'blackhole' && selectedId ? (
               <>
-                <p className="warn page-title-row" data-testid="blackhole-warn">{t(`转入黑洞是转到 ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}) 的普通转账。此操作不可恢复，不会减少资产供应量。`, `Sending to the black hole is a normal transfer to ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}). It cannot be undone and does not reduce supply.`)}<HelpTip text={gloss(t, 'blackhole')} /></p>
+                <p className="warn" data-testid="blackhole-warn">{t(`转入黑洞是转到 ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}) 的普通转账。此操作不可恢复，不会减少资产供应量。`, `Sending to the black hole is a normal transfer to ${NULL_ACCOUNT_NAME} (${NULL_ACCOUNT_ID}). It cannot be undone and does not reduce supply.`)}</p>
                 {info?.bitasset_data_id ? <p className="warn" data-testid="blackhole-debt">{t('若转入智能币，对应债务不会因为这次转账而减少。', 'If a smartcoin is sent, the matching debt is not reduced by this transfer.')}</p> : null}
                 <p className="small muted">{t('可用余额', 'Available')} {holderBal} {info ? String(info.symbol) : ''}</p>
                 <AmountField label={t('转入数量', 'Amount')} value={amount} onChange={setAmount} unit={info ? String(info.symbol) : undefined} icon={info ? String(info.symbol) : undefined} testid="blackhole-amount" />
