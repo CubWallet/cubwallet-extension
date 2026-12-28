@@ -1,5 +1,5 @@
 /** Pure market helpers (unit tested in test/trade.test.ts). */
-import { biError } from '../../../../src/lib/amount';
+import { biError, plainAmount } from '../../../../src/lib/amount';
 
 /** Graphene signed 64-bit amounts must stay below 2^63. */
 export const INT64_LIMIT = 1n << 63n;
@@ -77,6 +77,59 @@ export function bookSide(rows: { price: string; quote: string; base: string }[])
     cum += amount;
     return { price: Number(r.price), amount, total: Number(r.base), cum };
   });
+}
+
+/** Visible levels on each side of the trade order book. */
+export const BOOK_VISIBLE_LEVELS = 12;
+export type BookSideName = 'asks' | 'bids';
+export interface BookClickFill { price: number; amount: string }
+
+/** Round a book size to the base asset precision so later sums stay free of float tails. */
+function bookAmountRaw(amount: number, precision: number): bigint {
+  if (!Number.isFinite(amount) || amount <= 0) return 0n;
+  const p = Math.max(0, Math.min(12, Math.floor(precision)));
+  return BigInt(Math.round(amount * 10 ** p));
+}
+
+/** Token amount text for the limit form: asset precision, no float tails, no trailing zeros. */
+export function formatBookAmount(amount: number, precision: number): string {
+  const raw = bookAmountRaw(amount, precision);
+  return raw > 0n ? plainAmount(raw, Math.max(0, Math.min(12, Math.floor(precision)))) : '';
+}
+
+/**
+ * Visible book rows. Asks are reversed so the highest price is on top and 卖1 sits next to the mid.
+ * Bids stay best-first so 买1 sits next to the mid.
+ */
+export function displayedBookRows(rows: BookRow[], side: BookSideName, limit = BOOK_VISIBLE_LEVELS): BookRow[] {
+  const vis = rows.slice(0, limit);
+  return side === 'asks' ? vis.reverse() : vis;
+}
+
+/** 1-based 卖N / 买N for a displayed row (`displayIndex` 0 is the top row of that side). */
+export function displayedBookLevel(side: BookSideName, displayIndex: number, visibleCount: number): number {
+  if (visibleCount <= 0 || displayIndex < 0 || displayIndex >= visibleCount) return 0;
+  return side === 'asks' ? visibleCount - displayIndex : displayIndex + 1;
+}
+
+/**
+ * Limit-order fill for clicking 卖N / 买N.
+ * `rows` must be best-first (`bookSide` / `get_order_book` order): asks low→high price, bids high→low.
+ * Level 1 is 卖1/买1. Amount is the cumulative base size of levels 1 through N, formatted to `precision`.
+ */
+export function bookClickFill(rows: BookRow[], level: number, precision: number): BookClickFill | null {
+  if (!Number.isInteger(level) || level < 1 || level > rows.length) return null;
+  const row = rows[level - 1];
+  if (!row || !(row.price > 0)) return null;
+  const p = Math.max(0, Math.min(12, Math.floor(precision)));
+  let raw = 0n;
+  for (let i = 0; i < level; i++) {
+    const r = rows[i];
+    if (!r) return null;
+    raw += bookAmountRaw(r.amount, p);
+  }
+  if (raw <= 0n) return null;
+  return { price: row.price, amount: plainAmount(raw, p) };
 }
 
 export function spread(bid: number | undefined, ask: number | undefined): { abs: number; pct: number } | null {

@@ -5,7 +5,7 @@ import { useMarket, usePoll, wlById, WHITELIST, type ChainAsset } from '../lib/d
 import { lookalikeOf } from '../../../../src/lib/whitelist';
 import { createSubmitLock } from '../lib/submit-lock';
 import { useWallet } from '../lib/wallet-ctx';
-import { TIMEFRAMES, pickDenser, amountDecimals, fmtFixed, fmtTradeTime, priceDecimals, bookSide, bucketToCandle, fmtCompact, fmtPrice, fmtUsd, fromChainTime, groupCandles, orderPrice, spread, toChainTime, type Bucket, type Candle, type Timeframe } from '../lib/market';
+import { TIMEFRAMES, pickDenser, amountDecimals, fmtFixed, fmtTradeTime, priceDecimals, bookSide, bookClickFill, displayedBookLevel, displayedBookRows, bucketToCandle, fmtCompact, fmtPrice, fmtUsd, fromChainTime, groupCandles, orderPrice, spread, toChainTime, type BookClickFill, type Bucket, type Candle, type Timeframe } from '../lib/market';
 import { href } from '../lib/router';
 import { PriceChart } from '../components/Chart';
 import { TradePanel } from '../components/TradePanel';
@@ -64,7 +64,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const [mView, setMView] = useState<'book' | 'trades' | 'mine' | 'trade' | 'orders' | 'pools' | 'about'>('book');
   const [bottom, setBottom] = useState<'orders' | 'pools' | 'about'>('orders');
   const [mode, setMode] = useState<'swap' | 'limit'>('swap');
-  const [picked, setPicked] = useState<{ v: number; n: number } | null>(null);
+  const [picked, setPicked] = useState<{ v: number; amount: string; n: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [cancelOrders, setCancelOrders] = useState<LimitOrder[] | null>(null);
@@ -160,7 +160,17 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
     return a ? { symbol: a.symbol, precision: a.precision } : undefined;
   };
   const maxCum = Math.max(bids[bids.length - 1]?.cum ?? 0, asks[asks.length - 1]?.cum ?? 0, 1e-12);
-  const pick = (v: number) => { if (bookStale) return; setMode('limit'); setPicked({ v, n: Date.now() }); };
+  const pick = (fill: BookClickFill) => { if (bookStale) return; setMode('limit'); setPicked({ v: fill.price, amount: fill.amount, n: Date.now() }); };
+  const shownAsks = displayedBookRows(asks, 'asks');
+  const shownBids = displayedBookRows(bids, 'bids');
+  const pickAsk = (displayIndex: number) => {
+    const fill = bookClickFill(asks, displayedBookLevel('asks', displayIndex, shownAsks.length), token.precision);
+    if (fill) pick(fill);
+  };
+  const pickBid = (displayIndex: number) => {
+    const fill = bookClickFill(bids, displayedBookLevel('bids', displayIndex, shownBids.length), token.precision);
+    if (fill) pick(fill);
+  };
   const cancel = async (id: string) => {
     if (!cancelLock.current.tryAcquire()) return;
     setCancelBusy(true);
@@ -291,14 +301,14 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
             <div className={`book${bookStale ? ' stale' : ''}`} data-testid="order-book" data-stale={bookStale ? '1' : '0'}>
               {bookStale ? <div className="warn-box small" data-testid="book-stale">{t('盘口数据已过期,暂停点价填入,等待新数据。', 'Order book is stale. Click-to-fill is paused until fresh data arrives.')}</div> : null}
               <div className="book-row head muted small"><span>{t('价格', 'Price')} ({quote.symbol})</span><span>{t('数量', 'Size')} ({token.symbol})</span><span>{t('合计', 'Total')}</span></div>
-              <div className="asks">{asks.slice(0, 12).reverse().map((r) => (
-                <button key={`a${r.price}`} className="book-row ask" disabled={bookStale} onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
+              <div className="asks">{shownAsks.map((r, i) => (
+                <button key={`a${r.price}`} className="book-row ask" disabled={bookStale} onClick={() => pickAsk(i)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
                   <span className="down">{fmtFixed(r.price, dec.p)}</span><span>{fmtFixed(r.amount, dec.a)}</span><span className="muted">{fmtFixed(r.total, dec.q)}</span>
                 </button>))}
               </div>
               <div className="book-mid"><b className={ticker.data && Number(ticker.data.percent_change) < 0 ? 'down' : 'up'}>{last ? fmtFixed(last, dec.p) : '—'}</b><span className="muted small">{fmtUsd(priceUsd)}</span>{sp ? <span className="muted small">{t('价差', 'Spread')} {sp.pct.toFixed(2)}%</span> : null}</div>
-              <div className="bids">{bids.slice(0, 12).map((r) => (
-                <button key={`b${r.price}`} className="book-row bid" disabled={bookStale} onClick={() => pick(r.price)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
+              <div className="bids">{shownBids.map((r, i) => (
+                <button key={`b${r.price}`} className="book-row bid" disabled={bookStale} onClick={() => pickBid(i)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
                   <span className="up">{fmtFixed(r.price, dec.p)}</span><span>{fmtFixed(r.amount, dec.a)}</span><span className="muted">{fmtFixed(r.total, dec.q)}</span>
                 </button>))}
               </div>

@@ -18,7 +18,7 @@ The page **never handles private keys**:
   - Sortable price (USD and BTS), 24h %, 24h volume, pool TVL, 24h chart.
 - **Token page** (`#/token/SYMBOL?quote=BTS`):
   - Price chart: candles or line, 1H / 1D / 1W / 1M, from `get_market_history`. Markets that only trade in pools fall back to `liquidity_pool_exchange` history.
-  - Order book, which you can click to set the limit price.
+  - Order book: click a level to switch to Limit and fill that price plus the cumulative size from the best level through the clicked one (卖3 / 买3 sums levels 1–3).
   - Recent trades.
   - 24h change and volume, pool TVL, spread.
   - Quote selector: BTS, HONEST.USD, CNY, USD.
