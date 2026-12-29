@@ -92,6 +92,73 @@ export function accountKeyRows(account: Pick<AccountMeta, 'watchOnly' | 'pubs' |
   });
 }
 
+export type AccountManageFilter = 'all' | AccountManageGroupId;
+export type AccountManageSortKey = 'name' | 'assets' | 'type';
+export type AccountManageSortDir = 'asc' | 'desc';
+
+export const ACCOUNT_MANAGE_ROUTES = new Set(['account-manage', 'account-detail', 'account-export', 'account-add']);
+
+export function isAccountManageRoute(name: string): boolean {
+  return ACCOUNT_MANAGE_ROUTES.has(name);
+}
+
+export function isAccountManageUrl(url: string, homeBase: string): boolean {
+  if (!url.startsWith(homeBase)) return false;
+  const hash = url.slice(homeBase.length);
+  return /^#\/account-(manage|detail|export|add)(?:\/|$)/.test(hash);
+}
+
+export function accountManageGroupCounts(accounts: readonly Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>[]): Record<AccountManageFilter, number> {
+  const counts: Record<AccountManageFilter, number> = { all: accounts.length, phrase: 0, keys: 0, watch: 0 };
+  for (const account of accounts) counts[accountManageGroupId(account)] += 1;
+  return counts;
+}
+
+export function filterManagedAccountsByGroup<T extends Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>>(accounts: readonly T[], filter: AccountManageFilter): T[] {
+  if (filter === 'all') return [...accounts];
+  return accounts.filter((a) => accountManageGroupId(a) === filter);
+}
+
+export function importedKeyRoles(account: Pick<AccountMeta, 'watchOnly' | 'pubs' | 'hasOwnerKey'>): AccountKeyRole[] {
+  return accountKeyRows(account).filter((row) => row.hasPrivateKey).map((row) => row.role);
+}
+
+function typeRank(account: Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>): number {
+  const id = accountManageGroupId(account);
+  return id === 'phrase' ? 0 : id === 'keys' ? 1 : 2;
+}
+
+function nameKey(account: Pick<AccountMeta, 'name' | 'label'>): string {
+  return (account.label?.trim() || account.name).toLowerCase();
+}
+
+/** Default table order is assets high to low. Unpriced accounts stay last. */
+export function sortManagedAccounts<T extends Pick<AccountMeta, 'id' | 'name' | 'label' | 'watchOnly' | 'hasBackupPhrase'>>(
+  accounts: readonly T[],
+  amounts: Record<string, number | null | undefined>,
+  key: AccountManageSortKey = 'assets',
+  dir: AccountManageSortDir = 'desc',
+): T[] {
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...accounts].sort((a, b) => {
+    if (key === 'assets') {
+      const av = amounts[a.id];
+      const bv = amounts[b.id];
+      const aOk = av != null && Number.isFinite(av);
+      const bOk = bv != null && Number.isFinite(bv);
+      if (aOk && bOk && av !== bv) return (av! - bv!) * sign;
+      if (aOk !== bOk) return aOk ? -1 : 1;
+    } else if (key === 'type') {
+      const d = typeRank(a) - typeRank(b);
+      if (d) return d * sign;
+    } else {
+      const d = nameKey(a).localeCompare(nameKey(b), 'zh');
+      if (d) return d * sign;
+    }
+    return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  });
+}
+
 export function parseAccountExportArg(arg: string | undefined): { accountId: string; kind: AccountKeyRole | 'phrase' } | null {
   if (!arg) return null;
   const sep = arg.lastIndexOf('|');

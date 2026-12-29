@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { unlockVault, createVault } from '../src/lib/vault';
 import { resolveAccountLabel } from '../src/lib/account-label';
 import {
-  accountKeyRows, accountManageGroupId, filterManagedAccounts, groupManagedAccounts,
-  parseAccountExportArg, selectedAccountAfterRemove, sumKnownUsd,
+  accountKeyRows, accountManageGroupCounts, accountManageGroupId, filterManagedAccounts,
+  filterManagedAccountsByGroup, groupManagedAccounts, importedKeyRoles, isAccountManageRoute,
+  isAccountManageUrl, parseAccountExportArg, selectedAccountAfterRemove, sortManagedAccounts, sumKnownUsd,
 } from '../src/lib/account-manage';
 import { parseHash } from '../src/ui/route';
 import { withPasswordAttempt, notePasswordSuccess } from '../src/background/password-limit';
@@ -154,6 +155,57 @@ describe('account key rows and routes', () => {
   it('opens account management from the account switcher and settings', () => {
     expect(read('src/ui/accounts.tsx')).toContain('data-testid="open-account-manage"');
     expect(read('src/ui/settings.tsx')).toContain('testid="settings-account-manage"');
+    expect(read('src/ui/accounts.tsx')).toContain('openAccountManageFromUi');
+    expect(read('src/ui/settings.tsx')).toContain('openAccountManageFromUi');
     expect(read('src/ui/popup.tsx')).toContain("case 'account-manage'");
+    expect(read('src/ui/popup.tsx')).toContain('<OpenAccountManage />');
+    expect(read('src/ui/popup.tsx')).not.toContain('<AccountManageScreen state={state} nav={nav} />');
+  });
+});
+
+describe('wide management tab, filters, and sort', () => {
+  const accounts = [
+    acct({ id: '1.2.1', name: 'alpha-acct', label: '主力', hasBackupPhrase: true, hasOwnerKey: true, pubs: [{ role: 'owner', pub: 'BTSo' }, { role: 'active', pub: 'BTSa' }] }),
+    acct({ id: '1.2.2', name: 'beta-acct', label: 'Account 2', pubs: [{ role: 'active', pub: 'BTSb' }] }),
+    acct({ id: '1.2.3', name: 'watch-acct', watchOnly: true, label: '观察' }),
+  ];
+
+  it('counts groups and filters the table', () => {
+    expect(accountManageGroupCounts(accounts)).toEqual({ all: 3, phrase: 1, keys: 1, watch: 1 });
+    expect(filterManagedAccountsByGroup(accounts, 'watch').map((a) => a.id)).toEqual(['1.2.3']);
+    expect(filterManagedAccountsByGroup(accounts, 'all')).toHaveLength(3);
+  });
+
+  it('sorts by assets high to low by default, and by name or type', () => {
+    const amounts = { '1.2.1': 2, '1.2.2': 9, '1.2.3': null };
+    expect(sortManagedAccounts(accounts, amounts).map((a) => a.id)).toEqual(['1.2.2', '1.2.1', '1.2.3']);
+    expect(sortManagedAccounts(accounts, amounts, 'name', 'asc').map((a) => a.id)).toEqual(['1.2.3', '1.2.1', '1.2.2']);
+    expect(sortManagedAccounts(accounts, amounts, 'type', 'asc').map((a) => a.id)).toEqual(['1.2.1', '1.2.2', '1.2.3']);
+  });
+
+  it('lists imported key roles and recognizes management tabs', () => {
+    expect(importedKeyRoles(accounts[0]!)).toEqual(['owner', 'active']);
+    expect(importedKeyRoles(accounts[2]!)).toEqual([]);
+    expect(isAccountManageRoute('account-manage')).toBe(true);
+    expect(isAccountManageRoute('settings')).toBe(false);
+    const home = 'chrome-extension://abc/home.html';
+    expect(isAccountManageUrl(`${home}#/account-manage`, home)).toBe(true);
+    expect(isAccountManageUrl(`${home}#/account-detail/1.2.1`, home)).toBe(true);
+    expect(isAccountManageUrl(`${home}#/settings`, home)).toBe(false);
+    expect(isAccountManageUrl('chrome-extension://abc/popup.html#/account-manage', home)).toBe(false);
+  });
+
+  it('opens or focuses the full-page management tab without a tabs permission', () => {
+    const bg = read('src/background/index.ts');
+    expect(bg).toContain("case 'openAccountManage'");
+    expect(bg).toContain('async function openAccountManageTab');
+    expect(bg).toContain('isAccountManageUrl');
+    expect(bg).toContain('chrome.tabs.create');
+    expect(read('static/manifest.json')).not.toContain('"tabs"');
+    expect(read('src/ui/popup.tsx')).toContain("manage-wide");
+    expect(read('static/styles.css')).toContain('body.full .app.manage-wide .app-col');
+    expect(read('src/ui/account-manage.tsx')).toContain('data-testid="manage-drawer"');
+    expect(read('src/ui/account-manage.tsx')).toContain('data-testid="manage-table"');
+    expect(read('src/ui/account-manage.tsx')).toContain('data-testid="manage-cards"');
   });
 });

@@ -157,6 +157,7 @@ export type UiRequest =
   | { type: 'testEs'; url: string }
   | { type: 'getHistory'; accountId: string; before?: number | null; limit?: number }
   | { type: 'openFullPage' }
+  | { type: 'openAccountManage' }
   | { type: 'createWallet'; password: string }
   | { type: 'unlock'; password: string }
   | { type: 'lock' }

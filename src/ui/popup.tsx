@@ -11,7 +11,8 @@ import { BrandLogo, HelpTip, Icon } from './kit';
 import { PasswordField, cooldownErrorText, usePasswordCooldown } from './unlock-fields';
 import { Header, Home } from './home';
 import { AccountsScreen, AddAccountScreen, RevealScreen } from './accounts';
-import { AccountAddScreen, AccountDetailScreen, AccountExportScreen, AccountManageScreen } from './account-manage';
+import { AccountManageScreen, OpenAccountManage } from './account-manage';
+import { isAccountManageRoute } from '../lib/account-manage';
 import { SendScreen, ReceiveScreen, ContactsScreen, PermissionsScreen } from './screens';
 import { AssetDetailScreen } from './asset-detail';
 import { AssetSettleScreen } from './asset-settle';
@@ -170,10 +171,12 @@ function Wallet({ state, setState, savedPopupRoute }: { state: WalletState; setS
   let body: React.ReactNode;
   switch (needsAccount ? 'home' : route.name) {
     case 'accounts': body = <AccountsScreen state={state} nav={nav} />; break;
-    case 'account-manage': body = <AccountManageScreen state={state} nav={nav} />; break;
-    case 'account-detail': body = <AccountDetailScreen state={state} nav={nav} accountId={route.arg ?? ''} />; break;
-    case 'account-export': body = <AccountExportScreen state={state} nav={nav} arg={route.arg ?? ''} />; break;
-    case 'account-add': body = <AccountAddScreen nav={nav} />; break;
+    case 'account-manage':
+    case 'account-detail':
+    case 'account-export':
+    case 'account-add':
+      body = FULL ? <AccountManageScreen state={state} nav={nav} route={route} /> : <OpenAccountManage />;
+      break;
     case 'add-account': body = <AddAccountScreen state={state} nav={nav} initial={route.arg} />; break;
     case 'reveal': body = <RevealScreen state={state} nav={nav} accountId={route.arg ?? ''} />; break;
     case 'send': body = <SendScreen state={state} nav={nav} assetId={route.arg} />; break;
@@ -201,7 +204,7 @@ function Wallet({ state, setState, savedPopupRoute }: { state: WalletState; setS
     </div>
   );
   return (
-    <div className="app" data-route={route.name}>
+    <div className={`app${FULL && isAccountManageRoute(route.name) ? ' manage-wide' : ''}`} data-route={route.name}>
       {FULL ? (
         <>
           <div className="full-top">

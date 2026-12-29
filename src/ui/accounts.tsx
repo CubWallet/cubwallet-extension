@@ -12,6 +12,7 @@ import { nextDefaultAccountLabel } from '../lib/account-label';
 import { keyRoleLabel } from '../lib/key-role';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { openAccountManageFromUi } from './open-account-manage';
 import { ConnDot, WithConnDot, useSite } from './site-status';
 
 /** Account switcher (MetaMask "Accounts"): search, select, rename, remove, add. */
@@ -99,7 +100,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
         </ul>
         {state.accounts.length === 0 ? <div className="empty">{t('当前网络还没有账户', 'No accounts on this network')}</div> : null}
         <ErrorBox error={error} />
-        <button className="wide" data-testid="open-account-manage" onClick={() => nav.go('account-manage')}>{t('账户管理', 'Account management')}</button>
+        <button className="wide" data-testid="open-account-manage" onClick={() => void openAccountManageFromUi(nav)}>{t('账户管理', 'Account management')}</button>
         <button className="wide add-acct" data-testid="add-account" onClick={() => nav.go('add-account')}><Icon name="plus" /> {t('添加账户', 'Add account')}</button>
       </div>
     </div>

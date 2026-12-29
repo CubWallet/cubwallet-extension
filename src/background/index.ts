@@ -105,6 +105,7 @@ import { createAutoLock } from './autolock';
 import type { Permissions } from './store';
 import { orderedPermitted, connectCandidates, grantAccount, revokeAccount, promoteAccount } from '../lib/dapp-accounts';
 import { assignMissingAccountLabels, nextDefaultAccountLabel, resolveAccountLabel } from '../lib/account-label';
+import { isAccountManageUrl } from '../lib/account-manage';
 import { loadHomeDefi } from './home-defi';
 import { MIN_NEW_PASSWORD_LENGTH } from '../lib/password';
 import { assertWritableImportKeys } from '../lib/import-keys';
@@ -187,6 +188,25 @@ async function openHomeTab(hash: string, opts?: { refresh?: boolean }) {
       if (hash) {
         try { await chrome.runtime.sendMessage({ type: 'cw:navigate', hash, refresh: opts?.refresh === true }); } catch { /* page not listening yet, or the port closed after delivery */ }
       }
+      if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
+      return;
+    }
+  } catch {
+    /* fall through: open a new tab */
+  }
+  await chrome.tabs.create({ url: base + hash });
+}
+
+/** Focus an already-open account-management tab, or open home.html#/account-manage.
+ * Uses runtime.getContexts so no `tabs` permission is required. Extension pages only. */
+async function openAccountManageTab() {
+  const base = chrome.runtime.getURL(HOME_PATH);
+  const hash = '#/account-manage';
+  try {
+    const ctxs = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] });
+    const hit = ctxs.find((c) => typeof c.documentUrl === 'string' && isAccountManageUrl(c.documentUrl, base) && c.tabId !== undefined && c.tabId >= 0);
+    if (hit) {
+      await chrome.tabs.update(hit.tabId, { active: true });
       if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
       return;
     }
@@ -4261,6 +4281,9 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     }
     case 'openFullPage':
       await openHomeTab('');
+      return true;
+    case 'openAccountManage':
+      await openAccountManageTab();
       return true;
     case 'ping':
       return 'pong';
