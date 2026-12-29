@@ -4,6 +4,7 @@ import type { PendingTx } from '../lib/pending';
 import type { VaultBlob } from '../lib/vault';
 import type { OwnerVaultRecord } from '../lib/owner-vault';
 import type { PhraseVaultRecord } from '../lib/phrase-vault';
+import type { SeedVaultRecord } from '../lib/seed-vault';
 import { base64ToBytes, bytesToBase64, wipe } from '../lib/bytes';
 import { normalizeSettings, Settings } from '../lib/settings';
 import { withStorageWriteLock } from './storage-lock';
@@ -51,6 +52,18 @@ export async function getPhraseVault(): Promise<PhraseVaultRecord | null> {
 export async function setPhraseVault(rec: PhraseVaultRecord | null) {
   if (rec) await chrome.storage.local.set({ phraseVault: rec });
   else await chrome.storage.local.remove('phraseVault');
+}
+
+/** Wallet seed mnemonics: separate encrypted blob, never decrypted on unlock. */
+export async function getSeedVault(): Promise<SeedVaultRecord | null> {
+  const r = await chrome.storage.local.get('seedVault');
+  const rec = r.seedVault as SeedVaultRecord | undefined;
+  if (!rec || !rec.blob || !Array.isArray(rec.index)) return null;
+  return rec;
+}
+export async function setSeedVault(rec: SeedVaultRecord | null) {
+  if (rec) await chrome.storage.local.set({ seedVault: rec });
+  else await chrome.storage.local.remove('seedVault');
 }
 
 export async function getMeta(): Promise<Meta> {

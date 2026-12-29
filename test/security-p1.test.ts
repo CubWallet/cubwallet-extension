@@ -121,14 +121,16 @@ describe('P1-5 vault read-modify-write lock', () => {
     expect(vault).toEqual({ active: 'a', memo: 'm', owner: 'o' });
   });
 
-  it('covers vault, ownerVault, phraseVault and meta write paths', () => {
+  it('covers vault, ownerVault, phraseVault, seedVault and meta write paths', () => {
     const bg = read('src/background/index.ts');
     const store = read('src/background/store.ts');
     expect(store).toContain('export async function mutateMeta');
     expect(store).toContain('withStorageWriteLock');
+    expect(store).toContain('seedVault');
     for (const name of ['withVault', 'saveVault', 'addAccountToWallet', 'persistOwnerKeys', 'persistBackupPhrase', 'removeAccount', 'changePassword', 'storeReplacementKeys']) {
       expect(bg).toContain(name);
     }
+    expect(bg).toContain('rekeySeedRecord');
     expect(bg).toMatch(/async function withVault[\s\S]*withStorageWriteLock/);
     expect(bg).toMatch(/async function persistOwnerKeys[\s\S]*withStorageWriteLock/);
     expect(bg).toMatch(/async function persistBackupPhrase[\s\S]*withStorageWriteLock/);

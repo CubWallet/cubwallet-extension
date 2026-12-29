@@ -39,6 +39,7 @@ import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultA
 import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn, removePhraseFromData, createPhraseRecord } from '../lib/phrase-vault';
 import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
+import { rekeySeedRecord } from '../lib/seed-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
@@ -819,10 +820,13 @@ async function changePassword(oldPassword: string, newPassword: string) {
       if (rec) ownerData = (await unlockOwnerRecord(oldPassword, rec)).data;
       const phraseRec = await store.getPhraseVault();
       const nextPhraseRec = phraseRec ? await rekeyPhraseRecord(oldPassword, newPassword, phraseRec) : null;
+      const seedRec = await store.getSeedVault();
+      const nextSeedRec = seedRec ? await rekeySeedRecord(oldPassword, newPassword, seedRec) : null;
       const { blob: nb, key } = await createVault(newPassword, data);
       await store.setVaultBlob(nb);
       if (ownerData) await store.setOwnerVault(await createOwnerRecord(newPassword, ownerData));
       if (phraseRec) await store.setPhraseVault(nextPhraseRec);
+      if (seedRec) await store.setSeedVault(nextSeedRec);
       const rekeys = await store.getPendingRekeys();
       if (rekeys.length) {
         const nextRekeys = [];

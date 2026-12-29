@@ -19,7 +19,29 @@ export interface AccountMeta {
   hasOwnerKey?: boolean;
   /** the 12-word backup phrase is saved in the separate phrase vault (not decrypted on unlock) */
   hasBackupPhrase?: boolean;
+  /**
+   * How this local account was added. Missing on wallets created before seed support;
+   * the UI infers a display group from watchOnly / hasBackupPhrase in that case.
+   * Never returned to dApps.
+   */
+  origin?: AccountOrigin;
 }
+
+export type HdAccountStatus = 'ok' | 'rotated' | 'active-changed' | 'uncontrolled';
+
+export type AccountOrigin =
+  | {
+    kind: 'hd';
+    seedId: string;
+    accountIndex: number;
+    keyIndex: { owner: number; active: number; memo: number };
+    fingerprint: string;
+    status?: HdAccountStatus;
+  }
+  | { kind: 'phrase' }
+  | { kind: 'brain' }
+  | { kind: 'wif' }
+  | { kind: 'watch' };
 
 /** Public info returned by lookupBrainKey (no private keys). */
 export interface BrainKeyHit {
