@@ -1,5 +1,5 @@
 /**
- * Serial queue for vault / ownerVault / phraseVault / meta read-modify-write.
+ * Serial queue for vault / ownerVault / phraseVault / seedVault / meta read-modify-write.
  * chrome.storage writes are atomic per key, but two overlapping decrypt-mutate-encrypt
  * cycles can still drop keys: both readers see the same blob, and the later writer wins.
  */

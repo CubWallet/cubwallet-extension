@@ -19,7 +19,29 @@ export interface AccountMeta {
   hasOwnerKey?: boolean;
   /** the 12-word backup phrase is saved in the separate phrase vault (not decrypted on unlock) */
   hasBackupPhrase?: boolean;
+  /**
+   * How this local account was added. Missing on wallets created before seed support;
+   * the UI infers a display group from watchOnly / hasBackupPhrase in that case.
+   * Never returned to dApps.
+   */
+  origin?: AccountOrigin;
 }
+
+export type HdAccountStatus = 'ok' | 'rotated' | 'active-changed' | 'uncontrolled';
+
+export type AccountOrigin =
+  | {
+    kind: 'hd';
+    seedId: string;
+    accountIndex: number;
+    keyIndex: { owner: number; active: number; memo: number };
+    fingerprint: string;
+    status?: HdAccountStatus;
+  }
+  | { kind: 'phrase' }
+  | { kind: 'brain' }
+  | { kind: 'wif' }
+  | { kind: 'watch' };
 
 /** Public info returned by lookupBrainKey (no private keys). */
 export interface BrainKeyHit {
@@ -169,7 +191,7 @@ export type UiRequest =
   | { type: 'lookupBrainKey'; phrase: string }
   | { type: 'importBrainKey'; phrase: string; accountId: string; walletPassword?: string }
   | { type: 'addWatchOnly'; name: string }
-  | { type: 'removeAccount'; id: string }
+  | { type: 'removeAccount'; id: string; password?: string }
   | { type: 'getBalances'; accountId: string }
   | { type: 'prepareTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
   | { type: 'previewTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
@@ -191,6 +213,20 @@ export type UiRequest =
   | { type: 'checkAccountName'; name: string }
   | { type: 'registerAccount'; name: string; phrase: string; walletPassword?: string }
   | { type: 'previewKeys'; name: string; phrase: string }
+  | { type: 'listSeeds' }
+  | { type: 'prepareWalletSeed'; password: string; wordCount?: 12 | 24 }
+  | { type: 'previewHdKeys'; seedId: string; accountIndex: number; password: string }
+  | { type: 'registerHdAccount'; name: string; seedId: string; accountIndex: number; walletPassword: string }
+  | { type: 'importHdAccount'; name: string; seedId: string; accountIndex: number; walletPassword: string }
+  | { type: 'importSeedMnemonic'; mnemonic: string; password: string }
+  | { type: 'discoverSeedAccounts'; seedId: string; password: string; startIndex?: number }
+  | { type: 'importDiscoveredHdAccounts'; seedId: string; password: string; accounts: { name: string; accountIndex: number }[] }
+  | { type: 'createNextHdAccount'; name: string; seedId: string; walletPassword: string }
+  | { type: 'hideHdAccount'; id: string; password: string }
+  | { type: 'restoreHdAccount'; seedId: string; accountIndex: number; password: string }
+  | { type: 'listHiddenHdAccounts' }
+  | { type: 'revealSeedMnemonic'; seedId: string; password: string }
+  | { type: 'checkHdAccounts'; password: string }
   | { type: 'searchAssets'; query: string }
   | { type: 'lookupAssetSymbol'; symbol: string }
   | { type: 'getWhitelist'; force?: boolean }
@@ -486,6 +522,47 @@ export interface NameCheck {
   faucet: string;
 }
 export interface RevealedKey { role: string; pub: string; wif: string }
+
+/** Public seed summary. Never includes the mnemonic. */
+export interface SeedPublicInfo {
+  seedId: string;
+  fingerprint: string;
+  wordCount: 12 | 24;
+  createdAt: number;
+  nextAccountIndex: number;
+}
+
+export interface HdPublicKeys {
+  seedId: string;
+  accountIndex: number;
+  fingerprint: string;
+  owner: string;
+  active: string;
+  memo: string;
+}
+
+export interface HdDiscoverHit {
+  name: string;
+  accountIndex: number;
+  roles: Array<'owner' | 'active' | 'memo'>;
+  keyIndex: { owner: number; active: number; memo: number };
+}
+
+export interface HdDiscoverResult {
+  seedId: string;
+  fingerprint: string;
+  hits: HdDiscoverHit[];
+  scannedTo: number;
+  stopReason: 'gap' | 'cap';
+  canContinue: boolean;
+}
+
+export interface HiddenHdAccount {
+  seedId: string;
+  fingerprint: string;
+  accountIndex: number;
+  name: string;
+}
 
 export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string; errorEn?: string };
 

@@ -5,9 +5,11 @@
  * (same as WalletManager.normalizeBrainKey).
  *
  * (1) BIP39 mnemonicToSeed(passphrase '') → BIP32 master ("Bitcoin seed")
- *     → owner  m/48'/1'/0'/0'/0'
- *     → active m/48'/1'/1'/0'/0'
- *     → memo   m/48'/1'/3'/0'/0'
+ *     SLIP-0048: m/48'/1'/role'/accountIndex'/keyIndex'
+ *     → owner  m/48'/1'/0'/i'/k'
+ *     → active m/48'/1'/1'/i'/k'
+ *     → memo   m/48'/1'/3'/i'/k'
+ *     默认账户是 i = 0、k = 0，与原来的固定路径相同。
  * (2) Legacy graphene brain keys:
  *     seq 0..9: sha256(sha512(normalized + " " + seq))
  *     seq-less: sha256(utf8(normalized))
@@ -20,7 +22,7 @@ import { mnemonicToSeedSync } from '@scure/bip39';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
 import { biError } from './amount';
-import { utf8 } from './bytes';
+import { utf8, wipe } from './bytes';
 
 export type BrainKeySource = 'hd-owner' | 'hd-active' | 'hd-memo' | 'brain' | `brain-${number}`;
 
@@ -49,10 +51,33 @@ export function legacyBrainKey(normalized: string, sequence?: number): Uint8Arra
   return privateKeyFromSeedBytes(sha512(utf8(`${normalized} ${sequence}`)));
 }
 
+export type HdKeyRole = 'owner' | 'active' | 'memo';
+
+export const BTS_HD_ROLE_INDEX: Record<HdKeyRole, number> = { owner: 0, active: 1, memo: 3 };
+
+export interface HdKeyIndex {
+  owner: number;
+  active: number;
+  memo: number;
+}
+
+export const DEFAULT_HD_KEY_INDEX: HdKeyIndex = { owner: 0, active: 0, memo: 0 };
+
+function assertHdIndex(n: number, label: string): void {
+  if (!(Number.isInteger(n) && n >= 0 && n <= 0x7fffffff)) throw new Error(`invalid ${label}`);
+}
+
+/** SLIP-0048 path for one BitShares role. All levels are hardened. */
+export function btsHdPath(role: HdKeyRole, accountIndex: number, keyIndex = 0): string {
+  assertHdIndex(accountIndex, 'account index');
+  assertHdIndex(keyIndex, 'key index');
+  return `m/48'/1'/${BTS_HD_ROLE_INDEX[role]}'/${accountIndex}'/${keyIndex}'`;
+}
+
 export const BTS_HD_PATHS = {
-  owner: "m/48'/1'/0'/0'/0'",
-  active: "m/48'/1'/1'/0'/0'",
-  memo: "m/48'/1'/3'/0'/0'",
+  owner: btsHdPath('owner', 0, 0),
+  active: btsHdPath('active', 0, 0),
+  memo: btsHdPath('memo', 0, 0),
 } as const;
 
 /** BIP39 mnemonics are only these lengths. Other phrases are legacy brain keys. */
@@ -62,26 +87,73 @@ export function isBip39WordCount(normalized: string): boolean {
   return BIP39_WORD_COUNTS.has(normalized.split(' ').length);
 }
 
-export async function hdBitsharesKeys(normalized: string): Promise<{ owner: Uint8Array; active: Uint8Array; memo: Uint8Array }> {
+function seedFromMnemonic(normalized: string): Uint8Array {
   // Sync PBKDF2. mnemonicToSeed() uses pbkdf2Async, which yields via
   // globalThis.setTimeout. Inside the LavaMoat compartment for @noble/hashes
   // that property is not the host timer, so import fails with
   // "t.setTimeout is not a function". 2048 SHA-512 rounds stay on this call.
-  let seed: Uint8Array;
   try {
-    seed = mnemonicToSeedSync(normalized, '');
+    return mnemonicToSeedSync(normalized, '');
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (/invalid mnemonic/i.test(msg)) throw biError('助记词无效', 'Invalid mnemonic');
     throw e;
   }
-  const master = HDKey.fromMasterSeed(seed);
-  const take = (path: string) => {
-    const node = master.derive(path);
-    if (!node.privateKey) throw biError('HD 派生失败', 'HD derivation failed');
-    return Uint8Array.from(node.privateKey);
+}
+
+function deriveHdRole(master: HDKey, role: HdKeyRole, accountIndex: number, keyIndex: number): Uint8Array {
+  const node = master.derive(btsHdPath(role, accountIndex, keyIndex));
+  if (!node.privateKey) throw biError('HD 派生失败', 'HD derivation failed');
+  return Uint8Array.from(node.privateKey);
+}
+
+/** Public fingerprint of the BIP32 master key. Does not include the mnemonic. */
+export function hdSeedFingerprint(normalized: string): string {
+  const seed = seedFromMnemonic(normalized);
+  try {
+    const master = HDKey.fromMasterSeed(seed);
+    return (master.fingerprint >>> 0).toString(16).padStart(8, '0');
+  } finally {
+    wipe(seed);
+  }
+}
+
+/**
+ * Derive owner / active / memo for one SLIP-0048 account index.
+ * `keyIndex` defaults to 0 for every role. Callers must wipe the returned keys.
+ */
+export async function hdBitsharesKeysAt(
+  normalized: string,
+  accountIndex: number,
+  keyIndex: Partial<HdKeyIndex> = {},
+): Promise<{ owner: Uint8Array; active: Uint8Array; memo: Uint8Array; paths: Record<HdKeyRole, string> }> {
+  assertHdIndex(accountIndex, 'account index');
+  const indexes: HdKeyIndex = {
+    owner: keyIndex.owner ?? 0,
+    active: keyIndex.active ?? 0,
+    memo: keyIndex.memo ?? 0,
   };
-  return { owner: take(BTS_HD_PATHS.owner), active: take(BTS_HD_PATHS.active), memo: take(BTS_HD_PATHS.memo) };
+  const seed = seedFromMnemonic(normalized);
+  try {
+    const master = HDKey.fromMasterSeed(seed);
+    return {
+      owner: deriveHdRole(master, 'owner', accountIndex, indexes.owner),
+      active: deriveHdRole(master, 'active', accountIndex, indexes.active),
+      memo: deriveHdRole(master, 'memo', accountIndex, indexes.memo),
+      paths: {
+        owner: btsHdPath('owner', accountIndex, indexes.owner),
+        active: btsHdPath('active', accountIndex, indexes.active),
+        memo: btsHdPath('memo', accountIndex, indexes.memo),
+      },
+    };
+  } finally {
+    wipe(seed);
+  }
+}
+
+export async function hdBitsharesKeys(normalized: string): Promise<{ owner: Uint8Array; active: Uint8Array; memo: Uint8Array }> {
+  const keys = await hdBitsharesKeysAt(normalized, 0, DEFAULT_HD_KEY_INDEX);
+  return { owner: keys.owner, active: keys.active, memo: keys.memo };
 }
 
 /**

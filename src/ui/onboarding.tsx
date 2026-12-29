@@ -1,7 +1,7 @@
 /**
  * Full-page onboarding (home.html#onboarding), modelled on MetaMask 13:
  * welcome (+language) -> create | import -> wallet password ("can't reset" checkbox)
- *   create: account name -> backup phrase (blur) -> quiz -> on-chain registration (faucet / manual)
+ *   create: seed phrase (default 12 words) -> quiz -> account #0 name -> existing create-account flow
  *   import: name + password / backup phrase, WIF, watch-only
  * -> default node & history settings -> wallet ready (+ pin hint)
  */
@@ -12,20 +12,25 @@ import { BrandLogo, HelpTip, Toggle } from './kit';
 import { MIN_NEW_PASSWORD_LENGTH, passwordStrength } from '../lib/password';
 import { CreateAccountFlow } from './create-account';
 import { ImportAccountForm } from './import-account';
+import { SeedBackupStep, SeedQuizStep } from './seed-backup';
+import { HdCreateAccountFlow } from './hd-account';
+import { SeedImportForm } from './seed-import';
 import { NodeList } from './networks';
 import { DEFAULT_ES } from '../lib/settings';
 import type { NetworkId } from '../lib/networks';
 
 type Path = 'create' | 'import';
-type Step = 'welcome' | 'password' | 'account' | 'import' | 'defaults' | 'done';
+type Step = 'welcome' | 'password' | 'seed' | 'quiz' | 'account' | 'legacy' | 'import' | 'defaults' | 'done';
 
 export function Onboarding({ network, onFinished }: { network: NetworkId; onFinished: () => void }) {
   const [step, setStep] = useState<Step>('welcome');
   const [path, setPath] = useState<Path>('create');
   const [walletPassword, setWalletPassword] = useState('');
+  const [wordCount, setWordCount] = useState<12 | 24>(12);
+  const [seed, setSeed] = useState<{ seedId: string; fingerprint: string; words: string[] } | null>(null);
   const [result, setResult] = useState<{ names: string[]; pendingName?: string }>({ names: [] });
-  const total = path === 'create' ? 4 : 4;
-  const index = { welcome: 0, password: 1, account: 2, import: 2, defaults: 3, done: 4 }[step];
+  const total = path === 'create' ? 5 : 4;
+  const index = { welcome: 0, password: 1, seed: 2, quiz: 3, account: 4, legacy: 4, import: 2, defaults: 5, done: 6 }[step];
   return (
     <div className="ob-shell" data-testid="onboarding">
       <header className="ob-top">
@@ -35,9 +40,20 @@ export function Onboarding({ network, onFinished }: { network: NetworkId; onFini
       <main className="ob-card">
         {step !== 'welcome' && step !== 'done' ? <div className="ob-progress" aria-hidden="true"><span style={{ width: `${(index / total) * 100}%` }} /></div> : null}
         {step === 'welcome' && <Welcome onChoose={(p) => { setPath(p); setStep('password'); }} />}
-        {step === 'password' && <CreatePassword path={path} onBack={() => setStep('welcome')} onCreated={(pw) => { setWalletPassword(pw); setStep(path === 'create' ? 'account' : 'import'); }} />}
-        {step === 'account' && (
-          <CreateAccountFlow network={network} walletPassword={walletPassword} onImportInstead={() => { setPath('import'); setStep('import'); }}
+        {step === 'password' && <CreatePassword path={path} onBack={() => setStep('welcome')} onCreated={(pw) => { setWalletPassword(pw); setStep(path === 'create' ? 'seed' : 'import'); }} />}
+        {step === 'seed' && (
+          <SeedSetup walletPassword={walletPassword} wordCount={wordCount} onWordCount={setWordCount}
+            onReady={(s) => { setSeed(s); }}
+            onNext={() => setStep('quiz')}
+            onLegacy={() => setStep('legacy')} />
+        )}
+        {step === 'quiz' && seed && <SeedQuizStep words={seed.words} onBack={() => setStep('seed')} onNext={() => setStep('account')} />}
+        {step === 'account' && seed && (
+          <HdCreateAccountFlow network={network} walletPassword={walletPassword} seedId={seed.seedId} accountIndex={0} fingerprint={seed.fingerprint}
+            onDone={(r) => { setSeed((s) => s ? { ...s, words: [] } : s); setResult(r.imported ? { names: [r.name] } : { names: [], pendingName: r.name }); setStep('defaults'); }} />
+        )}
+        {step === 'legacy' && (
+          <CreateAccountFlow network={network} walletPassword={walletPassword} onBackFromStart={() => setStep('seed')} onImportInstead={() => { setPath('import'); setStep('import'); }}
             onDone={(r) => { setResult(r.imported ? { names: [r.name] } : { names: [], pendingName: r.name }); setStep('defaults'); }} />
         )}
         {step === 'import' && <ImportStep network={network} walletPassword={walletPassword} onNext={(names) => { setResult({ names }); setStep('defaults'); }} onCreateInstead={() => { setPath('create'); setStep('account'); }} />}
@@ -111,12 +127,69 @@ function CreatePassword({ path, onBack, onCreated }: { path: Path; onBack: () =>
   );
 }
 
+function SeedSetup({ walletPassword, wordCount, onWordCount, onReady, onNext, onLegacy }: {
+  walletPassword: string;
+  wordCount: 12 | 24;
+  onWordCount: (n: 12 | 24) => void;
+  onReady: (s: { seedId: string; fingerprint: string; words: string[] }) => void;
+  onNext: () => void;
+  onLegacy: () => void;
+}) {
+  const t = useT();
+  const [words, setWords] = useState<string[] | null>(null);
+  const [started, setStarted] = useState(false);
+  const { busy, error, run } = useAsync();
+  const generate = (count: 12 | 24) => run(async () => {
+    const existing = await send<{ wordCount: 12 | 24 }[]>({ type: 'listSeeds' });
+    const r = await send<{ seedId: string; fingerprint: string; mnemonic: string; wordCount: 12 | 24 }>({
+      type: 'prepareWalletSeed', password: walletPassword, wordCount: existing[0]?.wordCount ?? count,
+    });
+    const next = r.mnemonic.split(' ');
+    onWordCount(r.wordCount);
+    setWords(next);
+    onReady({ seedId: r.seedId, fingerprint: r.fingerprint, words: next });
+  });
+  useEffect(() => {
+    void send<{ wordCount: 12 | 24 }[]>({ type: 'listSeeds' }).then((seeds) => {
+      if (seeds.length) { setStarted(true); void generate(seeds[0]!.wordCount); }
+    }, () => {});
+  }, []);
+  if (!started) {
+    return (
+      <div className="ob-step" data-testid="ob-seed-length">
+        <h1 className="ob-title">{t('备份种子助记词', 'Back up the seed phrase')}</h1>
+        <p className="muted">{t('默认生成 12 个词。这一份种子可以派生本钱包的多个账户,只需备份一次。', 'The default is 12 words. This one seed can derive many accounts in this wallet, and you only back it up once.')}</p>
+        <label className="check">
+          <input type="checkbox" data-testid="ob-seed-24" checked={wordCount === 24} onChange={(e) => onWordCount(e.target.checked ? 24 : 12)} />
+          <span>{t('高级选项:使用 24 个词', 'Advanced: use 24 words')}</span>
+        </label>
+        <ErrorBox error={error} />
+        <div className="ob-actions col">
+          <button className="primary big" data-testid="ob-seed-generate" disabled={busy} onClick={() => { setStarted(true); void generate(wordCount); }}>{t('生成种子助记词', 'Generate seed phrase')}</button>
+          <button type="button" className="link" data-testid="ob-legacy-create" onClick={onLegacy}>{t('改用每个账户一份 12 词备份短语', 'Use a separate 12-word backup phrase for each account')}</button>
+        </div>
+      </div>
+    );
+  }
+  if (!words) {
+    return (
+      <div className="ob-step" data-testid="ob-seed-wait">
+        <h1 className="ob-title">{t('正在生成种子助记词', 'Generating the seed phrase')}</h1>
+        <ErrorBox error={error} />
+        <button className="primary" disabled={busy} onClick={() => void generate(wordCount)}>{t('重试', 'Retry')}</button>
+      </div>
+    );
+  }
+  return <SeedBackupStep words={words} onNext={onNext} />;
+}
+
 function ImportStep({ network, walletPassword, onNext, onCreateInstead }: { network: NetworkId; walletPassword?: string; onNext: (names: string[]) => void; onCreateInstead: () => void }) {
   const t = useT();
   const [added, setAdded] = useState<string[]>([]);
   return (
     <div className="ob-step" data-testid="ob-import-step">
       <h1 className="ob-title">{t('导入 BitShares 账户', 'Import a BitShares account')}</h1>
+      <SeedImportForm walletPassword={walletPassword} onImported={(n) => setAdded((a) => [...new Set([...a, ...n])])} />
       <ImportAccountForm network={network} walletPassword={walletPassword} onImported={(n) => setAdded((a) => [...new Set([...a, ...n])])} />
       {added.length ? <div className="ok" data-testid="ob-added">{t('已导入', 'Imported')}:{added.join(', ')}</div> : null}
       <div className="ob-actions col">
@@ -159,7 +232,7 @@ function Done({ result, onOpen }: { result: { names: string[]; pendingName?: str
       <div className="ob-done-icon">✓</div>
       <h1 className="ob-title">{t('钱包已就绪!', 'Your wallet is ready!')}</h1>
       {result.names.length ? <p className="muted">{t('已添加账户', 'Accounts added')}:<b>{result.names.join(', ')}</b></p> : null}
-      {result.pendingName ? <p className="muted" data-testid="ob-done-pending">{t(`账户「${result.pendingName}」尚未注册。注册后在钱包里用「账户名 + 密码」和 12 个单词导入。`, `"${result.pendingName}" is not registered yet. Once it is, import it with "account name + password" and the 12 words.`)}</p> : null}
+      {result.pendingName ? <p className="muted" data-testid="ob-done-pending">{t(`账户「${result.pendingName}」尚未注册。注册后可在钱包里导入该账户。若当时用的是种子助记词,用种子恢复;若用的是账户备份短语,用「账户名 + 密码」和 12 个单词导入。`, `"${result.pendingName}" is not registered yet. Import it after registration. Use the seed phrase if that is what you backed up, or "account name + password" with the 12 words.`)}</p> : null}
       {!result.names.length && !result.pendingName ? <p className="muted">{t('可以随时在钱包里添加账户。', 'You can add accounts in the wallet at any time.')}</p> : null}
       <div className="ob-pin" data-testid="ob-pin">
         <b>{t('把小熊钱包固定到工具栏', 'Pin CubWallet to the toolbar')}</b>

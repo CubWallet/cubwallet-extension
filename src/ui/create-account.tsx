@@ -43,7 +43,7 @@ function BackLink({ onClick }: { onClick?: () => void }) {
   return <button type="button" className="ob-back" data-testid="ob-back" aria-label={t('返回', 'Back')} onClick={onClick}>‹</button>;
 }
 
-function NameStep({ network, initial, onNext, onBack, onImportInstead }: { network: NetworkId; initial: string; onNext: (n: string) => void; onBack?: () => void; onImportInstead?: () => void }) {
+export function NameStep({ network, initial, onNext, onBack, onImportInstead }: { network: NetworkId; initial: string; onNext: (n: string) => void; onBack?: () => void; onImportInstead?: () => void }) {
   const t = useT();
   const [name, setName] = useState(initial);
   const [chk, setChk] = useState<NameCheck | null>(null);

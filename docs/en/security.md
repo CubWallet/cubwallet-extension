@@ -35,6 +35,14 @@ Before signing, the wallet reads `get_chain_id` and the dynamic global propertie
 
 The wallet sets the transaction expiration to about 10 minutes after the head block; the dApp cannot choose this value. Operation-level deadlines, such as a limit order's `expiration`, are still provided by the dApp and shown in the approval window.
 
+## Seed phrase
+
+A new wallet can store one seed phrase and derive several accounts from it. The seed is kept in an encrypted blob separate from the main vault, the owner keys and the per-account backup phrases. A normal unlock **does not** decrypt it. Generation, decryption and derivation happen only in the extension background. Viewing the seed asks for the wallet password again and a risk confirmation; the words hide after about 30 seconds.
+
+A web page or dApp never receives the seed, the account index or the fingerprint. `bts_accounts` still returns only the account id and account name.
+
+If the on-chain active authority has been replaced with a key this wallet does not have, the account is marked “Active authority changed”. The on-chain account is still there; the local derivation simply no longer matches the current authority. The wallet does not change on-chain authorities by itself.
+
 ## The owner key is never available to dApps
 
 The owner private key is stored in a vault separate from the main wallet blob. A normal unlock **does not** decrypt it. There is no dApp method to export, read or use the owner key directly.

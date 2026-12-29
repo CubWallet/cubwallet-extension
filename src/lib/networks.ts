@@ -11,6 +11,11 @@ export interface Network {
   faucet: string;
 }
 
+/** Whether the existing create-account flow can submit a new name on this network. */
+export function canSubmitAccountCreate(id: NetworkId): boolean {
+  return NETWORKS[id].faucet.length > 0;
+}
+
 /** Label shown in the wallet UI. `Network.label` stays the Chinese chain name used in stored data. */
 export function networkTitle(id: NetworkId, lang: 'zh' | 'en'): string {
   if (lang === 'en') return id === 'testnet' ? 'BitShares Testnet' : 'BitShares Mainnet';
