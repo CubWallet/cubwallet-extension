@@ -213,6 +213,11 @@ export type UiRequest =
   | { type: 'checkAccountName'; name: string }
   | { type: 'registerAccount'; name: string; phrase: string; walletPassword?: string }
   | { type: 'previewKeys'; name: string; phrase: string }
+  | { type: 'listSeeds' }
+  | { type: 'prepareWalletSeed'; password: string; wordCount?: 12 | 24 }
+  | { type: 'previewHdKeys'; seedId: string; accountIndex: number; password: string }
+  | { type: 'registerHdAccount'; name: string; seedId: string; accountIndex: number; walletPassword: string }
+  | { type: 'importHdAccount'; name: string; seedId: string; accountIndex: number; walletPassword: string }
   | { type: 'searchAssets'; query: string }
   | { type: 'lookupAssetSymbol'; symbol: string }
   | { type: 'getWhitelist'; force?: boolean }
@@ -508,6 +513,24 @@ export interface NameCheck {
   faucet: string;
 }
 export interface RevealedKey { role: string; pub: string; wif: string }
+
+/** Public seed summary. Never includes the mnemonic. */
+export interface SeedPublicInfo {
+  seedId: string;
+  fingerprint: string;
+  wordCount: 12 | 24;
+  createdAt: number;
+  nextAccountIndex: number;
+}
+
+export interface HdPublicKeys {
+  seedId: string;
+  accountIndex: number;
+  fingerprint: string;
+  owner: string;
+  active: string;
+  memo: string;
+}
 
 export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string; errorEn?: string };
 

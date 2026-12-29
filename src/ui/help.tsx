@@ -20,17 +20,18 @@ export function HelpScreen({ nav }: { nav: Nav }) {
           <h2>{t('1. 创建或导入账户', '1. Create or import an account')}</h2>
           <ul>
             <li>{t('BitShares 的账户名就是收款地址,新账户需要先在链上注册。', 'On BitShares the account name is your address; a new account has to be registered on chain first.')}</li>
-            <li>{t('新建:点左上角的账户名 → 添加账户 → 创建新账户。选好名称后,钱包会生成 12 词备份短语。', 'Create: account switcher → Add account → Create new. After you pick a name the wallet generates a 12-word backup phrase.')}</li>
+            <li>{t('新建钱包会先备份一份种子助记词(默认 12 词,也可选 24 词),再用它创建账户 #0。之后添加账户默认继续用这份种子。', 'A new wallet first backs up one seed phrase (12 words by default, or 24). Account #0 is created from that seed. Later accounts use the same seed by default.')}</li>
+            <li>{t('旧的创建方式仍可用:每个账户单独生成一份 12 词备份短语,恢复时必须同时提供账户名。', 'The older create flow is still available: each account gets its own 12-word backup phrase, and restore needs the account name as well.')}</li>
             <li>{t('导入:添加账户 → 导入现有账户,可用「账户名 + 密码或 12 词」、助记词 / 脑密钥、私钥,或只看不签的观察账户。', 'Import: Add account → Import existing, with "account name + password or 12 words", a mnemonic / brain key, a private key, or watch-only.')}</li>
           </ul>
         </section>
 
         <section data-testid="help-backup">
-          <h2>{t('2. 保存 12 词备份短语', '2. Save the 12-word backup phrase')}</h2>
+          <h2>{t('2. 保存种子助记词或账户备份短语', '2. Save the seed phrase or the account backup phrase')}</h2>
           <ul>
-            <li>{t('把 12 个单词按顺序抄在纸上,离线保管。不要截图、不要发给任何人,小熊钱包不会向你索要。', 'Write the 12 words down in order and keep them offline. No screenshots, never send them to anyone; CubWallet will never ask for them.')}</li>
-            <li>{t('账户名 + 12 个单词即可在任何支持「账户名 + 密码」登录的 BitShares 钱包恢复账户。这不是 BIP44 助记词。', 'The account name + the 12 words restore the account in any BitShares wallet with "account name + password" login. It is not a BIP44 seed.')}</li>
-            <li>{t('钱包密码只保护本机这份副本,忘记后无法找回;备份短语或私钥才能恢复账户。', 'The wallet password only protects the copy on this device and cannot be recovered; the backup phrase or private keys restore the account.')}</li>
+            <li>{t('种子助记词只需备份一次,可以恢复由它派生的全部账户。不要截图、不要发给任何人,小熊钱包不会向你索要。', 'Back up the seed phrase once. It restores every account derived from it. No screenshots, never send it to anyone; CubWallet will never ask for it.')}</li>
+            <li>{t('若使用旧的创建方式,把 12 个单词按顺序抄在纸上。账户名 + 这 12 个单词才能恢复该账户。这不是种子助记词。', 'If you used the older create flow, write those 12 words down in order. The account name plus those 12 words restore that account. They are not a seed phrase.')}</li>
+            <li>{t('钱包密码只保护本机这份副本,忘记后无法找回;种子助记词、备份短语或私钥才能恢复账户。', 'The wallet password only protects the copy on this device and cannot be recovered. The seed phrase, backup phrase, or private keys restore the account.')}</li>
           </ul>
         </section>
 

@@ -2,8 +2,9 @@ import '../lib/hardening';
 /**
  * Service worker: the ONLY context that ever sees decrypted private keys.
  * UI pages receive public data, decoded views and results — never key material, with
- * explicit exceptions: 'revealKeys', 'revealAccountKey' and 'revealBackupPhrase' after the
- * user re-enters the wallet password. These requests are accepted only from wallet UI pages.
+ * explicit exceptions: 'revealKeys', 'revealAccountKey', 'revealBackupPhrase' and seed backup
+ * after the user re-enters the wallet password. These requests are accepted only from wallet UI pages.
+ * Seed mnemonics are generated, decrypted and derived only in this worker. The UI must never derive.
  */
 import { errorEnOf, presentError } from '../lib/error-en';
 import { ChainClient, probeNode } from '../lib/chain';
@@ -11,7 +12,9 @@ import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLan
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
 import { deriveAccountKeys, randomPrivateKey, parsePublicKey, parsePublicKeyAllowNull, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
-import { deriveBrainKeySet } from '../lib/brain-key';
+import { deriveBrainKeySet, hdBitsharesKeysAt, hdSeedFingerprint } from '../lib/brain-key';
+import { generateMnemonic } from '@scure/bip39';
+import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { accountNameError, isCheapName } from '../lib/account-name';
 import { phrasePublicKeys } from '../lib/backup';
 import { popupBounds } from '../lib/popup-position';
@@ -39,7 +42,11 @@ import { createVault, decryptVault, encryptVault, unlockVault, VaultData, VaultA
 import { normalizeBackupPhrase, unlockPhraseRecord, readPhraseRecord, writePhraseRecord, rekeyPhraseRecord, upsertPhrase, phraseFor, hasPhraseIn, removePhraseFromData, createPhraseRecord } from '../lib/phrase-vault';
 import type { PhraseData } from '../lib/phrase-vault';
 import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecord, unlockOwnerRecord, writeOwnerRecord, ownerKeysFor } from '../lib/owner-vault';
-import { rekeySeedRecord } from '../lib/seed-vault';
+import {
+  createSeedRecord, findSeedSecret, nextHdAccountIndex, publicSeedIndex, rekeySeedRecord,
+  unlockSeedRecord, upsertSeedAccount, writeSeedRecord,
+} from '../lib/seed-vault';
+import type { SeedIndexEntry, SeedVaultRecord } from '../lib/seed-vault';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
@@ -950,22 +957,151 @@ function previewKeys(name: string, phrase: string, prefix: string) {
   return phrasePublicKeys(n, phrase, prefix);
 }
 
+function seedPublicList(rec: SeedVaultRecord | null): import('../lib/messages').SeedPublicInfo[] {
+  return publicSeedIndex(rec?.index ?? []).map((s) => ({
+    seedId: s.seedId,
+    fingerprint: s.fingerprint,
+    wordCount: s.wordCount,
+    createdAt: s.createdAt,
+    nextAccountIndex: nextHdAccountIndex(s),
+  }));
+}
+
+async function listSeeds() {
+  return seedPublicList(await store.getSeedVault());
+}
+
+async function readSeedVault(password: string): Promise<{ rec: SeedVaultRecord; data: Awaited<ReturnType<typeof unlockSeedRecord>> }> {
+  const rec = await store.getSeedVault();
+  if (!rec || !rec.index.length) throw new Error('尚未创建种子助记词');
+  return { rec, data: await unlockSeedRecord(password, rec) };
+}
+
+async function mnemonicForSeed(password: string, seedId: string): Promise<{ rec: SeedVaultRecord; entry: SeedIndexEntry; mnemonic: string }> {
+  const { rec, data } = await readSeedVault(password);
+  const entry = rec.index.find((s) => s.seedId === seedId);
+  const secret = findSeedSecret(data, seedId);
+  if (!entry || !secret) throw new Error('种子不存在');
+  return { rec, entry, mnemonic: secret.mnemonic };
+}
+
 /**
- * Register `name` through the network's public faucet (bitshares-ui protocol), then import it with the phrase.
- * This creates a real on-chain account; the faucet pays the fee. Only triggered by an explicit user click.
+ * Create the wallet seed in this worker, encrypt it immediately, and return the words once for backup.
+ * If a seed already exists, unlock it and return the same words so onboarding can resume after a refresh.
  */
-async function registerAccount(rawName: string, phrase: string, walletPassword?: string) {
+async function prepareWalletSeed(password: string, wordCount: 12 | 24 = 12) {
+  if (wordCount !== 12 && wordCount !== 24) throw new Error('种子助记词无效');
+  await verifyWalletPassword(password);
+  return store.withStorageWriteLock(async () => {
+    const existing = await store.getSeedVault();
+    if (existing?.index.length) {
+      const data = await unlockSeedRecord(password, existing);
+      const first = existing.index[0]!;
+      const secret = findSeedSecret(data, first.seedId);
+      if (!secret) throw new Error('种子不存在');
+      return { seedId: first.seedId, fingerprint: first.fingerprint, wordCount: first.wordCount, mnemonic: secret.mnemonic, created: false };
+    }
+    const mnemonic = generateMnemonic(wordlist, wordCount === 24 ? 256 : 128);
+    const fingerprint = hdSeedFingerprint(mnemonic);
+    const seedId = crypto.randomUUID();
+    const rec = await createSeedRecord(password, {
+      seeds: [{ seedId, mnemonic, passphrase: '', wordCount }],
+    }, [{ seedId, fingerprint, wordCount, createdAt: Date.now(), accounts: [] }]);
+    await store.setSeedVault(rec);
+    return { seedId, fingerprint, wordCount, mnemonic, created: true };
+  });
+}
+
+async function deriveHdPubs(mnemonic: string, accountIndex: number, prefix: string, keyIndex?: { owner: number; active: number; memo: number }) {
+  if (!(Number.isInteger(accountIndex) && accountIndex >= 0 && accountIndex < 50)) throw new Error('账户序号无效');
+  const keys = await hdBitsharesKeysAt(mnemonic, accountIndex, keyIndex);
+  try {
+    return {
+      owner: publicKeyToString(publicKeyFromPrivate(keys.owner), prefix),
+      active: publicKeyToString(publicKeyFromPrivate(keys.active), prefix),
+      memo: publicKeyToString(publicKeyFromPrivate(keys.memo), prefix),
+      priv: keys,
+    };
+  } catch (e) {
+    keys.owner.fill(0); keys.active.fill(0); keys.memo.fill(0);
+    throw e;
+  }
+}
+
+async function previewHdKeys(seedId: string, accountIndex: number, password: string) {
+  await verifyWalletPassword(password);
+  const meta = await store.getMeta();
+  const { entry, mnemonic } = await mnemonicForSeed(password, seedId);
+  const pubs = await deriveHdPubs(mnemonic, accountIndex, NETWORKS[meta.network].prefix);
+  try {
+    return {
+      seedId,
+      accountIndex,
+      fingerprint: entry.fingerprint,
+      owner: pubs.owner,
+      active: pubs.active,
+      memo: pubs.memo,
+    };
+  } finally {
+    pubs.priv.owner.fill(0); pubs.priv.active.fill(0); pubs.priv.memo.fill(0);
+  }
+}
+
+async function markHdOrigin(entry: AccountMeta, seedId: string, accountIndex: number, fingerprint: string, keyIndex = { owner: 0, active: 0, memo: 0 }) {
   const meta = await store.getMeta();
   const net = NETWORKS[meta.network];
+  await store.withStorageWriteLock(async () => {
+    const latest = await store.getMeta();
+    const hit = latest.accounts.find((a) => a.id === entry.id && a.network === meta.network);
+    if (hit) {
+      hit.origin = { kind: 'hd', seedId, accountIndex, keyIndex, fingerprint, status: 'ok' };
+      await store.setMeta(latest);
+    }
+    const rec = await store.getSeedVault();
+    if (!rec) return;
+    const index = upsertSeedAccount(rec.index, seedId, {
+      accountIndex, id: entry.id, name: entry.name, chainId: net.chainId, hidden: false,
+    });
+    await store.setSeedVault({ ...rec, index });
+  });
+  entry.origin = { kind: 'hd', seedId, accountIndex, keyIndex, fingerprint, status: 'ok' };
+  return entry;
+}
+
+async function importHdAccount(rawName: string, seedId: string, accountIndex: number, walletPassword: string) {
   if (!walletPassword) throw new Error('创建账户需要输入钱包密码以保存 owner 私钥');
   await verifyWalletPassword(walletPassword);
-  if (!net.faucet) throw new Error('账户创建失败，请稍后再试');
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
   const name = String(rawName ?? '').trim().toLowerCase();
-  const chk = await checkAccountName(name);
-  if (chk.error) throw new Error('账户名格式不正确');
-  if (!chk.available) throw new Error('该账户名已被注册');
-  if (!chk.cheap) throw new Error('该名称暂不能创建，请加入数字或连字符(-)');
-  const keys = previewKeys(name, phrase, net.prefix);
+  const acc = await client(meta.network).getAccountByName(name);
+  if (!acc) throw new Error('链上不存在该账户');
+  const { entry, mnemonic } = await mnemonicForSeed(walletPassword, seedId);
+  const used = entry.accounts.find((a) => a.chainId === net.chainId && a.accountIndex === accountIndex && !a.hidden && a.id !== acc.id);
+  if (used) throw new Error('该账户序号已被占用');
+  const derived = await deriveHdPubs(mnemonic, accountIndex, net.prefix);
+  try {
+    const keys: { role: KeyRole; priv: Uint8Array }[] = [];
+    for (const role of ['owner', 'active', 'memo'] as const) {
+      const priv = derived.priv[role];
+      const pub = derived[role];
+      for (const r of rolesMatching(acc, pub)) keys.push({ role: r, priv });
+    }
+    if (!keys.some((k) => k.role === 'owner')) throw new Error('种子派生的公钥与链上权限不匹配');
+    if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('种子派生的公钥与链上权限不匹配');
+    const added = await addAccountToWallet(meta.network, acc, keys, false, walletPassword);
+    if (!added.hasOwnerKey) throw new Error('创建账户后未能保存 owner 私钥');
+    return markHdOrigin(added, seedId, accountIndex, entry.fingerprint);
+  } finally {
+    derived.priv.owner.fill(0); derived.priv.active.fill(0); derived.priv.memo.fill(0);
+  }
+}
+
+/** Submit a new account name and the three public keys through the existing create-account flow. */
+async function submitNewAccountRegistration(name: string, keys: { owner: string; active: string; memo: string }) {
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  if (!net.faucet) throw new Error('账户创建失败，请稍后再试');
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20_000);
   let res: any;
@@ -992,12 +1128,48 @@ async function registerAccount(rawName: string, phrase: string, walletPassword?:
     const msg = typeof err === 'string' ? err : err?.base ? [].concat(err.base).join('; ') : JSON.stringify(err ?? res);
     throw new Error(`账户创建失败:${msg}`);
   }
-  // wait for the account to appear on chain (irreversible not required; usually 1 block)
   for (let i = 0; i < 20; i++) {
     if (await client(meta.network).getAccountByName(name)) break;
     await new Promise((r) => setTimeout(r, 2000));
   }
+}
+
+/**
+ * Register `name` through the network's public faucet (bitshares-ui protocol), then import it with the phrase.
+ * This creates a real on-chain account; the faucet pays the fee. Only triggered by an explicit user click.
+ */
+async function registerAccount(rawName: string, phrase: string, walletPassword?: string) {
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  if (!walletPassword) throw new Error('创建账户需要输入钱包密码以保存 owner 私钥');
+  await verifyWalletPassword(walletPassword);
+  if (!net.faucet) throw new Error('账户创建失败，请稍后再试');
+  const name = String(rawName ?? '').trim().toLowerCase();
+  const chk = await checkAccountName(name);
+  if (chk.error) throw new Error('账户名格式不正确');
+  if (!chk.available) throw new Error('该账户名已被注册');
+  if (!chk.cheap) throw new Error('该名称暂不能创建，请加入数字或连字符(-)');
+  const keys = previewKeys(name, phrase, net.prefix);
+  await submitNewAccountRegistration(name, keys);
   const entry = await importAccountPassword(name, phrase, walletPassword, true);
+  if (!entry.hasOwnerKey) throw new Error('创建账户后未能保存 owner 私钥');
+  return entry;
+}
+
+async function registerHdAccount(rawName: string, seedId: string, accountIndex: number, walletPassword: string) {
+  if (!walletPassword) throw new Error('创建账户需要输入钱包密码以保存种子');
+  await verifyWalletPassword(walletPassword);
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  if (!net.faucet) throw new Error('账户创建失败，请稍后再试');
+  const name = String(rawName ?? '').trim().toLowerCase();
+  const chk = await checkAccountName(name);
+  if (chk.error) throw new Error('账户名格式不正确');
+  if (!chk.available) throw new Error('该账户名已被注册');
+  if (!chk.cheap) throw new Error('该名称暂不能创建，请加入数字或连字符(-)');
+  const pubs = await previewHdKeys(seedId, accountIndex, walletPassword);
+  await submitNewAccountRegistration(name, pubs);
+  const entry = await importHdAccount(name, seedId, accountIndex, walletPassword);
   if (!entry.hasOwnerKey) throw new Error('创建账户后未能保存 owner 私钥');
   return entry;
 }
@@ -4404,6 +4576,16 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     }
     case 'registerAccount':
       return registerAccount(req.name, req.phrase, req.walletPassword);
+    case 'listSeeds':
+      return listSeeds();
+    case 'prepareWalletSeed':
+      return prepareWalletSeed(req.password, req.wordCount ?? 12);
+    case 'previewHdKeys':
+      return previewHdKeys(req.seedId, req.accountIndex, req.password);
+    case 'registerHdAccount':
+      return registerHdAccount(req.name, req.seedId, req.accountIndex, req.walletPassword);
+    case 'importHdAccount':
+      return importHdAccount(req.name, req.seedId, req.accountIndex, req.walletPassword);
     case 'prepareTransfer':
       return prepareTransfer(req);
     case 'previewTransfer':
