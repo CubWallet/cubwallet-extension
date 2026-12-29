@@ -1,0 +1,328 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
+import { useT, useExplorer, usePrefs } from './prefs';
+import { Avatar, CopyChip, Icon, MenuRow, PageHeader, Reveal, CopyClearButton } from './kit';
+import { PasswordField, cooldownErrorText, usePasswordCooldown } from './unlock-fields';
+import { headerPrimaryName } from './product-copy';
+import { nextDefaultAccountLabel } from '../lib/account-label';
+import { keyRoleLabel } from '../lib/key-role';
+import { formatDisplayTotal } from '../lib/prices';
+import {
+  ACCOUNT_EXPORT_HIDE_MS, accountKeyRows, accountManageGroupTitle, accountManageTypeLabel,
+  filterManagedAccounts, groupManagedAccounts, parseAccountExportArg, sumKnownUsd,
+  type AccountKeyRole,
+} from '../lib/account-manage';
+import type { AccountMeta, RevealedKey, WalletState } from '../lib/messages';
+import type { Nav } from './nav';
+
+type FiatMap = Record<string, { amount: number | null; currency: string }>;
+
+function useUsdTotals(accountIds: string[], network: string): FiatMap {
+  const [fiat, setFiat] = useState<FiatMap>({});
+  const key = accountIds.join(',');
+  useEffect(() => {
+    if (!accountIds.length) { setFiat({}); return; }
+    let cancel = false;
+    void send<{ totals: FiatMap }>({ type: 'getAccountFiatTotals', accountIds, currency: 'USD' })
+      .then((r) => { if (!cancel) setFiat(r.totals); }, () => { if (!cancel) setFiat({}); });
+    return () => { cancel = true; };
+  }, [key, network]);
+  return fiat;
+}
+
+function usdText(fiat: FiatMap, id: string): string {
+  return formatDisplayTotal(fiat[id]?.amount ?? null, 'USD');
+}
+
+/** Rabby-style account management: grouped list, search, totals, add. */
+export function AccountManageScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const [q, setQ] = useState('');
+  const { error, run } = useAsync();
+  const fiat = useUsdTotals(state.accounts.map((a) => a.id), state.network);
+  const filtered = useMemo(() => filterManagedAccounts(state.accounts, q), [state.accounts, q]);
+  const groups = useMemo(() => groupManagedAccounts(filtered), [filtered]);
+  const total = sumKnownUsd(state.accounts.map((a) => fiat[a.id]?.amount ?? null));
+  return (
+    <div className="screen" data-testid="account-manage">
+      <PageHeader title={t('账户管理', 'Account management')} onBack={nav.back} />
+      <div className="screen-body manage-body">
+        <div className="manage-total" data-testid="manage-total">
+          <span className="small muted">{t('全部账户总资产', 'Total assets of all accounts')}</span>
+          <b>{formatDisplayTotal(total, 'USD')}</b>
+        </div>
+        <label className="search"><Icon name="search" size={16} /><input data-testid="manage-search" placeholder={t('搜索账户名、备注名或 ID', 'Search name, label, or id')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+        {groups.map((g) => (
+          <section key={g.id} className="manage-group" data-testid={`manage-group-${g.id}`}>
+            <div className="manage-group-title">{accountManageGroupTitle(g.id, lang)}</div>
+            <ul className="manage-list">
+              {g.accounts.map((a) => (
+                <li key={a.id} className={a.id === state.selectedAccountId ? 'sel' : ''} data-testid="manage-row" data-name={a.name} data-current={a.id === state.selectedAccountId ? 'true' : 'false'}>
+                  <button type="button" className="manage-row-btn" data-testid="manage-select" onClick={() => void run(async () => { nav.setState(await send({ type: 'selectAccount', id: a.id })); })}>
+                    <Avatar name={a.name} />
+                    <span className="grow left">
+                      <b>{headerPrimaryName(a)}</b>
+                      <span className="menu-sub">{a.name} · {a.id}</span>
+                      <span className="tag" data-testid="manage-type">{accountManageTypeLabel(a, lang)}</span>
+                    </span>
+                    <span className="acct-fiat" data-testid="manage-fiat">{usdText(fiat, a.id)}</span>
+                    {a.id === state.selectedAccountId ? <Icon name="check" /> : null}
+                  </button>
+                  <button type="button" className="small-btn" data-testid="manage-detail" onClick={() => nav.go('account-detail', a.id)}>{t('详情', 'Details')}</button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+        {state.accounts.length === 0 ? <div className="empty" data-testid="manage-empty">{t('当前网络还没有账户', 'No accounts on this network')}</div> : null}
+        {state.accounts.length > 0 && filtered.length === 0 ? <div className="empty" data-testid="manage-no-match">{t('没有匹配的账户', 'No matching accounts')}</div> : null}
+        <ErrorBox error={error} />
+        <button type="button" className="wide add-acct" data-testid="manage-add" onClick={() => nav.go('account-add')}><Icon name="plus" /> {t('添加账户', 'Add account')}</button>
+      </div>
+    </div>
+  );
+}
+
+export function AccountAddScreen({ nav }: { nav: Nav }) {
+  const t = useT();
+  return (
+    <div className="screen" data-testid="account-add">
+      <PageHeader title={t('添加账户', 'Add account')} onBack={nav.back} />
+      <div className="screen-body flush">
+        <p className="small muted manage-add-hint">{t('选择一种现有方式，进入原来的创建或导入流程。', 'Choose an existing method to open the current create or import flow.')}</p>
+        <MenuRow icon="plus" label={t('创建新账户', 'Create a new account')} testid="manage-add-create" onClick={() => nav.go('add-account', 'create')} />
+        <MenuRow icon="key" label={t('导入私钥', 'Import a private key')} testid="manage-add-wif" onClick={() => nav.go('add-account', 'wif')} />
+        <MenuRow icon="lock" label={t('导入助记词 / 脑密钥', 'Import a mnemonic / brain key')} testid="manage-add-brain" onClick={() => nav.go('add-account', 'brain')} />
+        <MenuRow icon="contacts" label={t('账户名 + 密码', 'Account name + password')} testid="manage-add-password" onClick={() => nav.go('add-account', 'password')} />
+        <MenuRow icon="eye" label={t('添加观察账户', 'Add a watch-only account')} testid="manage-add-watch" onClick={() => nav.go('add-account', 'watch')} />
+      </div>
+    </div>
+  );
+}
+
+export function AccountDetailScreen({ state, nav, accountId }: { state: WalletState; nav: Nav; accountId: string }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const explorer = useExplorer(state.network);
+  const a = state.accounts.find((x) => x.id === accountId) as AccountMeta | undefined;
+  const [renaming, setRenaming] = useState(false);
+  const [labelValue, setLabelValue] = useState('');
+  const [removing, setRemoving] = useState(false);
+  const renameRun = useAsync();
+  const rm = useAsync();
+  if (!a) {
+    return (
+      <div className="screen" data-testid="account-detail">
+        <PageHeader title={t('账户详情', 'Account details')} onBack={nav.back} />
+        <div className="screen-body"><div className="empty">{t('账户不存在', 'Account not found')}</div></div>
+      </div>
+    );
+  }
+  const keys = accountKeyRows(a);
+  const explorerUrl = explorer('account', a.name);
+  return (
+    <div className="screen" data-testid="account-detail">
+      <PageHeader title={t('账户详情', 'Account details')} onBack={nav.back} />
+      <div className="screen-body manage-body">
+        <div className="manage-detail-head">
+          <Avatar name={a.name} size={48} />
+          <div className="grow">
+            <div data-testid="detail-label"><b>{headerPrimaryName(a)}</b></div>
+            <div className="row wrap">
+              <span data-testid="detail-name">{a.name}</span>
+              <CopyChip text={a.name} display={t('复制账户名', 'Copy name')} testid="detail-copy-name" />
+            </div>
+            <div className="row wrap">
+              <code className="mono" data-testid="detail-id">{a.id}</code>
+              <CopyChip text={a.id} display={t('复制 ID', 'Copy id')} testid="detail-copy-id" />
+            </div>
+            <span className="tag">{accountManageTypeLabel(a, lang)}</span>
+          </div>
+        </div>
+
+        <h2>{t('备注名', 'Local label')}</h2>
+        <p className="small muted">{t('备注名只保存在本机，不会写到链上。', 'The label stays on this device and is never written on chain.')}</p>
+        {renaming ? (
+          <form className="row" data-testid="detail-rename-form" onSubmit={(e) => { e.preventDefault(); void renameRun.run(async () => { nav.setState(await send({ type: 'renameAccount', id: a.id, label: labelValue })); setRenaming(false); }); }}>
+            <input data-testid="detail-rename-input" autoFocus value={labelValue} maxLength={40} onChange={(e) => setLabelValue(e.target.value)} placeholder={nextDefaultAccountLabel(state.accounts.filter((x) => x.id !== a.id).map((x) => x.label))} />
+            <button type="submit" className="primary small-btn" data-testid="detail-rename-save" disabled={renameRun.busy}>{t('保存', 'Save')}</button>
+            <button type="button" className="small-btn" onClick={() => setRenaming(false)}>{t('取消', 'Cancel')}</button>
+          </form>
+        ) : (
+          <button type="button" className="small-btn" data-testid="detail-rename" onClick={() => { setLabelValue(a.label ?? ''); setRenaming(true); }}>{t('修改备注名', 'Edit local label')}</button>
+        )}
+        <ErrorBox error={renameRun.error} />
+
+        <h2>{t('公钥', 'Public keys')}</h2>
+        <p className="small muted">{t('这里只显示公钥，以及该角色是否已导入私钥。', 'Only public keys are shown here, plus whether that role has a private key in this wallet.')}</p>
+        <ul className="list" data-testid="detail-keys">
+          {keys.map((row) => (
+            <li key={row.role} data-testid={`detail-key-${row.role}`}>
+              <span className="tag">{keyRoleLabel(row.role, lang)}</span>
+              {row.pub ? <CopyChip text={row.pub} display={`${row.pub.slice(0, 12)}…${row.pub.slice(-6)}`} /> : <span className="muted small">{t('未保存公钥', 'No public key saved')}</span>}
+              <span className="small muted">{row.hasPrivateKey ? t('已导入私钥', 'Private key imported') : t('未导入私钥', 'Private key not imported')}</span>
+            </li>
+          ))}
+        </ul>
+
+        {!a.watchOnly ? (
+          <>
+            <h2>{t('导出私钥', 'Export private key')}</h2>
+            <p className="small muted">{t('每次导出都要重新输入钱包密码。', 'The wallet password is required every time.')}</p>
+            {keys.filter((row) => row.hasPrivateKey).map((row) => (
+              <button key={row.role} type="button" className="wide" data-testid={`detail-export-${row.role}`} onClick={() => nav.go('account-export', `${a.id}|${row.role}`)}>
+                {t(`导出 ${keyRoleLabel(row.role, 'zh')} 私钥`, `Export ${keyRoleLabel(row.role, 'en')} private key`)}
+              </button>
+            ))}
+            {a.hasBackupPhrase ? (
+              <button type="button" className="wide" data-testid="detail-backup-phrase" onClick={() => nav.go('account-export', `${a.id}|phrase`)}>{t('备份助记词', 'Back up mnemonic')}</button>
+            ) : null}
+          </>
+        ) : (
+          <div className="note small" data-testid="detail-watch-note">{t('观察账户没有私钥，不能导出。', 'Watch-only accounts have no private key to export.')}</div>
+        )}
+
+        {explorerUrl ? (
+          <button type="button" className="wide" data-testid="detail-explorer" onClick={() => window.open(explorerUrl, '_blank', 'noopener')}>{t('在区块浏览器打开', 'Open in block explorer')}</button>
+        ) : null}
+
+        <h2>{t('删除账户', 'Remove account')}</h2>
+        {!removing ? (
+          <button type="button" className="wide danger" data-testid="detail-remove" onClick={() => setRemoving(true)}>{t('从钱包删除', 'Remove from wallet')}</button>
+        ) : (
+          <div className="confirm-box" data-testid="detail-remove-confirm">
+            <span>{t(`确定从本机钱包删除 ${a.name}？链上账户不受影响。请先备份私钥或助记词，删除后本机将无法再导出。`, `Remove ${a.name} from this wallet? The on-chain account is unchanged. Back up the private key or mnemonic first; after removal this device can no longer export it.`)}</span>
+            <div className="row">
+              <button type="button" data-testid="detail-remove-cancel" onClick={() => setRemoving(false)}>{t('取消', 'Cancel')}</button>
+              <button type="button" className="danger" data-testid="detail-remove-yes" disabled={rm.busy} onClick={() => void rm.run(async () => {
+                nav.setState(await send({ type: 'removeAccount', id: a.id }));
+                nav.back();
+              })}>{t('确认删除', 'Confirm removal')}</button>
+            </div>
+          </div>
+        )}
+        <ErrorBox error={rm.error} />
+      </div>
+    </div>
+  );
+}
+
+export function AccountExportScreen({ state, nav, arg }: { state: WalletState; nav: Nav; arg: string }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const parsed = parseAccountExportArg(arg);
+  const a = parsed ? state.accounts.find((x) => x.id === parsed.accountId) : undefined;
+  const [pw, setPw] = useState('');
+  const [ack, setAck] = useState(false);
+  const [phase, setPhase] = useState<'password' | 'risk' | 'shown'>('password');
+  const [revealed, setRevealed] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  const { busy, error, run, setError } = useAsync();
+  const cooldown = usePasswordCooldown(error);
+  const shownErr = cooldownErrorText(error, cooldown, lang);
+
+  const clearSecret = () => {
+    setSecret(null);
+    setRevealed(false);
+    setAck(false);
+    setPw('');
+    setPhase('password');
+  };
+
+  useEffect(() => () => { setSecret(null); setPw(''); }, []);
+  useEffect(() => {
+    const hide = () => { setSecret(null); setRevealed(false); setPw(''); setPhase('password'); setAck(false); };
+    const onHide = () => { if (document.visibilityState === 'hidden') hide(); };
+    window.addEventListener('pagehide', hide);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, []);
+  useEffect(() => {
+    if (phase !== 'shown' || !secret) return;
+    const id = window.setTimeout(() => { setSecret(null); setRevealed(false); setPhase('password'); }, ACCOUNT_EXPORT_HIDE_MS);
+    return () => window.clearTimeout(id);
+  }, [phase, secret]);
+
+  if (!parsed || !a) {
+    return (
+      <div className="screen" data-testid="account-export">
+        <PageHeader title={t('导出私钥', 'Export private key')} onBack={nav.back} />
+        <div className="screen-body"><div className="empty">{t('账户不存在', 'Account not found')}</div></div>
+      </div>
+    );
+  }
+
+  const title = parsed.kind === 'phrase'
+    ? t('备份助记词', 'Back up mnemonic')
+    : t(`导出 ${keyRoleLabel(parsed.kind, 'zh')} 私钥`, `Export ${keyRoleLabel(parsed.kind, 'en')} private key`);
+
+  const submitPassword = () => run(async () => {
+    if (cooldown > 0) return;
+    await send({ type: 'verifyPassword', password: pw });
+    setPhase('risk');
+    setError(null);
+  });
+
+  const loadSecret = () => run(async () => {
+    try {
+      if (parsed.kind === 'phrase') {
+        const r = await send<{ phrase: string | null }>({ type: 'revealBackupPhrase', accountId: a.id, password: pw });
+        setPw('');
+        if (!r.phrase) throw new Error(t('本钱包没有保存该账户的备份短语。', 'No backup phrase is saved for this account in this wallet.'));
+        setSecret(r.phrase);
+      } else {
+        const r = await send<RevealedKey>({ type: 'revealAccountKey', accountId: a.id, role: parsed.kind as AccountKeyRole, password: pw });
+        setPw('');
+        setSecret(r.wif);
+      }
+      setRevealed(false);
+      setPhase('shown');
+    } catch (e) {
+      setPw('');
+      setPhase('password');
+      throw e;
+    }
+  });
+
+  return (
+    <div className="screen" data-testid="account-export">
+      <PageHeader title={title} onBack={() => { clearSecret(); nav.back(); }} />
+      <div className="screen-body manage-body">
+        <p className="small muted">{headerPrimaryName(a)} · {a.name} · {a.id}</p>
+        {phase === 'password' ? (
+          <form className="col-form" data-testid="export-password-form" onSubmit={(e) => { e.preventDefault(); void submitPassword(); }}>
+            <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span>
+              <PasswordField testid="export-pw" value={pw} onChange={setPw} autoFocus disabled={cooldown > 0} />
+            </label>
+            <ErrorBox error={shownErr} />
+            <button className="primary" type="submit" data-testid="export-pw-submit" disabled={!pw || busy || cooldown > 0}>{t('继续', 'Continue')}</button>
+          </form>
+        ) : null}
+        {phase === 'risk' ? (
+          <form className="col-form" data-testid="export-risk-form" onSubmit={(e) => { e.preventDefault(); void loadSecret(); }}>
+            <div className="warn">{parsed.kind === 'phrase'
+              ? t('警告：拿到助记词和账户名的人可以完全控制该账户。不要分享，不要粘贴到网页。', 'Warning: anyone with the mnemonic and the account name fully controls the account. Never share it or paste it into a website.')
+              : t('警告：任何拿到私钥的人都可以完全控制该账户的资产。不要分享，不要粘贴到网页。', 'Warning: anyone with this key fully controls the account. Never share it or paste it into a website.')}</div>
+            <label className="check"><input type="checkbox" data-testid="export-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>{t('我已了解风险，确认显示', 'I understand the risk and want to continue')}</span></label>
+            <ErrorBox error={shownErr} />
+            <button className="primary" type="submit" data-testid="export-ack-submit" disabled={!ack || busy}>{parsed.kind === 'phrase' ? t('显示助记词', 'Show mnemonic') : t('显示私钥', 'Show private key')}</button>
+          </form>
+        ) : null}
+        {phase === 'shown' && secret ? (
+          <div data-testid="export-shown">
+            <p className="small muted">{t('默认模糊显示。点击后才显示明文，约 30 秒后或离开页面时会自动隐藏。', 'Blurred by default. Tap to show the plaintext. It hides again after about 30 seconds or when you leave this page.')}</p>
+            <Reveal revealed={revealed} onReveal={() => setRevealed(true)} testid="export-secret">
+              <code className="mono-secret" data-testid="export-secret-value">{secret}</code>
+            </Reveal>
+            <CopyClearButton text={secret} testid="export-copy" />
+            <button type="button" className="wide" data-testid="export-hide" onClick={clearSecret}>{t('立即隐藏', 'Hide now')}</button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

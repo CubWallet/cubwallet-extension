@@ -81,6 +81,12 @@ export function parseHash(hash: string): Route[] {
   const r: Route = arg ? { name, arg } : { name };
   if (TAB_ROUTES.has(name) && !arg) return [r];
   if (name === 'settings' && arg) return [{ name: 'home' }, { name: 'settings' }, r];
+  if (name === 'account-detail' && arg) return [{ name: 'home' }, { name: 'account-manage' }, r];
+  if (name === 'account-export' && arg) {
+    const accountId = arg.split('|')[0];
+    return [{ name: 'home' }, { name: 'account-manage' }, { name: 'account-detail', arg: accountId }, r];
+  }
+  if (name === 'account-add') return [{ name: 'home' }, { name: 'account-manage' }, r];
   return [{ name: 'home' }, r];
 }
 

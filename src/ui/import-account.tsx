@@ -10,9 +10,9 @@ import type { AccountMeta, BrainKeyHit } from '../lib/messages';
 export type ImportMode = 'password' | 'brain' | 'wif' | 'watch';
 
 /** Import an existing on-chain account (name + password / backup phrase, mnemonic/brain key, WIF, or watch-only). */
-export function ImportAccountForm({ network, onImported, allowWatch = true, compact, walletPassword: initialWalletPw }: { network: NetworkId; onImported: (names: string[]) => void; allowWatch?: boolean; compact?: boolean; walletPassword?: string }) {
+export function ImportAccountForm({ network, onImported, allowWatch = true, compact, walletPassword: initialWalletPw, initialMode }: { network: NetworkId; onImported: (names: string[]) => void; allowWatch?: boolean; compact?: boolean; walletPassword?: string; initialMode?: ImportMode }) {
   const t = useT();
-  const [mode, setMode] = useState<ImportMode>('password');
+  const [mode, setMode] = useState<ImportMode>(initialMode && (allowWatch || initialMode !== 'watch') ? initialMode : 'password');
   const [name, setName] = useState('');
   const [secret, setSecret] = useState('');
   const [hits, setHits] = useState<BrainKeyHit[] | null>(null);

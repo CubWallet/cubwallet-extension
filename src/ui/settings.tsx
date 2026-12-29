@@ -30,6 +30,7 @@ export function SettingsScreen({ state, nav, page }: { state: WalletState; nav: 
         <div className="drawer-group">{t('通用', 'General')}</div>
         <MenuRow icon="sliders" label={t('偏好与显示', 'Preferences and display')} testid="settings-general" onClick={() => nav.go('settings', 'general')} />
         <div className="drawer-group">{t('安全与隐私', 'Security and privacy')}</div>
+        <MenuRow icon="contacts" label={t('账户管理', 'Account management')} testid="settings-account-manage" onClick={() => nav.go('account-manage')} />
         <MenuRow icon="lock" label={t('安全与密码', 'Security and password')} testid="settings-security" onClick={() => nav.go('settings', 'security')} />
         {state.selectedAccountId ? <MenuRow icon="key" label={t('账户权限 (多签)', 'Account permissions (multi-sig)')} testid="settings-permissions" onClick={() => {
           const account = state.accounts.find((a) => a.id === state.selectedAccountId);
