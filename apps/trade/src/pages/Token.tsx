@@ -19,8 +19,10 @@ import { formatAmount } from '../../../../src/lib/amount';
 import { deepestPool, poolSwaps, swapsToCandles } from '../lib/poolhist';
 import { isPermanentExpiration } from '../../../../src/lib/limit-order';
 import type { PoolObject } from '../../../../src/lib/swap';
+import { resolveTradeQuote, tradeQuoteChoices } from '../lib/quote';
 
-const QUOTES = ['BTS', 'HONEST.USD', 'CNY', 'USD'];
+/** Token-page order book refresh interval. */
+export const ORDER_BOOK_POLL_MS = 3000;
 
 async function loadCandles(token: ChainAsset, quote: ChainAsset, tf: Timeframe, pools: PoolObject[]): Promise<{ candles: Candle[]; source: 'book' | 'pool' }> {
   // Load order-book candles and (if a pool exists) candles from the deepest pool's liquidity_pool_exchange
@@ -82,10 +84,17 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
     });
   }, [orderKey]);
 
+  const resolvedQuote = resolveTradeQuote(symbol, quoteSym);
+  useEffect(() => {
+    if (!quoteSym || !resolvedQuote.fallback) return;
+    const next = href({ page: 'token', symbol: symbol.toUpperCase(), quote: resolvedQuote.quote });
+    if (location.hash !== next) location.hash = next;
+  }, [symbol, quoteSym, resolvedQuote.fallback, resolvedQuote.quote]);
+
   useEffect(() => {
     let alive = true;
     setPair(null); setErr('');
-    const qs = quoteSym ?? (symbol === 'BTS' ? 'HONEST.USD' : symbol === '1.3.0' ? 'HONEST.USD' : 'BTS');
+    const qs = resolvedQuote.quote;
     m.loadAssets([symbol, qs]).then((as) => {
       if (!alive) return;
       const match = (k: string) => as.find((a) => a.symbol === k || a.id === k || a.symbol === k.toUpperCase());
@@ -96,12 +105,12 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
     }).catch((e) => alive && setErr((e as Error).message));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbol, quoteSym]);
+  }, [symbol, quoteSym, resolvedQuote.quote]);
 
   const tid = pair?.token.id ?? '', qid = pair?.quote.id ?? '';
   useEffect(() => { setLookalikeAck(false); }, [tid, qid]);
   const ticker = usePoll(() => (pair ? chain.db('get_ticker', qid, tid) : Promise.resolve(null)), [tid, qid], 15000);
-  const book = usePoll(() => (pair ? chain.db('get_order_book', qid, tid, 25) : Promise.resolve(null)), [tid, qid], 10000);
+  const book = usePoll(() => (pair ? chain.db('get_order_book', qid, tid, 25) : Promise.resolve(null)), [tid, qid], ORDER_BOOK_POLL_MS);
   const trades = usePoll(() => (pair ? chain.db<any[]>('get_trade_history', qid, tid, toChainTime(Date.now()), toChainTime(Date.now() - 30 * 86400_000), 40) : Promise.resolve([])), [tid, qid], 15000);
   const tfObj = TIMEFRAMES.find((x) => x.key === tf)!;
   const poolsReady = m.pools.length > 0;
@@ -200,7 +209,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
         <label className="quote-select">
           <span className="muted small">{t('计价', 'Quote')}</span>
           <select value={quote.symbol} onChange={(e) => { location.hash = href({ page: 'token', symbol: token.symbol, quote: e.target.value }); }} data-testid="quote-select">
-            {[...new Set([...QUOTES, quote.symbol])].filter((s) => s !== token.symbol).map((s) => <option key={s}>{s}</option>)}
+            {tradeQuoteChoices(token.symbol, quote.symbol).map((s) => <option key={s}>{s}</option>)}
           </select>
         </label>
       </div>

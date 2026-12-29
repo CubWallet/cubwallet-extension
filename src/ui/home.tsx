@@ -6,7 +6,7 @@ import { AssetIcon, Avatar, ColumnLayer, CopyChip, Icon, IconButton, MenuRow, Ta
 import { formatAmount } from '../lib/amount';
 import { tokenRowsExcludingLp, type HomeDefiView } from '../lib/home-defi';
 import { isVestingDust } from '../lib/vesting';
-import { formatFiatFixed } from '../lib/prices';
+import { formatFiatFixed, isFiatCurrency } from '../lib/prices';
 import { NETWORKS, networkTitle } from '../lib/networks';
 import type { BalanceView, HomeAlerts, WalletState } from '../lib/messages';
 import type { RatioLevel } from '../lib/smartcoin';
@@ -145,7 +145,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
   const [defiError, setDefiError] = useState<unknown>(null);
   const whitelist = useWhitelist(state.network); // logos + verified badge for the asset list
   const wlIds = new Set((whitelist?.assets ?? []).map((a) => a.id));
-  const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
+  const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }> } | null>(null);
   const { error, run } = useAsync();
   const applyBalances = (id: string, rows: BalanceView[]) => {
     if (accountIdRef.current !== id) return;
@@ -251,7 +251,7 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
     for (const c of defi?.calls ?? []) { ids.add(c.debtAsset.id); ids.add(c.backingAsset.id); }
     if (!ids.size) return;
     if (currency === 'none') { setPrices(null); return; }
-    void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> }>({ type: 'getPrices', assetIds: [...ids] }).then(setPrices, () => setPrices(null));
+    void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }> }>({ type: 'getPrices', assetIds: [...ids] }).then(setPrices, () => setPrices(null));
   }, [balances, defi, currency, state.network]);
   const [showAllCalls, setShowAllCalls] = useState(false);
   const net = NETWORKS[state.network];
@@ -281,13 +281,13 @@ export function Home({ state, nav }: { state: WalletState; nav: Nav }) {
       if (b.asset_id === '1.3.0' || unit?.bts == null) return null;
       return `≈ ${formatAmount(Math.round(amt * unit.bts * 1e5).toString(), 5)} BTS`;
     }
-    if (currency !== 'USD' && currency !== 'CNY') return null;
+    if (!isFiatCurrency(currency)) return null;
     const per = unit?.[currency];
     if (per == null) return null;
     return formatFiatFixed(amt * per, currency);
   };
   const totalFiat = (() => {
-    if (currency !== 'USD' && currency !== 'CNY' || !balances || !prices) return null;
+    if (!isFiatCurrency(currency) || !balances || !prices) return null;
     let sum = 0;
     let any = false;
     for (const b of balances) {

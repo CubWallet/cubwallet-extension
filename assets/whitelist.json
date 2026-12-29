@@ -1,7 +1,7 @@
 {
   "$schema": "./whitelist.schema.json",
   "version": 1,
-  "updated": "2026-12-07",
+  "updated": "2026-12-29",
   "assets": [
     {
       "network": "mainnet",
@@ -227,6 +227,32 @@
         "token"
       ],
       "rank": 15
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.106",
+      "symbol": "GOLD",
+      "name": "bitGOLD (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/gold.png",
+      "tags": [
+        "smartcoin",
+        "gold"
+      ],
+      "rank": 16
+    },
+    {
+      "network": "mainnet",
+      "id": "1.3.105",
+      "symbol": "SILVER",
+      "name": "bitSILVER (smartcoin)",
+      "issuer": "committee-account",
+      "logo": "logos/silver.png",
+      "tags": [
+        "smartcoin",
+        "silver"
+      ],
+      "rank": 17
     },
     {
       "network": "testnet",

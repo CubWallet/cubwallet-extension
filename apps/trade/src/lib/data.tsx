@@ -5,7 +5,7 @@ import { poolLiquidity, type PoolLite } from '../../../../src/lib/asset-rank';
 import type { PoolObject, SwapAsset } from '../../../../src/lib/swap';
 import { firstPositive } from './market';
 import { deepestPool, poolSwaps } from './poolhist';
-import { nextPollFailCount, pollBecameStale } from './poll-stale';
+import { nextPollFailCount, pollBecameStale, pollResultIsCurrent, pollShouldRun } from './poll-stale';
 
 export interface ChainAsset extends SwapAsset { issuer: string; dynamic_asset_data_id?: string; bitasset_data_id?: string }
 export interface WlEntry { network: string; id: string; symbol: string; name: string; issuer?: string; logo: string; logo_placeholder?: boolean; website?: string; tags?: string[]; rank: number; tvl_bts?: number; volume_7d_bts?: number }
@@ -141,7 +141,7 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
 }
 
 /** Simple polling hook. Consecutive failures mark previously loaded data as stale. */
-export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], ms = 15000, skipIfBusy = false): { data: T | null; error: string | null; stale: boolean; reload: () => void } {
+export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], ms = 15000, _skipIfBusy = false): { data: T | null; error: string | null; stale: boolean; reload: () => void } {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
@@ -153,26 +153,45 @@ export function usePoll<T>(fn: () => Promise<T>, deps: unknown[], ms = 15000, sk
   useEffect(() => {
     let alive = true;
     let busy = false;
+    let gen = 0;
     const k = JSON.stringify(deps);
     if (k !== key.current) { key.current = k; setData(null); setStale(false); fails.current = 0; dataRef.current = null; }
-    const run = () => {
-      if (skipIfBusy && busy) return;
+    const hidden = () => typeof document !== 'undefined' && document.hidden;
+    let refreshWhenFree = false;
+    const run = (fromVisible = false) => {
+      if (hidden()) return;
+      if (busy) { if (fromVisible) refreshWhenFree = true; return; }
+      if (!pollShouldRun(busy, hidden())) return;
       busy = true;
-      return fn().then((d) => {
-        if (!alive) return;
+      refreshWhenFree = false;
+      const my = ++gen;
+      return Promise.resolve().then(() => fn()).then((d) => {
+        if (!pollResultIsCurrent(alive, my, gen)) return;
         fails.current = nextPollFailCount(fails.current, true);
         dataRef.current = d;
         setData(d); setError(null); setStale(false);
       }, (e) => {
-        if (!alive) return;
+        if (!pollResultIsCurrent(alive, my, gen)) return;
         fails.current = nextPollFailCount(fails.current, false);
         setError((e as Error).message);
         setStale(pollBecameStale(fails.current, dataRef.current != null));
-      }).finally(() => { busy = false; });
+      }).finally(() => {
+        if (my !== gen) return;
+        busy = false;
+        if (refreshWhenFree && alive && !hidden()) { refreshWhenFree = false; run(); }
+      });
     };
+    const onVis = () => { if (!hidden()) run(true); };
     run();
     const t = ms > 0 ? setInterval(run, ms) : null;
-    return () => { alive = false; if (t) clearInterval(t); };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    return () => {
+      alive = false;
+      gen += 1;
+      busy = false;
+      if (t) clearInterval(t);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, n]);
   return { data, error, stale, reload: () => setN((x) => x + 1) };

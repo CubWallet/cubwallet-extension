@@ -26,7 +26,13 @@ describe('swap quote auto refresh', () => {
     const poll = read('apps/trade/src/lib/data.tsx');
     expect(panel).toContain("usePoll(() => (poolIds.length ? chain.db<PoolObject[]>('get_objects', poolIds) : Promise.resolve([] as PoolObject[])), [poolIds.join(',')], 1000, true)");
     expect(panel).not.toContain(', 10000)');
-    expect(poll).toContain('if (skipIfBusy && busy) return;');
-    expect(read('apps/trade/src/pages/Token.tsx')).toContain("usePoll(() => (pair ? chain.db('get_order_book', qid, tid, 25) : Promise.resolve(null)), [tid, qid], 10000)");
+    expect(poll).toContain('pollShouldRun(busy, hidden())');
+    expect(poll).toContain('pollResultIsCurrent(alive, my, gen)');
+    expect(poll).toContain("document.addEventListener('visibilitychange', onVis)");
+    expect(poll).toContain('if (fromVisible) refreshWhenFree = true');
+    expect(read('apps/trade/src/pages/Token.tsx')).toContain('export const ORDER_BOOK_POLL_MS = 3000');
+    expect(read('apps/trade/src/pages/Token.tsx')).toContain("usePoll(() => (pair ? chain.db('get_order_book', qid, tid, 25) : Promise.resolve(null)), [tid, qid], ORDER_BOOK_POLL_MS)");
+    expect(read('apps/trade/README.md')).toContain('Order book refreshes every 3 seconds while the page is visible.');
+    expect(read('apps/trade/README.md')).not.toContain('every 10 seconds');
   });
 });

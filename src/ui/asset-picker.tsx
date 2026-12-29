@@ -3,11 +3,11 @@ import { send } from './common';
 import { useT } from './prefs';
 import { AssetIcon, Modal, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
-import { formatFiatFixed } from '../lib/prices';
+import { formatFiatFixed, isFiatCurrency } from '../lib/prices';
 import type { BalanceView, RankedAsset, WhitelistItem } from '../lib/messages';
 
 export type AssetLite = { id: string; symbol: string; precision: number };
-export type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
+export type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }>;
 type PickRow = AssetLite & { name?: string; verified?: boolean; unverified?: boolean; custom?: boolean; note?: string; warn?: string; tvl?: number; dim?: boolean };
 
 function fmtBts(v: number): string {
@@ -25,7 +25,7 @@ export function fiatLine(b: BalanceView | undefined, prices: PriceMap | null, cu
     if (b.asset_id === '1.3.0' || unit?.bts == null) return null;
     return `≈ ${formatAmount(Math.round(amt * unit.bts * 1e5).toString(), 5)} BTS`;
   }
-  if (currency !== 'USD' && currency !== 'CNY') return null;
+  if (!isFiatCurrency(currency)) return null;
   const per = unit?.[currency];
   if (per == null) return null;
   return formatFiatFixed(amt * per, currency);

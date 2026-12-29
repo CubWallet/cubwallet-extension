@@ -250,7 +250,7 @@ export function tokenRowsExcludingLp<T extends { asset_id: string }>(rows: reado
  */
 export function positionFiat(
   parts: readonly { assetId: string; amount: string; precision: number }[],
-  prices: Record<string, { USD?: number | null; CNY?: number | null; bts?: number | null }>,
+  prices: Record<string, { USD?: number | null; CNY?: number | null; EUR?: number | null; bts?: number | null }>,
   currency: Currency,
 ): number | null {
   if (currency === 'none') return null;

@@ -18,9 +18,19 @@ export interface TickerQuote {
   quote_volume?: string | number;
 }
 
-export const FIAT_SYMBOLS: Record<'CNY' | 'USD', string[]> = {
+export type FiatCurrency = 'CNY' | 'USD' | 'EUR';
+
+export const FIAT_CURRENCIES: readonly FiatCurrency[] = ['CNY', 'USD', 'EUR'];
+
+export function isFiatCurrency(currency: string): currency is FiatCurrency {
+  return currency === 'CNY' || currency === 'USD' || currency === 'EUR';
+}
+
+/** Markets used to price BTS in each display currency. USD valuation prefers HONEST.USD as a price source. */
+export const FIAT_SYMBOLS: Record<FiatCurrency, string[]> = {
   CNY: ['CNY', 'HONEST.CNY'],
   USD: ['HONEST.USD', 'USD'],
+  EUR: ['EUR'],
 };
 
 export const PRICE_CACHE_MS = 60_000;
@@ -61,8 +71,8 @@ export function invertPrice(p: number | null): number | null {
 }
 
 /** Always two decimal places (asset picker / asset detail). */
-export function formatFiatFixed(value: number, currency: 'USD' | 'CNY'): string {
-  const sym = currency === 'CNY' ? '¥' : '$';
+export function formatFiatFixed(value: number, currency: FiatCurrency): string {
+  const sym = currency === 'CNY' ? '¥' : currency === 'EUR' ? '€' : '$';
   // Manual formatting: SES lockdown can ignore toLocaleString fraction-digit options.
   if (!Number.isFinite(value)) return `≈ ${sym}0.00`;
   const sign = value < 0 ? '-' : '';
@@ -74,15 +84,15 @@ export function formatFiatFixed(value: number, currency: 'USD' | 'CNY'): string 
 }
 
 /** Always two decimal places (balances, pickers, swap, asset detail). */
-export function formatFiatApprox(value: number, currency: 'USD' | 'CNY'): string {
+export function formatFiatApprox(value: number, currency: FiatCurrency): string {
   return formatFiatFixed(value, currency);
 }
 
 /** Sum display-unit balances into fiat using per-asset unit prices. Returns null if nothing priced. */
 export function totalFiatValue(
   balances: Array<{ asset_id: string; amount: string; precision: number }>,
-  prices: Record<string, { USD?: number | null; CNY?: number | null }>,
-  currency: 'USD' | 'CNY',
+  prices: Record<string, { USD?: number | null; CNY?: number | null; EUR?: number | null }>,
+  currency: FiatCurrency,
 ): number | null {
   let sum = 0;
   let any = false;
@@ -104,11 +114,11 @@ export function totalFiatValue(
  */
 export function totalDisplayValue(
   balances: Array<{ asset_id: string; amount: string; precision: number }>,
-  prices: Record<string, { USD?: number | null; CNY?: number | null; bts?: number | null }>,
+  prices: Record<string, { USD?: number | null; CNY?: number | null; EUR?: number | null; bts?: number | null }>,
   currency: Currency,
 ): number | null {
   if (currency === 'none') return null;
-  if (currency === 'USD' || currency === 'CNY') return totalFiatValue(balances, prices, currency);
+  if (isFiatCurrency(currency)) return totalFiatValue(balances, prices, currency);
   let sum = 0;
   let any = false;
   for (const b of balances) {

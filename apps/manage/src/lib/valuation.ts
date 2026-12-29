@@ -2,7 +2,7 @@ import { chain } from './chain';
 import { lookupAsset, type BalanceRow } from './data';
 import { fiatValue, formatFiatFixed, pickBtsFiat, tickerMid, type TickerQuote } from '../../../../src/lib/prices';
 
-export type Fiat = 'CNY' | 'USD';
+export type Fiat = 'CNY' | 'USD' | 'EUR';
 
 export const MANAGE_CURRENCY_KEY = 'bts-manage-currency';
 export const TICKER_TTL_MS = 7000;
@@ -10,7 +10,8 @@ export const TICKER_CONCURRENCY = 4;
 
 export function readStoredCurrency(): Fiat {
   try {
-    return localStorage.getItem(MANAGE_CURRENCY_KEY) === 'CNY' ? 'CNY' : 'USD';
+    const stored = localStorage.getItem(MANAGE_CURRENCY_KEY);
+    return stored === 'CNY' || stored === 'EUR' ? stored : 'USD';
   } catch {
     return 'USD';
   }
@@ -27,7 +28,9 @@ export interface PricedBalance extends BalanceRow {
 }
 
 export function fiatQuoteSymbols(currency: Fiat): string[] {
-  return currency === 'CNY' ? ['HONEST.CNY', 'CNY'] : ['HONEST.USD', 'USD'];
+  if (currency === 'CNY') return ['HONEST.CNY', 'CNY'];
+  if (currency === 'EUR') return ['EUR'];
+  return ['HONEST.USD', 'USD'];
 }
 
 function saneMid(t: TickerQuote | null): number | null {
@@ -140,7 +143,7 @@ export async function loadFiatPrices(balances: BalanceRow[], currency: Fiat): Pr
 
 export function formatMoney(value: number | null, currency: Fiat): string {
   if (value == null || !Number.isFinite(value)) return '—';
-  const sym = currency === 'CNY' ? '¥' : '$';
+  const sym = currency === 'CNY' ? '¥' : currency === 'EUR' ? '€' : '$';
   if (value < 0) {
     const abs = Math.abs(value);
     if (abs > 0 && abs < 0.01) return `-<${sym}0.01`;

@@ -19,21 +19,22 @@ describe('v0.19.0: drop XBTSX and GDEX from the swap whitelist', () => {
   it('bundled whitelist has no XBTSX or GDEX assets', () => {
     const { file } = validateWhitelist(JSON.parse(read('assets/whitelist.json')), { strict: true });
     const main = file.assets.filter((e) => e.network === 'mainnet');
-    expect(main).toHaveLength(15);
+    expect(main).toHaveLength(17);
     expect(main.map((e) => e.symbol)).toEqual([
       'BTS', 'DEFI', 'IOB.XRP', 'TWENTIX', 'EUR', 'CNY',
       'HONEST.MONEY', 'IOB.XLM', 'HONEST.USD', 'HONEST.BTC', 'USD', 'GBP', 'BTC', 'JPY', 'EVRAZ',
+      'GOLD', 'SILVER',
     ]);
     for (const e of file.assets) {
       expect(e.symbol.startsWith('XBTSX.') || e.symbol.startsWith('GDEX.')).toBe(false);
     }
   });
 
-  it('USD valuation and the trade default quote use HONEST.USD, not XBTSX or GDEX', () => {
+  it('USD valuation still uses HONEST.USD as a price source, and the trade quote list does not', () => {
     expect(FIAT_SYMBOLS.USD).toEqual(['HONEST.USD', 'USD']);
     expect(read('apps/trade/src/lib/data.tsx')).toContain("['HONEST.USD', 'USD']");
-    expect(read('apps/trade/src/pages/Token.tsx')).toContain("const QUOTES = ['BTS', 'HONEST.USD', 'CNY', 'USD']");
-    expect(read('apps/trade/src/pages/Token.tsx')).toContain("symbol === 'BTS' ? 'HONEST.USD'");
+    expect(read('apps/trade/src/lib/quote.ts')).toContain("export const TRADE_QUOTE_OPTIONS = ['BTS', 'CNY', 'USD', 'EUR']");
+    expect(read('apps/trade/src/pages/Token.tsx')).toContain('resolveTradeQuote');
     expect(read('apps/trade/src/lib/data.tsx') + read('apps/trade/src/pages/Token.tsx') + read('src/lib/prices.ts')).not.toMatch(/XBTSX|GDEX/);
   });
 });

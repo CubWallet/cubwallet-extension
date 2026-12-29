@@ -217,8 +217,9 @@ describe('limit order expiration and take profit', () => {
     const token = readFileSync(join(root, 'apps/trade/src/pages/Token.tsx'), 'utf8');
     expect(token).toContain('data-testid="cancel-all"');
     expect(token).toContain("t('全撤', 'Cancel all')");
-    expect(token).toContain("const QUOTES = ['BTS', 'HONEST.USD', 'CNY', 'USD']");
-    expect(token).toContain("symbol === 'BTS' ? 'HONEST.USD'");
+    expect(token).toContain('resolveTradeQuote');
+    expect(token).toContain('tradeQuoteChoices');
+    expect(readFileSync(join(root, 'apps/trade/src/lib/quote.ts'), 'utf8')).toContain("['BTS', 'CNY', 'USD', 'EUR']");
     const portfolio = readFileSync(join(root, 'apps/trade/src/pages/Portfolio.tsx'), 'utf8');
     expect(portfolio).toContain("t('全撤', 'Cancel all')");
   });

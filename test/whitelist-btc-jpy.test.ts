@@ -34,6 +34,8 @@ describe('BTC and JPY official smartcoins on the whitelist', () => {
     });
     expect(jpy.tags).toEqual(expect.arrayContaining(['smartcoin', 'stablecoin']));
     expect(bySym.EVRAZ.rank).toBe(15);
+    expect(bySym.GOLD.rank).toBe(16);
+    expect(bySym.SILVER.rank).toBe(17);
     expect(existsSync(join(root, 'assets/logos/btc.png'))).toBe(true);
     expect(existsSync(join(root, 'assets/logos/jpy.png'))).toBe(true);
   });

@@ -21,7 +21,8 @@ The page **never handles private keys**:
   - Order book: click a level to switch to Limit and fill that price plus the cumulative size from the best level through the clicked one (卖3 / 买3 sums levels 1–3).
   - Recent trades.
   - 24h change and volume, pool TVL, spread.
-  - Quote selector: BTS, HONEST.USD, CNY, USD.
+  - Quote selector: BTS, CNY, USD, EUR. A linked `quote=HONEST.USD` falls back to the default quote (USD on the BTS page, otherwise BTS).
+  - Order book refreshes every 3 seconds while the page is visible.
   - Your open orders in that market, with cancel and cancel-all.
   - The pools that contain the token.
 - **Swap:**
@@ -54,6 +55,6 @@ The org site repo [CubWallet/cubwallet.github.io](https://github.com/CubWallet/c
 
 ## Data and limits
 - Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, api.dex.trading, then the local node `ws://127.0.0.1:8090`. The Discover page can save a custom RPC, including local `ws://` or `http://` on localhost / 127.0.0.1. If that node is unreachable, the default public nodes are tried next.
-- USD values use BTS/HONEST.USD, falling back to bitUSD (USD). Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
+- USD values use BTS/HONEST.USD, falling back to bitUSD (USD). HONEST.USD remains a pricing source and a listed asset; it is not a quote-selector option. Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
 - 24h change comes from the order-book ticker. For tokens with no order-book trades it comes from the deepest BTS pool's swaps.
 - Pool TVL is the token's own balance across pools, valued in BTS, which is the same method as the whitelist ranking.

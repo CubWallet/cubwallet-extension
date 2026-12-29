@@ -229,9 +229,9 @@ describe('node settings', () => {
 
 describe('preferences', () => {
   it('strict partial update', () => {
-    const p = applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet' });
+    const p = applyPreferenceUpdate(DEFAULT_PREFERENCES, { theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'EUR', defaultNetwork: 'testnet' });
     expect(p).toEqual({
-      theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'USD', defaultNetwork: 'testnet', remoteWhitelist: true,
+      theme: 'dark', hideZeroBalances: true, language: 'en', currency: 'EUR', defaultNetwork: 'testnet', remoteWhitelist: true,
       proposalAlerts: true, callOrderAlerts: true, callOrderWarnExtra: 300,
       transferAlerts: true, orderFillAlerts: true, transferAlertMin: '',
     });
