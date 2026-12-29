@@ -232,6 +232,6 @@ describe('aggregator confirm display and entry points', () => {
     expect(read('src/ui/swap.tsx')).toContain("setInterval(() => { if (step !== 'confirm') void refreshRoutes(true); }, 1000)");
     expect(read('apps/trade/src/pages/Token.tsx')).toContain("href({ page: 'aggregator', pay: quote.symbol, recv: token.symbol })");
     expect(read('apps/trade/src/styles.css')).not.toContain('.agg-json');
-    expect(read('static/manifest.json')).toContain('"version": "0.83.0"');
+    expect(read('static/manifest.json')).toContain('"version": "0.84.0"');
   });
 });
