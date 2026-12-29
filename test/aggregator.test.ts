@@ -168,7 +168,7 @@ describe('aggregator confirm display and entry points', () => {
 
   it('adds aggregator entries without changing host permissions, and keeps quote debounce', () => {
     const panel = read('apps/trade/src/components/TradePanel.tsx');
-    const form = read('apps/trade/src/components/AggregatorForm.tsx');
+    const form = read('apps/trade/src/components/SwapForm.tsx');
     const header = read('apps/trade/src/components/Header.tsx');
     const app = read('apps/trade/src/App.tsx');
     const swap = read('src/ui/swap.tsx');
@@ -180,11 +180,13 @@ describe('aggregator confirm display and entry points', () => {
     expect(panel).toContain("id: 'limit'");
     expect(panel).toContain('<SwapForm');
     expect(panel).toContain('<LimitForm');
-    expect(header).toContain("id: 'aggregator'");
-    expect(header.indexOf("id: 'discover'")).toBeLessThan(header.indexOf("id: 'aggregator'"));
-    expect(header.indexOf("id: 'aggregator'")).toBeLessThan(header.indexOf("id: 'tokens'"));
+    expect(header).toContain("id: 'swap'");
+    expect(header).toContain("label: 'Swap'");
+    expect(header).not.toContain("t('聚合', 'Aggregator')");
+    expect(header.indexOf("id: 'discover'")).toBeLessThan(header.indexOf("id: 'swap'"));
+    expect(header.indexOf("id: 'swap'")).toBeLessThan(header.indexOf("id: 'tokens'"));
     expect(header).toContain('m-nav-');
-    expect(app).toContain('AggregatorPage');
+    expect(app).toContain('SwapPage');
     expect(form).toContain('AGGREGATOR_QUOTE_DEBOUNCE_MS');
     expect(form).toContain('AGGREGATOR_QUOTE_REFRESH_MS');
     expect(form).toContain('assertAggregatorOperations');
@@ -230,7 +232,10 @@ describe('aggregator confirm display and entry points', () => {
     expect(manifest.host_permissions).toEqual(['http://34.182.28.26/*']);
     expect(String(manifest.content_security_policy.extension_pages)).toMatch(/connect-src[^;]*https:/);
     expect(read('src/ui/swap.tsx')).toContain("setInterval(() => { if (step !== 'confirm') void refreshRoutes(true); }, 1000)");
-    expect(read('apps/trade/src/pages/Token.tsx')).toContain("href({ page: 'aggregator', pay: quote.symbol, recv: token.symbol })");
+    expect(read('apps/trade/src/pages/Token.tsx')).toContain("href({ page: 'swap', pay: quote.symbol, recv: token.symbol })");
+    expect(read('apps/trade/src/components/SwapForm.tsx')).toContain('<h1>Swap</h1>');
+    expect(read('apps/trade/src/components/SwapForm.tsx')).toContain('agg-settings');
+    expect(read('apps/trade/src/components/TokenPicker.tsx')).toContain('agg-asset-search');
     expect(read('apps/trade/src/styles.css')).not.toContain('.agg-json');
     expect(read('static/manifest.json')).toContain('"version": "0.84.0"');
   });

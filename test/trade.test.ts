@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bucketToCandle, groupCandles, bookSide, bookClickFill, displayedBookLevel, displayedBookRows, formatBookAmount, limitOrderAmounts, orderPrice, toChainTime, fromChainTime, fmtPrice, spread, TIMEFRAMES, expirationIn } from '../apps/trade/src/lib/market';
 import { swapPrice, swapsToCandles, deepestPool } from '../apps/trade/src/lib/poolhist';
-import { parseRoute, href } from '../apps/trade/src/lib/router';
+import { parseRoute, href, canonicalHash } from '../apps/trade/src/lib/router';
 import { swapOp, limitOrderOp, cancelOrderOp } from '../apps/trade/src/lib/wallet';
 
 const P = { '1.3.0': 5, '1.3.5925': 4, '1.3.5589': 6 };
@@ -164,9 +164,13 @@ describe('trade: routes and wallet operations', () => {
     expect(parseRoute('#/')).toEqual({ page: 'discover' });
     expect(parseRoute('#/token/defi?quote=xbtsx.usdt')).toEqual({ page: 'token', symbol: 'DEFI', quote: 'XBTSX.USDT' });
     expect(parseRoute('#/perps')).toEqual({ page: 'perps' });
-    expect(parseRoute('#/aggregator')).toEqual({ page: 'aggregator', pay: undefined, recv: undefined });
-    expect(parseRoute('#/aggregator?pay=bts&recv=cny')).toEqual({ page: 'aggregator', pay: 'BTS', recv: 'CNY' });
-    expect(href({ page: 'aggregator', pay: 'BTS', recv: 'CNY' })).toBe('#/aggregator?pay=BTS&recv=CNY');
+    expect(parseRoute('#/swap')).toEqual({ page: 'swap', pay: undefined, recv: undefined });
+    expect(parseRoute('#/swap?pay=bts&recv=cny')).toEqual({ page: 'swap', pay: 'BTS', recv: 'CNY' });
+    expect(parseRoute('#/aggregator')).toEqual({ page: 'swap', pay: undefined, recv: undefined });
+    expect(parseRoute('#/aggregator?pay=bts&recv=cny')).toEqual({ page: 'swap', pay: 'BTS', recv: 'CNY' });
+    expect(href({ page: 'swap', pay: 'BTS', recv: 'CNY' })).toBe('#/swap?pay=BTS&recv=CNY');
+    expect(canonicalHash('#/aggregator')).toBe('#/swap');
+    expect(canonicalHash('#/aggregator?pay=BTS&recv=CNY')).toBe('#/swap?pay=BTS&recv=CNY');
     expect(href({ page: 'token', symbol: 'IOB.XRP' })).toBe('#/token/IOB.XRP');
   });
   it('builds unsigned ops for the extension (no fee: wallet fills it; no keys in the page)', () => {
