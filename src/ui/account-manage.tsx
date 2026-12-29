@@ -89,7 +89,7 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
   const { lang } = usePrefs();
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<AccountManageFilter>('all');
-  const [sortKey, setSortKey] = useState<AccountManageSortKey>('assets');
+  const [sortKey, setSortKey] = useState<AccountManageSortKey>('default');
   const [sortDir, setSortDir] = useState<AccountManageSortDir>('desc');
   const { error, run } = useAsync();
   const fiat = useUsdTotals(state.accounts.map((a) => a.id), state.network);
@@ -104,6 +104,10 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
   const drawerOpen = route.name !== 'account-manage';
 
   const toggleSort = (key: AccountManageSortKey) => {
+    if (key === 'default') {
+      setSortKey('default');
+      return;
+    }
     if (sortKey === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     else {
       setSortKey(key);
@@ -132,7 +136,7 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
               <span className="small muted">{t('账户数量', 'Accounts')}</span>
               <b>{state.accounts.length}</b>
             </div>
-            <label className="search manage-search"><Icon name="search" size={16} /><input data-testid="manage-search" placeholder={t('搜索账户名、备注名或 ID', 'Search name, label, or id')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+            <label className="search manage-search"><Icon name="search" size={16} /><input data-testid="manage-search" placeholder={t('搜索账户名或备注名', 'Search name or label')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
             <button type="button" className="primary manage-add-btn" data-testid="manage-add" onClick={() => nav.go('account-add')}><Icon name="plus" /> {t('添加账户', 'Add account')}</button>
           </div>
 
@@ -146,6 +150,7 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
 
           <div className="manage-sortbar">
             <span className="small muted">{t('排序', 'Sort')}</span>
+            <button type="button" className={sortKey === 'default' ? 'manage-sort active' : 'manage-sort'} data-testid="manage-sort-default" onClick={() => toggleSort('default')}>{t('默认', 'Default')}</button>
             <SortButton label={t('名称', 'Name')} active={sortKey === 'name'} dir={sortDir} testid="manage-sort-name" onClick={() => toggleSort('name')} />
             <SortButton label={t('资产', 'Assets')} active={sortKey === 'assets'} dir={sortDir} testid="manage-sort-assets" onClick={() => toggleSort('assets')} />
             <SortButton label={t('类型', 'Type')} active={sortKey === 'type'} dir={sortDir} testid="manage-sort-type" onClick={() => toggleSort('type')} />
@@ -157,7 +162,6 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
                 <tr>
                   <th>{t('账户', 'Account')}</th>
                   <th>{t('账户名', 'Account name')}</th>
-                  <th>ID</th>
                   <th>
                     <SortButton label={t('类型', 'Type')} active={sortKey === 'type'} dir={sortDir} testid="manage-col-type" onClick={() => toggleSort('type')} />
                   </th>
@@ -178,7 +182,6 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
                       </span>
                     </td>
                     <td>{a.name}</td>
-                    <td><code className="mono">{a.id}</code></td>
                     <td><span className="tag" data-testid="manage-type">{accountManageTypeLabel(a, lang)}</span></td>
                     <td><RoleTags account={a} /></td>
                     <td className="manage-fiat" data-testid="manage-fiat">{usdText(fiat, a.id)}</td>
@@ -203,7 +206,7 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
                   <Avatar name={a.name} />
                   <span className="grow left">
                     <b>{headerPrimaryName(a)}</b>
-                    <span className="menu-sub">{a.name} · {a.id}</span>
+                    <span className="menu-sub">{a.name}</span>
                   </span>
                   <span className="acct-fiat" data-testid="manage-fiat">{usdText(fiat, a.id)}</span>
                 </div>
@@ -284,10 +287,6 @@ function AccountDetailPanel({ state, nav, accountId }: { state: WalletState; nav
           <div className="row wrap">
             <span data-testid="detail-name">{a.name}</span>
             <CopyChip text={a.name} display={t('复制账户名', 'Copy name')} testid="detail-copy-name" />
-          </div>
-          <div className="row wrap">
-            <code className="mono" data-testid="detail-id">{a.id}</code>
-            <CopyChip text={a.id} display={t('复制 ID', 'Copy id')} testid="detail-copy-id" />
           </div>
           <span className="tag">{accountManageTypeLabel(a, lang)}</span>
         </div>
@@ -444,7 +443,7 @@ function AccountExportPanel({ state, nav, arg }: { state: WalletState; nav: Nav;
         <button type="button" className="small-btn" data-testid="export-back" onClick={() => { clearSecret(); nav.back(); }}>{t('返回', 'Back')}</button>
         <h2>{title}</h2>
       </div>
-      <p className="small muted">{headerPrimaryName(a)} · {a.name} · {a.id}</p>
+      <p className="small muted">{headerPrimaryName(a)} · {a.name}</p>
       {phase === 'password' ? (
         <form className="col-form" data-testid="export-password-form" onSubmit={(e) => { e.preventDefault(); void submitPassword(); }}>
           <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span>

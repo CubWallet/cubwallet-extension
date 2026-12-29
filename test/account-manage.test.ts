@@ -176,9 +176,19 @@ describe('wide management tab, filters, and sort', () => {
     expect(filterManagedAccountsByGroup(accounts, 'all')).toHaveLength(3);
   });
 
-  it('sorts by assets high to low by default, and by name or type', () => {
+  it('keeps wallet order by default, including after a group filter', () => {
     const amounts = { '1.2.1': 2, '1.2.2': 9, '1.2.3': null };
-    expect(sortManagedAccounts(accounts, amounts).map((a) => a.id)).toEqual(['1.2.2', '1.2.1', '1.2.3']);
+    expect(sortManagedAccounts(accounts, amounts).map((a) => a.id)).toEqual(['1.2.1', '1.2.2', '1.2.3']);
+    expect(sortManagedAccounts(accounts, amounts, 'default').map((a) => a.id)).toEqual(['1.2.1', '1.2.2', '1.2.3']);
+    const phrase = filterManagedAccountsByGroup(accounts, 'phrase');
+    expect(sortManagedAccounts(phrase, amounts, 'default').map((a) => a.id)).toEqual(['1.2.1']);
+    const mixed = [accounts[2]!, accounts[0]!, accounts[1]!];
+    expect(sortManagedAccounts(filterManagedAccountsByGroup(mixed, 'all'), amounts, 'default').map((a) => a.id)).toEqual(['1.2.3', '1.2.1', '1.2.2']);
+  });
+
+  it('sorts by name, assets, or type only when that sort is chosen', () => {
+    const amounts = { '1.2.1': 2, '1.2.2': 9, '1.2.3': null };
+    expect(sortManagedAccounts(accounts, amounts, 'assets', 'desc').map((a) => a.id)).toEqual(['1.2.2', '1.2.1', '1.2.3']);
     expect(sortManagedAccounts(accounts, amounts, 'name', 'asc').map((a) => a.id)).toEqual(['1.2.3', '1.2.1', '1.2.2']);
     expect(sortManagedAccounts(accounts, amounts, 'type', 'asc').map((a) => a.id)).toEqual(['1.2.1', '1.2.2', '1.2.3']);
   });
@@ -207,5 +217,12 @@ describe('wide management tab, filters, and sort', () => {
     expect(read('src/ui/account-manage.tsx')).toContain('data-testid="manage-drawer"');
     expect(read('src/ui/account-manage.tsx')).toContain('data-testid="manage-table"');
     expect(read('src/ui/account-manage.tsx')).toContain('data-testid="manage-cards"');
+    expect(read('src/ui/account-manage.tsx')).toContain('data-testid="manage-sort-default"');
+    expect(read('src/ui/account-manage.tsx')).toContain("useState<AccountManageSortKey>('default')");
+    expect(read('src/ui/account-manage.tsx')).toContain("t('搜索账户名或备注名', 'Search name or label')");
+    expect(read('src/ui/account-manage.tsx')).not.toContain('detail-copy-id');
+    expect(read('src/ui/account-manage.tsx')).not.toContain('detail-id');
+    expect(read('src/ui/account-manage.tsx')).not.toContain('<th>ID</th>');
+    expect(read('src/ui/account-manage.tsx')).not.toContain('{a.name} · {a.id}');
   });
 });
