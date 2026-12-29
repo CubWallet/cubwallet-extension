@@ -26,7 +26,7 @@ input:focus, select:focus { border-color: var(--accent); }
 
 /* top bar */
 .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 22px; height: 60px; padding: 0 18px; background: rgba(14, 15, 19, .92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 9px; color: var(--fg); font-size: 17px; letter-spacing: .2px; }
+.brand { display: flex; align-items: center; gap: 9px; color: var(--fg); font-size: 17px; letter-spacing: .2px; white-space: nowrap; }
 .brand:hover { text-decoration: none; }
 .brand img { border-radius: 8px; }
 .brand b { color: var(--accent2); }
@@ -44,8 +44,8 @@ input:focus, select:focus { border-color: var(--accent); }
 .search-row:hover { background: var(--bg3); }
 .top-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .bts-price { display: flex; align-items: center; gap: 6px; color: var(--fg2); font-size: 13px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; }
-.lang { background: transparent; border-color: var(--line); color: var(--fg2); }
-.connect { background: var(--accent); border: none; color: #0b0d14; font-weight: 600; border-radius: 12px; padding: 9px 16px; }
+.lang { background: transparent; border-color: var(--line); color: var(--fg2); white-space: nowrap; }
+.connect { background: var(--accent); border: none; color: #0b0d14; font-weight: 600; border-radius: 12px; padding: 9px 16px; white-space: nowrap; }
 .connect:hover:not(:disabled) { background: var(--accent2) !important; text-decoration: none; }
 .connect.big { width: 100%; justify-content: center; padding: 13px; font-size: 15px; }
 .acct-wrap { position: relative; }
@@ -299,6 +299,14 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .modal { width: 440px; max-width: 100%; padding: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .55); }
 .modal .panel-head { margin-bottom: 12px; }
 .modal-veil:has(.cancel-modal) { align-items: center; padding: 16px; overflow: hidden; }
+.install-modal { width: 480px; }
+.install-guide-body { text-align: left; }
+.install-guide-body h4 { margin: 4px 0 6px; font-size: 14px; text-align: left; }
+.install-guide-body ol { margin: 0 0 8px; padding-left: 1.3em; text-align: left; }
+.install-guide-body li { margin: 4px 0; }
+.kv dd[data-testid="swap-pools"] { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.install-guide-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.install-guide-actions .cta, .install-guide-actions .btn { width: 100%; justify-content: center; }
 .cancel-modal { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); padding: 0; overflow: hidden; }
 .cancel-modal .panel-head { margin: 0; padding: 14px 16px 8px; flex: none; }
 .cancel-scroll { overflow: auto; min-height: 0; padding: 4px 16px 12px; }

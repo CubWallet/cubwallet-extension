@@ -6,6 +6,7 @@ import type { PoolObject, SwapAsset } from '../../../../src/lib/swap';
 import { firstPositive } from './market';
 import { deepestPool, poolSwaps } from './poolhist';
 import { nextPollFailCount, pollBecameStale, pollResultIsCurrent, pollShouldRun } from './poll-stale';
+import { MARKET_REFRESH_MS, marketRefreshOnVisible, marketRefreshShouldRun } from './market-refresh';
 
 export interface ChainAsset extends SwapAsset { issuer: string; dynamic_asset_data_id?: string; bitasset_data_id?: string }
 export interface WlEntry { network: string; id: string; symbol: string; name: string; issuer?: string; logo: string; logo_placeholder?: boolean; website?: string; tags?: string[]; rank: number; tvl_bts?: number; volume_7d_bts?: number }
@@ -124,7 +125,40 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
     }
   }, [loadAssets]);
 
-  useEffect(() => { void load(); const t = setInterval(() => void load(), 60_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => {
+    let alive = true;
+    let busy = false;
+    let pending = false;
+    let lastAt = 0;
+    const hidden = () => typeof document !== 'undefined' && document.hidden;
+    const run = () => {
+      if (!alive) return;
+      if (hidden()) { pending = true; return; }
+      if (busy) { pending = true; return; }
+      if (!marketRefreshShouldRun(busy, hidden())) return;
+      busy = true;
+      pending = false;
+      void load().finally(() => {
+        if (!alive) return;
+        busy = false;
+        lastAt = Date.now();
+        if (pending && !hidden()) { pending = false; run(); }
+      });
+    };
+    const onVis = () => {
+      if (hidden()) return;
+      if (marketRefreshOnVisible(pending, lastAt, Date.now())) run();
+    };
+    run();
+    const t = setInterval(() => run(), MARKET_REFRESH_MS);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVis);
+    return () => {
+      alive = false;
+      busy = false;
+      clearInterval(t);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [load]);
   const setCustomNode = useCallback((url: string) => {
     const next = writeCustomTradeNode(url);
     chain.setNodes(tradeNodeList(next));

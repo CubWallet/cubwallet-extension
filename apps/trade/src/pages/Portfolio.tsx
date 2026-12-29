@@ -12,6 +12,7 @@ import { CancelOrdersDialog } from '../components/CancelOrdersDialog';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Pct, TokenIcon, Verified, explorer, useToast } from '../components/ui';
 import { formatAmount } from '../../../../src/lib/amount';
+import { formatTradeError } from '../lib/errors';
 import { isPermanentExpiration } from '../../../../src/lib/limit-order';
 import { ActivityPanel } from '../components/Activity';
 import { TransferDialog } from '../components/TransferDialog';
@@ -60,7 +61,7 @@ export function PortfolioPage() {
     if (!cancelLock.current.tryAcquire()) return;
     setCancelBusy(true);
     try { const r = await w.sign([cancelOrderOp(w.account!.id, id)]); toast({ kind: 'ok', text: t('取消挂单已提交', 'Cancel submitted'), link: explorer('tx', r.txid) }); }
-    catch (e) { toast({ kind: 'err', text: (e as Error).message }); }
+    catch (e) { toast({ kind: 'err', text: formatTradeError(e, t) }); }
     finally { cancelLock.current.release(); setCancelBusy(false); }
   };
   const isSmall = (h: (typeof pf.holdings)[number]) => h.id !== '1.3.0' && !(h.usd != null && h.usd >= 0.01);

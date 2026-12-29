@@ -5,6 +5,7 @@ import { planCancels, sendCancelPlan, type CancelPlan, type OpenOrderLike } from
 import type { Lookup } from '../lib/activity';
 import { formatAmount } from '../../../../src/lib/amount';
 import { Icon, explorer, useToast } from './ui';
+import { formatTradeError } from '../lib/errors';
 
 /** Confirm count, markets and returned balances, then sign one or more cancel batches. */
 export function CancelOrdersDialog({ accountId, orders, look, onClose }: {
@@ -75,9 +76,10 @@ export function CancelOrdersDialog({ accountId, orders, look, onClose }: {
         onClose();
         return;
       }
+      const why = r.error ? formatTradeError(r.error, t) : '';
       setNote(r.cancelled === 0
-        ? t(`没有提交：${r.error ?? ''}`, `Nothing was submitted: ${r.error ?? ''}`)
-        : t(`部分撤单未完成：已提交 ${totalOk} 笔，其余 ${r.failed} 笔未提交。${r.error ?? ''}`, `Some cancels did not finish: submitted ${totalOk} orders, ${r.failed} were not sent. ${r.error ?? ''}`));
+        ? t(`没有提交：${why}`, `Nothing was submitted: ${why}`)
+        : t(`部分撤单未完成：已提交 ${totalOk} 笔，其余 ${r.failed} 笔未提交。${why}`, `Some cancels did not finish: submitted ${totalOk} orders, ${r.failed} were not sent. ${why}`));
     } finally {
       if (!closing) {
         lock.current = false;

@@ -20,6 +20,8 @@ import { deepestPool, poolSwaps, swapsToCandles } from '../lib/poolhist';
 import { isPermanentExpiration } from '../../../../src/lib/limit-order';
 import type { PoolObject } from '../../../../src/lib/swap';
 import { resolveTradeQuote, tradeQuoteChoices } from '../lib/quote';
+import { tradeSwapPoolIds } from '../lib/swap-route';
+import { formatTradeError } from '../lib/errors';
 
 /** Token-page order book refresh interval. */
 export const ORDER_BOOK_POLL_MS = 3000;
@@ -102,7 +104,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
       if (!token) setErr(t(`找不到资产 ${symbol}`, `Asset ${symbol} not found`));
       else if (!quote) setErr(t(`找不到资产 ${qs}`, `Asset ${qs} not found`));
       else setPair({ token, quote });
-    }).catch((e) => alive && setErr((e as Error).message));
+    }).catch((e) => alive && setErr(formatTradeError(e, t)));
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, quoteSym, resolvedQuote.quote]);
@@ -118,7 +120,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
 
   const bids = useMemo(() => bookSide(book.data?.bids ?? []), [book.data]);
   const asks = useMemo(() => bookSide(book.data?.asks ?? []), [book.data]);
-  const poolIds = useMemo(() => m.pools.filter((p) => (p.asset_a === tid && p.asset_b === qid) || (p.asset_a === qid && p.asset_b === tid)).map((p) => p.id), [m.pools, tid, qid]);
+  const poolIds = useMemo(() => tradeSwapPoolIds(m.pools, tid, qid), [m.pools, tid, qid]);
   const pairPools = useMemo(() => m.pools.filter((p) => p.asset_a === tid || p.asset_b === tid), [m.pools, tid]);
   const poolPrice = useMemo(() => {
     let best: number | null = null, depth = 0;
@@ -184,7 +186,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
     if (!cancelLock.current.tryAcquire()) return;
     setCancelBusy(true);
     try { const r = await w.sign([cancelOrderOp(w.account!.id, id)]); toast({ kind: 'ok', text: t('取消挂单已提交', 'Cancel submitted'), link: explorer('tx', r.txid) }); }
-    catch (e) { toast({ kind: 'err', text: (e as Error).message }); }
+    catch (e) { toast({ kind: 'err', text: formatTradeError(e, t) }); }
     finally { cancelLock.current.release(); setCancelBusy(false); }
   };
 
