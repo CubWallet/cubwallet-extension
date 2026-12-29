@@ -165,6 +165,16 @@ button.book-row:hover { background: var(--bg3) !important; }
 .book-mid b { font-size: 16px; }
 .trade-panel { padding: 12px; }
 .trade-mode { margin-bottom: 12px; }
+.agg-page { max-width: 520px; margin: 0 auto; }
+.agg-page h1 { margin-bottom: 6px; }
+.agg-leg { margin: 4px 0; text-align: right; }
+.agg-actions { display: flex; justify-content: flex-end; }
+.agg-json { max-height: 180px; overflow: auto; font-size: 11px; background: var(--bg2); border-radius: 8px; padding: 8px; white-space: pre-wrap; }
+.agg-picker { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 40; padding: 16px; }
+.agg-picker-card { width: min(420px, 100%); max-height: 80vh; overflow: auto; background: var(--bg1); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.agg-picker-card ul { list-style: none; margin: 0; padding: 0; }
+.agg-picker-card li button { width: 100%; justify-content: space-between; background: transparent; border: none; padding: 8px 4px; }
+.ab-asset { cursor: pointer; }
 .side-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
 .side-toggle button { border: none; background: transparent; border-radius: 9px; padding: 8px; justify-content: center; color: var(--fg2); font-weight: 600; }
 .side-toggle button.on.buy { background: var(--up-soft); color: var(--up); }

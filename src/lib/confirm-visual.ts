@@ -108,8 +108,8 @@ export function confirmVisual(op: Operation, r: Resolved): ConfirmVisual {
       const send = assetAmt(r, d.amount_to_sell);
       const receive = assetAmt(r, d.min_to_receive);
       return {
-        headlineZh: `挂单卖出 ${amtText(send)}，至少买入 ${amtText(receive)}`,
-        headlineEn: `Place order: sell ${amtText(send)}, receive at least ${amtText(receive)}`,
+        headlineZh: `挂单卖出 ${amtText(send)}，至少买入 ${amtText(receive)}${d.fill_or_kill ? '，全部成交否则取消' : ''}`,
+        headlineEn: `Place order: sell ${amtText(send)}, receive at least ${amtText(receive)}${d.fill_or_kill ? ', fill or kill' : ''}`,
         send, receive, from: party(r, d.seller),
       };
     }

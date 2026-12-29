@@ -31,6 +31,11 @@ The page **never handles private keys**:
   - Two-hop swaps are one atomic transaction with two `liquidity_pool_exchange` operations. The second hop sells the first hop's minimum BTS so the pair cannot fail for a few missing satoshis.
   - Slippage 0.5 / 1 / 2 % or a custom value, minimum received, price impact warnings, estimated BTS network fee.
   - Signs `liquidity_pool_exchange`.
+- **Aggregator** (顶部导航「发现」右侧的「聚合」，`#/aggregator`):
+  - Quotes and unsigned operations come from `https://swap.bitface.date` (pools, order book, multi-hop and splits).
+  - Shows the service fee, minimum received, routes and aggregation gain. Operations are checked locally before CubWallet signs.
+  - `#/aggregator?pay=BTS&recv=CNY` can preselect the pay and receive assets. The token-page trade panel stays Swap / Limit.
+  - If the aggregator is unavailable, timed out or rate-limited, the page shows a bilingual error. Swap and Limit on the token page keep working.
 - **Limit orders:**
   - Defaults to the market mid price (bid/ask, else last trade, else pool price), with a 25–100 % balance shortcut. Limit and take-profit expiry default to never, and can be changed to a number of days.
   - Signs `limit_order_create`; cancelling signs `limit_order_cancel`.
