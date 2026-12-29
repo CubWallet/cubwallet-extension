@@ -164,7 +164,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setConnecting(true); setError(null);
     try {
       const info = await checkNetwork(provider);
-      if (!info) throw new Error('无法读取钱包网络,请重新检测');
+      if (!info) throw new Error('无法确认钱包网络，请重新检测');
       const accs = await requestAccounts(provider);
       if (!accs?.length) throw new Error('no account');
       const current = pickSilentAccount(accs) ?? accs[0]!;

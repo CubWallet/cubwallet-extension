@@ -19,19 +19,19 @@ export type TransferError =
 
 export const TRANSFER_ERRORS: Record<TransferError, [string, string]> = {
   recipient_empty: ['请输入收款账户', 'Enter a recipient account'],
-  recipient_invalid: ['账户名格式无效', 'Invalid account name'],
-  recipient_missing: ['收款账户在链上不存在', 'Recipient account does not exist on chain'],
-  recipient_self: ['不能转账给自己', 'Cannot transfer to yourself'],
-  recipient_pending: ['正在查询收款账户…', 'Looking up recipient…'],
+  recipient_invalid: ['账户名格式不正确', 'That account name is not valid'],
+  recipient_missing: ['找不到这个收款账户', 'That recipient account was not found'],
+  recipient_self: ['不能转账给自己', 'You cannot transfer to yourself'],
+  recipient_pending: ['正在查询收款账户…', 'Looking up the recipient…'],
   asset_missing: ['请选择资产', 'Select an asset'],
   amount_empty: ['请输入金额', 'Enter an amount'],
-  amount_format: ['金额格式无效', 'Invalid amount'],
-  amount_precision: ['小数位数超过该资产精度', 'Too many decimals for this asset'],
+  amount_format: ['金额格式不正确', 'That amount is not valid'],
+  amount_precision: ['小数位数超过该资产允许的精度', 'Too many decimal places for this asset'],
   amount_zero: ['金额必须大于 0', 'Amount must be greater than 0'],
-  amount_too_large: ['金额过大', 'Amount too large'],
+  amount_too_large: ['金额过大', 'That amount is too large'],
   insufficient: ['余额不足', 'Insufficient balance'],
-  insufficient_fee: ['BTS 余额不足以支付手续费', 'Not enough BTS for the network fee'],
-  memo_too_long: ['备注过长', 'Memo too long'],
+  insufficient_fee: ['BTS 余额不足以支付网络手续费', 'Not enough BTS for the network fee'],
+  memo_too_long: ['备注太长', 'That memo is too long'],
 };
 
 /** Account names are case-insensitive for input; the chain stores lowercase. */

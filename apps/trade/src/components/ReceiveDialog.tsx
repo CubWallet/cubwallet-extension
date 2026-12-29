@@ -56,7 +56,7 @@ export function ReceiveDialog({ account, onClose }: { account: { id: string; nam
         </header>
         <div className="receive-body">
           <div className="receive-qr" data-testid="receive-qr" dangerouslySetInnerHTML={{ __html: svg }} />
-          <p className="muted small receive-hint">{t('BitShares 用账户名收款:对方向下面的账户名转账即可。', 'BitShares receives by account name: ask the sender to transfer to this name.')}</p>
+          <p className="muted small receive-hint">{t('BitShares 用账户名收款：对方向下面的账户名转账即可。', 'BitShares receives by account name. Ask the sender to transfer to this name.')}</p>
           <CopyField label={t('账户名', 'Account name')} value={account.name} testid="receive-name" />
           <CopyField label={t('账户 ID', 'Account ID')} value={account.id} testid="receive-id" />
         </div>

@@ -6,6 +6,7 @@ import { href } from '../lib/router';
 import { useSparks } from '../lib/sparks';
 import { Sparkline } from '../components/Chart';
 import { Icon, Pct, Skeleton, TokenIcon, Verified } from '../components/ui';
+import { listedAssetName } from '../lib/swap-picker';
 
 type SortKey = 'rank' | 'price' | 'change' | 'volume' | 'tvl';
 
@@ -64,7 +65,7 @@ export function TokenTable({ tokens, compact, testid }: { tokens: Token[]; compa
           {!m.ready ? Array.from({ length: compact ? 10 : 14 }, (_, i) => <tr key={i}><td colSpan={7}><Skeleton h={22} /></td></tr>) : rows.map((x) => (
             <tr key={x.id} className="clickable" onClick={() => { location.hash = href({ page: 'token', symbol: x.symbol }); }} data-testid="token-row" data-symbol={x.symbol}>
               <td className="muted col-rank">{x.rank}</td>
-              <td className="col-token"><div className="tok"><TokenIcon id={x.id} symbol={x.symbol} size={compact ? 24 : 28} /><div><b>{x.symbol}</b> <Verified title={t('已验证', 'Verified')} />{!compact ? <div className="muted small ellipsis">{x.name}</div> : null}</div></div></td>
+              <td className="col-token"><div className="tok"><TokenIcon id={x.id} symbol={x.symbol} size={compact ? 24 : 28} /><div><b>{x.symbol}</b> <Verified title={t('已验证', 'Verified')} />{!compact ? <div className="muted small ellipsis">{listedAssetName(x.symbol, x.name)}</div> : null}</div></div></td>
               <td className="r col-price"><div>{fmtUsd(x.priceUsd)}</div>{!compact ? <div className="muted small">{x.id === '1.3.0' ? '' : `${fmtPrice(x.priceBts)} BTS`}</div> : null}</td>
               <td className="r col-change"><Pct v={x.change24h} /></td>
               {!compact ? <td className="r col-vol">{usd(x.volume24hBts)}</td> : null}
@@ -82,19 +83,19 @@ export function TokensPage() {
   const t = useT();
   const m = useMarket();
   const [q, setQ] = useState('');
-  const list = m.tokens.filter((x) => !q || x.symbol.includes(q.toUpperCase()) || x.name.toUpperCase().includes(q.toUpperCase()));
+  const list = m.tokens.filter((x) => !q || x.symbol.includes(q.toUpperCase()) || listedAssetName(x.symbol, x.name).toUpperCase().includes(q.toUpperCase()) || x.name.toUpperCase().includes(q.toUpperCase()));
   return (
     <div className="page" data-testid="tokens-page">
       <div className="page-head">
         <div>
           <h1>{t('代币', 'Tokens')}</h1>
-          <p className="muted">{t('白名单资产,按流动池 TVL 与近 7 天成交量排序。价格来自 BitShares 主网订单簿和流动池。', 'Whitelisted assets ranked by pool TVL and 7-day volume. Prices from BitShares mainnet order books and pools.')}</p>
+          <p className="muted">{t('已验证资产，按流动池 TVL 与近 7 天成交量排序。价格来自 BitShares 主网订单簿和流动池。', 'Verified assets ranked by pool TVL and 7-day volume. Prices come from BitShares mainnet order books and pools.')}</p>
         </div>
         <div className="filter"><Icon name="search" size={15} /><input placeholder={t('筛选', 'Filter')} value={q} onChange={(e) => setQ(e.target.value)} data-testid="tokens-filter" /></div>
       </div>
       <div className="m-only"><TokenList tokens={list} testid="m-tokens-list" /></div>
       <section className="panel desk-only"><TokenTable tokens={list} /></section>
-      <p className="muted small">{t('想把资产加入白名单?', 'Want an asset listed?')} <a href="https://github.com/CubWallet/cubwallet-extension/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">{t('提交申请', 'Submit a request')}</a></p>
+      <p className="muted small">{t('想把资产加入已验证列表？', 'Want an asset verified?')} <a href="https://github.com/CubWallet/cubwallet-extension/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">{t('提交申请', 'Submit a request')}</a></p>
     </div>
   );
 }

@@ -10,6 +10,8 @@ import { Sparkline } from '../components/Chart';
 import { Icon, Panel, Pct, Skeleton, Tabs, TokenIcon, Verified } from '../components/ui';
 import { TokenList, TokenTable, useSparkFor } from './Tokens';
 import { formatAmount } from '../../../../src/lib/amount';
+import { formatTradeError } from '../lib/errors';
+import { listedAssetName } from '../lib/swap-picker';
 
 function NodeForm({ idPrefix = '' }: { idPrefix?: string }) {
   const t = useT();
@@ -21,15 +23,15 @@ function NodeForm({ idPrefix = '' }: { idPrefix?: string }) {
     <form className="node-form" data-testid={`${idPrefix}trade-node-form`} onSubmit={(e) => {
       e.preventDefault();
       try { m.setCustomNode(draft); setErr(''); setDraft(draft.trim()); }
-      catch (ex) { setErr((ex as Error).message); }
+      catch (ex) { setErr(formatTradeError(ex, t)); }
     }}>
-      <label className="muted small" htmlFor={inputId}>{t('自定义 RPC(可填本机节点)', 'Custom RPC (local node allowed)')}</label>
+      <label className="muted small" htmlFor={inputId}>{t('自定义节点（可以填本机地址）', 'Custom node (this computer is allowed)')}</label>
       <div className="node-form-row">
         <input id={inputId} data-testid={inputId} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="ws://127.0.0.1:8090" spellCheck={false} />
         <button type="submit" data-testid={`${idPrefix}trade-node-save`}>{t('使用', 'Use')}</button>
         {m.customNode ? <button type="button" data-testid={`${idPrefix}trade-node-clear`} onClick={() => { m.setCustomNode(''); setDraft(''); setErr(''); }}>{t('默认', 'Default')}</button> : null}
       </div>
-      <div className="muted small">{t('公共节点须为 wss://;本机可用 ws:// 或 http://。本地节点不可用时会改连公共节点。', 'Public nodes must be wss://; this machine may use ws:// or http://. If the local node is down, a public node is used.')}</div>
+      <div className="muted small">{t('公共节点请使用 wss://；本机可以使用 ws:// 或 http://。本地节点不可用时，会改连公共节点。', 'Public nodes use wss://. This computer can use ws:// or http://. If the local node is down, a public node is used.')}</div>
       {err ? <div className="down small" data-testid={`${idPrefix}trade-node-error`}>{err}</div> : null}
     </form>
   );
@@ -50,11 +52,11 @@ export function AccountCard() {
         {w.account && pf.inOrders > 0 ? <div className="muted small">{t('挂单中', 'In orders')} {fmtUsd(pf.inOrders)}</div> : null}
       </Panel>
       <Panel className="positions">
-        <Tabs value={tab} onChange={setTab} testid="left-tabs" items={[{ id: 'holdings', label: t('持仓', 'Holdings') }, { id: 'orders', label: `${t('挂单', 'Orders')}${w.account ? ` (${w.orders.length})` : ''}` }]} />
+        <Tabs value={tab} onChange={setTab} testid="left-tabs" items={[{ id: 'holdings', label: t('持仓', 'Holdings') }, { id: 'orders', label: `${t('挂单', 'Orders')}${w.account ? t(`（${w.orders.length}）`, ` (${w.orders.length})`) : ''}` }]} />
         {!w.account ? (
           <div className="empty-state" data-testid="no-wallet">
             <img src={`${import.meta.env.BASE_URL}logo.png`} width={56} height={56} alt="" />
-            <p className="muted">{w.status === 'none' ? t('未检测到小熊钱包', 'No CubWallet detected') : t('连接钱包开始交易', 'Connect your wallet to trade')}</p>
+            <p className="muted">{w.status === 'none' ? t('未检测到小熊钱包', 'CubWallet was not detected') : t('连接钱包开始交易', 'Connect your wallet to trade')}</p>
             <ConnectButton />
           </div>
         ) : tab === 'holdings' ? (
@@ -100,22 +102,22 @@ export function DiscoverPage() {
           : mTab === 'gainers' ? <TokenList tokens={gainers} metric="price" testid="m-gainers-list" />
           : <TokenList tokens={m.tokens} metric="price" testid="m-discover-tokens" />}
         <Panel title={t('网络', 'Network')} className="net-card m-net-card">
-          <div className="mini-row small"><span className={`dot ${m.connected ? 'ok' : ''}`} /><span className="grow">BitShares {t('主网', 'mainnet')}</span></div>
+          <div className="mini-row small"><span className={`dot ${m.connected ? 'ok' : ''}`} /><span className="grow">BitShares {t('主网', 'Mainnet')}</span></div>
           <div className="muted small ellipsis" data-testid="m-node">{m.node || '—'}</div>
           <NodeForm idPrefix="m-" />
         </Panel>
       </div>
       <div className="discover-grid desk-only">
         <AccountCard />
-        <Panel className="col-trending" testid="trending" title={<><Icon name="bolt" size={15} /> {t('热门', 'Trending')}</>} right={<span className="muted small">{t('按 24h 成交量', 'by 24h volume')}</span>}>
+        <Panel className="col-trending" testid="trending" title={<><Icon name="bolt" size={15} /> {t('热门', 'Trending')}</>} right={<span className="muted small">{t('按 24h 成交量', 'By 24h volume')}</span>}>
           <div className="trend-list">
             {!m.ready ? Array.from({ length: 8 }, (_, i) => <div key={i} className="trend-card"><Skeleton h={44} /></div>) : trending.map((x) => (
               <a key={x.id} className="trend-card" href={href({ page: 'token', symbol: x.symbol })} data-testid="trend-card">
                 <TokenIcon id={x.id} symbol={x.symbol} size={40} />
                 <div className="grow">
                   <div><b>{x.symbol}</b> <Verified title={t('已验证', 'Verified')} /></div>
-                  <div className="muted small ellipsis">{x.name}</div>
-                  <div className="small tc-stats"><span className="muted">{t('量', 'VOL')}</span> {usd(x.volume24hBts)} <span className="muted">TVL</span> {usd(x.tvlBts)}</div>
+                  <div className="muted small ellipsis">{listedAssetName(x.symbol, x.name)}</div>
+                  <div className="small tc-stats"><span className="muted">{t('量', 'Vol')}</span> {usd(x.volume24hBts)} <span className="muted">TVL</span> {usd(x.tvlBts)}</div>
                 </div>
                 <div className="r">
                   <Sparkline values={spark(x.id)} w={72} h={24} />
@@ -141,12 +143,12 @@ export function DiscoverPage() {
           <a className="panel perps-teaser" href="#/perps" data-testid="perps-teaser">
             <div className="pt-badge">{t('即将推出', 'Coming soon')}</div>
             <h3>{t('BTS 永续合约', 'BTS Perpetuals')}</h3>
-            <p className="muted small">{t('杠杆做多做空,链上结算。', 'Long or short with leverage, settled on chain.')}</p>
+            <p className="muted small">{t('杠杆做多做空，链上结算。', 'Long or short with leverage, settled on chain.')}</p>
             <div className="pt-chart"><svg viewBox="0 0 200 60" preserveAspectRatio="none"><path d="M0 45 L20 40 L40 44 L60 30 L80 34 L100 20 L120 26 L140 14 L160 18 L180 8 L200 12" fill="none" stroke="currentColor" strokeWidth="2" /></svg></div>
             <span className="small">{t('了解更多 →', 'Learn more →')}</span>
           </a>
           <Panel title={t('网络', 'Network')} className="net-card">
-            <div className="mini-row small"><span className={`dot ${m.connected ? 'ok' : ''}`} /><span className="grow">BitShares {t('主网', 'mainnet')}</span></div>
+            <div className="mini-row small"><span className={`dot ${m.connected ? 'ok' : ''}`} /><span className="grow">BitShares {t('主网', 'Mainnet')}</span></div>
             <div className="muted small ellipsis" data-testid="node">{m.node || '—'}</div>
             <div className="muted small">{m.updatedAt ? `${t('更新于', 'Updated')} ${new Date(m.updatedAt).toLocaleTimeString()}` : ''}</div>
             <NodeForm />

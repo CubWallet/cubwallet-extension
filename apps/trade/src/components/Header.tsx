@@ -5,6 +5,8 @@ import { useMarket, WHITELIST, wlById } from '../lib/data';
 import { lookalikeOf } from '../../../../src/lib/whitelist';
 import { useWallet } from '../lib/wallet-ctx';
 import { fmtPrice, fmtUsd } from '../lib/market';
+import { listedAssetName } from '../lib/swap-picker';
+import { formatTradeError } from '../lib/errors';
 import { Icon, TokenIcon, Verified, explorer } from './ui';
 import { InstallGuideDialog } from './InstallGuide';
 
@@ -114,7 +116,7 @@ function Search({ forceOpen, onClose }: { forceOpen?: boolean; onClose?: () => v
   const results = useMemo(() => {
     const s = q.trim().toUpperCase();
     if (!s) return m.tokens.slice(0, 8);
-    return m.tokens.filter((x) => x.symbol.includes(s) || x.name.toUpperCase().includes(s) || x.id === s.toLowerCase()).slice(0, 10);
+    return m.tokens.filter((x) => x.symbol.includes(s) || listedAssetName(x.symbol, x.name).toUpperCase().includes(s) || x.name.toUpperCase().includes(s) || x.id === s.toLowerCase()).slice(0, 10);
   }, [q, m.tokens]);
   const go = (sym: string) => { holdOpen.current = false; location.hash = href({ page: 'token', symbol: sym }); setOpen(false); setQ(''); setPending(null); setLookupErr(''); ref.current?.blur(); onClose?.(); };
   const openUnverified = async (sym: string) => {
@@ -129,7 +131,7 @@ function Search({ forceOpen, onClose }: { forceOpen?: boolean; onClose?: () => v
       const lookalike = lookalikeOf(a.symbol, WHITELIST.map((w) => ({ id: w.id, symbol: w.symbol })), a.id);
       setPending({ symbol: a.symbol, id: a.id, issuer: a.issuer, lookalike });
     } catch (e) {
-      setLookupErr((e as Error).message);
+      setLookupErr(formatTradeError(e, t));
     }
   };
   const s = q.trim().toUpperCase();
@@ -145,15 +147,15 @@ function Search({ forceOpen, onClose }: { forceOpen?: boolean; onClose?: () => v
           {results.map((x) => (
             <button key={x.id} className="search-row" onMouseDown={() => go(x.symbol)}>
               <TokenIcon id={x.id} symbol={x.symbol} size={26} />
-              <span className="grow"><b>{x.symbol}</b> <Verified title={t('已验证', 'Verified')} /><br /><span className="muted small">{x.name}</span></span>
+              <span className="grow"><b>{x.symbol}</b> <Verified title={t('已验证', 'Verified')} /><br /><span className="muted small">{listedAssetName(x.symbol, x.name)}</span></span>
               <span className="right"><span>{fmtUsd(x.priceUsd)}</span><br /><span className="muted small">{fmtPrice(x.priceBts)} BTS</span></span>
             </button>
           ))}
           {s && !results.length && !pending ? <button className="search-row" onMouseDown={() => void openUnverified(s)} data-testid="search-unverified"><span className="grow">{t('打开未验证资产', 'Open unverified asset')} <b>{s}</b></span></button> : null}
           {pending ? (
             <div className="search-unverified-confirm" data-testid="search-unverified-confirm">
-              <div className="warn-box small">{t(`未验证资产 ${pending.symbol}。资产 ID ${pending.id},发行人 ${pending.issuer}。`, `Unverified asset ${pending.symbol}. Asset id ${pending.id}, issuer ${pending.issuer}.`)}</div>
-              {pending.lookalike ? <div className="err-box small">{t(`符号与已验证资产 ${pending.lookalike} 相似,可能是仿冒。`, `Symbol looks like verified asset ${pending.lookalike} and may be an imitation.`)}</div> : null}
+              <div className="warn-box small">{t(`未验证资产 ${pending.symbol}。资产 ID ${pending.id}，发行人 ${pending.issuer}。`, `Unverified asset ${pending.symbol}. Asset ID ${pending.id}, issuer ${pending.issuer}.`)}</div>
+              {pending.lookalike ? <div className="err-box small">{t(`符号与已验证资产 ${pending.lookalike} 相似，可能是仿冒。`, `Symbol looks like verified asset ${pending.lookalike} and may be an imitation.`)}</div> : null}
               <button className="search-row" onMouseDown={() => go(pending.id)} data-testid="search-unverified-open"><span className="grow">{t('确认打开', 'Open anyway')} <b>{pending.id}</b></span></button>
             </div>
           ) : null}
@@ -191,12 +193,12 @@ export function ConnectButton({ big }: { big?: boolean }) {
       {menu ? (
         <div className="acct-menu" onMouseLeave={() => setMenu(false)} data-testid="account-menu">
           <div className="muted small">{w.account.id}</div>
-          {w.networkUnknown ? <div className="warn-box small">{t('无法读取钱包网络,请重新检测', 'Could not read the wallet network; please re-detect')}</div> : null}
-          {w.wrongNetwork ? <div className="warn-box small">{t(`钱包当前在 ${w.wrongNetwork},请切换到主网`, `Wallet is on ${w.wrongNetwork}; switch to mainnet`)}</div> : null}
-          <a href="#/portfolio" onClick={() => setMenu(false)}><Icon name="layers" />{t('我的资产', 'Portfolio')}</a>
+          {w.networkUnknown ? <div className="warn-box small">{t('无法确认钱包网络，请重新检测', 'Could not confirm the wallet network. Please re-detect.')}</div> : null}
+          {w.wrongNetwork ? <div className="warn-box small">{t(`钱包当前在 ${w.wrongNetwork}，请切换到主网`, `The wallet is on ${w.wrongNetwork}. Switch to mainnet.`)}</div> : null}
+          <a href="#/portfolio" onClick={() => setMenu(false)}><Icon name="layers" />{t('资产', 'Portfolio')}</a>
           <button onClick={() => { void navigator.clipboard?.writeText(w.account!.name); setMenu(false); }}><Icon name="copy" />{t('复制账户名', 'Copy account name')}</button>
-          <a href={explorer('account', w.account.name)} target="_blank" rel="noreferrer"><Icon name="external" />{t('在区块浏览器查看', 'View in explorer')}</a>
-          <button onClick={() => { w.disconnect(); setMenu(false); }} data-testid="disconnect"><Icon name="logout" />{t('断开(本页面)', 'Disconnect (this page)')}</button>
+          <a href={explorer('account', w.account.name)} target="_blank" rel="noreferrer"><Icon name="external" />{t('在区块浏览器查看', 'View in the block explorer')}</a>
+          <button onClick={() => { w.disconnect(); setMenu(false); }} data-testid="disconnect"><Icon name="logout" />{t('断开（本页面）', 'Disconnect (this page)')}</button>
         </div>
       ) : null}
     </div>

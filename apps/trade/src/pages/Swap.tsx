@@ -3,6 +3,7 @@ import { useT } from '../lib/i18n';
 import { useMarket, type ChainAsset } from '../lib/data';
 import { SwapForm } from '../components/SwapForm';
 import { Icon } from '../components/ui';
+import { formatTradeError } from '../lib/errors';
 
 export function SwapPage({ pay, recv }: { pay?: string; recv?: string }) {
   const t = useT();
@@ -25,7 +26,7 @@ export function SwapPage({ pay, recv }: { pay?: string; recv?: string }) {
         return;
       }
       setPair({ pay: payAsset, recv: recvAsset });
-    }, (e) => { if (alive) setErr(e instanceof Error ? e.message : String(e)); });
+    }, (e) => { if (alive) setErr(formatTradeError(e, t)); });
     return () => { alive = false; };
   }, [pay, recv]);
 

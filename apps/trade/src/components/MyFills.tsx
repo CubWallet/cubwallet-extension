@@ -9,6 +9,7 @@ import { fmtPrice } from '../lib/market';
 import { fetchHistory } from '../../../../src/lib/history';
 import { formatAmount } from '../../../../src/lib/amount';
 import { Icon, explorer } from './ui';
+import { formatTradeError } from '../lib/errors';
 
 /** Connected account's fills and pool swaps in this market, next to recent trades. */
 export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset }) {
@@ -80,7 +81,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
         setLimitNote(page.capped ? (page.rows.length ? 'more' : 'empty') : 'none');
       }
     } catch (e) {
-      if (g === gen.current) setErr(e instanceof Error ? e.message : String(e));
+      if (g === gen.current) setErr(formatTradeError(e, t));
     } finally {
       if (g === gen.current) setPhase('idle');
     }
@@ -105,8 +106,8 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
   const sideLabel = (side: 'buy' | 'sell') => (side === 'buy' ? t('买', 'Buy') : t('卖', 'Sell'));
   const roleLabel = (row: MarketFill) => {
     if (row.kind === 'swap') return t('流动池', 'Pool');
-    if (row.role === 'maker') return t('挂单方', 'Maker');
-    if (row.role === 'taker') return t('吃单方', 'Taker');
+    if (row.role === 'maker') return t('挂单成交', 'Filled from your order');
+    if (row.role === 'taker') return t('主动成交', 'You took the order');
     return '';
   };
 
@@ -137,11 +138,11 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
               <div><dt>{t('成交额', 'Total')}</dt><dd>{show(r.total)}</dd></div>
               {r.kind === 'swap' ? (
                 <>
-                  <div className="fill-fee-row"><dt>{t('池手续费', 'Pool fee')}</dt><dd>{r.poolFee ? show(r.poolFee) : '—'}</dd></div>
+                  <div className="fill-fee-row"><dt>{t('流动池手续费', 'Pool fee')}</dt><dd>{r.poolFee ? show(r.poolFee) : '—'}</dd></div>
                   <div className="fill-fee-row"><dt>{t('网络手续费', 'Network fee')}</dt><dd>{r.networkFee ? show(r.networkFee) : '—'}</dd></div>
                 </>
               ) : (
-                <div className="fill-fee-row"><dt title={t('链上成交手续费', 'On-chain fill fee')}>{t('手续费', 'Fee')}</dt><dd>{show(r.fee)}</dd></div>
+                <div className="fill-fee-row"><dt>{t('成交手续费', 'Fill fee')}</dt><dd>{show(r.fee)}</dd></div>
               )}
             </dl>
           </article>
@@ -150,7 +151,7 @@ export function MyFills({ token, quote }: { token: ChainAsset; quote: ChainAsset
       {phase === 'idle' && !rows.length && !err && limitNote === 'none' && next == null ? <div className="empty-state small muted fill-phrase" data-testid="fills-empty">{t('此市场还没有你的成交', 'No fills in this market yet')}</div> : null}
       {phase === 'idle' && limitNote === 'stopped' ? <div className="fill-note empty-state small muted" data-testid="fills-stopped"><p>{t('已停止查找。', 'Search stopped.')}</p><p>{t(`已查找 ${stoppedPages} 页。`, `Searched ${stoppedPages} pages.`)}</p><p>{t('可以继续查找。', 'You can continue.')}</p></div> : null}
       {phase === 'idle' && limitNote === 'more' ? <div className="fill-note empty-state small muted" data-testid="fills-capped"><p>{t('已达到本次查找上限，', 'This search hit its limit.')}</p><p>{t('后面可能还有更早的成交。', 'Earlier fills may still be there.')}</p><p>{t('可以继续查找。', 'You can keep searching.')}</p></div> : null}
-      {phase === 'idle' && limitNote === 'empty' ? <div className="fill-note empty-state small muted" data-testid="fills-capped"><p>{t('已达到本次查找上限，', 'This search hit its limit.')}</p><p>{t('还没有此市场的成交。', 'No fill in this market yet.')}</p><p>{t('可以继续查找。', 'You can keep searching.')}</p></div> : null}
+      {phase === 'idle' && limitNote === 'empty' ? <div className="fill-note empty-state small muted" data-testid="fills-capped"><p>{t('已达到本次查找上限，', 'This search hit its limit.')}</p><p>{t('还没有此市场的成交。', 'No fills in this market yet.')}</p><p>{t('可以继续查找。', 'You can keep searching.')}</p></div> : null}
       {err ? <div className="empty-state small down">{err}</div> : null}
       <div className="activity-foot">
         {phase !== 'idle' ? <span className="fills-search"><span className="muted small fills-status" data-testid="fills-status">{phase === 'search' ? <>

@@ -134,17 +134,17 @@ export function TransferDialog({ holdings, assetId, onClose }: { holdings: Holdi
           </div>
           {amtErr ? <span className="field-err" data-testid="transfer-amount-err">{amtErr}</span> : null}
           <label className="field">
-            <span className="muted small">{t('备注(可选)', 'Memo (optional)')}</span>
+            <span className="muted small">{t('备注（可选）', 'Memo (optional)')}</span>
             <textarea value={memo} onChange={(e) => setMemo(e.target.value)} rows={2} maxLength={MAX_MEMO} placeholder={t('钱包会用你的备注密钥加密', 'Encrypted by the wallet with your memo key')} data-testid="transfer-memo" />
           </label>
           <dl className="kv small">
-            <dt>{t('预估手续费', 'Est. fee')}</dt><dd data-testid="transfer-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
+            <dt>{t('预估网络手续费', 'Est. network fee')}</dt><dd data-testid="transfer-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
           </dl>
           {submitErr ? <div className="err-box small" data-testid="transfer-error">{submitErr}</div> : null}
           <button type="submit" className="cta buy" disabled={busy || !check.ok} data-testid="transfer-submit">
             {busy ? t('等待钱包确认…', 'Waiting for wallet…') : t('转账', 'Transfer')}
           </button>
-          <p className="muted fine">{t('网页不接触私钥。点击后小熊钱包会弹出确认窗口,签名和广播都在钱包中完成。', 'This page never sees your keys. CubWallet opens its own confirmation; signing and broadcasting happen in the wallet.')}</p>
+          <p className="muted fine">{t('网页不接触私钥。点击后小熊钱包会弹出确认窗口，签名和提交都在钱包中完成。', 'This page never sees your keys. CubWallet opens its own confirmation. Signing and submitting happen in the wallet.')}</p>
         </div>
       </form>
     </div>
