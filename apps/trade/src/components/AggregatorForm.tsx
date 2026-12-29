@@ -14,23 +14,24 @@ import { ConnectButton } from './Header';
 import { Icon, TokenIcon, explorer, useToast } from './ui';
 import { createSubmitLock } from '../lib/submit-lock';
 
-type Side = 'buy' | 'sell';
+const FALLBACK_PAY: AggregatorAsset = { id: '1.3.0', symbol: 'BTS', precision: 5 };
+const FALLBACK_RECV: AggregatorAsset = { id: '1.3.113', symbol: 'CNY', precision: 4 };
 
 function asLite(a: ChainAsset | AggregatorAsset): AggregatorAsset {
   return { id: a.id, symbol: a.symbol, precision: a.precision };
 }
 
-export function AggregatorForm({ token, quote, side, submitBlocked }: { token: ChainAsset; quote: ChainAsset; side: Side; submitBlocked?: string | null }) {
+export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: ChainAsset | null; recvAsset?: ChainAsset | null; submitBlocked?: string | null }) {
   const t = useT();
   const { lang } = useLang();
   const w = useWallet();
   const toast = useToast();
-  const defaultIn = side === 'buy' ? quote : token;
-  const defaultOut = side === 'buy' ? token : quote;
+  const defaultIn = payAsset ? asLite(payAsset) : FALLBACK_PAY;
+  const defaultOut = recvAsset ? asLite(recvAsset) : FALLBACK_RECV;
   const [assets, setAssets] = useState<AggregatorAsset[]>([]);
   const [assetErr, setAssetErr] = useState('');
-  const [pay, setPay] = useState<AggregatorAsset>(() => asLite(defaultIn));
-  const [recv, setRecv] = useState<AggregatorAsset>(() => asLite(defaultOut));
+  const [pay, setPay] = useState<AggregatorAsset>(() => defaultIn);
+  const [recv, setRecv] = useState<AggregatorAsset>(() => defaultOut);
   const [amount, setAmount] = useState('');
   const [slip, setSlip] = useState(50);
   const [custom, setCustom] = useState('');
@@ -47,13 +48,13 @@ export function AggregatorForm({ token, quote, side, submitBlocked }: { token: C
   const gen = useRef(0);
 
   useEffect(() => {
-    setPay(asLite(side === 'buy' ? quote : token));
-    setRecv(asLite(side === 'buy' ? token : quote));
+    setPay(payAsset ? asLite(payAsset) : FALLBACK_PAY);
+    setRecv(recvAsset ? asLite(recvAsset) : FALLBACK_RECV);
     setAmount('');
     setQuoteData(null);
     setQuoteErr('');
     setJsonText('');
-  }, [side, token.id, quote.id]);
+  }, [payAsset?.id, recvAsset?.id]);
 
   useEffect(() => {
     let alive = true;
@@ -189,7 +190,7 @@ export function AggregatorForm({ token, quote, side, submitBlocked }: { token: C
         </div>
       ) : null}
       {!w.account ? <ConnectButton big /> : (
-        <button className={`cta ${side}`} disabled={busy || !quoteData || !!quoteErr || w.signBlocked || !!submitBlocked} onClick={() => void submit()} data-testid="agg-submit">
+        <button className="cta buy" disabled={busy || !quoteData || !!quoteErr || w.signBlocked || !!submitBlocked} onClick={() => void submit()} data-testid="agg-submit">
           {w.networkUnknown ? t('无法确认钱包网络,请重新检测', 'Wallet network unknown; re-detect') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : submitBlocked ? submitBlocked : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : t('聚合兑换', 'Aggregator swap')}
         </button>
       )}

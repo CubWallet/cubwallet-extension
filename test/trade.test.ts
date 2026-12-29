@@ -164,6 +164,9 @@ describe('trade: routes and wallet operations', () => {
     expect(parseRoute('#/')).toEqual({ page: 'discover' });
     expect(parseRoute('#/token/defi?quote=xbtsx.usdt')).toEqual({ page: 'token', symbol: 'DEFI', quote: 'XBTSX.USDT' });
     expect(parseRoute('#/perps')).toEqual({ page: 'perps' });
+    expect(parseRoute('#/aggregator')).toEqual({ page: 'aggregator', pay: undefined, recv: undefined });
+    expect(parseRoute('#/aggregator?pay=bts&recv=cny')).toEqual({ page: 'aggregator', pay: 'BTS', recv: 'CNY' });
+    expect(href({ page: 'aggregator', pay: 'BTS', recv: 'CNY' })).toBe('#/aggregator?pay=BTS&recv=CNY');
     expect(href({ page: 'token', symbol: 'IOB.XRP' })).toBe('#/token/IOB.XRP');
   });
   it('builds unsigned ops for the extension (no fee: wallet fills it; no keys in the page)', () => {

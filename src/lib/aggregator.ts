@@ -175,6 +175,26 @@ export function aggregatorGainPositive(quote: AggregatorQuote): boolean {
   try { return BigInt(quote.aggregation_gain || '0') > 0n; } catch { return false; }
 }
 
+/** Pick the route with the larger expected receive amount. Ties keep the pool swap. */
+export function preferSwapSource(poolOut: string | null | undefined, aggOut: string | null | undefined): 'pool' | 'aggregator' | null {
+  const pool = rawAmount(poolOut);
+  const agg = rawAmount(aggOut);
+  if (pool == null && agg == null) return null;
+  if (pool == null) return 'aggregator';
+  if (agg == null) return 'pool';
+  return agg > pool ? 'aggregator' : 'pool';
+}
+
+function rawAmount(v: string | null | undefined): bigint | null {
+  if (v == null || v === '') return null;
+  try {
+    const n = BigInt(v);
+    return n > 0n ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 export function classifyAggregatorFailure(err: unknown, status?: number): { zh: string; en: string } {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   if (status === 429 || /429|rate.?limit|too many|限流/i.test(raw)) {

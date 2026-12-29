@@ -67,7 +67,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const [side, setSide] = useState<'book' | 'trades' | 'mine'>('book');
   const [mView, setMView] = useState<'book' | 'trades' | 'mine' | 'trade' | 'orders' | 'pools' | 'about'>('book');
   const [bottom, setBottom] = useState<'orders' | 'pools' | 'about'>('orders');
-  const [mode, setMode] = useState<'swap' | 'limit' | 'agg'>('swap');
+  const [mode, setMode] = useState<'swap' | 'limit'>('swap');
   const [picked, setPicked] = useState<{ v: number; amount: string; n: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -341,6 +341,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
 
         <div className="col-trade">
           <TradePanel token={token} quote={quote} poolIds={poolIds} book={{ bid: bids[0]?.price, ask: asks[0]?.price }} last={last} poolPrice={poolPrice} pickedPrice={picked} mode={mode} setMode={setMode} submitBlocked={lookalikeHit && !lookalikeAck ? t('请先确认仿冒风险', 'Confirm the lookalike warning first') : null} />
+          <p className="fine muted"><a href={href({ page: 'aggregator', pay: quote.symbol, recv: token.symbol })} data-testid="token-agg-link">{t('用当前交易对打开聚合闪兑', 'Open aggregator swap for this pair')}</a></p>
           {w.account ? (
             <Panel className="mini-bal" testid="mini-balances" title={t('你的余额', 'Your balances')}>
               {[token, quote].map((a) => <div key={a.id} className="mini-row"><TokenIcon id={a.id} symbol={a.symbol} size={20} /><span className="grow">{a.symbol}</span><b>{formatAmount(w.balanceOf(a.id), a.precision)}</b></div>)}

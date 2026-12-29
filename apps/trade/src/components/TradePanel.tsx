@@ -18,14 +18,13 @@ import { findBestTradeRoute, twoHopSellWithinHop1Min, type TradeRoute } from '..
 import { formatTradeError } from '../lib/errors';
 import { ConnectButton } from './Header';
 import { Icon, Tabs, TokenIcon, explorer, useToast } from './ui';
-import { AggregatorForm } from './AggregatorForm';
 
 type Side = 'buy' | 'sell';
 export interface PanelProps {
   token: ChainAsset; quote: ChainAsset; poolIds: string[];
   book: { bid?: number; ask?: number } ; last?: number | null; poolPrice?: number | null;
   pickedPrice?: { v: number; amount: string; n: number } | null;
-  mode: 'swap' | 'limit' | 'agg'; setMode: (m: 'swap' | 'limit' | 'agg') => void;
+  mode: 'swap' | 'limit'; setMode: (m: 'swap' | 'limit') => void;
   submitBlocked?: string | null;
 }
 
@@ -91,12 +90,12 @@ export function TradePanel(p: PanelProps) {
   const [side, setSide] = useState<Side>('buy');
   return (
     <section className="panel trade-panel" data-testid="trade-panel">
-      <Tabs value={p.mode} onChange={p.setMode} testid="trade-mode" className="trade-mode" items={[{ id: 'swap', label: t('兑换', 'Swap') }, { id: 'agg', label: t('聚合', 'Aggregator') }, { id: 'limit', label: t('限价', 'Limit') }]} />
+      <Tabs value={p.mode} onChange={p.setMode} testid="trade-mode" className="trade-mode" items={[{ id: 'swap', label: t('兑换', 'Swap') }, { id: 'limit', label: t('限价', 'Limit') }]} />
       <div className="side-toggle" data-testid="side-toggle">
         <button className={side === 'buy' ? 'on buy' : ''} onClick={() => setSide('buy')} data-testid="side-buy">{t('买入', 'Buy')} {p.token.symbol}</button>
         <button className={side === 'sell' ? 'on sell' : ''} onClick={() => setSide('sell')} data-testid="side-sell">{t('卖出', 'Sell')} {p.token.symbol}</button>
       </div>
-      {p.mode === 'swap' ? <SwapForm {...p} side={side} /> : p.mode === 'agg' ? <AggregatorForm token={p.token} quote={p.quote} side={side} submitBlocked={p.submitBlocked} /> : <LimitForm {...p} side={side} />}
+      {p.mode === 'swap' ? <SwapForm {...p} side={side} /> : <LimitForm {...p} side={side} />}
     </section>
   );
 }

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AGGREGATOR_QUOTE_DEBOUNCE_MS, aggregatorFailure, aggregatorQuoteBody, assertAggregatorOperations,
-  classifyAggregatorFailure, fetchAggregatorQuote, formatAggregatorRoute,
+  classifyAggregatorFailure, fetchAggregatorQuote, formatAggregatorRoute, preferSwapSource,
   type AggregatorQuote,
 } from '../src/lib/aggregator';
 import { shownError } from '../src/lib/amount';
@@ -49,6 +49,11 @@ describe('aggregator quote params and routes', () => {
     expect(() => aggregatorQuoteBody({ assetIn: '1.3.0', assetOut: '1.3.0', amountIn: '1', slippageBps: 50, maxHops: 3, split: true })).toThrow(/相同资产/);
     expect(() => aggregatorQuoteBody({ assetIn: '1.3.0', assetOut: '1.3.113', amountIn: '0', slippageBps: 50, maxHops: 3, split: true })).toThrow(/大于 0/);
     expect(AGGREGATOR_QUOTE_DEBOUNCE_MS).toBeGreaterThanOrEqual(400);
+    expect(preferSwapSource('100', '120')).toBe('aggregator');
+    expect(preferSwapSource('120', '100')).toBe('pool');
+    expect(preferSwapSource('100', '100')).toBe('pool');
+    expect(preferSwapSource(null, '5')).toBe('aggregator');
+    expect(preferSwapSource('5', null)).toBe('pool');
   });
 
   it('formats pool and order-book hops in Chinese and English', () => {
@@ -151,19 +156,32 @@ describe('aggregator confirm display and entry points', () => {
   it('adds aggregator entries without changing host permissions, and keeps quote debounce', () => {
     const panel = read('apps/trade/src/components/TradePanel.tsx');
     const form = read('apps/trade/src/components/AggregatorForm.tsx');
+    const header = read('apps/trade/src/components/Header.tsx');
+    const app = read('apps/trade/src/App.tsx');
     const swap = read('src/ui/swap.tsx');
-    const ext = read('src/ui/aggregator-swap.tsx');
+    const ext = read('src/ui/swap-aggregator.tsx');
     const html = read('apps/trade/index.html');
     const manifest = JSON.parse(read('static/manifest.json'));
-    expect(panel).toContain("id: 'agg'");
-    expect(panel).toContain("t('聚合', 'Aggregator')");
+    expect(panel).not.toContain("id: 'agg'");
+    expect(panel).toContain("id: 'swap'");
+    expect(panel).toContain("id: 'limit'");
     expect(panel).toContain('<SwapForm');
     expect(panel).toContain('<LimitForm');
+    expect(header).toContain("id: 'aggregator'");
+    expect(header.indexOf("id: 'discover'")).toBeLessThan(header.indexOf("id: 'aggregator'"));
+    expect(header.indexOf("id: 'aggregator'")).toBeLessThan(header.indexOf("id: 'tokens'"));
+    expect(header).toContain('m-nav-');
+    expect(app).toContain('AggregatorPage');
     expect(form).toContain('AGGREGATOR_QUOTE_DEBOUNCE_MS');
     expect(form).toContain('assertAggregatorOperations');
     expect(form).toContain('agg-service-fee');
-    expect(swap).toContain('swap-tab-agg');
-    expect(swap).toContain('AggregatorSwapForm');
+    expect(swap).not.toContain('swap-tab-agg');
+    expect(swap).toContain('swap-tab-orders');
+    expect(swap).toContain('preferSwapSource');
+    expect(swap).toContain('swap-source-agg');
+    expect(swap).toContain('swap-source-pool');
+    expect(swap).toContain('swap-agg-split');
+    expect(swap).not.toContain('className="ack" data-testid="swap-agg-split"');
     expect(ext).toContain('previewAggregatorSwap');
     expect(ext).toContain('executeAggregatorSwap');
     expect(form).toContain('shownError');
