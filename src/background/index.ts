@@ -41,6 +41,7 @@ import { extractOwnerKeys, mergeOwnerData, removeOwnerFromData, createOwnerRecor
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
+import { assertAggregatorOperations, fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote, type AggregatorCheck } from '../lib/aggregator';
 import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
 import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, getHomeAlertsPreferCache, openAlertNotification, publishPendingApprovalCount, runAlertScan } from './alerts';
@@ -2500,6 +2501,101 @@ async function executeWalletOps(req: Extract<UiRequest, { type: 'executeWalletOp
   return { txid };
 }
 
+function aggregatorCheckOf(req: { accountId: string; assetIn: string; assetOut: string; serviceFeeAmount: string; serviceFeeAsset: string; serviceFeeTo?: string }): AggregatorCheck {
+  return {
+    accountId: req.accountId,
+    assetIn: req.assetIn,
+    assetOut: req.assetOut,
+    serviceFeeAmount: req.serviceFeeAmount,
+    serviceFeeAsset: req.serviceFeeAsset,
+    ...(req.serviceFeeTo ? { serviceFeeTo: req.serviceFeeTo } : {}),
+  };
+}
+
+async function aggregatorAssets() {
+  const meta = await store.getMeta();
+  if (meta.network !== 'mainnet') throw new Error('聚合闪兑仅支持主网');
+  return fetchAggregatorAssets();
+}
+
+async function aggregatorQuote(req: Extract<UiRequest, { type: 'aggregatorQuote' }>) {
+  const meta = await store.getMeta();
+  if (meta.network !== 'mainnet') throw new Error('聚合闪兑仅支持主网');
+  return fetchAggregatorQuote(req.params);
+}
+
+async function aggregatorBuildTx(req: Extract<UiRequest, { type: 'aggregatorBuildTx' }>) {
+  const meta = await store.getMeta();
+  if (meta.network !== 'mainnet') throw new Error('聚合闪兑仅支持主网');
+  return fetchAggregatorBuild(req.params);
+}
+
+async function buildInternalAggregatorOps(req: { accountId: string; operations: unknown[]; assetIn: string; assetOut: string; serviceFeeAmount: string; serviceFeeAsset: string; serviceFeeTo?: string }) {
+  const meta = await store.getMeta();
+  const n = meta.network;
+  if (n !== 'mainnet') throw new Error('聚合闪兑仅支持主网');
+  const acct = meta.accounts.find((a) => a.id === req.accountId && a.network === n);
+  if (!acct || acct.watchOnly) throw new Error('该账户没有私钥(观察账户)');
+  const checked = assertAggregatorOperations(req.operations, aggregatorCheckOf(req));
+  const ops = normalizeOperations(checked as any);
+  const { tx, bytes } = await buildTransaction(n, ops);
+  return { meta, n, acct, ops: tx.operations, tx, bytes };
+}
+
+async function previewAggregatorSwap(req: Extract<UiRequest, { type: 'previewAggregatorSwap' }>): Promise<WalletOpsPreview> {
+  const { n, acct, ops, tx, bytes } = await buildInternalAggregatorOps(req);
+  const view = await viewForSign(n, 'internal:wallet', tx, bytes, true);
+  const simulation = view.simulation!;
+  const fee = sumOpFees(ops);
+  const feeMeta = (view.assets ?? {})[fee.asset_id] ?? (await resolveAssets(n, [fee.asset_id]))[fee.asset_id];
+  return {
+    simulation,
+    requiresOwner: !!view.requiresOwner,
+    ownerAccounts: view.ownerAccounts,
+    confirmName: simulation.confirmName || (view.requiresOwner ? acct.name : ''),
+    txError: view.txError,
+    authNote: view.authNote,
+    fee: fee.amount,
+    feeAsset: fee.asset_id,
+    feeSymbol: feeMeta?.symbol ?? NETWORKS[n].coreSymbol,
+    feePrecision: feeMeta?.precision ?? 5,
+    accounts: view.accounts,
+    assets: view.assets,
+  };
+}
+
+async function executeAggregatorSwap(req: Extract<UiRequest, { type: 'executeAggregatorSwap' }>): Promise<{ txid: string }> {
+  if (!(await isUnlocked())) throw new Error('请先解锁');
+  const built = await buildInternalAggregatorOps(req);
+  const { n, acct, bytes } = built;
+  const decoded = deserializeTransaction(bytes, NETWORKS[n].prefix);
+  const auth = txAuthorities(decoded.operations);
+  const assessed = await signingAssessment(n, built.meta, auth);
+  if (assessed.refuseBroadcast && !assessed.needsOwner) throw biError(assessed.noteZh || assessed.refuseBroadcast, assessed.noteEn || assessed.refuseBroadcast);
+  const preview = await previewAggregatorSwap({ type: 'previewAggregatorSwap', accountId: req.accountId, operations: req.operations, assetIn: req.assetIn, assetOut: req.assetOut, serviceFeeAmount: req.serviceFeeAmount, serviceFeeAsset: req.serviceFeeAsset, ...(req.serviceFeeTo ? { serviceFeeTo: req.serviceFeeTo } : {}) });
+  if (preview.txError) throw new Error(preview.txError);
+  const high = transactionIsHighRisk({
+    simHighRisk: preview.simulation.highRisk,
+    simRisk: preview.simulation.risk,
+    requiresOwner: preview.requiresOwner || assessed.needsOwner,
+    ops: decoded.operations,
+  });
+  assertHighRiskConfirm({
+    high,
+    requiresOwner: assessed.needsOwner,
+    confirmName: req.confirmName,
+    expectedName: preview.confirmName || acct.name,
+    ownerPassword: req.ownerPassword,
+  });
+  const { signed, txid } = await signBytes(n, bytes, req.ownerPassword);
+  let brief = '聚合兑换';
+  try {
+    brief = decoded.operations.map((o) => compactOpLine(o, { accounts: { [acct.id]: acct.name }, assets: {}, myAccounts: [acct.id] }, acct.id)).join('; ');
+  } catch { /* keep */ }
+  await broadcastAndTrack(n, acct.id, brief, signed, txid);
+  return { txid };
+}
+
 async function getLifetimeStatus(accountId: string): Promise<LifetimeStatus> {
   const meta = await store.getMeta();
   const n = meta.network;
@@ -4337,6 +4433,16 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return previewWalletOps(req);
     case 'executeWalletOps':
       return executeWalletOps(req);
+    case 'aggregatorAssets':
+      return aggregatorAssets();
+    case 'aggregatorQuote':
+      return aggregatorQuote(req);
+    case 'aggregatorBuildTx':
+      return aggregatorBuildTx(req);
+    case 'previewAggregatorSwap':
+      return previewAggregatorSwap(req);
+    case 'executeAggregatorSwap':
+      return executeAggregatorSwap(req);
     case 'getLifetimeStatus':
       return getLifetimeStatus(req.accountId);
     case 'getChainObject':

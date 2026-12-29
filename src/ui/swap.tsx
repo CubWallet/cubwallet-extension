@@ -18,6 +18,7 @@ import { useWhitelist } from './whitelist-store';
 import type { SimulationView } from '../lib/simulate';
 import type { Nav } from './nav';
 import { OrdersScreen } from './orders';
+import { AggregatorSwapForm } from './aggregator-swap';
 
 const SLIPPAGES = [10, 50, 100]; // 0.1% / 0.5% / 1%
 const CORE = '1.3.0';
@@ -524,17 +525,20 @@ function PoolCard({ pool, assets, explorer }: { pool: PoolObject; assets: Record
 
 export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletState; nav: Nav; assetId?: string; embedded?: boolean }) {
   const t = useT();
-  const [hub, setHub] = useState<'swap' | 'orders'>('swap');
+  const [hub, setHub] = useState<'swap' | 'agg' | 'orders'>('swap');
   const account = state.accounts.find((a) => a.id === state.selectedAccountId);
   if (!account) return <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />;
   return (
     <div className="swap-hub" data-testid="swap-hub">
       <div className="seg-tabs swap-hub-tabs" data-testid="swap-hub-tabs">
         <button type="button" className={`seg ${hub === 'swap' ? 'active' : ''}`} data-testid="swap-tab-swap" onClick={() => setHub('swap')}>{t('兑换', 'Swap')}</button>
+        <button type="button" className={`seg ${hub === 'agg' ? 'active' : ''}`} data-testid="swap-tab-agg" onClick={() => setHub('agg')}>{t('聚合', 'Aggregator')}</button>
         <button type="button" className={`seg ${hub === 'orders' ? 'active' : ''}`} data-testid="swap-tab-orders" onClick={() => setHub('orders')}>{t('限价', 'Limit')}</button>
       </div>
       {hub === 'orders' ? (
         <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded />
+      ) : hub === 'agg' ? (
+        <AggregatorSwapForm state={state} embedded={embedded} />
       ) : (
         <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />
       )}

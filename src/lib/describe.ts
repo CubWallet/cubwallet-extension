@@ -443,7 +443,8 @@ const SPECIFIC: Record<string, (c: Ctx) => string> = {
     const tp = takeProfitFromOnFill(d.extensions?.on_fill);
     const extra = tp ? `(${takeProfitSummary(tp, 'zh')})` : '';
     const life = isPermanentExpiration(d.expiration) ? ',永久有效' : '';
-    return `${f.acct(d.seller)} 挂单:卖出 ${f.amt(d.amount_to_sell)},至少买入 ${f.amt(d.min_to_receive)}${life}${extra}`;
+    const fok = d.fill_or_kill ? ',全部成交否则取消' : '';
+    return `${f.acct(d.seller)} 挂单:卖出 ${f.amt(d.amount_to_sell)},至少买入 ${f.amt(d.min_to_receive)}${life}${fok}${extra}`;
   },
   limit_order_cancel: ({ d, f }) => `${f.acct(d.fee_paying_account)} 撤销订单 ${d.order}`,
   call_order_update: ({ d, f, warn, risk }) => {
@@ -601,7 +602,8 @@ function englishOpSummary(name: string, d: any, f: Fmt): string | undefined {
       const tp = takeProfitFromOnFill(d.extensions?.on_fill);
       const extra = tp ? ` (${takeProfitSummary(tp, 'en')})` : '';
       const life = isPermanentExpiration(d.expiration) ? ', never expires' : '';
-      return `${a(d.seller)} sells ${m(d.amount_to_sell)}, minimum receive ${m(d.min_to_receive)}${life}${extra}`;
+      const fok = d.fill_or_kill ? ', fill or kill' : '';
+      return `${a(d.seller)} sells ${m(d.amount_to_sell)}, minimum receive ${m(d.min_to_receive)}${life}${fok}${extra}`;
     }
     case 'limit_order_cancel': return `${a(d.fee_paying_account)} cancels order ${d.order}`;
     case 'limit_order_update': return `${a(d.seller)} updates order ${d.order}${d.new_price ? ', new price ' + f.price(d.new_price) : ''}${d.delta_amount_to_sell ? ', sell change ' + m(d.delta_amount_to_sell) : ''}`;
@@ -855,7 +857,9 @@ export function compactOpLine(op: Operation, r: Resolved, accountId: string, lan
     case 'fill_order':
       return en ? `Fill ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}` : `成交 ${plainAmt(r, d.pays)} → ${plainAmt(r, d.receives)}`;
     case 'limit_order_create':
-      return en ? `Order ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}` : `挂单 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}`;
+      return en
+        ? `Order ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}${d.fill_or_kill ? ' (fill or kill)' : ''}`
+        : `挂单 ${plainAmt(r, d.amount_to_sell)} → ${plainAmt(r, d.min_to_receive)}${d.fill_or_kill ? '(全部成交否则取消)' : ''}`;
     case 'limit_order_cancel':
       return (en ? `Cancel ${d.order ?? ''}` : `撤单 ${d.order ?? ''}`).trim();
     case 'limit_order_update':

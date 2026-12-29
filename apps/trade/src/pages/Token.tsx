@@ -67,7 +67,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
   const [side, setSide] = useState<'book' | 'trades' | 'mine'>('book');
   const [mView, setMView] = useState<'book' | 'trades' | 'mine' | 'trade' | 'orders' | 'pools' | 'about'>('book');
   const [bottom, setBottom] = useState<'orders' | 'pools' | 'about'>('orders');
-  const [mode, setMode] = useState<'swap' | 'limit'>('swap');
+  const [mode, setMode] = useState<'swap' | 'limit' | 'agg'>('swap');
   const [picked, setPicked] = useState<{ v: number; amount: string; n: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<string>>(new Set());
