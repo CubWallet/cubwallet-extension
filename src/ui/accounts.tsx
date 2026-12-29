@@ -4,6 +4,9 @@ import { useT, useExplorer, usePrefs } from './prefs';
 import { Avatar, ChainIdNote, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
+import { HdCreateAccountFlow } from './hd-account';
+import { SeedImportForm } from './seed-import';
+import type { SeedPublicInfo } from '../lib/messages';
 import { networkTitle } from '../lib/networks';
 import { formatDisplayTotal } from '../lib/prices';
 import type { Currency } from '../lib/settings';
@@ -109,23 +112,57 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
 
 export function AddAccountScreen({ state, nav, initial }: { state: WalletState; nav: Nav; initial?: string }) {
   const t = useT();
-  const startCreate = initial === 'create';
+  const startCreate = initial === 'create' || initial === 'hd' || !initial;
   const importMode = initial === 'password' || initial === 'brain' || initial === 'wif' || initial === 'watch' ? initial : undefined;
-  const [mode, setMode] = useState<'import' | 'create'>(startCreate ? 'create' : 'import');
+  const [mode, setMode] = useState<'import' | 'create' | 'seed'>(initial === 'seed' ? 'seed' : initial === 'password' || initial === 'brain' || initial === 'wif' || initial === 'watch' ? 'import' : startCreate ? 'create' : 'import');
+  const [legacy, setLegacy] = useState(initial === 'create');
   const [msg, setMsg] = useState<string | null>(null);
+  const [seeds, setSeeds] = useState<SeedPublicInfo[] | null>(null);
+  const [seedId, setSeedId] = useState('');
+  const [walletPw, setWalletPw] = useState('');
   const finish = async () => { nav.setState(await send({ type: 'getState' })); nav.home(); };
+  useEffect(() => {
+    void send<SeedPublicInfo[]>({ type: 'listSeeds' }).then((list) => {
+      setSeeds(list);
+      setSeedId(list[0]?.seedId ?? '');
+      if (!list.length && initial !== 'create') setLegacy(true);
+    }, () => { setSeeds([]); setLegacy(true); });
+  }, [initial]);
+  const selected = seeds?.find((s) => s.seedId === seedId) ?? seeds?.[0];
   return (
     <div className="screen" data-testid="add-account-screen">
       <PageHeader title={t('添加账户', 'Add account')} onBack={nav.back} />
       <div className="screen-body">
-        <Tabs value={mode} onChange={setMode} items={[['import', t('导入现有账户', 'Import existing')], ['create', t('创建新账户', 'Create new')]]} testid="add-mode" />
+        <Tabs value={mode} onChange={setMode} items={[['import', t('导入现有账户', 'Import existing')], ['create', t('创建新账户', 'Create new')], ['seed', t('导入种子', 'Import seed')]]} testid="add-mode" />
+        {mode === 'seed' ? <SeedImportForm onImported={() => void finish()} /> : null}
         {mode === 'import' ? (
           <ImportAccountForm network={state.network} onImported={() => void finish()} initialMode={importMode} />
-        ) : (
+        ) : null}
+        {mode === 'create' ? (
           <div className="ob-embedded">
-            <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />
+            {!legacy && selected ? (
+              <>
+                {seeds && seeds.length > 1 ? (
+                  <label className="field"><span className="field-label">{t('种子', 'Seed')}</span>
+                    <select data-testid="hd-seed-pick" value={selected.seedId} onChange={(e) => setSeedId(e.target.value)}>
+                      {seeds.map((s) => <option key={s.seedId} value={s.seedId}>{s.fingerprint.slice(0, 4).toUpperCase()}</option>)}
+                    </select>
+                  </label>
+                ) : null}
+                <label className="field"><span className="field-label">{t('钱包密码', 'Wallet password')}</span>
+                  <input type="password" data-testid="hd-create-pw" value={walletPw} onChange={(e) => setWalletPw(e.target.value)} autoComplete="current-password" />
+                </label>
+                {walletPw ? <HdCreateAccountFlow network={state.network} walletPassword={walletPw} seedId={selected.seedId} accountIndex={selected.nextAccountIndex} fingerprint={selected.fingerprint} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后可用种子助记词导入。`, `"${r.name}" is not registered yet; once it is, import it with the seed phrase.`)); }} /> : <p className="muted small">{t('输入钱包密码后，将显示下一个账户序号和公钥。', 'Enter the wallet password to see the next account index and public keys.')}</p>}
+                <button type="button" className="link" data-testid="add-legacy-create" onClick={() => setLegacy(true)}>{t('创建新账户（每账户一份备份短语）', 'Create a new account (one backup phrase per account)')}</button>
+              </>
+            ) : (
+              <>
+                {!seeds?.length ? <p className="note">{t('还没有种子。可以先导入种子，或使用每账户一份备份短语的旧创建方式。', 'No seed yet. Import a seed, or use the older create flow with one backup phrase per account.')}</p> : null}
+                <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />
+              </>
+            )}
           </div>
-        )}
+        ) : null}
         {msg ? <div className="note" data-testid="add-pending">{msg}</div> : null}
       </div>
     </div>

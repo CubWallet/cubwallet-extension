@@ -191,7 +191,7 @@ export type UiRequest =
   | { type: 'lookupBrainKey'; phrase: string }
   | { type: 'importBrainKey'; phrase: string; accountId: string; walletPassword?: string }
   | { type: 'addWatchOnly'; name: string }
-  | { type: 'removeAccount'; id: string }
+  | { type: 'removeAccount'; id: string; password?: string }
   | { type: 'getBalances'; accountId: string }
   | { type: 'prepareTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
   | { type: 'previewTransfer'; from: string; to: string; assetId: string; amount: string; memo?: string }
@@ -218,6 +218,13 @@ export type UiRequest =
   | { type: 'previewHdKeys'; seedId: string; accountIndex: number; password: string }
   | { type: 'registerHdAccount'; name: string; seedId: string; accountIndex: number; walletPassword: string }
   | { type: 'importHdAccount'; name: string; seedId: string; accountIndex: number; walletPassword: string }
+  | { type: 'importSeedMnemonic'; mnemonic: string; password: string }
+  | { type: 'discoverSeedAccounts'; seedId: string; password: string; startIndex?: number }
+  | { type: 'importDiscoveredHdAccounts'; seedId: string; password: string; accounts: { name: string; accountIndex: number }[] }
+  | { type: 'createNextHdAccount'; name: string; seedId: string; walletPassword: string }
+  | { type: 'hideHdAccount'; id: string; password: string }
+  | { type: 'restoreHdAccount'; seedId: string; accountIndex: number; password: string }
+  | { type: 'listHiddenHdAccounts' }
   | { type: 'searchAssets'; query: string }
   | { type: 'lookupAssetSymbol'; symbol: string }
   | { type: 'getWhitelist'; force?: boolean }
@@ -530,6 +537,29 @@ export interface HdPublicKeys {
   owner: string;
   active: string;
   memo: string;
+}
+
+export interface HdDiscoverHit {
+  name: string;
+  accountIndex: number;
+  roles: Array<'owner' | 'active' | 'memo'>;
+  keyIndex: { owner: number; active: number; memo: number };
+}
+
+export interface HdDiscoverResult {
+  seedId: string;
+  fingerprint: string;
+  hits: HdDiscoverHit[];
+  scannedTo: number;
+  stopReason: 'gap' | 'cap';
+  canContinue: boolean;
+}
+
+export interface HiddenHdAccount {
+  seedId: string;
+  fingerprint: string;
+  accountIndex: number;
+  name: string;
 }
 
 export type UiResponse<T = unknown> = { ok: true; result: T } | { ok: false; error: string; errorEn?: string };

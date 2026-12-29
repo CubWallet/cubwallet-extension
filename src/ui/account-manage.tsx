@@ -117,7 +117,8 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
 
   const filters: [AccountManageFilter, string][] = [
     ['all', t('全部', 'All')],
-    ['phrase', t('助记词', 'Mnemonic')],
+    ['hd', t('种子', 'Seed')],
+    ['phrase', t('备份短语', 'Backup phrase')],
     ['keys', t('私钥', 'Private key')],
     ['watch', t('观察账户', 'Watch-only')],
   ];
@@ -225,6 +226,7 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
           </ul>
 
           {state.accounts.length === 0 ? <div className="empty" data-testid="manage-empty">{t('当前网络还没有账户', 'No accounts on this network')}</div> : null}
+          <HiddenHdPanel nav={nav} />
           {state.accounts.length > 0 && visible.length === 0 ? <div className="empty" data-testid="manage-no-match">{t('没有匹配的账户', 'No matching accounts')}</div> : null}
           <ErrorBox error={error} />
         </div>
@@ -250,7 +252,9 @@ function AccountAddPanel({ nav }: { nav: Nav }) {
     <div className="manage-drawer-body" data-testid="account-add">
       <h2>{t('添加账户', 'Add account')}</h2>
       <p className="small muted manage-add-hint">{t('选择一种现有方式，进入原来的创建或导入流程。', 'Choose an existing method to open the current create or import flow.')}</p>
-      <MenuRow icon="plus" label={t('创建新账户', 'Create a new account')} testid="manage-add-create" onClick={() => nav.go('add-account', 'create')} />
+      <MenuRow icon="plus" label={t('用种子创建下一个账户', 'Create the next account from the seed')} testid="manage-add-hd" onClick={() => nav.go('add-account', 'hd')} />
+      <MenuRow icon="lock" label={t('导入种子助记词', 'Import a seed phrase')} testid="manage-add-seed" onClick={() => nav.go('add-account', 'seed')} />
+      <MenuRow icon="plus" label={t('创建新账户（每账户一份备份短语）', 'Create a new account (one backup phrase per account)')} testid="manage-add-create" onClick={() => nav.go('add-account', 'create')} />
       <MenuRow icon="key" label={t('导入私钥', 'Import a private key')} testid="manage-add-wif" onClick={() => nav.go('add-account', 'wif')} />
       <MenuRow icon="lock" label={t('导入助记词 / 脑密钥', 'Import a mnemonic / brain key')} testid="manage-add-brain" onClick={() => nav.go('add-account', 'brain')} />
       <MenuRow icon="contacts" label={t('账户名 + 密码', 'Account name + password')} testid="manage-add-password" onClick={() => nav.go('add-account', 'password')} />
@@ -267,6 +271,7 @@ function AccountDetailPanel({ state, nav, accountId }: { state: WalletState; nav
   const [renaming, setRenaming] = useState(false);
   const [labelValue, setLabelValue] = useState('');
   const [removing, setRemoving] = useState(false);
+  const [hidePw, setHidePw] = useState('');
   const renameRun = useAsync();
   const rm = useAsync();
   if (!a || !isAccountId(accountId)) {
@@ -338,22 +343,62 @@ function AccountDetailPanel({ state, nav, accountId }: { state: WalletState; nav
         <button type="button" className="wide" data-testid="detail-explorer" onClick={() => window.open(explorerUrl, '_blank', 'noopener')}>{t('在区块浏览器打开', 'Open in block explorer')}</button>
       ) : null}
 
-      <h2>{t('删除账户', 'Remove account')}</h2>
+      <h2>{a.origin?.kind === 'hd' ? t('隐藏账户', 'Hide account') : t('删除账户', 'Remove account')}</h2>
       {!removing ? (
-        <button type="button" className="wide danger" data-testid="detail-remove" onClick={() => setRemoving(true)}>{t('从钱包删除', 'Remove from wallet')}</button>
+        <button type="button" className="wide danger" data-testid="detail-remove" onClick={() => setRemoving(true)}>{a.origin?.kind === 'hd' ? t('从列表隐藏', 'Hide from the list') : t('从钱包删除', 'Remove from wallet')}</button>
       ) : (
         <div className="confirm-box" data-testid="detail-remove-confirm">
-          <span>{t(`确定从本机钱包删除 ${a.name}？链上账户不受影响。请先备份私钥或助记词，删除后本机将无法再导出。`, `Remove ${a.name} from this wallet? The on-chain account is unchanged. Back up the private key or mnemonic first; after removal this device can no longer export it.`)}</span>
+          <span>{a.origin?.kind === 'hd'
+            ? t(`确定隐藏 ${a.name}？链上账户不受影响，种子会保留。隐藏后可在账户管理页恢复，账户序号仍会保留。`, `Hide ${a.name}? The on-chain account is unchanged and the seed is kept. You can restore it later; the account index stays reserved.`)
+            : t(`确定从本机钱包删除 ${a.name}？链上账户不受影响。请先备份私钥或助记词，删除后本机将无法再导出。`, `Remove ${a.name} from this wallet? The on-chain account is unchanged. Back up the private key or mnemonic first; after removal this device can no longer export it.`)}</span>
+          {a.origin?.kind === 'hd' ? <PasswordField testid="detail-hide-pw" value={hidePw} onChange={setHidePw} autoComplete="current-password" /> : null}
           <div className="row">
-            <button type="button" data-testid="detail-remove-cancel" onClick={() => setRemoving(false)}>{t('取消', 'Cancel')}</button>
-            <button type="button" className="danger" data-testid="detail-remove-yes" disabled={rm.busy} onClick={() => void rm.run(async () => {
-              nav.setState(await send({ type: 'removeAccount', id: a.id }));
+            <button type="button" data-testid="detail-remove-cancel" onClick={() => { setRemoving(false); setHidePw(''); }}>{t('取消', 'Cancel')}</button>
+            <button type="button" className="danger" data-testid="detail-remove-yes" disabled={rm.busy || (a.origin?.kind === 'hd' && !hidePw)} onClick={() => void rm.run(async () => {
+              if (a.origin?.kind === 'hd') await send({ type: 'hideHdAccount', id: a.id, password: hidePw });
+              else nav.setState(await send({ type: 'removeAccount', id: a.id }));
+              if (a.origin?.kind === 'hd') nav.setState(await send({ type: 'getState' }));
+              setHidePw('');
               closeManageDrawer(nav);
-            })}>{t('确认删除', 'Confirm removal')}</button>
+            })}>{a.origin?.kind === 'hd' ? t('确认隐藏', 'Confirm hide') : t('确认删除', 'Confirm removal')}</button>
           </div>
         </div>
       )}
       <ErrorBox error={rm.error} />
+    </div>
+  );
+}
+
+function HiddenHdPanel({ nav }: { nav: Nav }) {
+  const t = useT();
+  const [rows, setRows] = useState<{ seedId: string; fingerprint: string; accountIndex: number; name: string }[]>([]);
+  const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState('');
+  const { busy, error, run } = useAsync();
+  useEffect(() => {
+    void send<{ seedId: string; fingerprint: string; accountIndex: number; name: string }[]>({ type: 'listHiddenHdAccounts' }).then(setRows, () => setRows([]));
+  }, []);
+  if (!rows.length) return null;
+  return (
+    <div className="note" data-testid="hidden-hd">
+      <button type="button" className="link" data-testid="hidden-hd-toggle" onClick={() => setOpen(!open)}>{t(`已隐藏 ${rows.length} 个`, `${rows.length} hidden`)}</button>
+      {open ? (
+        <div>
+          <PasswordField testid="hidden-hd-pw" value={pw} onChange={setPw} autoComplete="current-password" />
+          {rows.map((row) => (
+            <div key={`${row.seedId}-${row.accountIndex}`} className="row">
+              <span>{row.name} · #{row.accountIndex}</span>
+              <button type="button" className="small-btn" data-testid="hidden-hd-restore" disabled={busy || !pw} onClick={() => void run(async () => {
+                await send({ type: 'restoreHdAccount', seedId: row.seedId, accountIndex: row.accountIndex, password: pw });
+                setPw('');
+                nav.setState(await send({ type: 'getState' }));
+                setRows(await send({ type: 'listHiddenHdAccounts' }));
+              })}>{t('恢复', 'Restore')}</button>
+            </div>
+          ))}
+          <ErrorBox error={error} />
+        </div>
+      ) : null}
     </div>
   );
 }

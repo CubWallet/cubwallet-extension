@@ -6,19 +6,30 @@
  */
 import type { AccountMeta } from './messages';
 
-export type AccountManageGroupId = 'phrase' | 'keys' | 'watch';
+export type AccountManageGroupId = 'hd' | 'phrase' | 'keys' | 'watch';
 
-export const ACCOUNT_MANAGE_GROUP_ORDER: AccountManageGroupId[] = ['phrase', 'keys', 'watch'];
+export const ACCOUNT_MANAGE_GROUP_ORDER: AccountManageGroupId[] = ['hd', 'phrase', 'keys', 'watch'];
 
 export const ACCOUNT_KEY_ROLES = ['owner', 'active', 'memo'] as const;
 export type AccountKeyRole = (typeof ACCOUNT_KEY_ROLES)[number];
 
 export const ACCOUNT_EXPORT_HIDE_MS = 30_000;
 
-export function accountManageGroupId(account: Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>): AccountManageGroupId {
-  if (account.watchOnly) return 'watch';
-  if (account.hasBackupPhrase) return 'phrase';
+export function accountManageGroupId(account: Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase' | 'origin'>): AccountManageGroupId {
+  if (account.origin?.kind === 'hd') return 'hd';
+  if (account.watchOnly || account.origin?.kind === 'watch') return 'watch';
+  if (account.hasBackupPhrase || account.origin?.kind === 'phrase') return 'phrase';
   return 'keys';
+}
+
+export function hdAccountIndexLabel(account: Pick<AccountMeta, 'origin'>): string | null {
+  if (account.origin?.kind !== 'hd') return null;
+  return `#${account.origin.accountIndex}`;
+}
+
+export function seedGroupLabel(fingerprint: string, lang: 'zh' | 'en'): string {
+  const short = fingerprint.slice(0, 4).toUpperCase();
+  return lang === 'en' ? `Seed ${short}` : `种子 ${short}`;
 }
 
 export function accountMatchesQuery(account: Pick<AccountMeta, 'name' | 'label' | 'id'>, query: string): boolean {
@@ -33,8 +44,8 @@ export function filterManagedAccounts<T extends Pick<AccountMeta, 'name' | 'labe
   return accounts.filter((a) => accountMatchesQuery(a, query));
 }
 
-export function groupManagedAccounts<T extends Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>>(accounts: readonly T[]): { id: AccountManageGroupId; accounts: T[] }[] {
-  const buckets: Record<AccountManageGroupId, T[]> = { phrase: [], keys: [], watch: [] };
+export function groupManagedAccounts<T extends Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase' | 'origin'>>(accounts: readonly T[]): { id: AccountManageGroupId; accounts: T[] }[] {
+  const buckets: Record<AccountManageGroupId, T[]> = { hd: [], phrase: [], keys: [], watch: [] };
   for (const account of accounts) buckets[accountManageGroupId(account)].push(account);
   return ACCOUNT_MANAGE_GROUP_ORDER
     .filter((id) => buckets[id].length > 0)
@@ -42,14 +53,19 @@ export function groupManagedAccounts<T extends Pick<AccountMeta, 'watchOnly' | '
 }
 
 export function accountManageGroupTitle(id: AccountManageGroupId, lang: 'zh' | 'en'): string {
-  if (id === 'phrase') return lang === 'en' ? 'Mnemonic / backup phrase' : '助记词 / 备份短语';
+  if (id === 'hd') return lang === 'en' ? 'Seed accounts' : '种子账户';
+  if (id === 'phrase') return lang === 'en' ? 'Account backup phrase' : '账户备份短语';
   if (id === 'watch') return lang === 'en' ? 'Watch-only' : '观察账户';
   return lang === 'en' ? 'Private-key accounts' : '私钥账户';
 }
 
-export function accountManageTypeLabel(account: Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>, lang: 'zh' | 'en'): string {
+export function accountManageTypeLabel(account: Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase' | 'origin'>, lang: 'zh' | 'en'): string {
+  if (account.origin?.kind === 'hd') {
+    const short = account.origin.fingerprint.slice(0, 4).toUpperCase();
+    return lang === 'en' ? `Seed ${short} · account #${account.origin.accountIndex}` : `种子 ${short} · 账户 #${account.origin.accountIndex}`;
+  }
   if (account.watchOnly) return lang === 'en' ? 'Watch-only' : '观察账户';
-  if (account.hasBackupPhrase) return lang === 'en' ? 'Mnemonic' : '助记词';
+  if (account.hasBackupPhrase) return lang === 'en' ? 'Backup phrase' : '备份短语';
   return lang === 'en' ? 'Private key' : '私钥';
 }
 
@@ -108,13 +124,13 @@ export function isAccountManageUrl(url: string, homeBase: string): boolean {
   return /^#\/account-(manage|detail|export|add)(?:\/|$)/.test(hash);
 }
 
-export function accountManageGroupCounts(accounts: readonly Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>[]): Record<AccountManageFilter, number> {
-  const counts: Record<AccountManageFilter, number> = { all: accounts.length, phrase: 0, keys: 0, watch: 0 };
+export function accountManageGroupCounts(accounts: readonly Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase' | 'origin'>[]): Record<AccountManageFilter, number> {
+  const counts: Record<AccountManageFilter, number> = { all: accounts.length, hd: 0, phrase: 0, keys: 0, watch: 0 };
   for (const account of accounts) counts[accountManageGroupId(account)] += 1;
   return counts;
 }
 
-export function filterManagedAccountsByGroup<T extends Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>>(accounts: readonly T[], filter: AccountManageFilter): T[] {
+export function filterManagedAccountsByGroup<T extends Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase' | 'origin'>>(accounts: readonly T[], filter: AccountManageFilter): T[] {
   if (filter === 'all') return [...accounts];
   return accounts.filter((a) => accountManageGroupId(a) === filter);
 }
@@ -123,9 +139,9 @@ export function importedKeyRoles(account: Pick<AccountMeta, 'watchOnly' | 'pubs'
   return accountKeyRows(account).filter((row) => row.hasPrivateKey).map((row) => row.role);
 }
 
-function typeRank(account: Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase'>): number {
+function typeRank(account: Pick<AccountMeta, 'watchOnly' | 'hasBackupPhrase' | 'origin'>): number {
   const id = accountManageGroupId(account);
-  return id === 'phrase' ? 0 : id === 'keys' ? 1 : 2;
+  return id === 'hd' ? 0 : id === 'phrase' ? 1 : id === 'keys' ? 2 : 3;
 }
 
 function nameKey(account: Pick<AccountMeta, 'name' | 'label'>): string {
@@ -134,7 +150,7 @@ function nameKey(account: Pick<AccountMeta, 'name' | 'label'>): string {
 
 /** Default order is the wallet list order. Name, assets, and type apply only when chosen.
  * Unpriced accounts stay last when sorting by assets. */
-export function sortManagedAccounts<T extends Pick<AccountMeta, 'id' | 'name' | 'label' | 'watchOnly' | 'hasBackupPhrase'>>(
+export function sortManagedAccounts<T extends Pick<AccountMeta, 'id' | 'name' | 'label' | 'watchOnly' | 'hasBackupPhrase' | 'origin'>>(
   accounts: readonly T[],
   amounts: Record<string, number | null | undefined>,
   key: AccountManageSortKey = 'default',

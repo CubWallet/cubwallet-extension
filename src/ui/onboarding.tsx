@@ -14,6 +14,7 @@ import { CreateAccountFlow } from './create-account';
 import { ImportAccountForm } from './import-account';
 import { SeedBackupStep, SeedQuizStep } from './seed-backup';
 import { HdCreateAccountFlow } from './hd-account';
+import { SeedImportForm } from './seed-import';
 import { NodeList } from './networks';
 import { DEFAULT_ES } from '../lib/settings';
 import type { NetworkId } from '../lib/networks';
@@ -188,6 +189,7 @@ function ImportStep({ network, walletPassword, onNext, onCreateInstead }: { netw
   return (
     <div className="ob-step" data-testid="ob-import-step">
       <h1 className="ob-title">{t('导入 BitShares 账户', 'Import a BitShares account')}</h1>
+      <SeedImportForm walletPassword={walletPassword} onImported={(n) => setAdded((a) => [...new Set([...a, ...n])])} />
       <ImportAccountForm network={network} walletPassword={walletPassword} onImported={(n) => setAdded((a) => [...new Set([...a, ...n])])} />
       {added.length ? <div className="ok" data-testid="ob-added">{t('已导入', 'Imported')}:{added.join(', ')}</div> : null}
       <div className="ob-actions col">

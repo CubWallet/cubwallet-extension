@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { unlockVault, createVault } from '../src/lib/vault';
 import { resolveAccountLabel } from '../src/lib/account-label';
 import {
-  accountKeyRows, accountManageGroupCounts, accountManageGroupId, filterManagedAccounts,
+  accountKeyRows, accountManageGroupCounts, accountManageGroupId, accountManageTypeLabel, filterManagedAccounts,
   filterManagedAccountsByGroup, groupManagedAccounts, importedKeyRoles, isAccountManageRoute,
   isAccountManageUrl, parseAccountExportArg, selectedAccountAfterRemove, sortManagedAccounts, sumKnownUsd,
 } from '../src/lib/account-manage';
@@ -35,6 +35,16 @@ describe('account management grouping and search', () => {
     expect(accountManageGroupId(accounts[1]!)).toBe('keys');
     expect(accountManageGroupId(accounts[2]!)).toBe('watch');
     expect(groupManagedAccounts(accounts).map((g) => g.id)).toEqual(['phrase', 'keys', 'watch']);
+  });
+
+  it('groups seed-derived accounts separately and labels the HD index', () => {
+    const hd = acct({
+      id: '1.2.9', name: 'seed-acct',
+      origin: { kind: 'hd', seedId: 's1', accountIndex: 2, keyIndex: { owner: 0, active: 0, memo: 0 }, fingerprint: 'a3f1c0de' },
+    });
+    expect(accountManageGroupId(hd)).toBe('hd');
+    expect(accountManageTypeLabel(hd, 'zh')).toBe('种子 A3F1 · 账户 #2');
+    expect(groupManagedAccounts([hd, ...accounts]).map((g) => g.id)).toEqual(['hd', 'phrase', 'keys', 'watch']);
   });
 
   it('searches name, local label, and id', () => {
@@ -171,7 +181,7 @@ describe('wide management tab, filters, and sort', () => {
   ];
 
   it('counts groups and filters the table', () => {
-    expect(accountManageGroupCounts(accounts)).toEqual({ all: 3, phrase: 1, keys: 1, watch: 1 });
+    expect(accountManageGroupCounts(accounts)).toEqual({ all: 3, hd: 0, phrase: 1, keys: 1, watch: 1 });
     expect(filterManagedAccountsByGroup(accounts, 'watch').map((a) => a.id)).toEqual(['1.2.3']);
     expect(filterManagedAccountsByGroup(accounts, 'all')).toHaveLength(3);
   });
