@@ -24,12 +24,44 @@ export interface PickerAsset extends NamedAsset {
 
 const READABLE_NAME_MAX = 42;
 
+/** Concise names for common whitelist assets. Do not invent names for other symbols. */
+const COMMON_ASSET_NAMES: Record<string, { zh: string; en: string }> = {
+  BTS: { zh: 'BitShares', en: 'BitShares' },
+  CNY: { zh: '人民币', en: 'Chinese Yuan' },
+  USD: { zh: '美元', en: 'US Dollar' },
+  EUR: { zh: '欧元', en: 'Euro' },
+  GBP: { zh: '英镑', en: 'British Pound' },
+  JPY: { zh: '日元', en: 'Japanese Yen' },
+  GOLD: { zh: '黄金', en: 'Gold' },
+  SILVER: { zh: '白银', en: 'Silver' },
+  BTC: { zh: '比特币', en: 'Bitcoin' },
+};
+
+export function commonAssetLabel(symbol: string): string | null {
+  const n = COMMON_ASSET_NAMES[symbol];
+  if (!n) return null;
+  return n.zh === n.en ? n.en : `${n.zh} / ${n.en}`;
+}
+
 function readableName(value: string): boolean {
   return !!value && value.length <= READABLE_NAME_MAX && !value.startsWith('{');
 }
 
 function sentenceLike(value: string): boolean {
-  return /[，。！？]| = /.test(value);
+  return /[，。！？]| = |\.\s|[.!?]$/.test(value) || (value.includes(',') && /\s/.test(value));
+}
+
+function awkwardName(value: string): boolean {
+  return !readableName(value) || sentenceLike(value) || /^\d/.test(value);
+}
+
+/** Site list name: curated common assets first, then a short whitelist label, otherwise the symbol. */
+export function listedAssetName(symbol: string, siteName?: string | null): string {
+  const curated = commonAssetLabel(symbol);
+  if (curated) return curated;
+  const site = (siteName ?? '').trim();
+  if (site && !awkwardName(site)) return site;
+  return symbol;
 }
 
 function jsonField(raw: string, key: string): string {
@@ -50,20 +82,23 @@ function chainNames(description: unknown): { main: string; shortName: string } {
   return { main, shortName };
 }
 
-/** Full name: a short chain main/short_name, then site whitelist name, then the symbol. */
+/** Full name: curated common assets, then a short chain label, then a short site name, then the symbol. */
 export function assetFullName(input: { symbol: string; description?: unknown; siteName?: string | null }): string {
+  const curated = commonAssetLabel(input.symbol);
+  if (curated) return curated;
   const { main, shortName } = chainNames(input.description);
   const site = (input.siteName ?? '').trim();
-  if (readableName(main) && !sentenceLike(main)) return main;
-  if (readableName(shortName)) return shortName;
-  if (site) return site;
+  if (!awkwardName(main)) return main;
+  if (!awkwardName(shortName)) return shortName;
+  if (site && !awkwardName(site)) return site;
   return input.symbol;
 }
 
-/** Extra search haystack: chain main/short_name and site name, even when the row shows a shorter label. */
+/** Extra search haystack: curated names, chain main/short_name and site name. */
 export function assetSearchText(input: { symbol: string; description?: unknown; siteName?: string | null }): string {
   const { main, shortName } = chainNames(input.description);
-  return [main, shortName, (input.siteName ?? '').trim()].filter(Boolean).join(' ');
+  const curated = COMMON_ASSET_NAMES[input.symbol];
+  return [curated?.zh, curated?.en, main, shortName, (input.siteName ?? '').trim()].filter(Boolean).join(' ');
 }
 
 export function assetMatchesQuery(asset: NamedAsset, query: string): boolean {

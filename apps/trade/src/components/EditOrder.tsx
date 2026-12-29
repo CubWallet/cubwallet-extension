@@ -3,7 +3,7 @@ import { createSubmitLock } from '../lib/submit-lock';
 import { useT } from '../lib/i18n';
 import { humanPrice, previewLimitOrderUpdate, updateOrderOp } from '../lib/wallet';
 import { knownAssetPrecision } from '../../../../src/lib/order-update';
-import { formatAmount, parseAmount, shownError } from '../../../../src/lib/amount';
+import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { formatTradeError } from '../lib/errors';
 import type { LimitOrder } from '../lib/wallet-ctx';
 
@@ -47,10 +47,10 @@ export function EditOrder({
       forSale: BigInt(order.for_sale), priceBase: BigInt(order.sell_price.base.amount), priceQuote: BigInt(order.sell_price.quote.amount),
       nextForSale: next, nextPrice: price,
     });
-    const delta = p.delta === 0n ? t('数量不变', 'amount unchanged') : `${p.delta > 0n ? '+' : ''}${formatAmount(p.delta.toString(), sellPrec)}`;
+    const delta = p.delta === 0n ? t('数量不变', 'Amount unchanged') : `${p.delta > 0n ? '+' : ''}${formatAmount(p.delta.toString(), sellPrec)}`;
     preview = `${t('价格', 'Price')} ${p.humanPrice} · ${t('数量变化', 'Amount change')} ${delta}`;
   } catch (e) {
-    preview = shownError(e, t);
+    preview = formatTradeError(e, t);
   }
   const save = async () => {
     if (!lock.current.tryAcquire()) return;
@@ -73,7 +73,7 @@ export function EditOrder({
   };
   return (
     <div className="order-edit" data-testid="trade-edit-order">
-      {!ready ? <span className="muted small" data-testid="trade-edit-wait">{t('正在读取资产精度,暂时不能改单。', 'Asset precision is still loading, so this order cannot be edited yet.')}</span> : null}
+      {!ready ? <span className="muted small" data-testid="trade-edit-wait">{t('正在读取资产精度，暂时不能改单。', 'Asset precision is still loading, so this order cannot be edited yet.')}</span> : null}
       <input data-testid="trade-edit-price" value={price} disabled={!ready || busy} onChange={(e) => setPrice(e.target.value.trim())} inputMode="decimal" aria-label={t('新价格', 'New price')} />
       <input data-testid="trade-edit-amount" value={amount} disabled={!ready || busy} onChange={(e) => setAmount(e.target.value.trim())} inputMode="decimal" aria-label={t('卖出数量', 'Amount for sale')} />
       {ready ? <span className="muted small" data-testid="trade-edit-preview">{preview}</span> : null}

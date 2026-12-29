@@ -7,6 +7,7 @@ import { fetchActivity, assetIds, toRow, type ActivityFilter, type ActivityRow, 
 import { amountDecimals, fmtFixed, fmtPrice, priceDecimals } from '../lib/market';
 import { href } from '../lib/router';
 import { Icon, Panel, Tabs, explorer } from './ui';
+import { formatTradeError } from '../lib/errors';
 import { historyIcon } from '../../../../src/lib/history-icons';
 import { PATHS } from '../../../../src/ui/icon-paths';
 import type { HistoryItem } from '../../../../src/lib/history';
@@ -57,7 +58,7 @@ export function ActivityPanel() {
       if (g !== gen.current) return;
       setItems((old) => (reset ? page.items : old.concat(page.items)));
       setNext(page.next); setSource(page.source);
-    } catch (e) { if (g === gen.current) setErr((e as Error).message); }
+    } catch (e) { if (g === gen.current) setErr(formatTradeError(e, t)); }
     finally { if (g === gen.current) setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accountId, filter, m.loadAssets]);
@@ -86,13 +87,13 @@ export function ActivityPanel() {
   const KIND: Record<string, [string, string]> = { swap: ['兑换', 'Swap'], fill: ['成交', 'Fill'], order: ['挂单', 'Limit order'], cancel: ['撤单', 'Cancel order'], transfer: ['转账', 'Transfer'] };
   const STATUS: Record<ActivityRow['status'], [string, string, string]> = {
     done: ['完成', 'Done', 'ok'], open: ['挂单中', 'Open', 'warn'], closed: ['已结束', 'Closed', ''], cancelled: ['已取消', 'Cancelled', ''],
-    maker: ['成交 · 挂单方', 'Filled · maker', 'ok'], taker: ['成交 · 吃单方', 'Filled · taker', 'ok'], fok: ['立即成交或取消', 'Fill-or-kill', ''],
+    maker: ['挂单成交', 'Filled from your order', 'ok'], taker: ['主动成交', 'You took the order', 'ok'], fok: ['全部成交，否则取消', 'Fill all or cancel', ''],
   };
   const kindLabel = (r: ActivityRow) => r.kind === 'transfer' ? (r.direction === 'in' ? t('收款', 'Received') : r.direction === 'self' ? t('自转', 'Self transfer') : t('转出', 'Sent')) : t(...KIND[r.kind]!);
 
   return (
-    <Panel title={<span>{t('交易记录', 'Activity')} {source ? <span className="src-tag" data-testid="activity-source" title={source === 'es' ? ES_TITLE : ''}>{source === 'es' ? 'ES' : t('节点', 'Node')}</span> : null}</span>} testid="activity"
-      right={<a className="link small" href={explorer('account', w.account?.name ?? accountId)} target="_blank" rel="noreferrer" data-testid="activity-all">{t('在浏览器查看全部', 'All on explorer')} <Icon name="external" size={12} /></a>}>
+    <Panel title={<span>{t('交易记录', 'Activity')} {source ? <span className="src-tag" data-testid="activity-source" title={source === 'es' ? ES_TITLE : ''}>{source === 'es' ? t('历史', 'History') : t('节点', 'Node')}</span> : null}</span>} testid="activity"
+      right={<a className="link small" href={explorer('account', w.account?.name ?? accountId)} target="_blank" rel="noreferrer" data-testid="activity-all">{t('在区块浏览器查看全部', 'View all in the explorer')} <Icon name="external" size={12} /></a>}>
       <Tabs value={filter} onChange={setFilter} testid="activity-filter" items={[
         { id: 'all', label: t('全部', 'All') }, { id: 'swaps', label: t('兑换', 'Swaps') }, { id: 'fills', label: t('成交', 'Fills') },
         { id: 'orders', label: t('挂单/撤单', 'Orders') }, { id: 'transfers', label: t('转账', 'Transfers') },
@@ -101,7 +102,7 @@ export function ActivityPanel() {
         <table className="tbl activity" data-testid="activity-table">
           <thead><tr>
             <th>{t('时间', 'Time')}</th><th>{t('类型', 'Type')}</th><th>{t('交易对', 'Pair')}</th><th>{t('方向', 'Side')}</th>
-            <th className="r">{t('数量', 'Amount')}</th><th className="r">{t('价格', 'Price')}</th><th className="r">{t('成交额', 'Total')}</th><th className="r">{t('手续费', 'Fee')}</th><th>{t('状态', 'Status')}</th><th />
+            <th className="r">{t('数量', 'Amount')}</th><th className="r">{t('价格', 'Price')}</th><th className="r">{t('成交额', 'Total')}</th><th className="r">{t('网络手续费', 'Network fee')}</th><th>{t('状态', 'Status')}</th><th />
           </tr></thead>
           <tbody>{rows.map((r) => {
             const pairSym = r.token ? `${sym(r.token)}/${sym(r.quote)}` : '';

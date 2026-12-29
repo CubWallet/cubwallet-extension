@@ -117,6 +117,15 @@ describe('install guide dialog', () => {
     expect(header).not.toContain('href={WALLET_URL}');
     expect(read('apps/trade/src/components/InstallGuide.tsx')).toContain('createPortal');
   });
+  it('labels the disconnected wallet buttons as connect, including when the extension is missing', () => {
+    const header = read('apps/trade/src/components/Header.tsx');
+    expect(header).toContain("t('连接钱包', 'Connect wallet')");
+    expect(header).toContain("t('连接', 'Connect')");
+    expect(header).not.toContain("t('安装小熊钱包', 'Install CubWallet')");
+    expect(header).not.toContain("t('安装', 'Install')");
+    expect(header).toContain('setInstallOpen(true)');
+    expect(read('apps/trade/src/components/InstallGuide.tsx')).toContain("['安装小熊钱包', 'Install CubWallet']");
+  });
 });
 
 describe('pool poll interval and background market refresh', () => {
@@ -189,7 +198,7 @@ describe('network fee estimate and BTS balance checks', () => {
   });
   it('shows the estimated fee on the swap and limit panels', () => {
     const panel = read('apps/trade/src/components/TradePanel.tsx');
-    expect(panel).toContain("t('预估手续费', 'Est. fee')");
+    expect(panel).toContain("t('预估网络手续费', 'Est. network fee')");
     expect(panel).toContain('data-testid="swap-fee"');
     expect(panel).toContain('data-testid="limit-fee"');
     expect(panel).toContain('feeBalanceIssue');
@@ -280,15 +289,15 @@ describe('trade error translations', () => {
     ['钱包已锁定', /钱包已锁定/, /wallet is locked/i],
     ['wallet not found', /未检测到小熊钱包/, /not detected/],
     ['未授权:请先调用 bts_requestAccounts', /未连接/, /not connected/],
-    ['Insufficient Balance', /余额不足/, /Insufficient balance/],
-    ['insufficient_balance', /余额不足/, /Insufficient balance/],
+    ['Insufficient Balance', /余额不足/, /balance/i],
+    ['insufficient_balance', /余额不足/, /balance/i],
     ['BTS 余额不足以支付手续费', /手续费/, /network fee/],
-    ['Assert Exception: min_to_receive', /最低获得量/, /minimum received/],
-    ['slippage', /最低获得量/, /minimum received/],
-    ['amount_to_receive', /最低获得量/, /minimum received/],
-    ['whitelist market', /受限制/, /restricted/],
-    ['unauthorized', /受限制/, /restricted/],
-    ['market_fee', /受限制/, /restricted/],
+    ['Assert Exception: min_to_receive', /最少获得|最低获得/, /minimum received/],
+    ['slippage', /最少获得|最低获得/, /minimum received/],
+    ['amount_to_receive', /最少获得|最低获得/, /minimum received/],
+    ['whitelist market', /限制/, /restricted/],
+    ['unauthorized', /限制/, /restricted/],
+    ['market_fee', /限制/, /restricted/],
     ['get_ticker: timeout', /超时/, /timed out/],
     ['WebSocket closed', /超时|网络/, /timed out|network/],
     ['交易已过期,已拒绝签名', /过期|超时/, /expired|timed out/],
@@ -299,14 +308,47 @@ describe('trade error translations', () => {
       expect(formatTradeError(new Error(raw), en), raw).toMatch(enRe);
     }
   });
-  it('falls back with a short original snippet and no stack', () => {
+  it('falls back without showing the raw English error or a stack', () => {
     const err = new Error('weird node failure\n    at foo (bar.ts:1:1)');
     const zhText = formatTradeError(err, zh);
     const enText = formatTradeError(err, en);
-    expect(zhText).toContain('weird node failure');
+    expect(zhText).toMatch(/操作失败/);
+    expect(zhText).not.toContain('weird node failure');
     expect(zhText).not.toContain('bar.ts');
-    expect(enText).toMatch(/operation failed/i);
+    expect(enText).toMatch(/try again/i);
+    expect(enText).not.toContain('weird node failure');
     expect(formatTradeError('', zh)).toMatch(/操作失败/);
+  });
+  it('does not show aggregator wording or ask the user to install from an error', () => {
+    expect(formatTradeError(new Error('聚合服务没有返回可签名的操作'), zh)).not.toMatch(/聚合|安装/);
+    expect(formatTradeError(new Error('The aggregator did not return signable operations'), en)).not.toMatch(/aggregator|install/i);
+    expect(formatTradeError(new Error('wallet not found'), zh)).not.toMatch(/安装/);
+    expect(formatTradeError(new Error('CNY 不允许与 USD 交易(市场白名单)'), zh)).toMatch(/不能和/);
+    expect(formatTradeError(new Error('CNY 不允许与 USD 交易(市场白名单)'), en)).toMatch(/cannot trade/i);
+    expect(formatTradeError(new Error('第一跳卖出资产必须是支付资产'), zh)).not.toMatch(/第一跳/);
+    expect(formatTradeError(new Error('The first hop must sell the asset you pay'), en)).not.toMatch(/hop/i);
+  });
+  it('keeps aggregator and install wording out of trade UI except the install guide', () => {
+    const files = [
+      'apps/trade/src/App.tsx',
+      'apps/trade/src/components/Header.tsx',
+      'apps/trade/src/components/SwapForm.tsx',
+      'apps/trade/src/components/TradePanel.tsx',
+      'apps/trade/src/components/TokenPicker.tsx',
+      'apps/trade/src/pages/Discover.tsx',
+      'apps/trade/src/pages/Swap.tsx',
+      'apps/trade/src/pages/Token.tsx',
+      'apps/trade/src/pages/Tokens.tsx',
+      'apps/trade/src/pages/Portfolio.tsx',
+      'apps/trade/src/pages/Perps.tsx',
+    ];
+    for (const file of files) {
+      const src = read(file);
+      expect(src, file).not.toMatch(/聚合/);
+      expect(src, file).not.toMatch(/安装/);
+    }
+    expect(read('apps/trade/index.html')).not.toMatch(/聚合|安装/);
+    expect(read('apps/trade/src/App.tsx')).toContain('数据仅供参考，交易有风险。');
   });
   it('is used at trade submit sites', () => {
     expect(read('apps/trade/src/components/TradePanel.tsx')).toContain('formatTradeError');

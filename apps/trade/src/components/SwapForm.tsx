@@ -2,13 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
 import { useMarket, wlById, type ChainAsset } from '../lib/data';
-import { formatAmount, parseAmount, plainAmount, shownError } from '../../../../src/lib/amount';
+import { formatAmount, parseAmount, plainAmount } from '../../../../src/lib/amount';
 import {
   AGGREGATOR_DEFAULT_HOPS, AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS, AGGREGATOR_SLIPPAGES,
   aggregatorCheckFromQuote, aggregatorGainPositive, aggregatorQuoteBody, amountExceedsBalance, assertAggregatorOperations,
   fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote,
-  formatAggregatorRoute, parseSlippageBps, serviceFeeText, swapQuoteWanted,
-  type AggregatorAsset, type AggregatorQuote,
+  parseSlippageBps, serviceFeeText, swapQuoteWanted,
+  type AggregatorAsset, type AggregatorQuote, type AggregatorRoute,
 } from '../../../../src/lib/aggregator';
 import { formatTradeError } from '../lib/errors';
 import { fmtUsd } from '../lib/market';
@@ -21,6 +21,19 @@ import { createSubmitLock } from '../lib/submit-lock';
 const FALLBACK_PAY: AggregatorAsset = { id: '1.3.0', symbol: 'BTS', precision: 5 };
 const FALLBACK_RECV: AggregatorAsset = { id: '1.3.113', symbol: 'CNY', precision: 4 };
 const CORE = '1.3.0';
+
+function formatTradeRoute(route: AggregatorRoute, lang: 'zh' | 'en'): string {
+  return (route.hops ?? []).map((hop) => {
+    const from = hop.from_symbol || hop.from;
+    const to = hop.to_symbol || hop.to;
+    const venue = hop.type === 'ob' || hop.type === 'book' || hop.type === 'orderbook'
+      ? (lang === 'en' ? 'order book' : '订单簿')
+      : hop.pool
+        ? (lang === 'en' ? `pool ${hop.pool}` : `流动池 ${hop.pool}`)
+        : (hop.venue || (lang === 'en' ? 'route' : '路径'));
+    return `${from} → ${venue} → ${to}`;
+  }).join(' · ');
+}
 
 function asLite(a: ChainAsset | AggregatorAsset): AggregatorAsset {
   return { id: a.id, symbol: a.symbol, precision: a.precision };
@@ -74,7 +87,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
       setAssetErr('');
       setPay((cur) => list.find((a) => a.id === cur.id) ?? cur);
       setRecv((cur) => list.find((a) => a.id === cur.id) ?? cur);
-    }, (e) => { if (alive) setAssetErr(shownError(e, t)); });
+    }, (e) => { if (alive) setAssetErr(formatTradeError(e, t)); });
     return () => { alive = false; };
   }, [assetTick]);
 
@@ -107,7 +120,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
     if (keepPrevious) setRefreshing(true); else setQuoting(true);
     let body;
     try { body = aggregatorQuoteBody({ assetIn: pay.id, assetOut: recv.id, amountIn: amount, slippageBps: slipBps, maxHops: hops, split }); }
-    catch (e) { if (gen.current === my) { setQuoting(false); setRefreshing(false); setQuoteErr(shownError(e, t)); } return; }
+    catch (e) { if (gen.current === my) { setQuoting(false); setRefreshing(false); setQuoteErr(formatTradeError(e, t)); } return; }
     void fetchAggregatorQuote(body).then((q) => {
       if (gen.current !== my) return;
       setQuoteData(q); setQuoteErr(''); setQuoting(false); setRefreshing(false); setQuotedAt(Date.now());
@@ -115,7 +128,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
       if (gen.current !== my) return;
       if (!keepPrevious || !quoteRef.current) {
         setQuoteData(null);
-        setQuoteErr(shownError(e, t));
+        setQuoteErr(formatTradeError(e, t));
       }
       setQuoting(false); setRefreshing(false);
     });
@@ -176,7 +189,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
   let amountErr = '';
   if (amount) {
     try { sellRaw = parseAmount(amount, pay.precision); }
-    catch (e) { amountErr = shownError(e, t); }
+    catch (e) { amountErr = formatTradeError(e, t); }
   }
   const insufficient = !!w.account && amountExceedsBalance(sellRaw, bal);
   const netFee = quoteData?.network_fee_bts ? (() => { try { return BigInt(quoteData.network_fee_bts!); } catch { return 0n; } })() : 0n;
@@ -214,12 +227,11 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
       const q = built.quote ?? quoteData;
       const ops = assertAggregatorOperations(built.operations, aggregatorCheckFromQuote(w.account.id, q));
       const r = await w.sign(ops as unknown as Parameters<typeof w.sign>[0]);
-      toast({ kind: 'ok', text: r.broadcasted ? `${t('兑换已提交', 'Swap submitted')} · ${t('已广播', 'broadcast')} ${r.txid.slice(0, 10)}…` : `${t('已签名', 'Signed')} ${r.txid.slice(0, 10)}…`, link: explorer('tx', r.txid) });
+      toast({ kind: 'ok', text: r.broadcasted ? `${t('兑换已提交', 'Swap submitted')} · ${t('交易号', 'Transaction')} ${r.txid.slice(0, 10)}…` : `${t('已在钱包中签名', 'Signed in wallet')} ${r.txid.slice(0, 10)}…`, link: explorer('tx', r.txid) });
       setAmount(''); setQuoteData(null);
       void w.refresh();
     } catch (e) {
-      const bi = e && typeof e === 'object' && 'en' in e && typeof (e as { en?: unknown }).en === 'string';
-      toast({ kind: 'err', text: bi ? shownError(e, t) : formatTradeError(e, t) });
+      toast({ kind: 'err', text: formatTradeError(e, t) });
     } finally { lock.current.release(); setBusy(false); }
   };
 
@@ -239,12 +251,12 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
                 <input className={custom ? 'on' : ''} placeholder={t('自定义', 'Custom')} value={custom} onChange={(e) => setCustom(e.target.value.replace(/[^\d.]/g, ''))} data-testid="agg-slip-custom" />%
               </div>
               <div className="slip" data-testid="agg-hops">
-                <span className="muted small">{t('最大跳数', 'Max hops')}</span>
+                <span className="muted small">{t('最多经过几步', 'Max steps')}</span>
                 {[1, 2, 3].map((n) => <button key={n} className={hops === n ? 'on' : ''} data-testid={`agg-hops-${n}`} onClick={() => setHops(n)}>{n}</button>)}
               </div>
               <label className="check" data-testid="agg-split">
                 <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />
-                {t('允许拆成多条路径，以获得更多币', 'Allow split routes to receive more')}
+                {t('允许拆成多条路径，以获得更多', 'Allow split routes to receive more')}
               </label>
             </div>
           ) : null}
@@ -269,9 +281,9 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
           {bal != null ? <span className="muted small">{t('余额', 'Balance')} {formatAmount(bal, pay.precision)} <button className="link" data-testid="agg-pay-max" onClick={() => setAmount(plainAmount(bal, pay.precision))}>{t('最大', 'Max')}</button></span> : null}
         </div>
       </div>
-      <button type="button" className="swap-arrow" data-testid="agg-flip" title={t('交换方向', 'Flip')} onClick={flip}><Icon name="swap" size={16} /></button>
+      <button type="button" className="swap-arrow" data-testid="agg-flip" title={t('交换方向', 'Swap direction')} onClick={flip}><Icon name="swap" size={16} /></button>
       <div className="amount-box swap-box ro" data-testid="agg-recv">
-        <div className="ab-top"><span className="muted small">{t('获得(预计)', 'You receive (est.)')}</span></div>
+        <div className="ab-top"><span className="muted small">{t('获得（预计）', 'You receive (est.)')}</span></div>
         <div className="ab-main">
           <input readOnly value={quoteData?.amount_out_human ?? ''} placeholder={quoting ? '…' : '0'} data-testid="agg-recv-input" />
           <button type="button" className="ab-asset" data-testid="agg-recv-asset" onClick={() => setPicker('out')}>
@@ -289,10 +301,10 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
       {refreshing && quoteData ? <div className="muted small" data-testid="agg-refreshing">{t('正在刷新报价…', 'Refreshing quote…')}</div> : null}
       {quoteErr ? <div className="err-box small" data-testid="agg-error">{quoteErr} <button type="button" className="link" data-testid="agg-quote-retry" onClick={() => requestQuote(!!quoteData)}>{t('重试', 'Retry')}</button></div> : null}
       {insufficient ? <div className="err-box small" data-testid="agg-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
-      {feeShort && !insufficient ? <div className="err-box small" data-testid="agg-fee-short">{pay.id === CORE ? t('BTS 余额不足以支付卖出数量和网络手续费', 'Not enough BTS for the sell amount plus the network fee') : t('BTS 余额不足以支付网络手续费', 'Not enough BTS for the network fee')}</div> : null}
+      {feeShort && !insufficient ? <div className="err-box small" data-testid="agg-fee-short">{pay.id === CORE ? t('BTS 余额不足以支付这笔兑换和网络手续费', 'Not enough BTS for this swap and the network fee') : t('BTS 余额不足以支付网络手续费', 'Not enough BTS for the network fee')}</div> : null}
       {quoteData ? (
         <dl className="kv small" data-testid="agg-details">
-          <dt>{t('预计获得', 'Expected')}</dt><dd data-testid="agg-out">{quoteData.amount_out_human} {quoteData.asset_out.symbol}</dd>
+          <dt>{t('预计获得', 'Expected receive')}</dt><dd data-testid="agg-out">{quoteData.amount_out_human} {quoteData.asset_out.symbol}</dd>
           <dt>{t('最少获得', 'Minimum received')}</dt><dd data-testid="agg-min">{quoteData.min_amount_out_human} {quoteData.asset_out.symbol}</dd>
           <dt>{t('有效汇率', 'Rate')}</dt><dd>1 {quoteData.asset_in.symbol} ≈ {quoteData.effective_rate == null ? '—' : Number(quoteData.effective_rate).toPrecision(6)} {quoteData.asset_out.symbol}</dd>
           <dt>{t('服务费', 'Service fee')}</dt><dd data-testid="agg-service-fee">{serviceFeeText(quoteData, t('无', 'None'))}</dd>
@@ -303,11 +315,11 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
         <details className="agg-fold" data-testid="agg-routes-fold">
           <summary data-testid="agg-routes-toggle">{t('路径明细', 'Route details')}</summary>
           <dl className="kv small" data-testid="agg-routes-body">
-            <dt>{t('策略', 'Strategy')}</dt><dd data-testid="agg-strategy">{quoteData.strategy === 'split' ? t('拆成多条路径', 'Split across routes') : t('单一路径', 'Single route')}</dd>
-            <dt>{t('相对单路径', 'Vs single route')}</dt><dd data-testid="agg-gain">{aggregatorGainPositive(quoteData) ? `${t('多获得', 'Extra')} ${quoteData.aggregation_gain_human} ${quoteData.asset_out.symbol}${quoteData.aggregation_gain_percent != null ? `（+${quoteData.aggregation_gain_percent}%）` : ''}` : t('与最佳单一路径相同', 'Same as the best single route')}</dd>
+            <dt>{t('方式', 'How')}</dt><dd data-testid="agg-strategy">{quoteData.strategy === 'split' ? t('拆成多条路径', 'Split across routes') : t('单一路径', 'Single route')}</dd>
+            <dt>{t('比单条路径', 'Compared with one route')}</dt><dd data-testid="agg-gain">{aggregatorGainPositive(quoteData) ? `${t('多获得', 'Extra')} ${quoteData.aggregation_gain_human} ${quoteData.asset_out.symbol}${quoteData.aggregation_gain_percent != null ? `（+${quoteData.aggregation_gain_percent}%）` : ''}` : t('与最佳单一路径相同', 'Same as the best single route')}</dd>
             <dt>{t('路径', 'Routes')}</dt>
             <dd data-testid="agg-routes">{(quoteData.routes ?? []).map((r, i) => (
-              <div key={i} className="agg-leg">{r.percent != null ? `${r.percent}% · ` : ''}{t('投入', 'In')} {r.amount_in_human ?? ''} {quoteData.asset_in.symbol} · {t('获得', 'Out')} {r.amount_out_human ?? ''} {quoteData.asset_out.symbol}<div className="muted">{formatAggregatorRoute(r, lang)}</div></div>
+              <div key={i} className="agg-leg">{r.percent != null ? `${r.percent}% · ` : ''}{t('支付', 'Pay')} {r.amount_in_human ?? ''} {quoteData.asset_in.symbol} · {t('获得', 'Receive')} {r.amount_out_human ?? ''} {quoteData.asset_out.symbol}<div className="muted">{formatTradeRoute(r, lang)}</div></div>
             ))}</dd>
           </dl>
         </details>
@@ -316,10 +328,10 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
       {submitBlocked ? <div className="err-box small" data-testid="trade-blocked">{submitBlocked}</div> : null}
       {!w.account ? <ConnectButton big /> : (
         <button className="cta buy" disabled={!canSubmit} onClick={() => void submit()} data-testid="agg-submit">
-          {w.networkUnknown ? t('无法确认钱包网络,请重新检测', 'Wallet network unknown; re-detect') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : submitBlocked ? submitBlocked : insufficient ? t('余额不足', 'Insufficient balance') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : quoting ? t('正在询价…', 'Getting a quote…') : t('兑换', 'Swap')}
+          {w.networkUnknown ? t('无法确认钱包网络，请重新检测', 'Could not confirm the wallet network. Please re-detect.') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : submitBlocked ? submitBlocked : insufficient ? t('余额不足', 'Insufficient balance') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : quoting ? t('正在询价…', 'Getting a quote…') : t('兑换', 'Swap')}
         </button>
       )}
-      <p className="fine muted">{t('服务费从支付资产中扣除，确认时会单独列出。签名与广播由小熊钱包完成。', 'The service fee is taken from the asset you pay and listed on confirmation. CubWallet signs and broadcasts.')}</p>
+      <p className="fine muted">{t('服务费从支付资产中扣除，确认时会单独列出。签名和提交由小熊钱包完成。', 'The service fee is taken from the asset you pay and listed on confirmation. CubWallet signs and submits.')}</p>
       {picker ? <TokenPicker assets={pickerAssets} connected={!!w.account} onPick={pickAsset} onClose={() => setPicker(null)} /> : null}
     </div>
   );

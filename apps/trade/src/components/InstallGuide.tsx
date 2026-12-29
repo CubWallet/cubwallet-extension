@@ -13,14 +13,14 @@ export const INSTALL_GUIDE = {
   chromeSteps: [
     ['下载 cubwallet-chrome-*.zip', 'Download cubwallet-chrome-*.zip'],
     ['解压该压缩包', 'Unzip the archive'],
-    ['打开 chrome://extensions,开启「开发者模式」', 'Open chrome://extensions and turn on Developer mode'],
-    ['点击「加载已解压的扩展程序」,选择解压后的目录', 'Click “Load unpacked” and select the unzipped folder'],
+    ['打开 chrome://extensions，开启「开发者模式」', 'Open chrome://extensions and turn on Developer mode'],
+    ['点击「加载已解压的扩展程序」，选择解压后的目录', 'Click “Load unpacked” and select the unzipped folder'],
   ] as const,
   firefoxTitle: ['Firefox 安装步骤', 'Firefox installation'] as const,
   firefoxSteps: [
     ['下载 cubwallet-firefox-*.zip', 'Download cubwallet-firefox-*.zip'],
     ['打开 about:debugging#/runtime/this-firefox', 'Open about:debugging#/runtime/this-firefox'],
-    ['点击「临时载入附加组件」,选择该 zip 文件', 'Click “Load Temporary Add-on” and select the zip'],
+    ['点击「临时载入附加组件」，选择该 zip 文件', 'Click “Load Temporary Add-on” and select the zip'],
   ] as const,
   openReleases: ['打开 GitHub Releases 最新版', 'Open the latest GitHub Releases'] as const,
   close: ['关闭', 'Close'] as const,

@@ -211,10 +211,10 @@ function assertLimitRaw(sell: bigint, receive: bigint): void {
 /** Limit order amounts. Price = quote units per 1 token. Returns raw integer amounts for the op. */
 export function limitOrderAmounts(side: 'buy' | 'sell', tokenRaw: bigint, price: string, tokenPrec: number, quotePrec: number): { sell: bigint; receive: bigint } {
   const t = price.trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('bad price');
+  if (!/^\d+(\.\d+)?$/.test(t)) throw biError('价格格式不正确', 'The price format is not valid');
   const [i, f = ''] = t.split('.') as [string, string?];
   const num = BigInt(i + f);
-  if (num <= 0n || tokenRaw <= 0n) throw new Error('amount and price must be > 0');
+  if (num <= 0n || tokenRaw <= 0n) throw biError('数量和价格必须大于 0', 'Amount and price must be greater than 0');
   const den = 10n ** BigInt(f.length);
   // quote raw = token raw * price * 10^qp / 10^tp
   const quoteFloor = (tokenRaw * num * 10n ** BigInt(quotePrec)) / (den * 10n ** BigInt(tokenPrec));

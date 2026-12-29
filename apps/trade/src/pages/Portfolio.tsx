@@ -50,8 +50,8 @@ export function PortfolioPage() {
       <div className="page" data-testid="portfolio-page">
         <div className="hero-empty panel">
           <img src={`${import.meta.env.BASE_URL}logo.png`} width={72} height={72} alt="" />
-          <h2>{t('连接小熊钱包查看资产', 'Connect CubWallet to see your portfolio')}</h2>
-          <p className="muted">{t('余额、美元估值和挂单都直接从 BitShares 主网读取。网页只读取公开数据,签名在钱包中完成。', 'Balances, USD values and open orders are read straight from BitShares mainnet. This page only reads public data; signing happens in the wallet.')}</p>
+          <h2>{t('连接钱包查看资产', 'Connect your wallet to see your portfolio')}</h2>
+          <p className="muted">{t('余额、美元估值和挂单都直接从 BitShares 主网读取。网页只读取公开数据，签名在钱包中完成。', 'Balances, USD values and open orders are read straight from BitShares mainnet. This page only reads public data. Signing happens in the wallet.')}</p>
           <ConnectButton big />
         </div>
       </div>
@@ -106,14 +106,14 @@ export function PortfolioPage() {
             </tr>
           ))}</tbody>
         </table></div>
-        {small.length ? <button className="link small show-small" onClick={() => setShowSmall((x) => !x)} data-testid="toggle-small">{showSmall ? t('隐藏小额和无报价资产', 'Hide small and unpriced balances') : t(`显示 ${small.length} 个小额或无报价资产(< $0.01)`, `Show ${small.length} small or unpriced balances (< $0.01)`)}</button> : null}
+        {small.length ? <button className="link small show-small" onClick={() => setShowSmall((x) => !x)} data-testid="toggle-small">{showSmall ? t('隐藏小额和无报价资产', 'Hide small and unpriced balances') : t(`显示 ${small.length} 个小额或无报价资产（低于 $0.01）`, `Show ${small.length} small or unpriced balances (under $0.01)`)}</button> : null}
         {!pf.holdings.length ? <div className="empty-state muted">{t('该账户没有余额', 'No balances')}</div> : null}
       </Panel>
       <Panel title={t('挂单', 'Open orders')} testid="orders">
         {!w.orders.length ? <div className="empty-state muted small">{t('没有挂单', 'No open orders')}</div> : (
           <>
             <div className="order-toolbar" data-testid="orders-toolbar">
-              {pickedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(pickedOrders)} data-testid="pf-cancel-selected">{t(`撤销所选 (${pickedOrders.length})`, `Cancel selected (${pickedOrders.length})`)}</button> : null}
+              {pickedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(pickedOrders)} data-testid="pf-cancel-selected">{t(`撤销所选（${pickedOrders.length}）`, `Cancel selected (${pickedOrders.length})`)}</button> : null}
               <button type="button" className="small-btn" onClick={() => setCancelOrders(w.orders)} data-testid="pf-cancel-all">{t('全撤', 'Cancel all')}</button>
             </div>
             <div className="tbl-wrap"><table className="tbl" data-testid="orders-table">
@@ -151,7 +151,7 @@ export function PortfolioPage() {
       {cancelOrders ? <CancelOrdersDialog accountId={w.account.id} orders={cancelOrders} look={look} onClose={() => setCancelOrders(null)} /> : null}
       {receive ? <ReceiveDialog account={w.account} onClose={() => setReceive(false)} /> : null}
       {transfer ? <TransferDialog holdings={pf.holdings} assetId={transfer.assetId} onClose={() => setTransfer(null)} /> : null}
-      <p className="muted small">{t('价格:白名单资产来自订单簿/流动池;其他资产按最深流动池估算,可能不准确。', 'Prices: whitelisted assets from order books/pools; other assets estimated from their deepest pool and may be inaccurate.')}</p>
+      <p className="muted small">{t('价格：已验证资产来自订单簿和流动池；其他资产按最深流动池估算，可能不准确。', 'Prices: verified assets come from order books and pools. Other assets are estimated from their deepest pool and may be inaccurate.')}</p>
     </div>
   );
 }

@@ -22,6 +22,7 @@ import type { PoolObject } from '../../../../src/lib/swap';
 import { resolveTradeQuote, tradeQuoteChoices } from '../lib/quote';
 import { tradeSwapPoolIds } from '../lib/swap-route';
 import { formatTradeError } from '../lib/errors';
+import { listedAssetName } from '../lib/swap-picker';
 
 /** Token-page order book refresh interval. */
 export const ORDER_BOOK_POLL_MS = 3000;
@@ -195,8 +196,8 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
       <div className="token-head">
         <TokenIcon id={token.id} symbol={token.symbol} size={40} />
         <div className="th-name">
-          <h1>{token.symbol} {wl ? <Verified title={t('白名单资产', 'Whitelisted')} /> : <span className="tag-unverified">{t('未验证', 'Unverified')}</span>}</h1>
-          <span className="muted small">{wl?.name ?? token.id} · <a href={explorer('asset', token.symbol)} target="_blank" rel="noreferrer">{token.id}</a>{!wl ? <> · {t('发行人', 'Issuer')} {token.issuer}</> : null}</span>
+          <h1>{token.symbol} {wl ? <Verified title={t('已验证资产', 'Verified')} /> : <span className="tag-unverified">{t('未验证', 'Unverified')}</span>}</h1>
+          <span className="muted small">{listedAssetName(token.symbol, wl?.name) || token.id} · <a href={explorer('asset', token.symbol)} target="_blank" rel="noreferrer">{token.id}</a>{!wl ? <> · {t('发行人', 'Issuer')} {token.issuer}</> : null}</span>
         </div>
         <div className="th-price" data-testid="token-price">
           <div className="big">{fmtPrice(last)} <span className="muted small">{quote.symbol}</span></div>
@@ -215,15 +216,15 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
           </select>
         </label>
       </div>
-      {!wl ? <div className="banner warn" data-testid="unverified-base">{t(`基础资产 ${token.symbol} 未验证。资产 ID ${token.id},发行人 ${token.issuer}。请核对后再交易。`, `Base asset ${token.symbol} is unverified. Asset id ${token.id}, issuer ${token.issuer}. Check both before trading.`)}</div> : null}
-      {!wlQuote ? <div className="banner warn" data-testid="unverified-quote">{t(`计价资产 ${quote.symbol} 未验证。资产 ID ${quote.id},发行人 ${quote.issuer}。请核对后再交易。`, `Quote asset ${quote.symbol} is unverified. Asset id ${quote.id}, issuer ${quote.issuer}. Check both before trading.`)}</div> : null}
+      {!wl ? <div className="banner warn" data-testid="unverified-base">{t(`基础资产 ${token.symbol} 未验证。资产 ID ${token.id}，发行人 ${token.issuer}。请核对后再交易。`, `Base asset ${token.symbol} is unverified. Asset ID ${token.id}, issuer ${token.issuer}. Check both before trading.`)}</div> : null}
+      {!wlQuote ? <div className="banner warn" data-testid="unverified-quote">{t(`计价资产 ${quote.symbol} 未验证。资产 ID ${quote.id}，发行人 ${quote.issuer}。请核对后再交易。`, `Quote asset ${quote.symbol} is unverified. Asset ID ${quote.id}, issuer ${quote.issuer}. Check both before trading.`)}</div> : null}
       {lookalikeHit ? (
         <div className="banner bad" data-testid="lookalike-warn">
-          {tokenLookalike ? t(`${token.symbol} 的符号与已验证资产 ${tokenLookalike} 相似,可能是仿冒资产。`, `${token.symbol} looks like verified asset ${tokenLookalike} and may be an imitation.`) : null}
-          {quoteLookalike ? t(` ${quote.symbol} 的符号与已验证资产 ${quoteLookalike} 相似,可能是仿冒资产。`, ` ${quote.symbol} looks like verified asset ${quoteLookalike} and may be an imitation.`) : null}
+          {tokenLookalike ? t(`${token.symbol} 的符号与已验证资产 ${tokenLookalike} 相似，可能是仿冒资产。`, `${token.symbol} looks like verified asset ${tokenLookalike} and may be an imitation.`) : null}
+          {quoteLookalike ? t(` ${quote.symbol} 的符号与已验证资产 ${quoteLookalike} 相似，可能是仿冒资产。`, ` ${quote.symbol} looks like verified asset ${quoteLookalike} and may be an imitation.`) : null}
           <label className="check">
             <input type="checkbox" checked={lookalikeAck} onChange={(e) => setLookalikeAck(e.target.checked)} data-testid="lookalike-ack" />
-            {t('我已核对该资产 ID 与发行人,确认继续交易', 'I checked the asset id and issuer and want to continue')}
+            {t('我已核对该资产 ID 与发行人，确认继续交易', 'I checked the asset ID and issuer, and I want to continue')}
           </label>
         </div>
       ) : null}
@@ -236,7 +237,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
               <Tabs value={chartMode} onChange={setChartMode} testid="chart-mode" className="pill" items={[{ id: 'candle', label: <Icon name="candle" size={14} /> }, { id: 'line', label: <Icon name="line" size={14} /> }]} />
             </div>
           }>
-            {candles.data ? <PriceChart candles={candles.data.candles} mode={chartMode} span={tfObj.span} bucket={tfObj.bucket * tfObj.group} lang={lang} quote={quote.symbol} /> : <div className="chart"><div className="chart-empty muted">{candles.error ?? t('加载图表…', 'Loading chart…')}</div></div>}
+            {candles.data ? <PriceChart candles={candles.data.candles} mode={chartMode} span={tfObj.span} bucket={tfObj.bucket * tfObj.group} lang={lang} quote={quote.symbol} /> : <div className="chart"><div className="chart-empty muted">{candles.error ? formatTradeError(candles.error, t) : t('加载图表…', 'Loading chart…')}</div></div>}
           </Panel>
           <div className="m-token-tabs m-only" data-testid="m-token-tabs">
             <Tabs value={mView} onChange={(v) => { setMView(v); if (v === 'book' || v === 'trades' || v === 'mine') setSide(v); if (v === 'pools' || v === 'about' || v === 'orders') setBottom(v === 'about' ? 'about' : v === 'pools' ? 'pools' : 'orders'); }} testid="m-token-tab" className="m-seg" items={[
@@ -251,8 +252,8 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
           </div>
           <Panel className="bottom-panel" testid="bottom-panel">
             <Tabs value={bottom} onChange={setBottom} testid="bottom" items={[
-              { id: 'orders', label: `${t('我的挂单', 'Open orders')}${w.account ? ` (${myOrders.length})` : ''}` },
-              { id: 'pools', label: `${t('流动池', 'Pools')} (${pairPools.length})` },
+              { id: 'orders', label: `${t('我的挂单', 'Open orders')}${w.account ? t(`（${myOrders.length}）`, ` (${myOrders.length})`) : ''}` },
+              { id: 'pools', label: `${t('流动池', 'Pools')}${t(`（${pairPools.length}）`, ` (${pairPools.length})`)}` },
               { id: 'about', label: t('关于', 'About') },
             ]} />
             {bottom === 'orders' ? (
@@ -260,7 +261,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
                 <>
                   {w.orders.length || myOrders.length ? (
                     <div className="order-toolbar" data-testid="market-orders-toolbar">
-                      {checkedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(checkedOrders)} data-testid="cancel-selected">{t(`撤销所选 (${checkedOrders.length})`, `Cancel selected (${checkedOrders.length})`)}</button> : null}
+                      {checkedOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(checkedOrders)} data-testid="cancel-selected">{t(`撤销所选（${checkedOrders.length}）`, `Cancel selected (${checkedOrders.length})`)}</button> : null}
                       {myOrders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(myOrders)} data-testid="cancel-market">{t('撤销本市场全部挂单', 'Cancel all in this market')}</button> : null}
                       {w.orders.length ? <button type="button" className="small-btn" onClick={() => setCancelOrders(w.orders)} data-testid="cancel-all">{t('全撤', 'Cancel all')}</button> : null}
                     </div>
@@ -289,7 +290,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
               )
             ) : bottom === 'pools' ? (
               <table className="tbl" data-testid="pools-table">
-                <thead><tr><th>{t('流动池', 'Pool')}</th><th>{t('交易对', 'Pair')}</th><th>{t('余额', 'Balances')}</th><th>{t('手续费', 'Fee')}</th></tr></thead>
+                <thead><tr><th>{t('流动池', 'Pool')}</th><th>{t('交易对', 'Pair')}</th><th>{t('余额', 'Balances')}</th><th>{t('流动池手续费', 'Pool fee')}</th></tr></thead>
                 <tbody>{pairPools.slice().sort((a, b) => Number(b.asset_a === tid ? b.balance_a : b.balance_b) - Number(a.asset_a === tid ? a.balance_a : a.balance_b)).slice(0, 12).map((p) => {
                   const A = m.assets.get(p.asset_a), B = m.assets.get(p.asset_b);
                   return <tr key={p.id}><td><a href={explorer('pool', p.id)} target="_blank" rel="noreferrer">{p.id}</a></td><td>{A?.symbol}/{B?.symbol}</td><td className="muted">{A ? fmtCompact(Number(p.balance_a) / 10 ** A.precision) : ''} {A?.symbol} · {B ? fmtCompact(Number(p.balance_b) / 10 ** B.precision) : ''} {B?.symbol}</td><td>{(p.taker_fee_percent / 100).toFixed(2)}%</td></tr>;
@@ -297,10 +298,10 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
               </table>
             ) : (
               <div className="about small">
-                <p><b>{wl?.name ?? token.symbol}</b></p>
-                <p className="muted">{t('发行账户', 'Issuer')}: {wl?.issuer ?? token.issuer} · {t('精度', 'Precision')}: {token.precision}{wl?.website ? <> · <a href={wl.website} target="_blank" rel="noreferrer">{wl.website}</a></> : null}</p>
-                {!wl ? <p className="warn-box">{t(`此资产不在白名单中。资产 ID ${token.id},发行人 ${token.issuer}。请核对后再交易,谨防仿冒。`, `This asset is not on the whitelist. Asset id ${token.id}, issuer ${token.issuer}. Check both before trading and beware of imitations.`)}</p> : null}
-                {!wlQuote ? <p className="warn-box">{t(`计价资产 ${quote.symbol} 不在白名单中。资产 ID ${quote.id},发行人 ${quote.issuer}。`, `Quote asset ${quote.symbol} is not on the whitelist. Asset id ${quote.id}, issuer ${quote.issuer}.`)}</p> : null}
+                <p><b>{listedAssetName(token.symbol, wl?.name)}</b></p>
+                <p className="muted">{t('发行账户', 'Issuer')}：{wl?.issuer ?? token.issuer} · {t('精度', 'Precision')}：{token.precision}{wl?.website ? <> · <a href={wl.website} target="_blank" rel="noreferrer">{wl.website}</a></> : null}</p>
+                {!wl ? <p className="warn-box">{t(`此资产尚未验证。资产 ID ${token.id}，发行人 ${token.issuer}。请核对后再交易，谨防仿冒。`, `This asset is not verified. Asset ID ${token.id}, issuer ${token.issuer}. Check both before trading and beware of imitations.`)}</p> : null}
+                {!wlQuote ? <p className="warn-box">{t(`计价资产 ${quote.symbol} 尚未验证。资产 ID ${quote.id}，发行人 ${quote.issuer}。`, `Quote asset ${quote.symbol} is not verified. Asset ID ${quote.id}, issuer ${quote.issuer}.`)}</p> : null}
               </div>
             )}
           </Panel>
@@ -310,7 +311,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
           <Tabs value={side} onChange={setSide} testid="book-tab" items={[{ id: 'book', label: t('订单簿', 'Order book') }, { id: 'trades', label: t('最近成交', 'Trades') }, { id: 'mine', label: t('我的成交', 'My fills') }]} />
           {side === 'book' ? (
             <div className={`book${bookStale ? ' stale' : ''}`} data-testid="order-book" data-stale={bookStale ? '1' : '0'}>
-              {bookStale ? <div className="warn-box small" data-testid="book-stale">{t('盘口数据已过期,暂停点价填入,等待新数据。', 'Order book is stale. Click-to-fill is paused until fresh data arrives.')}</div> : null}
+              {bookStale ? <div className="warn-box small" data-testid="book-stale">{t('盘口数据已过期，暂停点价填入，等待新数据。', 'The order book is out of date. Clicking a price is paused until new data arrives.')}</div> : null}
               <div className="book-row head muted small"><span>{t('价格', 'Price')} ({quote.symbol})</span><span>{t('数量', 'Size')} ({token.symbol})</span><span>{t('合计', 'Total')}</span></div>
               <div className="asks">{shownAsks.map((r, i) => (
                 <button key={`a${r.price}`} className="book-row ask" disabled={bookStale} onClick={() => pickAsk(i)} style={{ ['--d' as any]: `${(r.cum / maxCum) * 100}%` }}>
@@ -340,7 +341,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
         </Panel>
 
         <div className="col-trade">
-          <TradePanel token={token} quote={quote} poolIds={poolIds} book={{ bid: bids[0]?.price, ask: asks[0]?.price }} last={last} poolPrice={poolPrice} pickedPrice={picked} mode={mode} setMode={setMode} submitBlocked={lookalikeHit && !lookalikeAck ? t('请先确认仿冒风险', 'Confirm the lookalike warning first') : null} />
+          <TradePanel token={token} quote={quote} poolIds={poolIds} book={{ bid: bids[0]?.price, ask: asks[0]?.price }} last={last} poolPrice={poolPrice} pickedPrice={picked} mode={mode} setMode={setMode} submitBlocked={lookalikeHit && !lookalikeAck ? t('请先确认仿冒风险', 'Confirm the imitation warning first') : null} />
           <p className="fine muted"><a href={href({ page: 'swap', pay: quote.symbol, recv: token.symbol })} data-testid="token-swap-link">{t(`用 ${quote.symbol} 兑换 ${token.symbol}`, `Swap ${quote.symbol} for ${token.symbol}`)}</a></p>
           {w.account ? (
             <Panel className="mini-bal" testid="mini-balances" title={t('你的余额', 'Your balances')}>

@@ -4,7 +4,7 @@ import { useWallet } from '../lib/wallet-ctx';
 import { chain } from '../lib/chain';
 import type { ChainAsset } from '../lib/data';
 import { useMarket, usePoll } from '../lib/data';
-import { formatAmount, parseAmount, shownError } from '../../../../src/lib/amount';
+import { formatAmount, parseAmount } from '../../../../src/lib/amount';
 import { marketRestriction, PRICE_IMPACT_WARN_BPS, PRICE_IMPACT_HIGH_BPS, type PoolObject, type SwapAsset } from '../../../../src/lib/swap';
 import { formatOrderPrice, markupLimitPrice, marketMid } from '../../../../src/lib/market-mid';
 import { expirationIn, fmtPrice, limitOrderAmounts } from '../lib/market';
@@ -49,7 +49,7 @@ function useSubmit() {
     setBusy(true);
     try {
       const r = await w.sign(ops);
-      toast({ kind: 'ok', text: r.broadcasted ? `${okText} · ${t('已广播', 'broadcast')} ${r.txid.slice(0, 10)}…` : `${t('已签名', 'Signed')} ${r.txid.slice(0, 10)}…`, link: explorer('tx', r.txid) });
+      toast({ kind: 'ok', text: r.broadcasted ? `${okText} · ${t('交易号', 'Transaction')} ${r.txid.slice(0, 10)}…` : `${t('已在钱包中签名', 'Signed in wallet')} ${r.txid.slice(0, 10)}…`, link: explorer('tx', r.txid) });
       return true;
     } catch (e) {
       toast({ kind: 'err', text: formatTradeError(e, t) });
@@ -143,12 +143,12 @@ function SwapForm({ token, quote, poolIds, side, submitBlocked }: PanelProps & {
   const calc = useMemo(() => {
     if (!amount) return null;
     let raw: bigint;
-    try { raw = parseAmount(amount, sell.precision); } catch (e) { return { error: shownError(e, t) }; }
+    try { raw = parseAmount(amount, sell.precision); } catch (e) { return { error: formatTradeError(e, t) }; }
     const list = (pools.data ?? []).filter(Boolean);
-    if (!list.length) return { error: t('没有可用的直连流动池或经 BTS 中转的路径,请使用限价单', 'No direct pool or BTS route for this pair; use a limit order') };
+    if (!list.length) return { error: t('这个交易对没有可用的流动池，也没有经 BTS 中转的路径。请改用限价单。', 'No pool or BTS route is available for this pair. Use a limit order.') };
     const found = findBestTradeRoute(list, sell.id, recv.id, raw, slipBps, assets);
-    if (!found.route) return { error: found.error ?? t('无法报价', 'Cannot quote') };
-    if (!twoHopSellWithinHop1Min(found.route)) return { error: t('两跳兑换参数无效', 'Invalid two-hop swap parameters') };
+    if (!found.route) return { error: found.error ? formatTradeError(found.error, t) : t('暂时无法报价', 'Cannot get a quote right now') };
+    if (!twoHopSellWithinHop1Min(found.route)) return { error: t('这条兑换路径暂时不可用，请减少数量或改用限价单。', 'This swap route is not available. Reduce the amount or use a limit order.') };
     return { raw, route: found.route, min: found.route.minOut, alternatives: found.compared };
   }, [amount, sell, recv, pools.data, assets, slipBps, t]);
   const hops = calc && 'route' in calc && calc.route ? calc.route.hops.length : 1;
@@ -182,7 +182,7 @@ function SwapForm({ token, quote, poolIds, side, submitBlocked }: PanelProps & {
     <div className="form" data-testid="swap-form">
       <AmountBox label={t('支付', 'You pay')} asset={sell} value={amount} onChange={setAmount} balance={bal} onMax={maxSell != null ? () => setAmount(formatAmount(maxSell, sell.precision).replace(/,/g, '')) : undefined} testid="swap-pay" />
       <div className="swap-arrow"><Icon name="swap" size={16} /></div>
-      <AmountBox label={t('获得(预计)', 'You receive (est.)')} asset={recv} value={route ? formatAmount(route.expectedOut, recv.precision).replace(/,/g, '') : ''} readOnly testid="swap-recv" />
+      <AmountBox label={t('获得（预计）', 'You receive (est.)')} asset={recv} value={route ? formatAmount(route.expectedOut, recv.precision).replace(/,/g, '') : ''} readOnly testid="swap-recv" />
       <div className="slip" data-testid="slippage">
         <span className="muted small">{t('滑点容忍度', 'Slippage')}</span>
         {SLIPPAGES.map((s) => <button key={s} className={!custom && slip === s ? 'on' : ''} onClick={() => { setSlip(s); setCustom(''); }}>{s / 100}%</button>)}
@@ -194,36 +194,36 @@ function SwapForm({ token, quote, poolIds, side, submitBlocked }: PanelProps & {
           <dt>{t('价格', 'Rate')}</dt><dd>1 {sell.symbol} ≈ {fmtPrice(rate)} {recv.symbol}</dd>
           <dt>{t('最少获得', 'Minimum received')}</dt><dd data-testid="min-receive">{formatAmount(route.minOut, recv.precision)} {recv.symbol}</dd>
           <dt>{t('价格影响', 'Price impact')}</dt><dd className={impact >= PRICE_IMPACT_HIGH_BPS ? 'down' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-t' : ''}>{(impact / 100).toFixed(2)}%</dd>
-          <dt>{t('路由', 'Route')}</dt><dd data-testid="swap-route">{t(`路由:${routeSymbols(route, sell, recv)}`, `Route: ${routeSymbols(route, sell, recv)}`)}</dd>
+          <dt>{t('路径', 'Route')}</dt><dd data-testid="swap-route">{t(`路径：${routeSymbols(route, sell, recv)}`, `Route: ${routeSymbols(route, sell, recv)}`)}</dd>
           <dt>{t('流动池', 'Pool')}</dt><dd data-testid="swap-pools">{route.hops.map((h) => (
-            <span key={h.pool.id}><a href={explorer('pool', h.pool.id)} target="_blank" rel="noreferrer">{h.pool.id}</a>{' · '}{t('手续费', 'fee')} {(h.pool.taker_fee_percent / 100).toFixed(2)}%{route.hops.length > 1 ? ' ' : ''}</span>
-          ))}{calc && 'alternatives' in calc && calc.alternatives! > 1 ? ` · ${t(`已比较 ${calc.alternatives} 条路径`, `best of ${calc.alternatives}`)}` : ''}</dd>
-          <dt>{t('预估手续费', 'Est. fee')}</dt><dd data-testid="swap-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
+            <span key={h.pool.id}><a href={explorer('pool', h.pool.id)} target="_blank" rel="noreferrer">{h.pool.id}</a>{' · '}{t('流动池手续费', 'Pool fee')} {(h.pool.taker_fee_percent / 100).toFixed(2)}%{route.hops.length > 1 ? ' ' : ''}</span>
+          ))}{calc && 'alternatives' in calc && calc.alternatives! > 1 ? ` · ${t(`已比较 ${calc.alternatives} 条路径`, `Best of ${calc.alternatives} routes`)}` : ''}</dd>
+          <dt>{t('预估网络手续费', 'Est. network fee')}</dt><dd data-testid="swap-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
         </dl>
       ) : (
         <dl className="kv small" data-testid="swap-fee-idle">
-          <dt>{t('预估手续费', 'Est. fee')}</dt><dd data-testid="swap-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
+          <dt>{t('预估网络手续费', 'Est. network fee')}</dt><dd data-testid="swap-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
         </dl>
       )}
-      {restriction ? <div className="err-box small" data-testid="market-restriction">{restriction}</div> : null}
+      {restriction ? <div className="err-box small" data-testid="market-restriction">{formatTradeError(restriction, t)}</div> : null}
       {submitBlocked ? <div className="err-box small" data-testid="trade-blocked">{submitBlocked}</div> : null}
-      {insufficientFee ? <div className="err-box small" data-testid="swap-fee-short">{sell.id === CORE_ASSET ? t('BTS 余额不足以支付卖出数量和网络手续费', 'Not enough BTS for the sell amount plus the network fee') : t('BTS 余额不足以支付网络手续费', 'Not enough BTS for the network fee')}</div> : null}
-      {impact >= PRICE_IMPACT_HIGH_BPS ? <div className="err-box small">{t('价格影响很大,建议减少数量或使用限价单', 'High price impact: reduce the amount or use a limit order')}</div> : null}
+      {insufficientFee ? <div className="err-box small" data-testid="swap-fee-short">{sell.id === CORE_ASSET ? t('BTS 余额不足以支付这笔兑换和网络手续费', 'Not enough BTS for this swap and the network fee') : t('BTS 余额不足以支付网络手续费', 'Not enough BTS for the network fee')}</div> : null}
+      {impact >= PRICE_IMPACT_HIGH_BPS ? <div className="err-box small">{t('价格影响很大，建议减少数量或改用限价单。', 'Price impact is high. Reduce the amount or use a limit order.')}</div> : null}
       {impact >= PRICE_IMPACT_HIGH_BPS && route ? (
         <label className="check high-impact-ack" data-testid="high-impact-ack">
           <input type="checkbox" checked={ackHigh} onChange={(e) => setAckHigh(e.target.checked)} />
           {t(
-            `我确认继续兑换:预计获得 ${formatAmount(route.expectedOut, recv.precision)} ${recv.symbol},最低获得 ${formatAmount(route.minOut, recv.precision)} ${recv.symbol},价格冲击 ${(impact / 100).toFixed(2)}%`,
+            `我确认继续兑换：预计获得 ${formatAmount(route.expectedOut, recv.precision)} ${recv.symbol}，最少获得 ${formatAmount(route.minOut, recv.precision)} ${recv.symbol}，价格影响 ${(impact / 100).toFixed(2)}%`,
             `I confirm this swap: expected ${formatAmount(route.expectedOut, recv.precision)} ${recv.symbol}, minimum ${formatAmount(route.minOut, recv.precision)} ${recv.symbol}, price impact ${(impact / 100).toFixed(2)}%`,
           )}
         </label>
       ) : null}
       {!w.account ? <ConnectButton big /> : (
         <button className={`cta ${side}`} disabled={busy || !calc || !('route' in calc) || !!insufficient || !!insufficientFee || w.signBlocked || !!restriction || !!submitBlocked || needHighAck} onClick={() => void submit()} data-testid="swap-submit">
-          {w.networkUnknown ? t('无法确认钱包网络,请重新检测', 'Wallet network unknown; re-detect') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : restriction ? t('该市场受限制,无法兑换', 'This market is restricted') : submitBlocked ? submitBlocked : needHighAck ? t('请先确认高价格冲击', 'Confirm the high price impact first') : insufficient ? t(`${sell.symbol} 余额不足`, `Insufficient ${sell.symbol}`) : insufficientFee ? t('BTS 不足以支付手续费', 'Not enough BTS for the fee') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`买入 ${token.symbol}`, `Buy ${token.symbol}`) : t(`卖出 ${token.symbol}`, `Sell ${token.symbol}`)}
+          {w.networkUnknown ? t('无法确认钱包网络，请重新检测', 'Could not confirm the wallet network. Please re-detect.') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : restriction ? t('该市场受限制，无法兑换', 'This market is restricted') : submitBlocked ? submitBlocked : needHighAck ? t('请先确认价格影响很大', 'Confirm the high price impact first') : insufficient ? t(`${sell.symbol} 余额不足`, `Insufficient ${sell.symbol}`) : insufficientFee ? t('BTS 不足以支付网络手续费', 'Not enough BTS for the network fee') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`买入 ${token.symbol}`, `Buy ${token.symbol}`) : t(`卖出 ${token.symbol}`, `Sell ${token.symbol}`)}
         </button>
       )}
-      <p className="fine muted">{t('交易由小熊钱包签名,网页不接触私钥。预估手续费仅供参考,实际费用以钱包确认为准。', 'Signed in CubWallet; this page never sees your keys. The estimated fee is indicative; the wallet fills the exact network fee.')}</p>
+      <p className="fine muted">{t('交易由小熊钱包签名，网页不接触私钥。预估网络手续费仅供参考，实际费用以钱包确认为准。', 'CubWallet signs this trade. This page never sees your keys. The estimated network fee is a guide. The wallet shows the exact fee.')}</p>
     </div>
   );
 }
@@ -251,7 +251,7 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice, sub
   useEffect(() => { setTouched(false); setAmount(''); setPriceInv(false); setInvDraft(null); setPctPick('market'); }, [token.id, quote.id]);
   useEffect(() => { if (pickedPrice) { setPrice(formatOrderPrice(pickedPrice.v, Math.max(quote.precision, 8))); if (pickedPrice.amount) setAmount(pickedPrice.amount); setTouched(true); setPriceInv(false); setInvDraft(null); } }, [pickedPrice, quote.precision]);
   let calc: { sell: bigint; receive: bigint } | null = null, err = '';
-  try { if (amount && price) calc = limitOrderAmounts(side, parseAmount(amount, token.precision), price, token.precision, quote.precision); } catch (e) { err = shownError(e, t); }
+  try { if (amount && price) calc = limitOrderAmounts(side, parseAmount(amount, token.precision), price, token.precision, quote.precision); } catch (e) { err = formatTradeError(e, t); }
   let takeProfit: { mode: 'once' | 'loop'; spreadPercent: number; sizePercent: number; expirationSeconds: number } | null = null;
   if (tpMode !== 'none') {
     try {
@@ -261,7 +261,7 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice, sub
         sizePercent: parseGraphenePercent(tpSize, t('止盈数量', 'Take-profit size')),
         expirationSeconds: tpForever ? takeProfitExpirationSeconds('forever') : takeProfitExpirationSeconds(Number(tpDays) || 28),
       };
-    } catch (e) { if (!err) err = shownError(e, t); }
+    } catch (e) { if (!err) err = formatTradeError(e, t); }
   }
   const sellAsset = side === 'buy' ? quote : token;
   const bal = w.account ? w.balanceOf(sellAsset.id) : null;
@@ -353,7 +353,7 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice, sub
       <dl className="kv small" data-testid="limit-details">
         <dt>{side === 'buy' ? t('需支付', 'You pay') : t('将获得', 'You receive')}</dt><dd data-testid="limit-total">{total || '—'} {quote.symbol}</dd>
         <dt>{t('可用', 'Available')}</dt><dd>{bal != null ? `${formatAmount(bal, sellAsset.precision)} ${sellAsset.symbol}` : '—'}</dd>
-        <dt>{t('预估手续费', 'Est. fee')}</dt><dd data-testid="limit-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
+        <dt>{t('预估网络手续费', 'Est. network fee')}</dt><dd data-testid="limit-fee">{feeRaw != null ? `${formatAmount(feeRaw, 5)} BTS` : '—'}</dd>
         <dt>{t('有效期', 'Expires in')}</dt><dd className="limit-exp">
           <label className="check"><input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} data-testid="limit-forever" /> {t('永久', 'Never')}</label>
           {forever ? null : <><input className="days" value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} data-testid="limit-days" /> {t('天', 'days')}</>}
@@ -376,17 +376,17 @@ function LimitForm({ token, quote, side, book, last, poolPrice, pickedPrice, sub
           </dd>
         </dl>
       ) : null}
-      {Math.abs(dev) >= 10 ? <div className="warn-box small" data-testid="price-dev">{t(`价格偏离中间价 ${dev.toFixed(1)}%`, `Price is ${dev.toFixed(1)}% from mid`)}{(side === 'buy' && dev > 0) || (side === 'sell' && dev < 0) ? t(',会立即以更差的价格成交', ' and will fill immediately at a worse price') : ''}</div> : null}
-      {restriction ? <div className="err-box small" data-testid="market-restriction">{restriction}</div> : null}
+      {Math.abs(dev) >= 10 ? <div className="warn-box small" data-testid="price-dev">{t(`价格偏离中间价 ${dev.toFixed(1)}%`, `Price is ${dev.toFixed(1)}% from mid`)}{(side === 'buy' && dev > 0) || (side === 'sell' && dev < 0) ? t('，会立即以更差的价格成交', '. It will fill immediately at a worse price.') : ''}</div> : null}
+      {restriction ? <div className="err-box small" data-testid="market-restriction">{formatTradeError(restriction, t)}</div> : null}
       {submitBlocked ? <div className="err-box small" data-testid="trade-blocked">{submitBlocked}</div> : null}
       {err ? <div className="err-box small" data-testid="limit-error">{err}</div> : null}
       {insufficientFee ? <div className="err-box small" data-testid="limit-fee-short">{sellAsset.id === CORE_ASSET ? t('BTS 余额不足以支付卖出数量和网络手续费', 'Not enough BTS for the sell amount plus the network fee') : t('BTS 余额不足以支付网络手续费', 'Not enough BTS for the network fee')}</div> : null}
       {!w.account ? <ConnectButton big /> : (
         <button className={`cta ${side}`} disabled={busy || !calc || !!err || !!insufficient || !!insufficientFee || w.signBlocked || !!restriction || !!submitBlocked} onClick={() => void submit()} data-testid="limit-submit">
-          {w.networkUnknown ? t('无法确认钱包网络,请重新检测', 'Wallet network unknown; re-detect') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : restriction ? t('该市场受限制,无法挂单', 'This market is restricted') : submitBlocked ? submitBlocked : insufficient ? t(`${sellAsset.symbol} 余额不足`, `Insufficient ${sellAsset.symbol}`) : insufficientFee ? t('BTS 不足以支付手续费', 'Not enough BTS for the fee') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`限价买入 ${token.symbol}`, `Place buy order`) : t(`限价卖出 ${token.symbol}`, `Place sell order`)}
+          {w.networkUnknown ? t('无法确认钱包网络，请重新检测', 'Could not confirm the wallet network. Please re-detect.') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : restriction ? t('该市场受限制，无法挂单', 'This market is restricted') : submitBlocked ? submitBlocked : insufficient ? t(`${sellAsset.symbol} 余额不足`, `Insufficient ${sellAsset.symbol}`) : insufficientFee ? t('BTS 不足以支付网络手续费', 'Not enough BTS for the network fee') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : side === 'buy' ? t(`限价买入 ${token.symbol}`, `Limit buy ${token.symbol}`) : t(`限价卖出 ${token.symbol}`, `Limit sell ${token.symbol}`)}
         </button>
       )}
-      <p className="fine muted">{t('挂单会冻结资产直到成交、取消或过期。预估手续费仅供参考,实际费用以钱包确认为准。', 'Funds stay locked in the order until it fills, is cancelled or expires. The estimated fee is indicative; the wallet fills the exact network fee.')}</p>
+      <p className="fine muted">{t('挂单会冻结资产，直到成交、取消或过期。预估网络手续费仅供参考，实际费用以钱包确认为准。', 'Funds stay locked in the order until it fills, is cancelled or expires. The estimated network fee is a guide. The wallet shows the exact fee.')}</p>
     </div>
   );
 }

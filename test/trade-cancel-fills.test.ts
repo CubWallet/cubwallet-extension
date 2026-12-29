@@ -375,7 +375,7 @@ describe('portfolio fill filter', () => {
     expect(css).toContain('.fills-stop { min-height: 36px; padding: 0 16px;');
     expect(css).toContain('.fills-stop { min-height: 40px; padding: 0 18px;');
     expect(fills).toContain('maxPages: reset ? FILL_FIRST_PAGES : FILL_SCAN_PAGES');
-    expect(fills).toContain("t('池手续费', 'Pool fee')");
+    expect(fills).toContain("t('流动池手续费', 'Pool fee')");
     expect(fills).toContain("t('网络手续费', 'Network fee')");
     expect(fills).not.toContain('fill-fees');
   });

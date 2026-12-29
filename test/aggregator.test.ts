@@ -222,7 +222,8 @@ describe('aggregator confirm display and entry points', () => {
     expect(ext).toContain('AGGREGATOR_QUOTE_REFRESH_MS');
     expect(ext).toContain('setQuoting(wanted)');
     expect(form).toContain('setQuoting(wanted)');
-    expect(form).toContain('shownError');
+    expect(form).toContain('formatTradeError');
+    expect(form).not.toContain('shownError');
     expect(ext).toContain('shownError');
     expect(ext).toContain('agg-confirm-ops');
     expect(ext).toContain('agg-confirm-fee');
