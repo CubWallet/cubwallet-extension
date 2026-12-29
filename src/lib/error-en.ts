@@ -272,6 +272,7 @@ const EXACT: Record<string, string> = {
   "该账户已经是见证人": "This account is already a witness",
   "该账户没有保存 owner 私钥": "No owner key is stored for this account",
   "该账户没有保存私钥(观察账户)": "No private key is stored for this account (watch-only)",
+  "该账户没有保存该角色的私钥": "No private key is stored for this role on the account",
   "该账户没有私钥(观察账户)": "This account has no private key (watch-only)",
   "该资产不是智能币(抵押稳定币)": "This asset is not a smartcoin",
   "请先解锁": "Unlock the wallet first",

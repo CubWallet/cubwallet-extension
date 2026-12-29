@@ -157,6 +157,7 @@ export type UiRequest =
   | { type: 'testEs'; url: string }
   | { type: 'getHistory'; accountId: string; before?: number | null; limit?: number }
   | { type: 'openFullPage' }
+  | { type: 'openAccountManage' }
   | { type: 'createWallet'; password: string }
   | { type: 'unlock'; password: string }
   | { type: 'lock' }
@@ -208,7 +209,8 @@ export type UiRequest =
   | { type: 'lookupAccounts'; prefix: string; limit?: number }
   | { type: 'estimateTransferFee'; from: string; to?: string; assetId: string; memo?: string }
   | { type: 'getPrices'; assetIds: string[] }
-  | { type: 'getAccountFiatTotals'; accountIds: string[] }
+  | { type: 'getAccountFiatTotals'; accountIds: string[]; currency?: import('./settings').Currency }
+  | { type: 'revealAccountKey'; accountId: string; role: 'owner' | 'active' | 'memo'; password: string }
   | { type: 'previewWalletOps'; accountId: string; operations: unknown[] }
   | { type: 'executeWalletOps'; accountId: string; operations: unknown[]; ownerPassword?: string; confirmName?: string }
   | { type: 'aggregatorAssets' }

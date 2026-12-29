@@ -12,6 +12,7 @@ import { nextDefaultAccountLabel } from '../lib/account-label';
 import { keyRoleLabel } from '../lib/key-role';
 import type { AccountMeta, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
+import { openAccountManageFromUi } from './open-account-manage';
 import { ConnDot, WithConnDot, useSite } from './site-status';
 
 /** Account switcher (MetaMask "Accounts"): search, select, rename, remove, add. */
@@ -99,15 +100,18 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
         </ul>
         {state.accounts.length === 0 ? <div className="empty">{t('当前网络还没有账户', 'No accounts on this network')}</div> : null}
         <ErrorBox error={error} />
+        <button className="wide" data-testid="open-account-manage" onClick={() => void openAccountManageFromUi(nav)}>{t('账户管理', 'Account management')}</button>
         <button className="wide add-acct" data-testid="add-account" onClick={() => nav.go('add-account')}><Icon name="plus" /> {t('添加账户', 'Add account')}</button>
       </div>
     </div>
   );
 }
 
-export function AddAccountScreen({ state, nav }: { state: WalletState; nav: Nav }) {
+export function AddAccountScreen({ state, nav, initial }: { state: WalletState; nav: Nav; initial?: string }) {
   const t = useT();
-  const [mode, setMode] = useState<'import' | 'create'>('import');
+  const startCreate = initial === 'create';
+  const importMode = initial === 'password' || initial === 'brain' || initial === 'wif' || initial === 'watch' ? initial : undefined;
+  const [mode, setMode] = useState<'import' | 'create'>(startCreate ? 'create' : 'import');
   const [msg, setMsg] = useState<string | null>(null);
   const finish = async () => { nav.setState(await send({ type: 'getState' })); nav.home(); };
   return (
@@ -116,7 +120,7 @@ export function AddAccountScreen({ state, nav }: { state: WalletState; nav: Nav 
       <div className="screen-body">
         <Tabs value={mode} onChange={setMode} items={[['import', t('导入现有账户', 'Import existing')], ['create', t('创建新账户', 'Create new')]]} testid="add-mode" />
         {mode === 'import' ? (
-          <ImportAccountForm network={state.network} onImported={() => void finish()} />
+          <ImportAccountForm network={state.network} onImported={() => void finish()} initialMode={importMode} />
         ) : (
           <div className="ob-embedded">
             <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />

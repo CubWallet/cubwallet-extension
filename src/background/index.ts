@@ -1,12 +1,13 @@
 import '../lib/hardening';
 /**
  * Service worker: the ONLY context that ever sees decrypted private keys.
- * UI pages receive public data, decoded views and results — never key material, with one
- * explicit exception: 'revealKeys' (private-key export) after the user re-enters the wallet password.
+ * UI pages receive public data, decoded views and results — never key material, with
+ * explicit exceptions: 'revealKeys', 'revealAccountKey' and 'revealBackupPhrase' after the
+ * user re-enters the wallet password. These requests are accepted only from wallet UI pages.
  */
 import { errorEnOf, presentError } from '../lib/error-en';
 import { ChainClient, probeNode } from '../lib/chain';
-import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, RETIRED_NODE_URLS, Settings, validateEsUrl, validateNodeUrl, walletRpcNodeUrl } from '../lib/settings';
+import { applyNodeEdit, applyPreferenceUpdate, defaultSettings, detectBrowserLanguage, explorerLink, nodeOrder, RETIRED_NODE_URLS, Settings, validateEsUrl, validateNodeUrl, walletRpcNodeUrl, type Currency } from '../lib/settings';
 import { fetchHistory, probeEs } from '../lib/history';
 import { bytesToHex, hexToBytes, wipe, wipeAll } from '../lib/bytes';
 import { deriveAccountKeys, randomPrivateKey, parsePublicKey, parsePublicKeyAllowNull, privateKeyToWif, publicKeyFromPrivate, publicKeyToString, wifToPrivateKey, KeyRole } from '../lib/keys';
@@ -104,6 +105,7 @@ import { createAutoLock } from './autolock';
 import type { Permissions } from './store';
 import { orderedPermitted, connectCandidates, grantAccount, revokeAccount, promoteAccount } from '../lib/dapp-accounts';
 import { assignMissingAccountLabels, nextDefaultAccountLabel, resolveAccountLabel } from '../lib/account-label';
+import { isAccountManageUrl } from '../lib/account-manage';
 import { loadHomeDefi } from './home-defi';
 import { MIN_NEW_PASSWORD_LENGTH } from '../lib/password';
 import { assertWritableImportKeys } from '../lib/import-keys';
@@ -186,6 +188,25 @@ async function openHomeTab(hash: string, opts?: { refresh?: boolean }) {
       if (hash) {
         try { await chrome.runtime.sendMessage({ type: 'cw:navigate', hash, refresh: opts?.refresh === true }); } catch { /* page not listening yet, or the port closed after delivery */ }
       }
+      if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
+      return;
+    }
+  } catch {
+    /* fall through: open a new tab */
+  }
+  await chrome.tabs.create({ url: base + hash });
+}
+
+/** Focus an already-open account-management tab, or open home.html#/account-manage.
+ * Uses runtime.getContexts so no `tabs` permission is required. Extension pages only. */
+async function openAccountManageTab() {
+  const base = chrome.runtime.getURL(HOME_PATH);
+  const hash = '#/account-manage';
+  try {
+    const ctxs = await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.TAB] });
+    const hit = ctxs.find((c) => typeof c.documentUrl === 'string' && isAccountManageUrl(c.documentUrl, base) && c.tabId !== undefined && c.tabId >= 0);
+    if (hit) {
+      await chrome.tabs.update(hit.tabId, { active: true });
       if (hit.windowId !== undefined && hit.windowId >= 0) await chrome.windows.update(hit.windowId, { focused: true });
       return;
     }
@@ -829,33 +850,51 @@ async function verifyWalletPassword(password: string): Promise<true> {
   });
 }
 
+async function loadAccountVaultKeys(accountId: string, password: string): Promise<{ prefix: string; keys: { role: KeyRole; priv: string; pub: string }[] }> {
+  const blob = await store.getVaultBlob();
+  if (!blob) throw new Error('钱包未创建');
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  const { key, data } = await unlockVault(password, blob); // password re-check every time
+  wipe(key);
+  const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
+  const keys = [...(acc?.keys ?? [])];
+  const rec = await store.getOwnerVault();
+  if (rec) {
+    const od = await unlockOwnerRecord(password, rec);
+    keys.push(...ownerKeysFor(od.data, accountId, net.chainId));
+  }
+  if (!keys.length) throw new Error('该账户没有保存私钥(观察账户)');
+  return { prefix: net.prefix, keys };
+}
+
+function vaultKeyToRevealed(k: { role: KeyRole; priv: string; pub: string }, prefix: string): RevealedKey {
+  const priv = hexToBytes(k.priv);
+  try {
+    let pub: string;
+    try { pub = publicKeyToString(publicKeyFromPrivate(priv), prefix); }
+    catch { throw new Error('保存的私钥无法推导出公钥'); }
+    return { role: k.role, pub, wif: privateKeyToWif(priv) };
+  } finally {
+    wipe(priv);
+  }
+}
+
 async function revealKeys(accountId: string, password: string): Promise<RevealedKey[]> {
   return withPasswordAttempt(async () => {
-    const blob = await store.getVaultBlob();
-    if (!blob) throw new Error('钱包未创建');
-    const meta = await store.getMeta();
-    const net = NETWORKS[meta.network];
-    const { key, data } = await unlockVault(password, blob); // password re-check every time
-    wipe(key);
-    const acc = data.accounts.find((a) => a.id === accountId && a.chainId === net.chainId);
-    const keys = [...(acc?.keys ?? [])];
-    const rec = await store.getOwnerVault();
-    if (rec) {
-      const od = await unlockOwnerRecord(password, rec);
-      keys.push(...ownerKeysFor(od.data, accountId, net.chainId));
-    }
-    if (!keys.length) throw new Error('该账户没有保存私钥(观察账户)');
-    return keys.map((k) => {
-      const priv = hexToBytes(k.priv);
-      try {
-        let pub: string;
-        try { pub = publicKeyToString(publicKeyFromPrivate(priv), net.prefix); }
-        catch { throw new Error('保存的私钥无法推导出公钥'); }
-        return { role: k.role, pub, wif: privateKeyToWif(priv) };
-      } finally {
-        wipe(priv);
-      }
-    });
+    const { prefix, keys } = await loadAccountVaultKeys(accountId, password);
+    return keys.map((k) => vaultKeyToRevealed(k, prefix));
+  });
+}
+
+/** One role only, after the wallet password is checked again. Never logged. */
+async function revealAccountKey(accountId: string, role: KeyRole, password: string): Promise<RevealedKey> {
+  if (role !== 'owner' && role !== 'active' && role !== 'memo') throw new Error('密钥角色无效');
+  return withPasswordAttempt(async () => {
+    const { prefix, keys } = await loadAccountVaultKeys(accountId, password);
+    const hit = keys.find((k) => k.role === role);
+    if (!hit) throw new Error('该账户没有保存该角色的私钥');
+    return vaultKeyToRevealed(hit, prefix);
   });
 }
 
@@ -2351,10 +2390,14 @@ async function executeTransfer(req: Extract<UiRequest, { type: 'executeTransfer'
 
 const accountFiatCache = new Map<string, { amount: number | null; currency: string; at: number }>();
 
-async function getAccountFiatTotals(accountIds: string[]): Promise<{ totals: Record<string, { amount: number | null; currency: string }> }> {
+function fiatCurrencyOr(override: string | undefined, fallback: Currency): Currency {
+  return override === 'none' || override === 'BTS' || override === 'USD' || override === 'CNY' || override === 'EUR' ? override : fallback;
+}
+
+async function getAccountFiatTotals(accountIds: string[], currencyOverride?: string): Promise<{ totals: Record<string, { amount: number | null; currency: string }> }> {
   const meta = await store.getMeta();
   const n = meta.network;
-  const currency = (await ensureSettings()).preferences.currency;
+  const currency: Currency = fiatCurrencyOr(currencyOverride, (await ensureSettings()).preferences.currency);
   const totals: Record<string, { amount: number | null; currency: string }> = {};
   const jobs = accountIds.filter((id, i, a) => a.indexOf(id) === i).map(async (id) => {
     const key = `${n}:${currency}:${id}`;
@@ -4239,6 +4282,9 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     case 'openFullPage':
       await openHomeTab('');
       return true;
+    case 'openAccountManage':
+      await openAccountManageTab();
+      return true;
     case 'ping':
       return 'pong';
     case 'getState':
@@ -4329,6 +4375,8 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return true;
     case 'revealKeys':
       return revealKeys(req.accountId, req.password);
+    case 'revealAccountKey':
+      return revealAccountKey(req.accountId, req.role, req.password);
     case 'revealBackupPhrase':
       return revealBackupPhrase(req.accountId, req.password);
     case 'verifyPassword': {
@@ -4395,7 +4443,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
     case 'getPrices':
       return getPrices(req.assetIds);
     case 'getAccountFiatTotals':
-      return getAccountFiatTotals(req.accountIds);
+      return getAccountFiatTotals(req.accountIds, req.currency);
     case 'getAccountSecurity':
       return getAccountSecurity(req.accountId, req.target);
     case 'generateAccountKey':
