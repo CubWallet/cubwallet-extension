@@ -2,8 +2,10 @@
  * Seed backup UI. Words come from the service worker; this page never generates or derives a seed.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { send, useAsync, ErrorBox } from './common';
 import { useT } from './prefs';
 import { CountdownGate, CopyClearButton, HelpTip, Modal } from './kit';
+import { PasswordField } from './unlock-fields';
 import { quizIndices } from '../lib/backup';
 
 export function SeedBackupStep({ words, onNext, onBack }: { words: string[]; onNext: () => void; onBack?: () => void }) {
@@ -91,6 +93,56 @@ export function SeedQuizStep({ words, onNext, onBack }: { words: string[]; onNex
           <button className="primary big" data-testid="ob-seed-quiz-gotit" onClick={() => { setPerfect(false); onNext(); }}>{t('知道了', 'Got it')}</button>
         </Modal>
       )}
+    </div>
+  );
+}
+
+/** Existing wallet with no seed: generate in the service worker, then backup and quiz like a new wallet. */
+export function CreateWalletSeedFlow({ onReady, onCancel }: {
+  onReady: (created: { seedId: string; fingerprint: string; password: string }) => void;
+  onCancel: () => void;
+}) {
+  const t = useT();
+  const [password, setPassword] = useState('');
+  const [wordCount, setWordCount] = useState<12 | 24>(12);
+  const [words, setWords] = useState<string[] | null>(null);
+  const [seed, setSeed] = useState<{ seedId: string; fingerprint: string } | null>(null);
+  const [quiz, setQuiz] = useState(false);
+  const { busy, error, run } = useAsync();
+  const generate = () => run(async () => {
+    const prepared = await send<{ seedId: string; fingerprint: string; mnemonic: string; wordCount: 12 | 24 }>({
+      type: 'prepareWalletSeed', password, wordCount,
+    });
+    const next = prepared.mnemonic.split(' ');
+    setWordCount(prepared.wordCount);
+    setSeed({ seedId: prepared.seedId, fingerprint: prepared.fingerprint });
+    setWords(next);
+  });
+  if (quiz && words && seed) {
+    return <SeedQuizStep words={words} onBack={() => setQuiz(false)} onNext={() => {
+      const keep = password;
+      setWords(null);
+      setPassword('');
+      onReady({ seedId: seed.seedId, fingerprint: seed.fingerprint, password: keep });
+    }} />;
+  }
+  if (words) return <SeedBackupStep words={words} onBack={onCancel} onNext={() => setQuiz(true)} />;
+  return (
+    <div className="ob-step" data-testid="add-create-seed-flow">
+      <h2>{t('创建种子', 'Create a seed')}</h2>
+      <p className="note">{t('种子只在后台生成并加密保存。已有账户保持原样，不会迁移到这份种子。', 'The seed is generated and encrypted in the background. Existing accounts stay as they are and are not moved onto this seed.')}</p>
+      <label className="field"><span className="field-label">{t('钱包密码', 'Wallet password')}</span>
+        <PasswordField testid="add-create-seed-pw" value={password} onChange={setPassword} autoComplete="current-password" />
+      </label>
+      <label className="check">
+        <input type="checkbox" data-testid="add-create-seed-24" checked={wordCount === 24} onChange={(e) => setWordCount(e.target.checked ? 24 : 12)} />
+        <span>{t('高级选项:使用 24 个词', 'Advanced: use 24 words')}</span>
+      </label>
+      <ErrorBox error={error} />
+      <div className="ob-actions col">
+        <button type="button" className="primary" data-testid="add-create-seed-generate" disabled={!password || busy} onClick={() => void generate()}>{t('生成种子助记词', 'Generate seed phrase')}</button>
+        <button type="button" className="link" data-testid="add-create-seed-cancel" onClick={onCancel}>{t('取消', 'Cancel')}</button>
+      </div>
     </div>
   );
 }

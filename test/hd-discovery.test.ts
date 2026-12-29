@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hdBitsharesKeysAt } from '../src/lib/brain-key';
 import { publicKeyFromPrivate, publicKeyToString } from '../src/lib/keys';
-import { HD_SCAN_CAP, HD_SCAN_GAP, scanHdAccounts, type HdScanAccount } from '../src/lib/hd-discovery';
+import { HD_SCAN_CAP, HD_SCAN_GAP, hdAccountStatus, scanHdAccounts, type HdScanAccount } from '../src/lib/hd-discovery';
 
 const MNEMONIC_A = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
@@ -81,6 +81,36 @@ describe('HD discovery scan', () => {
     const result = await scanHdAccounts({ derivePubs: pubsAt, lookup: chain.lookup, loadAccounts: chain.loadAccounts });
     expect(result.hits[0]?.keyIndex.active).toBe(1);
     expect(result.hits[0]?.roles).toContain('active');
+  });
+
+  it('finds an index whose owner, active and memo all rotated off key index 0', async () => {
+    const rotated = await pubsAt(0, 2);
+    const id = '1.2.10';
+    const account: HdScanAccount = { id, name: 'alice-1', owner: [rotated.owner], active: [rotated.active], memo: rotated.memo };
+    const byPub = new Map([[rotated.owner, id], [rotated.active, id], [rotated.memo, id]]);
+    let lookupSize = 0;
+    const result = await scanHdAccounts({
+      derivePubs: pubsAt,
+      lookup: async (list) => {
+        lookupSize = Math.max(lookupSize, list.length);
+        return list.map((pub) => (byPub.get(pub) ? [id] : []));
+      },
+      loadAccounts: async (ids) => ids.includes(id) ? [account] : [],
+    });
+    expect(lookupSize).toBe(15);
+    expect(result.hits).toEqual([{
+      accountIndex: 0,
+      name: 'alice-1',
+      roles: ['owner', 'active', 'memo'],
+      keyIndex: { owner: 2, active: 2, memo: 2 },
+    }]);
+  });
+
+  it('marks owner loss as uncontrolled and keeps a matching active role importable', () => {
+    expect(hdAccountStatus({ owner: false, active: true }, { owner: 0, active: 0, memo: 0 })).toBe('uncontrolled');
+    expect(hdAccountStatus({ owner: true, active: false }, { owner: 0, active: 0, memo: 0 })).toBe('active-changed');
+    expect(hdAccountStatus({ owner: true, active: true }, { owner: 1, active: 0, memo: 0 })).toBe('rotated');
+    expect(hdAccountStatus({ owner: true, active: true }, { owner: 0, active: 0, memo: 0 })).toBe('ok');
   });
 
   it('continues after a gap stop without rescanning earlier indexes', async () => {

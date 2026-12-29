@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { Avatar, ChainIdNote, CopyChip, Icon, IconButton, MenuRow, PageHeader, Tabs, CountdownGate, HoldToReveal, CopyClearButton } from './kit';
+import { PasswordField } from './unlock-fields';
 import { ImportAccountForm } from './import-account';
 import { CreateAccountFlow } from './create-account';
 import { HdCreateAccountFlow } from './hd-account';
 import { SeedImportForm } from './seed-import';
+import { CreateWalletSeedFlow } from './seed-backup';
 import type { SeedPublicInfo } from '../lib/messages';
 import { networkTitle } from '../lib/networks';
 import { formatDisplayTotal } from '../lib/prices';
@@ -30,6 +32,7 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
   const [copyFlash, setCopyFlash] = useState<{ id: string; kind: 'name' | 'id'; ok: boolean } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [removePw, setRemovePw] = useState('');
   const { error, run } = useAsync();
   const [fiat, setFiat] = useState<Record<string, { amount: number | null; currency: Currency }>>({});
   const list = state.accounts.filter((a) => !q || a.name.includes(q.toLowerCase()) || (a.label ?? '').toLowerCase().includes(q.toLowerCase()) || a.id.includes(q));
@@ -86,15 +89,27 @@ export function AccountsScreen({ state, nav }: { state: WalletState; nav: Nav })
                   }} />
                   {explorer('account', a.name) ? <MenuRow icon="external" label={t('在区块浏览器查看', 'View on explorer')} testid="acct-explorer" right={<span />} onClick={() => { window.open(explorer('account', a.name)!, '_blank', 'noopener'); setMenu(null); }} /> : null}
                   {!a.watchOnly ? <MenuRow icon="key" label={t('账户详情 / 导出私钥 / 备份短语', 'Details / private key / backup phrase')} testid="acct-details" right={<span />} onClick={() => { setMenu(null); nav.go('reveal', a.id); }} /> : null}
-                  <MenuRow icon="close" danger label={t('从钱包移除', 'Remove from wallet')} testid="acct-remove" right={<span />} onClick={() => { setMenu(null); setRemoving(a.id); }} />
+                  <MenuRow icon="close" danger label={t('从钱包移除', 'Remove from wallet')} testid="acct-remove" right={<span />} onClick={() => { setMenu(null); setRemoving(a.id); setRemovePw(''); }} />
                 </div>
               )}
               {removing === a.id && (
                 <div className="confirm-box" data-testid="remove-confirm">
-                  <span>{t(`从钱包中移除 ${a.name}？本机保存的私钥会被删除（链上账户不受影响）。`, `Remove ${a.name}? Its stored keys are deleted from this device (the on-chain account is unaffected).`)}</span>
+                  {a.origin?.kind === 'hd' ? (
+                    <>
+                      <span>{t(`确定隐藏 ${a.name}？这是隐藏，不是删除链上账户。链上账户不受影响，种子会保留。之后可以在账户管理页恢复，账户序号仍会保留。`, `Hide ${a.name}? This hides the account; the on-chain account is unchanged and the seed is kept. You can restore it later on the account management page, and the account index stays reserved.`)}</span>
+                      <PasswordField testid="remove-hd-pw" value={removePw} onChange={setRemovePw} placeholder={t('输入钱包密码', 'Enter wallet password')} autoComplete="current-password" />
+                    </>
+                  ) : (
+                    <span>{t(`从钱包中移除 ${a.name}？本机保存的私钥会被删除（链上账户不受影响）。`, `Remove ${a.name}? Its stored keys are deleted from this device (the on-chain account is unaffected).`)}</span>
+                  )}
                   <div className="row">
-                    <button type="button" onClick={() => setRemoving(null)}>{t('取消', 'Cancel')}</button>
-                    <button type="button" className="danger" data-testid="remove-yes" onClick={() => void run(async () => { nav.setState(await send({ type: 'removeAccount', id: a.id })); setRemoving(null); })}>{t('移除', 'Remove')}</button>
+                    <button type="button" onClick={() => { setRemoving(null); setRemovePw(''); }}>{t('取消', 'Cancel')}</button>
+                    <button type="button" className="danger" data-testid="remove-yes" disabled={a.origin?.kind === 'hd' && !removePw} onClick={() => void run(async () => {
+                      if (a.origin?.kind === 'hd') nav.setState(await send({ type: 'hideHdAccount', id: a.id, password: removePw }));
+                      else nav.setState(await send({ type: 'removeAccount', id: a.id }));
+                      setRemoving(null);
+                      setRemovePw('');
+                    })}>{a.origin?.kind === 'hd' ? t('确认隐藏', 'Confirm hide') : t('移除', 'Remove')}</button>
                   </div>
                 </div>
               )}
@@ -116,19 +131,22 @@ export function AddAccountScreen({ state, nav, initial }: { state: WalletState; 
   const importMode = initial === 'password' || initial === 'brain' || initial === 'wif' || initial === 'watch' ? initial : undefined;
   const [mode, setMode] = useState<'import' | 'create' | 'seed'>(initial === 'seed' ? 'seed' : initial === 'password' || initial === 'brain' || initial === 'wif' || initial === 'watch' ? 'import' : startCreate ? 'create' : 'import');
   const [legacy, setLegacy] = useState(initial === 'create');
+  const [creatingSeed, setCreatingSeed] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<SeedPublicInfo[] | null>(null);
   const [seedId, setSeedId] = useState('');
   const [walletPw, setWalletPw] = useState('');
   const finish = async () => { nav.setState(await send({ type: 'getState' })); nav.home(); };
+  const reloadSeeds = () => send<SeedPublicInfo[]>({ type: 'listSeeds' }).then((list) => {
+    setSeeds(list);
+    setSeedId(list[0]?.seedId ?? '');
+    return list;
+  }, () => { setSeeds([]); return [] as SeedPublicInfo[]; });
   useEffect(() => {
-    void send<SeedPublicInfo[]>({ type: 'listSeeds' }).then((list) => {
-      setSeeds(list);
-      setSeedId(list[0]?.seedId ?? '');
-      if (!list.length && initial !== 'create') setLegacy(true);
-    }, () => { setSeeds([]); setLegacy(true); });
+    void reloadSeeds();
   }, [initial]);
   const selected = seeds?.find((s) => s.seedId === seedId) ?? seeds?.[0];
+  const noSeed = !!seeds && !seeds.length && !legacy;
   return (
     <div className="screen" data-testid="add-account-screen">
       <PageHeader title={t('添加账户', 'Add account')} onBack={nav.back} />
@@ -140,7 +158,17 @@ export function AddAccountScreen({ state, nav, initial }: { state: WalletState; 
         ) : null}
         {mode === 'create' ? (
           <div className="ob-embedded">
-            {!legacy && selected ? (
+            {creatingSeed ? (
+              <CreateWalletSeedFlow
+                onCancel={() => setCreatingSeed(false)}
+                onReady={(created) => {
+                  setWalletPw(created.password);
+                  setCreatingSeed(false);
+                  setLegacy(false);
+                  void reloadSeeds();
+                }}
+              />
+            ) : !legacy && selected ? (
               <>
                 {seeds && seeds.length > 1 ? (
                   <label className="field"><span className="field-label">{t('种子', 'Seed')}</span>
@@ -155,9 +183,15 @@ export function AddAccountScreen({ state, nav, initial }: { state: WalletState; 
                 {walletPw ? <HdCreateAccountFlow network={state.network} walletPassword={walletPw} seedId={selected.seedId} accountIndex={selected.nextAccountIndex} fingerprint={selected.fingerprint} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后可用种子助记词导入。`, `"${r.name}" is not registered yet; once it is, import it with the seed phrase.`)); }} /> : <p className="muted small">{t('输入钱包密码后，将显示下一个账户序号和公钥。', 'Enter the wallet password to see the next account index and public keys.')}</p>}
                 <button type="button" className="link" data-testid="add-legacy-create" onClick={() => setLegacy(true)}>{t('创建新账户（每账户一份备份短语）', 'Create a new account (one backup phrase per account)')}</button>
               </>
+            ) : noSeed ? (
+              <div data-testid="add-no-seed">
+                <p className="note">{t('还没有种子。请先创建种子或导入种子。已有账户保持原样，不会迁移。', 'No seed yet. Create a seed or import a seed first. Existing accounts stay as they are and are not migrated.')}</p>
+                <button type="button" className="wide primary" data-testid="add-create-seed" onClick={() => setCreatingSeed(true)}>{t('创建种子', 'Create a seed')}</button>
+                <button type="button" className="wide" data-testid="add-import-seed" onClick={() => setMode('seed')}>{t('导入种子', 'Import a seed')}</button>
+                <button type="button" className="link" data-testid="add-legacy-create" onClick={() => setLegacy(true)}>{t('创建新账户（每账户一份备份短语）', 'Create a new account (one backup phrase per account)')}</button>
+              </div>
             ) : (
               <>
-                {!seeds?.length ? <p className="note">{t('还没有种子。可以先导入种子，或使用每账户一份备份短语的旧创建方式。', 'No seed yet. Import a seed, or use the older create flow with one backup phrase per account.')}</p> : null}
                 <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />
               </>
             )}

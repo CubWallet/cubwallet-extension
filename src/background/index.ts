@@ -48,7 +48,7 @@ import {
   upsertSeedAccount, upsertSeedSecret, writeSeedRecord,
 } from '../lib/seed-vault';
 import type { SeedIndexEntry, SeedVaultRecord } from '../lib/seed-vault';
-import { scanHdAccounts } from '../lib/hd-discovery';
+import { hdAccountStatus, scanHdAccounts } from '../lib/hd-discovery';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
@@ -1052,14 +1052,21 @@ async function previewHdKeys(seedId: string, accountIndex: number, password: str
   }
 }
 
-async function markHdOrigin(entry: AccountMeta, seedId: string, accountIndex: number, fingerprint: string, keyIndex = { owner: 0, active: 0, memo: 0 }) {
+async function markHdOrigin(
+  entry: AccountMeta,
+  seedId: string,
+  accountIndex: number,
+  fingerprint: string,
+  keyIndex = { owner: 0, active: 0, memo: 0 },
+  status: 'ok' | 'rotated' | 'active-changed' | 'uncontrolled' = 'ok',
+) {
   const meta = await store.getMeta();
   const net = NETWORKS[meta.network];
   await store.withStorageWriteLock(async () => {
     const latest = await store.getMeta();
     const hit = latest.accounts.find((a) => a.id === entry.id && a.network === meta.network);
     if (hit) {
-      hit.origin = { kind: 'hd', seedId, accountIndex, keyIndex, fingerprint, status: 'ok' };
+      hit.origin = { kind: 'hd', seedId, accountIndex, keyIndex, fingerprint, status };
       await store.setMeta(latest);
     }
     const rec = await store.getSeedVault();
@@ -1069,7 +1076,7 @@ async function markHdOrigin(entry: AccountMeta, seedId: string, accountIndex: nu
     });
     await store.setSeedVault({ ...rec, index });
   });
-  entry.origin = { kind: 'hd', seedId, accountIndex, keyIndex, fingerprint, status: 'ok' };
+  entry.origin = { kind: 'hd', seedId, accountIndex, keyIndex, fingerprint, status };
   return entry;
 }
 
@@ -1084,21 +1091,48 @@ async function importHdAccount(rawName: string, seedId: string, accountIndex: nu
   const { entry, mnemonic } = await mnemonicForSeed(walletPassword, seedId);
   const used = entry.accounts.find((a) => a.chainId === net.chainId && a.accountIndex === accountIndex && !a.hidden && a.id !== acc.id);
   if (used) throw new Error('该账户序号已被占用');
-  const derived = await deriveHdPubs(mnemonic, accountIndex, net.prefix, keyIndex);
+  const held: Uint8Array[] = [];
   try {
+    const found = { owner: false, active: false, memo: false };
+    const matchedIndex = { owner: 0, active: 0, memo: 0 };
     const keys: { role: KeyRole; priv: Uint8Array }[] = [];
+    const hint = keyIndex ?? { owner: 0, active: 0, memo: 0 };
+    const derivedAt = new Map<number, Awaited<ReturnType<typeof deriveHdPubs>>>();
+    const pubsAt = async (k: number) => {
+      const cached = derivedAt.get(k);
+      if (cached) return cached;
+      const derived = await deriveHdPubs(mnemonic, accountIndex, net.prefix, { owner: k, active: k, memo: k });
+      derivedAt.set(k, derived);
+      held.push(derived.priv.owner, derived.priv.active, derived.priv.memo);
+      return derived;
+    };
     for (const role of ['owner', 'active', 'memo'] as const) {
-      const priv = derived.priv[role];
-      const pub = derived[role];
-      for (const r of rolesMatching(acc, pub)) keys.push({ role: r, priv });
+      const order = [hint[role], 0, 1, 2, 3, 4].filter((k, i, all) => k >= 0 && k <= 4 && all.indexOf(k) === i);
+      for (const k of order) {
+        const derived = await pubsAt(k);
+        if (!rolesMatching(acc, derived[role]).includes(role)) continue;
+        found[role] = true;
+        matchedIndex[role] = k;
+        for (const matchedRole of rolesMatching(acc, derived[role])) {
+          if (!keys.some((row) => row.role === matchedRole && row.priv === derived.priv[role])) {
+            keys.push({ role: matchedRole, priv: derived.priv[role] });
+          }
+        }
+        break;
+      }
     }
-    if (!keys.some((k) => k.role === 'owner')) throw new Error('种子派生的公钥与链上权限不匹配');
-    if (!keys.some((k) => k.role === 'active' || k.role === 'owner')) throw new Error('种子派生的公钥与链上权限不匹配');
+    // Import succeeds when owner or active still matches. Memo alone is not enough to sign.
+    // Active/memo keys can be stored without owner; HD import already requires the wallet password,
+    // so this does not bypass the owner-save rule used by assertWritableImportKeys.
+    if (!found.owner && !found.active) throw new Error('种子派生的公钥与链上权限不匹配');
+    assertWritableImportKeys(keys, false, walletPassword);
     const added = await addAccountToWallet(meta.network, acc, keys, false, walletPassword);
-    if (!added.hasOwnerKey) throw new Error('创建账户后未能保存 owner 私钥');
-    return markHdOrigin(added, seedId, accountIndex, entry.fingerprint, keyIndex ?? { owner: 0, active: 0, memo: 0 });
+    // Newly registered accounts still require the owner key in registerHdAccount.
+    if (found.owner && !added.hasOwnerKey) throw new Error('创建账户后未能保存 owner 私钥');
+    const status = hdAccountStatus(found, matchedIndex);
+    return markHdOrigin(added, seedId, accountIndex, entry.fingerprint, matchedIndex, status);
   } finally {
-    derived.priv.owner.fill(0); derived.priv.active.fill(0); derived.priv.memo.fill(0);
+    for (const key of held) key.fill(0);
   }
 }
 
@@ -1348,22 +1382,18 @@ async function checkHdAccounts(password: string) {
     if (matched.owner < 0) status = 'uncontrolled';
     else if (matched.active < 0) status = 'active-changed';
     else if (matched.owner > 0 || matched.active > 0 || matched.memo > 0) status = 'rotated';
-    if (status === 'rotated' || status === 'ok') {
+    if (status === 'rotated' || (matched.owner < 0 && matched.active >= 0)) {
       const keyIndex = {
         owner: Math.max(0, matched.owner),
         active: Math.max(0, matched.active),
         memo: Math.max(0, matched.memo),
       };
-      if (status === 'rotated') {
-        try { await importHdAccount(acc.name, origin.seedId, origin.accountIndex, password, keyIndex); }
-        catch { /* keep the previous local keys if the chain lookup fails */ }
-      }
+      try { await importHdAccount(acc.name, origin.seedId, origin.accountIndex, password, keyIndex); }
+      catch { /* keep the previous local keys if the chain lookup fails */ }
     }
-    if (status === 'active-changed') await dropVaultRole(acc.id, net.chainId, 'active');
-    if (status === 'uncontrolled') {
-      await dropVaultRole(acc.id, net.chainId, 'active');
-      await dropVaultRole(acc.id, net.chainId, 'memo');
-    }
+    // Drop only the roles that no longer match. Owner may have rotated away while active still matches.
+    if (matched.active < 0) await dropVaultRole(acc.id, net.chainId, 'active');
+    if (matched.memo < 0) await dropVaultRole(acc.id, net.chainId, 'memo');
     await store.mutateMeta((latest) => {
       const hit = latest.accounts.find((a) => a.id === acc.id && a.network === meta.network);
       if (hit?.origin?.kind === 'hd') hit.origin = { ...hit.origin, status, keyIndex: {

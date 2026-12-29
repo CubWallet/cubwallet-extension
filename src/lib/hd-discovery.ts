@@ -63,6 +63,11 @@ export async function scanHdAccounts(opts: {
   return { hits, scannedTo: cap, stopReason: 'cap', canContinue: false };
 }
 
+/**
+ * Look up key indexes 0..4 together. A fully rotated account would otherwise look empty
+ * if only key index 0 were queried. One batched lookup of 15 public keys stays within
+ * the existing 20-key request batch, so the extra work is local derivation only.
+ */
 async function scanOneIndex(
   accountIndex: number,
   opts: {
@@ -71,32 +76,46 @@ async function scanOneIndex(
     loadAccounts: (ids: string[]) => Promise<HdScanAccount[]>;
   },
 ): Promise<HdScanHit | null> {
-  const base = await opts.derivePubs(accountIndex, 0);
-  const refs = await opts.lookup([base.owner, base.active, base.memo]);
+  const derived: { keyIndex: number; pubs: { owner: string; active: string; memo: string } }[] = [];
+  for (let keyIndex = 0; keyIndex <= HD_KEY_SCAN_MAX; keyIndex++) {
+    derived.push({ keyIndex, pubs: await opts.derivePubs(accountIndex, keyIndex) });
+  }
+  const refs = await opts.lookup(derived.flatMap((row) => [row.pubs.owner, row.pubs.active, row.pubs.memo]));
   const ids = [...new Set(refs.flat().filter(Boolean))];
   if (!ids.length) return null;
   const accounts = await opts.loadAccounts(ids);
   for (const acc of accounts) {
-    const roles: HdRole[] = [];
-    if (acc.owner.includes(base.owner)) roles.push('owner');
-    if (acc.active.includes(base.active)) roles.push('active');
-    if (acc.memo === base.memo) roles.push('memo');
-    if (!roles.length) continue;
-    const keyIndex = { owner: 0, active: 0, memo: 0 };
-    for (const role of ['owner', 'active', 'memo'] as const) {
-      if (roles.includes(role)) continue;
-      for (let k = 1; k <= HD_KEY_SCAN_MAX; k++) {
-        const pubs = await opts.derivePubs(accountIndex, k);
-        const pub = pubs[role];
-        const matched = role === 'memo' ? acc.memo === pub : acc[role].includes(pub);
-        if (matched) {
-          roles.push(role);
-          keyIndex[role] = k;
-          break;
-        }
-      }
+    const keyIndex = { owner: -1, active: -1, memo: -1 };
+    for (const row of derived) {
+      if (keyIndex.owner < 0 && acc.owner.includes(row.pubs.owner)) keyIndex.owner = row.keyIndex;
+      if (keyIndex.active < 0 && acc.active.includes(row.pubs.active)) keyIndex.active = row.keyIndex;
+      if (keyIndex.memo < 0 && acc.memo === row.pubs.memo) keyIndex.memo = row.keyIndex;
     }
-    return { accountIndex, name: acc.name, roles, keyIndex };
+    const roles: HdRole[] = [];
+    if (keyIndex.owner >= 0) roles.push('owner');
+    if (keyIndex.active >= 0) roles.push('active');
+    if (keyIndex.memo >= 0) roles.push('memo');
+    if (!roles.length) continue;
+    return {
+      accountIndex,
+      name: acc.name,
+      roles,
+      keyIndex: {
+        owner: Math.max(0, keyIndex.owner),
+        active: Math.max(0, keyIndex.active),
+        memo: Math.max(0, keyIndex.memo),
+      },
+    };
   }
   return null;
+}
+
+export function hdAccountStatus(
+  matched: { owner: boolean; active: boolean },
+  keyIndex: { owner: number; active: number; memo: number },
+): 'ok' | 'rotated' | 'active-changed' | 'uncontrolled' {
+  if (!matched.owner) return 'uncontrolled';
+  if (!matched.active) return 'active-changed';
+  if (keyIndex.owner > 0 || keyIndex.active > 0 || keyIndex.memo > 0) return 'rotated';
+  return 'ok';
 }

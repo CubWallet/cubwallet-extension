@@ -18,7 +18,7 @@ describe('new wallet seed backup and account #0', () => {
     expect(bg).toContain("case 'registerHdAccount'");
     expect(bg).toContain('submitNewAccountRegistration');
     const uiFiles = [
-      'src/ui/onboarding.tsx', 'src/ui/seed-backup.tsx', 'src/ui/hd-account.tsx', 'src/ui/create-account.tsx',
+      'src/ui/onboarding.tsx', 'src/ui/seed-backup.tsx', 'src/ui/hd-account.tsx', 'src/ui/create-account.tsx', 'src/ui/accounts.tsx',
     ];
     for (const f of uiFiles) {
       const src = read(f);
