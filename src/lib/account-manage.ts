@@ -93,7 +93,7 @@ export function accountKeyRows(account: Pick<AccountMeta, 'watchOnly' | 'pubs' |
 }
 
 export type AccountManageFilter = 'all' | AccountManageGroupId;
-export type AccountManageSortKey = 'name' | 'assets' | 'type';
+export type AccountManageSortKey = 'default' | 'name' | 'assets' | 'type';
 export type AccountManageSortDir = 'asc' | 'desc';
 
 export const ACCOUNT_MANAGE_ROUTES = new Set(['account-manage', 'account-detail', 'account-export', 'account-add']);
@@ -132,13 +132,15 @@ function nameKey(account: Pick<AccountMeta, 'name' | 'label'>): string {
   return (account.label?.trim() || account.name).toLowerCase();
 }
 
-/** Default table order is assets high to low. Unpriced accounts stay last. */
+/** Default order is the wallet list order. Name, assets, and type apply only when chosen.
+ * Unpriced accounts stay last when sorting by assets. */
 export function sortManagedAccounts<T extends Pick<AccountMeta, 'id' | 'name' | 'label' | 'watchOnly' | 'hasBackupPhrase'>>(
   accounts: readonly T[],
   amounts: Record<string, number | null | undefined>,
-  key: AccountManageSortKey = 'assets',
+  key: AccountManageSortKey = 'default',
   dir: AccountManageSortDir = 'desc',
 ): T[] {
+  if (key === 'default') return [...accounts];
   const sign = dir === 'asc' ? 1 : -1;
   return [...accounts].sort((a, b) => {
     if (key === 'assets') {

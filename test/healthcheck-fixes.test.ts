@@ -142,7 +142,8 @@ describe('missing price cache', () => {
 describe('user-facing labels', () => {
   it('uses Chinese role names and hides leftover jargon on the listed screens', () => {
     expect(keyRoleLabel('owner')).toBe('所有者权限');
-    expect(keyRoleLabel('active')).toBe('日常权限');
+    expect(keyRoleLabel('active')).toBe('活跃权限');
+    expect(keyRoleLabel('active', 'en')).toBe('Active authority');
     expect(keyRoleLabel('memo')).toBe('备注密钥');
     expect(read('src/ui/accounts.tsx')).toContain('keyRoleLabel(k.role, lang)');
     expect(read('src/ui/accounts.tsx')).not.toContain('<span className="tag">{k.role}</span>');
