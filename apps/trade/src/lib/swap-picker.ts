@@ -11,6 +11,7 @@ export interface NamedAsset {
   id: string;
   symbol: string;
   name: string;
+  searchText?: string;
 }
 
 export interface PickerAsset extends NamedAsset {
@@ -21,22 +22,57 @@ export interface PickerAsset extends NamedAsset {
   usd: number | null;
 }
 
-/** Full name: chain description main/short_name, then site whitelist name, then the symbol. */
+const READABLE_NAME_MAX = 42;
+
+function readableName(value: string): boolean {
+  return !!value && value.length <= READABLE_NAME_MAX && !value.startsWith('{');
+}
+
+function sentenceLike(value: string): boolean {
+  return /[，。！？]| = /.test(value);
+}
+
+function jsonField(raw: string, key: string): string {
+  const m = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`).exec(raw);
+  return m?.[1]?.replace(/\\"/g, '"').trim() ?? '';
+}
+
+function chainNames(description: unknown): { main: string; shortName: string } {
+  const parsed = parseAssetDescription(description);
+  let main = parsed.main.trim();
+  let shortName = (parsed.shortName ?? '').trim();
+  const raw = typeof description === 'string' ? description.trim() : '';
+  if (raw.startsWith('{')) {
+    if (!readableName(main) || main.startsWith('{')) main = jsonField(raw, 'main') || main;
+    if (!shortName) shortName = jsonField(raw, 'short_name');
+    if (main.startsWith('{')) main = '';
+  }
+  return { main, shortName };
+}
+
+/** Full name: a short chain main/short_name, then site whitelist name, then the symbol. */
 export function assetFullName(input: { symbol: string; description?: unknown; siteName?: string | null }): string {
-  const parsed = parseAssetDescription(input.description);
-  const main = parsed.main.trim();
-  const shortName = (parsed.shortName ?? '').trim();
-  if (main) return main;
-  if (shortName) return shortName;
+  const { main, shortName } = chainNames(input.description);
   const site = (input.siteName ?? '').trim();
+  if (readableName(main) && !sentenceLike(main)) return main;
+  if (readableName(shortName)) return shortName;
   if (site) return site;
   return input.symbol;
+}
+
+/** Extra search haystack: chain main/short_name and site name, even when the row shows a shorter label. */
+export function assetSearchText(input: { symbol: string; description?: unknown; siteName?: string | null }): string {
+  const { main, shortName } = chainNames(input.description);
+  return [main, shortName, (input.siteName ?? '').trim()].filter(Boolean).join(' ');
 }
 
 export function assetMatchesQuery(asset: NamedAsset, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return asset.name.toLowerCase().includes(q) || asset.symbol.toLowerCase().includes(q) || asset.id.toLowerCase().includes(q);
+  return asset.name.toLowerCase().includes(q)
+    || asset.symbol.toLowerCase().includes(q)
+    || asset.id.toLowerCase().includes(q)
+    || (asset.searchText ?? '').toLowerCase().includes(q);
 }
 
 /** Same BTS→USD path as portfolio: core asset is 1 BTS, otherwise token price then pool price. */

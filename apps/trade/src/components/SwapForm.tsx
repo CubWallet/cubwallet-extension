@@ -12,7 +12,7 @@ import {
 } from '../../../../src/lib/aggregator';
 import { formatTradeError } from '../lib/errors';
 import { fmtUsd } from '../lib/market';
-import { amountUsdOf, assetFullName, priceBtsOf, usdValueOf, type PickerAsset } from '../lib/swap-picker';
+import { amountUsdOf, assetFullName, assetSearchText, priceBtsOf, usdValueOf, type PickerAsset } from '../lib/swap-picker';
 import { ConnectButton } from './Header';
 import { Icon, TokenIcon, explorer, useToast } from './ui';
 import { TokenPicker } from './TokenPicker';
@@ -157,6 +157,11 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
         precision: a.precision,
         hub: a.hub,
         name: nameOf(a),
+        searchText: assetSearchText({
+          symbol: a.symbol,
+          description: m.assets.get(a.id)?.options?.description,
+          siteName: wlById.get(a.id)?.name,
+        }),
         balanceRaw: bal,
         units: Number.isFinite(units) ? units : 0,
         usd: w.account && bal > 0n ? usdValueOf(units, priceOf(a.id), m.btsUsd) : null,

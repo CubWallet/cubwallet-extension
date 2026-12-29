@@ -48,6 +48,12 @@ describe('trade swap token picker', () => {
   it('resolves full names from chain description, then site data, then the symbol', () => {
     expect(assetFullName({ symbol: 'CNY', description: '{"main":"1 Chinese Yuan, 1元人民币","short_name":"Yuan"}' })).toBe('1 Chinese Yuan, 1元人民币');
     expect(assetFullName({ symbol: 'CNY', description: '{"short_name":"Yuan"}' })).toBe('Yuan');
+    expect(assetFullName({ symbol: 'DEFI', description: 'BTSDAO是一个去中心化自治组织，致力于推动 BitShares 生态发展与社区治理。', siteName: 'DEFI (DAOswap governance token)' })).toBe('DEFI (DAOswap governance token)');
+    expect(assetFullName({ symbol: 'BOND.CNY', description: '用于池子和网格的交易媒介，这段链上描述明显超过可读名称长度，因此界面应改用资产缩写而不是整段说明文字。' })).toBe('BOND.CNY');
+    expect(assetFullName({ symbol: 'BOND.CNY', description: '{"main":"用于池子和网格的交易媒介，相当于稳定币。","short_name":"Bond CNY"}' })).toBe('Bond CNY');
+    expect(assetFullName({ symbol: 'CNC', description: 'Global China Cash(CNC) 1 CNC = 1 CNY.' })).toBe('CNC');
+    expect(assetFullName({ symbol: 'HONEST.CNYSHORT', description: '{"main":"HONEST.CNYSHORT is a longer description that should not be shown as the asset name"' })).toBe('HONEST.CNYSHORT');
+    expect(assetFullName({ symbol: 'HONEST.CNYSHORT', description: '{"main":"Honest CNY Short","short_name":"CNYS"}' })).toBe('Honest CNY Short');
     expect(assetFullName({ symbol: 'BTS', description: '', siteName: 'BitShares' })).toBe('BitShares');
     expect(assetFullName({ symbol: 'FOO.BAR' })).toBe('FOO.BAR');
   });
@@ -62,6 +68,7 @@ describe('trade swap token picker', () => {
     expect(assets.filter((a) => assetMatchesQuery(a, 'bts')).map((a) => a.symbol)).toEqual(['BTS']);
     expect(assets.filter((a) => assetMatchesQuery(a, '1.3.121')).map((a) => a.symbol)).toEqual(['USD']);
     expect(filterAndSortPickerAssets(assets, 'smartcoin').map((a) => a.id)).toEqual(['1.3.121']);
+    expect(assetMatchesQuery({ id: '1.3.200', symbol: 'CNC', name: 'CNC', searchText: 'Global China Cash(CNC) 1 CNC = 1 CNY.' }, 'cny')).toBe(true);
   });
 
   it('sorts assets with a balance first by USD value, then leaves the rest in place', () => {

@@ -191,7 +191,7 @@ button.book-row:hover { background: var(--bg3) !important; }
 .picker-row { position: absolute; left: 0; right: 0; width: 100%; display: flex; align-items: center; gap: 10px; background: transparent; border: none; border-radius: 12px; padding: 8px; text-align: left; }
 .picker-row:hover { background: var(--bg3) !important; }
 .picker-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.picker-meta b { font-size: 15px; font-weight: 600; }
+.picker-meta b, .picker-name { font-size: 15px; font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .picker-bal { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; min-width: 72px; }
 .ab-asset { cursor: pointer; }
 .side-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
@@ -207,7 +207,8 @@ button.book-row:hover { background: var(--bg3) !important; }
 .ab-main input { flex: 1; font-size: 22px; font-weight: 600; background: transparent; border: none; padding: 2px 0; }
 .ab-asset { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; background: var(--bg3); border-radius: 999px; padding: 4px 10px 4px 4px; white-space: nowrap; }
 .link { background: none !important; border: none; color: var(--accent2); padding: 0 2px; font-size: 12px; }
-.swap-arrow { align-self: center; margin: -16px 0; z-index: 1; width: 32px; height: 32px; border-radius: 10px; background: var(--bg3); border: 3px solid var(--bg1); display: flex; align-items: center; justify-content: center; color: var(--fg2); }
+.swap-arrow { align-self: center; margin: -18px 0; z-index: 2; width: 36px; height: 36px; min-width: 36px; min-height: 36px; padding: 0; border-radius: 12px; background: var(--bg3); border: 3px solid var(--bg1); display: flex; align-items: center; justify-content: center; color: var(--fg); flex: none; }
+.swap-arrow svg { flex: none; width: 16px; height: 16px; display: block; }
 .slip { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .slip button { font-size: 12px; padding: 3px 9px; border-radius: 8px; }
 .slip button.on, .slip input.on { border-color: var(--accent); color: var(--accent2); }

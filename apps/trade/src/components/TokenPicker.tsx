@@ -89,7 +89,7 @@ export function TokenPicker({
                 >
                   <TokenIcon id={a.id} symbol={a.symbol} size={36} />
                   <span className="picker-meta">
-                    <b className="ellipsis">{a.name}</b>
+                    <b className="picker-name">{a.name}</b>
                     <span className="muted small">{a.symbol}</span>
                   </span>
                   {bal ? (
