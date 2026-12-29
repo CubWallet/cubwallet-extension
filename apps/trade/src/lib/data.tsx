@@ -8,7 +8,12 @@ import { deepestPool, poolSwaps } from './poolhist';
 import { nextPollFailCount, pollBecameStale, pollResultIsCurrent, pollShouldRun } from './poll-stale';
 import { MARKET_REFRESH_MS, marketRefreshOnVisible, marketRefreshShouldRun } from './market-refresh';
 
-export interface ChainAsset extends SwapAsset { issuer: string; dynamic_asset_data_id?: string; bitasset_data_id?: string }
+export interface ChainAsset extends Omit<SwapAsset, 'options'> {
+  issuer: string;
+  dynamic_asset_data_id?: string;
+  bitasset_data_id?: string;
+  options: SwapAsset['options'] & { description?: string };
+}
 export interface WlEntry { network: string; id: string; symbol: string; name: string; issuer?: string; logo: string; logo_placeholder?: boolean; website?: string; tags?: string[]; rank: number; tvl_bts?: number; volume_7d_bts?: number }
 export interface Token extends WlEntry {
   precision: number;

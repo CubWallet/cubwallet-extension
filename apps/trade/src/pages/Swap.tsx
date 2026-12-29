@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useT } from '../lib/i18n';
 import { useMarket, type ChainAsset } from '../lib/data';
-import { AggregatorForm } from '../components/AggregatorForm';
+import { SwapForm } from '../components/SwapForm';
 import { Icon } from '../components/ui';
 
-export function AggregatorPage({ pay, recv }: { pay?: string; recv?: string }) {
+export function SwapPage({ pay, recv }: { pay?: string; recv?: string }) {
   const t = useT();
   const m = useMarket();
   const [pair, setPair] = useState<{ pay: ChainAsset; recv: ChainAsset } | null>(null);
@@ -30,12 +30,10 @@ export function AggregatorPage({ pay, recv }: { pay?: string; recv?: string }) {
   }, [pay, recv]);
 
   return (
-    <div className="page agg-page" data-testid="aggregator-page">
-      <h1>{t('闪兑', 'Swap')}</h1>
-      <p className="muted">{t('输入数量后自动询价，尽量换到更多币。', 'Enter an amount to get a quote aimed at receiving as much as possible.')}</p>
+    <div className="page swap-page" data-testid="swap-page">
       {err ? <div className="empty-state"><Icon name="info" size={28} /><p>{err}</p></div> : null}
       {!err && !pair ? <p className="muted">{t('加载资产…', 'Loading assets…')}</p> : null}
-      {pair ? <section className="panel trade-panel"><AggregatorForm payAsset={pair.pay} recvAsset={pair.recv} /></section> : null}
+      {pair ? <SwapForm payAsset={pair.pay} recvAsset={pair.recv} /> : null}
     </div>
   );
 }

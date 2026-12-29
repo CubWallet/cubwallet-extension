@@ -13,7 +13,7 @@ export function Header({ route }: { route: Route }) {
   const { lang, setLang } = useLang();
   const nav: { id: Route['page']; label: string; to: Route }[] = [
     { id: 'discover', label: t('发现', 'Discover'), to: { page: 'discover' } },
-    { id: 'aggregator', label: t('聚合', 'Aggregator'), to: { page: 'aggregator' } },
+    { id: 'swap', label: 'Swap', to: { page: 'swap' } },
     { id: 'tokens', label: t('代币', 'Tokens'), to: { page: 'tokens' } },
     { id: 'perps', label: t('合约', 'Perps'), to: { page: 'perps' } },
     { id: 'portfolio', label: t('资产', 'Portfolio'), to: { page: 'portfolio' } },

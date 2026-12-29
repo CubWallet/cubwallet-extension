@@ -1,18 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import { useWallet } from '../lib/wallet-ctx';
-import type { ChainAsset } from '../lib/data';
+import { useMarket, wlById, type ChainAsset } from '../lib/data';
 import { formatAmount, parseAmount, plainAmount, shownError } from '../../../../src/lib/amount';
 import {
   AGGREGATOR_DEFAULT_HOPS, AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS, AGGREGATOR_SLIPPAGES,
   aggregatorCheckFromQuote, aggregatorGainPositive, aggregatorQuoteBody, amountExceedsBalance, assertAggregatorOperations,
-  fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote, filterAggregatorAssets,
+  fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote,
   formatAggregatorRoute, parseSlippageBps, serviceFeeText, swapQuoteWanted,
   type AggregatorAsset, type AggregatorQuote,
 } from '../../../../src/lib/aggregator';
 import { formatTradeError } from '../lib/errors';
+import { fmtUsd } from '../lib/market';
+import { amountUsdOf, assetFullName, assetSearchText, priceBtsOf, usdValueOf, type PickerAsset } from '../lib/swap-picker';
 import { ConnectButton } from './Header';
 import { Icon, TokenIcon, explorer, useToast } from './ui';
+import { TokenPicker } from './TokenPicker';
 import { createSubmitLock } from '../lib/submit-lock';
 
 const FALLBACK_PAY: AggregatorAsset = { id: '1.3.0', symbol: 'BTS', precision: 5 };
@@ -23,10 +26,11 @@ function asLite(a: ChainAsset | AggregatorAsset): AggregatorAsset {
   return { id: a.id, symbol: a.symbol, precision: a.precision };
 }
 
-export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: ChainAsset | null; recvAsset?: ChainAsset | null; submitBlocked?: string | null }) {
+export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: ChainAsset | null; recvAsset?: ChainAsset | null; submitBlocked?: string | null }) {
   const t = useT();
   const { lang } = useLang();
   const w = useWallet();
+  const m = useMarket();
   const toast = useToast();
   const defaultIn = payAsset ? asLite(payAsset) : FALLBACK_PAY;
   const defaultOut = recvAsset ? asLite(recvAsset) : FALLBACK_RECV;
@@ -46,11 +50,12 @@ export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsse
   const [quoteErr, setQuoteErr] = useState('');
   const [quotedAt, setQuotedAt] = useState(0);
   const [picker, setPicker] = useState<'in' | 'out' | null>(null);
-  const [search, setSearch] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(createSubmitLock());
   const gen = useRef(0);
   const quoteRef = useRef<AggregatorQuote | null>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
   quoteRef.current = quoteData;
 
   useEffect(() => {
@@ -72,6 +77,20 @@ export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsse
     }, (e) => { if (alive) setAssetErr(shownError(e, t)); });
     return () => { alive = false; };
   }, [assetTick]);
+
+  useEffect(() => {
+    const ids = [...new Set([pay.id, recv.id, ...assets.map((a) => a.id), ...w.balances.map((b) => b.asset_id)])];
+    if (ids.length) void m.loadAssets(ids);
+  }, [assets, pay.id, recv.id, w.balances, m.loadAssets]);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) setSettingsOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [settingsOpen]);
 
   const slipBps = parseSlippageBps(custom, slip);
   const slipErr = custom && slipBps == null ? t('滑点须在 0% 到 50% 之间', 'Slippage must be between 0% and 50%') : '';
@@ -120,7 +139,38 @@ export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsse
     return () => clearInterval(id);
   }, [quoteData?.amount_out, amount, pay.id, recv.id, slipBps, hops, split]);
 
+  const nameOf = (a: AggregatorAsset) => assetFullName({
+    symbol: a.symbol,
+    description: m.assets.get(a.id)?.options?.description,
+    siteName: wlById.get(a.id)?.name,
+  });
+  const priceOf = (id: string) => priceBtsOf(id, m.tokens, m.liquidity);
+
+  const pickerAssets = useMemo<PickerAsset[]>(() => {
+    const source = assets.length ? assets : [pay, recv];
+    return source.map((a) => {
+      const bal = w.account ? w.balanceOf(a.id) : 0n;
+      const units = Number(bal) / 10 ** a.precision;
+      return {
+        id: a.id,
+        symbol: a.symbol,
+        precision: a.precision,
+        hub: a.hub,
+        name: nameOf(a),
+        searchText: assetSearchText({
+          symbol: a.symbol,
+          description: m.assets.get(a.id)?.options?.description,
+          siteName: wlById.get(a.id)?.name,
+        }),
+        balanceRaw: bal,
+        units: Number.isFinite(units) ? units : 0,
+        usd: w.account && bal > 0n ? usdValueOf(units, priceOf(a.id), m.btsUsd) : null,
+      };
+    });
+  }, [assets, pay, recv, w.account, w.balances, m.assets, m.tokens, m.liquidity, m.btsUsd]);
+
   const bal = w.account ? w.balanceOf(pay.id) : null;
+  const recvBal = w.account ? w.balanceOf(recv.id) : null;
   const btsBal = w.account ? w.balanceOf(CORE) : null;
   let sellRaw: bigint | null = null;
   let amountErr = '';
@@ -131,7 +181,8 @@ export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsse
   const insufficient = !!w.account && amountExceedsBalance(sellRaw, bal);
   const netFee = quoteData?.network_fee_bts ? (() => { try { return BigInt(quoteData.network_fee_bts!); } catch { return 0n; } })() : 0n;
   const feeShort = !!w.account && !!quoteData && netFee > 0n && btsBal != null && (pay.id === CORE ? (sellRaw ?? 0n) + netFee > btsBal : netFee > btsBal);
-  const listed = useMemo(() => filterAggregatorAssets(assets.length ? assets : [pay, recv], search), [assets, pay, recv, search]);
+  const payUsd = amountUsdOf(amount, priceOf(pay.id), m.btsUsd);
+  const recvUsd = quoteData?.amount_out_human ? amountUsdOf(quoteData.amount_out_human, priceOf(recv.id), m.btsUsd) : null;
   const buildBody = () => aggregatorQuoteBody({ assetIn: pay.id, assetOut: recv.id, amountIn: amount, slippageBps: slipBps ?? slip, maxHops: hops, split });
   const canSubmit = !!w.account && !!quoteData && !quoteErr && !amountErr && !slipErr && !insufficient && !feeShort && !w.signBlocked && !submitBlocked && !busy && !quoting;
 
@@ -173,43 +224,65 @@ export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsse
   };
 
   return (
-    <div className="form" data-testid="agg-form">
+    <div className="swap-card" data-testid="agg-form">
+      <div className="swap-card-head">
+        <h1>Swap</h1>
+        <div className="swap-settings" ref={settingsRef}>
+          <button type="button" className="swap-gear" data-testid="agg-settings" aria-expanded={settingsOpen} title={t('设置', 'Settings')} onClick={() => setSettingsOpen((x) => !x)}>
+            <Icon name="settings" size={18} />
+          </button>
+          {settingsOpen ? (
+            <div className="swap-settings-pop" data-testid="agg-settings-pop">
+              <div className="slip" data-testid="agg-slippage">
+                <span className="muted small">{t('滑点容忍度', 'Slippage')}</span>
+                {AGGREGATOR_SLIPPAGES.map((s) => <button key={s} className={!custom && slip === s ? 'on' : ''} onClick={() => { setSlip(s); setCustom(''); }}>{s / 100}%</button>)}
+                <input className={custom ? 'on' : ''} placeholder={t('自定义', 'Custom')} value={custom} onChange={(e) => setCustom(e.target.value.replace(/[^\d.]/g, ''))} data-testid="agg-slip-custom" />%
+              </div>
+              <div className="slip" data-testid="agg-hops">
+                <span className="muted small">{t('最大跳数', 'Max hops')}</span>
+                {[1, 2, 3].map((n) => <button key={n} className={hops === n ? 'on' : ''} data-testid={`agg-hops-${n}`} onClick={() => setHops(n)}>{n}</button>)}
+              </div>
+              <label className="check" data-testid="agg-split">
+                <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />
+                {t('允许拆成多条路径，以获得更多币', 'Allow split routes to receive more')}
+              </label>
+            </div>
+          ) : null}
+        </div>
+      </div>
       {assetErr ? (
         <div className="err-box small" data-testid="agg-asset-error">
           {assetErr}{' '}
           <button type="button" className="link" data-testid="agg-asset-retry" onClick={() => setAssetTick((n) => n + 1)}>{t('重试', 'Retry')}</button>
         </div>
       ) : null}
-      <div className="amount-box" data-testid="agg-pay">
-        <div className="ab-top"><span className="muted small">{t('支付', 'You pay')}</span>
-          {bal != null ? <span className="muted small">{t('余额', 'Balance')} {formatAmount(bal, pay.precision)} <button className="link" data-testid="agg-pay-max" onClick={() => setAmount(plainAmount(bal, pay.precision))}>{t('最大', 'Max')}</button></span> : null}
-        </div>
+      <div className="amount-box swap-box" data-testid="agg-pay">
+        <div className="ab-top"><span className="muted small">{t('支付', 'You pay')}</span></div>
         <div className="ab-main">
           <input inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} data-testid="agg-pay-input" />
-          <button type="button" className="ab-asset" data-testid="agg-pay-asset" onClick={() => { setPicker('in'); setSearch(''); }}><TokenIcon id={pay.id} symbol={pay.symbol} size={22} />{pay.symbol}</button>
+          <button type="button" className="ab-asset" data-testid="agg-pay-asset" onClick={() => setPicker('in')}>
+            <TokenIcon id={pay.id} symbol={pay.symbol} size={22} />{pay.symbol}<Icon name="down" size={14} />
+          </button>
+        </div>
+        <div className="ab-foot">
+          <span className="muted small" data-testid="agg-pay-usd">{amount ? fmtUsd(payUsd) : ''}</span>
+          {bal != null ? <span className="muted small">{t('余额', 'Balance')} {formatAmount(bal, pay.precision)} <button className="link" data-testid="agg-pay-max" onClick={() => setAmount(plainAmount(bal, pay.precision))}>{t('最大', 'Max')}</button></span> : null}
         </div>
       </div>
       <button type="button" className="swap-arrow" data-testid="agg-flip" title={t('交换方向', 'Flip')} onClick={flip}><Icon name="swap" size={16} /></button>
-      <div className="amount-box ro" data-testid="agg-recv">
+      <div className="amount-box swap-box ro" data-testid="agg-recv">
         <div className="ab-top"><span className="muted small">{t('获得(预计)', 'You receive (est.)')}</span></div>
         <div className="ab-main">
           <input readOnly value={quoteData?.amount_out_human ?? ''} placeholder={quoting ? '…' : '0'} data-testid="agg-recv-input" />
-          <button type="button" className="ab-asset" data-testid="agg-recv-asset" onClick={() => { setPicker('out'); setSearch(''); }}><TokenIcon id={recv.id} symbol={recv.symbol} size={22} />{recv.symbol}</button>
+          <button type="button" className="ab-asset" data-testid="agg-recv-asset" onClick={() => setPicker('out')}>
+            <TokenIcon id={recv.id} symbol={recv.symbol} size={22} />{recv.symbol}<Icon name="down" size={14} />
+          </button>
+        </div>
+        <div className="ab-foot">
+          <span className="muted small" data-testid="agg-recv-usd">{quoteData ? fmtUsd(recvUsd) : ''}</span>
+          {recvBal != null ? <span className="muted small">{t('余额', 'Balance')} {formatAmount(recvBal, recv.precision)}</span> : null}
         </div>
       </div>
-      <div className="slip" data-testid="agg-slippage">
-        <span className="muted small">{t('滑点容忍度', 'Slippage')}</span>
-        {AGGREGATOR_SLIPPAGES.map((s) => <button key={s} className={!custom && slip === s ? 'on' : ''} onClick={() => { setSlip(s); setCustom(''); }}>{s / 100}%</button>)}
-        <input className={custom ? 'on' : ''} placeholder={t('自定义', 'Custom')} value={custom} onChange={(e) => setCustom(e.target.value.replace(/[^\d.]/g, ''))} data-testid="agg-slip-custom" />%
-      </div>
-      <div className="slip" data-testid="agg-hops">
-        <span className="muted small">{t('最大跳数', 'Max hops')}</span>
-        {[1, 2, 3].map((n) => <button key={n} className={hops === n ? 'on' : ''} data-testid={`agg-hops-${n}`} onClick={() => setHops(n)}>{n}</button>)}
-      </div>
-      <label className="check" data-testid="agg-split">
-        <input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />
-        {t('允许拆成多条路径，以获得更多币', 'Allow split routes to receive more')}
-      </label>
       {amountErr ? <div className="err-box small" data-testid="agg-amount-error">{amountErr}</div> : null}
       {slipErr ? <div className="err-box small" data-testid="agg-slip-error">{slipErr}</div> : null}
       {quoting ? <div className="muted small" data-testid="agg-quoting">{t('正在询价…', 'Getting a quote…')}</div> : null}
@@ -247,19 +320,7 @@ export function AggregatorForm({ payAsset, recvAsset, submitBlocked }: { payAsse
         </button>
       )}
       <p className="fine muted">{t('服务费从支付资产中扣除，确认时会单独列出。签名与广播由小熊钱包完成。', 'The service fee is taken from the asset you pay and listed on confirmation. CubWallet signs and broadcasts.')}</p>
-      {picker ? (
-        <div className="agg-picker" data-testid="agg-picker">
-          <div className="agg-picker-card">
-            <div className="ab-top"><b>{picker === 'in' ? t('选择支付资产', 'Select asset to pay') : t('选择获得资产', 'Select asset to receive')}</b><button className="link" onClick={() => setPicker(null)}>{t('关闭', 'Close')}</button></div>
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('搜索符号或 1.3.x', 'Search symbol or 1.3.x')} data-testid="agg-asset-search" />
-            <ul>
-              {listed.map((a) => (
-                <li key={a.id}><button type="button" data-testid={`agg-asset-${a.id}`} onClick={() => pickAsset(a)}>{a.symbol}{a.hub ? ` · ${t('常用', 'popular')}` : ''} <span className="muted">{a.id}</span></button></li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      ) : null}
+      {picker ? <TokenPicker assets={pickerAssets} connected={!!w.account} onPick={pickAsset} onClose={() => setPicker(null)} /> : null}
     </div>
   );
 }
