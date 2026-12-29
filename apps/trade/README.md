@@ -32,10 +32,11 @@ The page **never handles private keys**:
   - Slippage 0.5 / 1 / 2 % or a custom value, minimum received, price impact warnings, estimated BTS network fee.
   - Signs `liquidity_pool_exchange`.
 - **Aggregator** (顶部导航「发现」右侧的「聚合」，`#/aggregator`):
-  - Quotes and unsigned operations come from `https://swap.bitface.date` (pools, order book, multi-hop and splits).
-  - Shows the service fee, minimum received, routes and aggregation gain. Operations are checked locally before CubWallet signs.
-  - `#/aggregator?pay=BTS&recv=CNY` can preselect the pay and receive assets. The token-page trade panel stays Swap / Limit.
-  - If the aggregator is unavailable, timed out or rate-limited, the page shows a bilingual error. Swap and Limit on the token page keep working.
+  - Quotes and unsigned operations come from `https://swap.bitface.date` (pools, order book, multi-hop and splits). The page asks for the best receive amount; route details stay folded until opened.
+  - Shows the 0.1% service fee, minimum received and network fee. Operations are checked locally before CubWallet signs. There is no transaction-JSON viewer.
+  - Quotes refresh about every 12 seconds while the page is visible. An amount larger than the connected balance still shows the quote, with an insufficient-balance warning and a disabled submit button.
+  - `#/aggregator?pay=BTS&recv=CNY` preselects the pay and receive assets. The token page links here with the current pair (pay the quote asset, receive the token). The token-page trade panel stays Swap / Limit.
+  - If the quote service is unavailable, timed out or rate-limited, the page shows a short bilingual error and a retry button. Swap and Limit on the token page keep working.
 - **Limit orders:**
   - Defaults to the market mid price (bid/ask, else last trade, else pool price), with a 25–100 % balance shortcut. Limit and take-profit expiry default to never, and can be changed to a number of days.
   - Signs `limit_order_create`; cancelling signs `limit_order_cancel`.

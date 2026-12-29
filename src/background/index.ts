@@ -2588,7 +2588,7 @@ async function executeAggregatorSwap(req: Extract<UiRequest, { type: 'executeAgg
     ownerPassword: req.ownerPassword,
   });
   const { signed, txid } = await signBytes(n, bytes, req.ownerPassword);
-  let brief = '聚合兑换';
+  let brief = '兑换';
   try {
     brief = decoded.operations.map((o) => compactOpLine(o, { accounts: { [acct.id]: acct.name }, assets: {}, myAccounts: [acct.id] }, acct.id)).join('; ');
   } catch { /* keep */ }

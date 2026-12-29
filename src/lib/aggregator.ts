@@ -8,6 +8,7 @@ import { biError } from './amount';
 
 export const AGGREGATOR_ORIGIN = 'https://swap.bitface.date';
 export const AGGREGATOR_QUOTE_DEBOUNCE_MS = 500;
+export const AGGREGATOR_QUOTE_REFRESH_MS = 12_000;
 export const AGGREGATOR_TIMEOUT_MS = 12_000;
 export const AGGREGATOR_MIN_GAP_MS = 450;
 export const AGGREGATOR_DEFAULT_HOPS = 3;
@@ -185,6 +186,31 @@ export function preferSwapSource(poolOut: string | null | undefined, aggOut: str
   return agg > pool ? 'aggregator' : 'pool';
 }
 
+/** Quote requests stay independent of the wallet balance so a short balance still shows the receive amount. */
+export function swapQuoteWanted(amount: string, assetIn: string | null | undefined, assetOut: string | null | undefined): boolean {
+  return !!assetIn && !!assetOut && assetIn !== assetOut && !!amount.trim() && Number(amount) > 0;
+}
+
+export function amountExceedsBalance(amountRaw: bigint | null | undefined, balanceRaw: bigint | string | null | undefined): boolean {
+  if (amountRaw == null || amountRaw <= 0n) return false;
+  let bal = 0n;
+  try { bal = BigInt(balanceRaw ?? '0'); } catch { bal = 0n; }
+  return amountRaw > bal;
+}
+
+export function parseSlippageBps(customPercent: string, presetBps: number): number | null {
+  if (!customPercent.trim()) return presetBps;
+  const n = Number(customPercent);
+  if (!Number.isFinite(n) || n < 0 || n > 50) return null;
+  return Math.round(n * 100);
+}
+
+export function serviceFeeText(quote: AggregatorQuote, noneLabel: string): string {
+  const fee = quote.service_fee;
+  if (!fee || fee.bps <= 0) return noneLabel;
+  return `${fee.amount_human ?? fee.amount} ${quote.asset_in.symbol}（${fee.bps / 100}%）`;
+}
+
 function rawAmount(v: string | null | undefined): bigint | null {
   if (v == null || v === '') return null;
   try {
@@ -198,16 +224,16 @@ function rawAmount(v: string | null | undefined): bigint | null {
 export function classifyAggregatorFailure(err: unknown, status?: number): { zh: string; en: string } {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   if (status === 429 || /429|rate.?limit|too many|限流/i.test(raw)) {
-    return { zh: '聚合报价请求过于频繁，请稍后再试。原有兑换不受影响。', en: 'Aggregator quotes are rate-limited. Try again shortly. Regular swap is unaffected.' };
+    return { zh: '报价请求过于频繁，请稍后再试。', en: 'Quotes are rate-limited. Try again shortly.' };
   }
   if (/abort|timeout|timed out|超时/i.test(raw)) {
-    return { zh: '聚合服务超时，请稍后重试。原有兑换不受影响。', en: 'The aggregator timed out. Try again later. Regular swap is unaffected.' };
+    return { zh: '报价超时，请稍后重试。', en: 'The quote timed out. Try again later.' };
   }
   if (/failed to fetch|network|unavailable|ECONN|ENOTFOUND|聚合服务不可用/i.test(raw) || (status != null && status >= 500)) {
-    return { zh: '聚合服务暂时不可用，请稍后重试。原有兑换不受影响。', en: 'The aggregator is unavailable. Try again later. Regular swap is unaffected.' };
+    return { zh: '报价服务暂时不可用，请稍后重试。', en: 'The quote service is unavailable. Try again later.' };
   }
-  if (raw) return { zh: `聚合报价失败：${raw}`, en: `Aggregator quote failed: ${raw}` };
-  return { zh: '聚合服务暂时不可用，请稍后重试。原有兑换不受影响。', en: 'The aggregator is unavailable. Try again later. Regular swap is unaffected.' };
+  if (raw) return { zh: `报价失败：${raw}`, en: `Quote failed: ${raw}` };
+  return { zh: '报价服务暂时不可用，请稍后重试。', en: 'The quote service is unavailable. Try again later.' };
 }
 
 export function aggregatorFailure(err: unknown, status?: number): Error {
