@@ -225,6 +225,8 @@ export type UiRequest =
   | { type: 'hideHdAccount'; id: string; password: string }
   | { type: 'restoreHdAccount'; seedId: string; accountIndex: number; password: string }
   | { type: 'listHiddenHdAccounts' }
+  | { type: 'revealSeedMnemonic'; seedId: string; password: string }
+  | { type: 'checkHdAccounts'; password: string }
   | { type: 'searchAssets'; query: string }
   | { type: 'lookupAssetSymbol'; symbol: string }
   | { type: 'getWhitelist'; force?: boolean }

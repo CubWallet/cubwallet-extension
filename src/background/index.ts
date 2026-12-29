@@ -1300,6 +1300,82 @@ async function restoreHdAccount(seedId: string, accountIndex: number, password: 
   return importHdAccount(hidden.name, seedId, accountIndex, password);
 }
 
+async function revealSeedMnemonic(seedId: string, password: string): Promise<{ mnemonic: string }> {
+  return withPasswordAttempt(async () => {
+    await verifyWalletPassword(password);
+    const { mnemonic } = await mnemonicForSeed(password, seedId);
+    return { mnemonic };
+  });
+}
+
+async function dropVaultRole(accountId: string, chainId: string, role: KeyRole) {
+  await withVaultHeld(async (data) => {
+    const acc = data.accounts.find((a) => a.id === accountId && a.chainId === chainId);
+    if (!acc) return;
+    acc.keys = acc.keys.filter((k) => k.role !== role);
+    await saveVault(data);
+  });
+}
+
+async function checkHdAccounts(password: string) {
+  await verifyWalletPassword(password);
+  const meta = await store.getMeta();
+  const net = NETWORKS[meta.network];
+  const hd = meta.accounts.filter((a) => a.network === meta.network && a.origin?.kind === 'hd');
+  if (!hd.length) return getState();
+  const { data } = await readSeedVault(password);
+  for (const acc of hd) {
+    const origin = acc.origin;
+    if (origin?.kind !== 'hd') continue;
+    const secret = findSeedSecret(data, origin.seedId);
+    if (!secret) continue;
+    let chainAcc: any;
+    try { chainAcc = (await client(meta.network).getObjects([acc.id]))[0]; }
+    catch { continue; }
+    if (!chainAcc) continue;
+    const matched = { owner: -1, active: -1, memo: -1 };
+    for (let k = 0; k <= 4; k++) {
+      const pubs = await deriveHdPubs(secret.mnemonic, origin.accountIndex, net.prefix, { owner: k, active: k, memo: k });
+      try {
+        for (const role of ['owner', 'active', 'memo'] as const) {
+          if (matched[role] < 0 && rolesMatching(chainAcc, pubs[role]).includes(role)) matched[role] = k;
+        }
+      } finally {
+        pubs.priv.owner.fill(0); pubs.priv.active.fill(0); pubs.priv.memo.fill(0);
+      }
+    }
+    let status: 'ok' | 'rotated' | 'active-changed' | 'uncontrolled' = 'ok';
+    if (matched.owner < 0) status = 'uncontrolled';
+    else if (matched.active < 0) status = 'active-changed';
+    else if (matched.owner > 0 || matched.active > 0 || matched.memo > 0) status = 'rotated';
+    if (status === 'rotated' || status === 'ok') {
+      const keyIndex = {
+        owner: Math.max(0, matched.owner),
+        active: Math.max(0, matched.active),
+        memo: Math.max(0, matched.memo),
+      };
+      if (status === 'rotated') {
+        try { await importHdAccount(acc.name, origin.seedId, origin.accountIndex, password, keyIndex); }
+        catch { /* keep the previous local keys if the chain lookup fails */ }
+      }
+    }
+    if (status === 'active-changed') await dropVaultRole(acc.id, net.chainId, 'active');
+    if (status === 'uncontrolled') {
+      await dropVaultRole(acc.id, net.chainId, 'active');
+      await dropVaultRole(acc.id, net.chainId, 'memo');
+    }
+    await store.mutateMeta((latest) => {
+      const hit = latest.accounts.find((a) => a.id === acc.id && a.network === meta.network);
+      if (hit?.origin?.kind === 'hd') hit.origin = { ...hit.origin, status, keyIndex: {
+        owner: Math.max(0, matched.owner),
+        active: Math.max(hit.origin.keyIndex.active, matched.active),
+        memo: Math.max(0, matched.memo),
+      } };
+    });
+  }
+  return getState();
+}
+
 async function listHiddenHdAccounts() {
   const meta = await store.getMeta();
   const chainId = NETWORKS[meta.network].chainId;
@@ -4638,6 +4714,7 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       await unlockWithMigration(req.password);
       await armAutoLock();
       void finishPendingRekeys(req.password);
+      void checkHdAccounts(req.password).catch(() => {});
       broadcastToDapps({ event: 'unlock' });
       void runAlertScan();
       return getState();
@@ -4757,6 +4834,10 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       return restoreHdAccount(req.seedId, req.accountIndex, req.password);
     case 'listHiddenHdAccounts':
       return listHiddenHdAccounts();
+    case 'revealSeedMnemonic':
+      return revealSeedMnemonic(req.seedId, req.password);
+    case 'checkHdAccounts':
+      return checkHdAccounts(req.password);
     case 'prepareTransfer':
       return prepareTransfer(req);
     case 'previewTransfer':

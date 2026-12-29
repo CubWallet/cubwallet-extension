@@ -83,6 +83,7 @@ export function parseHash(hash: string): Route[] {
   if (name === 'settings' && arg) return [{ name: 'home' }, { name: 'settings' }, r];
   if (name === 'account-detail' && arg) return [{ name: 'home' }, { name: 'account-manage' }, r];
   if (name === 'account-export' && arg) {
+    if (arg.startsWith('seed|')) return [{ name: 'home' }, { name: 'account-manage' }, r];
     const accountId = arg.split('|')[0];
     return [{ name: 'home' }, { name: 'account-manage' }, { name: 'account-detail', arg: accountId }, r];
   }

@@ -138,6 +138,7 @@ export function AccountManageScreen({ state, nav, route }: { state: WalletState;
               <b>{state.accounts.length}</b>
             </div>
             <label className="search manage-search"><Icon name="search" size={16} /><input data-testid="manage-search" placeholder={t('搜索账户名或备注名', 'Search name or label')} value={q} onChange={(e) => setQ(e.target.value)} /></label>
+            <SeedBackupButtons nav={nav} />
             <button type="button" className="primary manage-add-btn" data-testid="manage-add" onClick={() => nav.go('account-add')}><Icon name="plus" /> {t('添加账户', 'Add account')}</button>
           </div>
 
@@ -331,8 +332,13 @@ function AccountDetailPanel({ state, nav, accountId }: { state: WalletState; nav
               {t(`导出 ${keyRoleLabel(row.role, 'zh')} 私钥`, `Export ${keyRoleLabel(row.role, 'en')} private key`)}
             </button>
           ))}
-          {a.hasBackupPhrase ? (
+          {a.origin?.kind === 'hd' ? (
+            <button type="button" className="wide" data-testid="detail-backup-seed" onClick={() => nav.go('account-export', `seed|${a.origin && a.origin.kind === 'hd' ? a.origin.seedId : ''}`)}>{t('备份所属种子', 'Back up the seed')}</button>
+          ) : a.hasBackupPhrase ? (
             <button type="button" className="wide" data-testid="detail-backup-phrase" onClick={() => nav.go('account-export', `${a.id}|phrase`)}>{t('备份助记词', 'Back up mnemonic')}</button>
+          ) : null}
+          {a.origin?.kind === 'hd' && a.origin.status && a.origin.status !== 'ok' ? (
+            <div className="warn" data-testid="hd-status">{hdStatusText(a.origin.status, lang)}</div>
           ) : null}
         </>
       ) : (
@@ -366,6 +372,22 @@ function AccountDetailPanel({ state, nav, accountId }: { state: WalletState; nav
       )}
       <ErrorBox error={rm.error} />
     </div>
+  );
+}
+
+function SeedBackupButtons({ nav }: { nav: Nav }) {
+  const t = useT();
+  const [seeds, setSeeds] = useState<{ seedId: string; fingerprint: string }[]>([]);
+  useEffect(() => { void send<{ seedId: string; fingerprint: string }[]>({ type: 'listSeeds' }).then(setSeeds, () => setSeeds([])); }, []);
+  if (!seeds.length) return null;
+  return (
+    <>
+      {seeds.map((s) => (
+        <button key={s.seedId} type="button" className="small-btn" data-testid="manage-backup-seed" onClick={() => nav.go('account-export', `seed|${s.seedId}`)}>
+          {t(`备份种子 ${s.fingerprint.slice(0, 4).toUpperCase()}`, `Back up seed ${s.fingerprint.slice(0, 4).toUpperCase()}`)}
+        </button>
+      ))}
+    </>
   );
 }
 
@@ -403,10 +425,17 @@ function HiddenHdPanel({ nav }: { nav: Nav }) {
   );
 }
 
+function hdStatusText(status: 'rotated' | 'active-changed' | 'uncontrolled', lang: 'zh' | 'en'): string {
+  if (status === 'rotated') return lang === 'en' ? 'Keys rotated' : '已轮换';
+  if (status === 'active-changed') return lang === 'en' ? `${keyRoleLabel('active', 'en')} changed` : `${keyRoleLabel('active', 'zh')}已变更`;
+  return lang === 'en' ? 'This seed can no longer control the account' : '种子已不能控制此账户';
+}
+
 function AccountExportPanel({ state, nav, arg }: { state: WalletState; nav: Nav; arg: string }) {
   const t = useT();
   const { lang } = usePrefs();
-  const parsed = parseAccountExportArg(arg);
+  const seedId = arg.startsWith('seed|') ? arg.slice(5) : '';
+  const parsed = seedId ? null : parseAccountExportArg(arg);
   const a = parsed ? state.accounts.find((x) => x.id === parsed.accountId) : undefined;
   const [pw, setPw] = useState('');
   const [ack, setAck] = useState(false);
@@ -442,7 +471,7 @@ function AccountExportPanel({ state, nav, arg }: { state: WalletState; nav: Nav;
     return () => window.clearTimeout(id);
   }, [phase, secret]);
 
-  if (!parsed || !a) {
+  if (!seedId && (!parsed || !a)) {
     return (
       <div className="manage-drawer-body" data-testid="account-export">
         <div className="empty">{t('账户不存在', 'Account not found')}</div>
@@ -450,9 +479,11 @@ function AccountExportPanel({ state, nav, arg }: { state: WalletState; nav: Nav;
     );
   }
 
-  const title = parsed.kind === 'phrase'
+  const title = seedId
+    ? t('备份种子助记词', 'Back up the seed phrase')
+    : parsed!.kind === 'phrase'
     ? t('备份助记词', 'Back up mnemonic')
-    : t(`导出 ${keyRoleLabel(parsed.kind, 'zh')} 私钥`, `Export ${keyRoleLabel(parsed.kind, 'en')} private key`);
+    : t(`导出 ${keyRoleLabel(parsed!.kind, 'zh')} 私钥`, `Export ${keyRoleLabel(parsed!.kind, 'en')} private key`);
 
   const submitPassword = () => run(async () => {
     if (cooldown > 0) return;
@@ -463,13 +494,17 @@ function AccountExportPanel({ state, nav, arg }: { state: WalletState; nav: Nav;
 
   const loadSecret = () => run(async () => {
     try {
-      if (parsed.kind === 'phrase') {
-        const r = await send<{ phrase: string | null }>({ type: 'revealBackupPhrase', accountId: a.id, password: pw });
+      if (seedId) {
+        const r = await send<{ mnemonic: string }>({ type: 'revealSeedMnemonic', seedId, password: pw });
+        setPw('');
+        setSecret(r.mnemonic);
+      } else if (parsed!.kind === 'phrase') {
+        const r = await send<{ phrase: string | null }>({ type: 'revealBackupPhrase', accountId: a!.id, password: pw });
         setPw('');
         if (!r.phrase) throw new Error(t('本钱包没有保存该账户的备份短语。', 'No backup phrase is saved for this account in this wallet.'));
         setSecret(r.phrase);
       } else {
-        const r = await send<RevealedKey>({ type: 'revealAccountKey', accountId: a.id, role: parsed.kind as AccountKeyRole, password: pw });
+        const r = await send<RevealedKey>({ type: 'revealAccountKey', accountId: a!.id, role: parsed!.kind as AccountKeyRole, password: pw });
         setPw('');
         setSecret(r.wif);
       }
@@ -488,7 +523,7 @@ function AccountExportPanel({ state, nav, arg }: { state: WalletState; nav: Nav;
         <button type="button" className="small-btn" data-testid="export-back" onClick={() => { clearSecret(); nav.back(); }}>{t('返回', 'Back')}</button>
         <h2>{title}</h2>
       </div>
-      <p className="small muted">{headerPrimaryName(a)} · {a.name}</p>
+      <p className="small muted">{seedId ? t('种子助记词', 'Seed phrase') : `${headerPrimaryName(a!)} · ${a!.name}`}</p>
       {phase === 'password' ? (
         <form className="col-form" data-testid="export-password-form" onSubmit={(e) => { e.preventDefault(); void submitPassword(); }}>
           <label className="field"><span className="field-label">{t('输入钱包密码', 'Enter wallet password')}</span>
@@ -500,12 +535,14 @@ function AccountExportPanel({ state, nav, arg }: { state: WalletState; nav: Nav;
       ) : null}
       {phase === 'risk' ? (
         <form className="col-form" data-testid="export-risk-form" onSubmit={(e) => { e.preventDefault(); void loadSecret(); }}>
-          <div className="warn">{parsed.kind === 'phrase'
+          <div className="warn">{seedId
+            ? t('警告：拿到种子的人可以控制该种子下的全部账户，包括以后新派生的账户。这比导出单个账户的备份短语更严重。不要分享，不要粘贴到网页。', 'Warning: anyone with the seed can control every account derived from it, including accounts created later. This is more serious than exporting one account backup phrase. Never share it or paste it into a website.')
+            : parsed!.kind === 'phrase'
             ? t('警告：拿到助记词和账户名的人可以完全控制该账户。不要分享，不要粘贴到网页。', 'Warning: anyone with the mnemonic and the account name fully controls the account. Never share it or paste it into a website.')
             : t('警告：任何拿到私钥的人都可以完全控制该账户的资产。不要分享，不要粘贴到网页。', 'Warning: anyone with this key fully controls the account. Never share it or paste it into a website.')}</div>
           <label className="check"><input type="checkbox" data-testid="export-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /><span>{t('我已了解风险，确认显示', 'I understand the risk and want to continue')}</span></label>
           <ErrorBox error={shownErr} />
-          <button className="primary" type="submit" data-testid="export-ack-submit" disabled={!ack || busy}>{parsed.kind === 'phrase' ? t('显示助记词', 'Show mnemonic') : t('显示私钥', 'Show private key')}</button>
+          <button className="primary" type="submit" data-testid="export-ack-submit" disabled={!ack || busy}>{seedId || parsed!.kind === 'phrase' ? t('显示助记词', 'Show mnemonic') : t('显示私钥', 'Show private key')}</button>
         </form>
       ) : null}
       {phase === 'shown' && secret ? (

@@ -70,6 +70,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
         <section data-testid="help-later">
           <h2>{t('7. 以后查看备份短语或导出私钥', '7. View the backup phrase or export keys later')}</h2>
           <ul>
+            <li>{t('设置 → 安全与密码 → 备份种子助记词,或在账户管理页点「备份种子」。每次都要重新输入钱包密码并确认风险。', 'Settings → Security and password → Back up the seed phrase, or tap Back up seed on the account management page. The wallet password and a risk confirmation are required every time.')}</li>
             <li>{t('设置 → 安全与密码 → 导出私钥 / 查看备份短语,或在账户列表的「⋯ → 账户详情」里。每次都要重新输入钱包密码。', 'Settings → Security and password → Export private keys / view backup phrase, or "⋯ → Details" in the account list. The wallet password is asked every time.')}</li>
             <li>{t('备份短语只对本次更新后创建、或用账户名 + 12 词导入(并填写了钱包密码)的账户保存。更早的账户和用私钥 / 脑密钥导入的账户没有保存短语,但仍然可以导出私钥。', 'Backup phrases are saved only for accounts created, or imported with account name + 12 words (with the wallet password filled in), after this update. Older accounts and accounts imported with a private key / brain key have no saved phrase, but their private keys can still be exported.')}</li>
           </ul>

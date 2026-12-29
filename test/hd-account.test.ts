@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { key } from 'bitsharesjs';
+import { mnemonicToSeedSync } from '@scure/bip39';
 import {
   BTS_HD_PATHS, btsHdPath, hdBitsharesKeys, hdBitsharesKeysAt, hdSeedFingerprint, legacyBrainKey, normalizeBrainKey,
 } from '../src/lib/brain-key';
@@ -132,6 +133,11 @@ describe('SLIP-0048 account-index derivation', () => {
     expect(seq0).toBe('5JSAZiWjrUJT2nRD8n1pX4m8L9mfVPeDJ7JqpEGWLoREigvNu92');
     expect(seq0).toBe(key.get_brainPrivateKey(MNEMONIC_A, 0).toWif());
     expect(seq0).not.toBe(VECTORS_A[0].owner.wif);
+  });
+
+  it('matches the public seed bytes for both mnemonics', () => {
+    expect(Buffer.from(mnemonicToSeedSync(MNEMONIC_A, '')).toString('hex')).toBe('5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc19a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4');
+    expect(Buffer.from(mnemonicToSeedSync(MNEMONIC_B, '')).toString('hex')).toBe('878386efb78845b3355bd15ea4d39ef97d179cb712b77d5c12b6be415fffeffe5f377ba02bf3f8544ab800b955e51fbff09828f682052a20faa6addbbddfb096');
   });
 
   it('fingerprint is public hex and does not contain the mnemonic', () => {

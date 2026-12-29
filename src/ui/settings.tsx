@@ -198,6 +198,25 @@ function General({ nav }: { nav: Nav }) {
   );
 }
 
+function SeedBackupSettings({ nav }: { nav: Nav }) {
+  const t = useT();
+  const [seeds, setSeeds] = useState<{ seedId: string; fingerprint: string }[]>([]);
+  useEffect(() => { void send<{ seedId: string; fingerprint: string }[]>({ type: 'listSeeds' }).then(setSeeds, () => setSeeds([])); }, []);
+  if (!seeds.length) return null;
+  return (
+    <div data-testid="settings-seed-backup">
+      <h2>{t('备份种子助记词', 'Back up the seed phrase')}</h2>
+      <p className="small muted">{t('每次查看都需要输入钱包密码，并确认风险。种子可以控制由它派生的全部账户。', 'Each view needs the wallet password and a risk confirmation. The seed controls every account derived from it.')}</p>
+      {seeds.map((s) => (
+        <button key={s.seedId} type="button" className="wide" data-testid="settings-backup-seed" onClick={() => {
+          if (document.body.classList.contains('full')) nav.go('account-export', `seed|${s.seedId}`);
+          else void openAccountManageFromUi(nav);
+        }}>{t(`备份种子 ${s.fingerprint.slice(0, 4).toUpperCase()}`, `Back up seed ${s.fingerprint.slice(0, 4).toUpperCase()}`)}</button>
+      ))}
+    </div>
+  );
+}
+
 const LOCK_OPTIONS = [1, 5, 15, 30, 60, 240];
 
 function Security({ state, nav }: { state: WalletState; nav: Nav }) {
@@ -231,6 +250,7 @@ function Security({ state, nav }: { state: WalletState; nav: Nav }) {
           {cpOk ? <div className="ok" data-testid="cp-ok">{t('密码已修改,钱包已用新密码重新加密。', 'Password changed; the vault was re-encrypted.')}</div> : null}
           <button className="primary" type="submit" data-testid="cp-submit" disabled={cpRun.busy || !cp.old || cp.pw.length < MIN_NEW_PASSWORD_LENGTH || cp.pw !== cp.pw2}>{cpRun.busy ? t('正在重新加密…', 'Re-encrypting…') : t('修改密码', 'Change password')}</button>
         </form>
+        <SeedBackupSettings nav={nav} />
         <h2>{t('导出私钥 / 查看备份短语', 'Export private keys / view backup phrase')}</h2>
         <p className="small muted">{t('每次查看都需要输入钱包密码。', 'The wallet password is asked every time.')}</p>
         {keyAccounts.length === 0 ? <div className="small muted">{t('当前网络没有带私钥的账户', 'No accounts with keys on this network')}</div> : null}
