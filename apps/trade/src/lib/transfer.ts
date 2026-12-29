@@ -5,6 +5,7 @@
  * confirmation screen. Amounts are integer satoshis (bigint) throughout.
  */
 import { accountNameError } from '../../../../src/lib/account-name';
+import { opFeeParams } from './fees';
 import type { Operation } from './wallet';
 
 export const CORE_ASSET = '1.3.0';
@@ -64,13 +65,7 @@ export interface FeeParams { fee: bigint; pricePerKbyte: bigint }
 
 /** Transfer fee parameters (op 0) from get_global_properties, with the fee-schedule scale applied. */
 export function transferFeeParams(globalProps: any): FeeParams | null {
-  const cf = globalProps?.parameters?.current_fees;
-  const entry = (cf?.parameters ?? []).find((p: any) => Array.isArray(p) && p[0] === 0);
-  if (!entry) return null;
-  const scale = BigInt(cf.scale ?? 10000);
-  const fee = (BigInt(entry[1]?.fee ?? 0) * scale) / 10000n;
-  const pricePerKbyte = (BigInt(entry[1]?.price_per_kbyte ?? 0) * scale) / 10000n;
-  return { fee, pricePerKbyte };
+  return opFeeParams(globalProps, 0);
 }
 
 /**

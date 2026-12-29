@@ -10,6 +10,7 @@ import {
 import { accountNameError } from '../../../../src/lib/account-name';
 import { formatAmount } from '../../../../src/lib/amount';
 import { Icon, TokenIcon, explorer, useToast } from './ui';
+import { formatTradeError } from '../lib/errors';
 
 let feeCache: Promise<FeeParams | null> | null = null;
 const loadFeeParams = () => (feeCache ??= chain.db('get_global_properties').then(transferFeeParams).catch(() => { feeCache = null; return null; }));
@@ -83,7 +84,7 @@ export function TransferDialog({ holdings, assetId, onClose }: { holdings: Holdi
       toast({ kind: 'ok', text: t('转账已提交', 'Transfer submitted'), link: explorer('tx', r.txid) });
       onClose();
     } catch (err) {
-      setSubmitErr((err as Error).message);
+      setSubmitErr(formatTradeError(err, t));
     } finally { setBusy(false); }
   };
 

@@ -21,10 +21,13 @@ describe('swap quote auto refresh', () => {
     expect(src).toContain("step === 'confirm' && frozen ? frozen.route : liveChosen");
   });
 
-  it('refreshes trade-site swap pool quotes every 1s without overlapping requests', () => {
+  it('refreshes trade-site swap pool quotes every 3s without overlapping requests', () => {
     const panel = read('apps/trade/src/components/TradePanel.tsx');
     const poll = read('apps/trade/src/lib/data.tsx');
-    expect(panel).toContain("usePoll(() => (poolIds.length ? chain.db<PoolObject[]>('get_objects', poolIds) : Promise.resolve([] as PoolObject[])), [poolIds.join(',')], 1000, true)");
+    expect(panel).toContain('export const POOL_POLL_MS = 3000');
+    expect(panel).toContain('POOL_POLL_MS');
+    expect(panel).toContain("chain.db<PoolObject[]>('get_objects', poolIds)");
+    expect(panel).not.toContain(', 1000, true)');
     expect(panel).not.toContain(', 10000)');
     expect(poll).toContain('pollShouldRun(busy, hidden())');
     expect(poll).toContain('pollResultIsCurrent(alive, my, gen)');

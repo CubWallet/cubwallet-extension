@@ -5,7 +5,8 @@ import { useMarket, WHITELIST, wlById } from '../lib/data';
 import { lookalikeOf } from '../../../../src/lib/whitelist';
 import { useWallet } from '../lib/wallet-ctx';
 import { fmtPrice, fmtUsd } from '../lib/market';
-import { Icon, TokenIcon, Verified, explorer, WALLET_URL } from './ui';
+import { Icon, TokenIcon, Verified, explorer } from './ui';
+import { InstallGuideDialog } from './InstallGuide';
 
 export function Header({ route }: { route: Route }) {
   const t = useT();
@@ -166,8 +167,16 @@ export function ConnectButton({ big }: { big?: boolean }) {
   const t = useT();
   const w = useWallet();
   const [menu, setMenu] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
   if (w.status === 'detecting') return <button className="connect" disabled><span className="connect-full">{t('检测钱包…', 'Detecting…')}</span><span className="connect-short">{t('检测…', '…')}</span></button>;
-  if (w.status === 'none') return <a className={`connect ${big ? 'big' : ''}`} href={WALLET_URL} target="_blank" rel="noreferrer" data-testid="install-wallet"><Icon name="wallet" /><span className="connect-full">{t('安装小熊钱包', 'Install CubWallet')}</span><span className="connect-short">{t('安装', 'Install')}</span></a>;
+  if (w.status === 'none') return (
+    <>
+      <button type="button" className={`connect ${big ? 'big' : ''}`} onClick={() => setInstallOpen(true)} data-testid="install-wallet">
+        <Icon name="wallet" /><span className="connect-full">{t('安装小熊钱包', 'Install CubWallet')}</span><span className="connect-short">{t('安装', 'Install')}</span>
+      </button>
+      {installOpen ? <InstallGuideDialog onClose={() => setInstallOpen(false)} /> : null}
+    </>
+  );
   if (!w.account) {
     return <button className={`connect ${big ? 'big' : ''}`} onClick={() => void w.connect()} disabled={w.connecting} data-testid="connect">
       <Icon name="wallet" /><span className="connect-full">{w.connecting ? t('请在钱包中确认…', 'Confirm in wallet…') : t('连接钱包', 'Connect wallet')}</span><span className="connect-short">{w.connecting ? t('确认…', '…') : t('连接', 'Connect')}</span>

@@ -23,11 +23,13 @@ The page **never handles private keys**:
   - 24h change and volume, pool TVL, spread.
   - Quote selector: BTS, CNY, USD, EUR. A linked `quote=HONEST.USD` falls back to the default quote (USD on the BTS page, otherwise BTS).
   - Order book refreshes every 3 seconds while the page is visible.
+  - Swap pool quotes refresh every 3 seconds while the page is visible.
   - Your open orders in that market, with cancel and cancel-all.
   - The pools that contain the token.
 - **Swap:**
-  - Picks the best liquidity pool, with an exact quote using the wallet's `src/lib/swap.ts`.
-  - Slippage 0.5 / 1 / 2 % or a custom value, minimum received, price impact warnings.
+  - Picks the best route among direct pools and BTS-bridged two-hop paths, with an exact quote using the wallet's `src/lib/swap.ts`.
+  - Two-hop swaps are one atomic transaction with two `liquidity_pool_exchange` operations. The second hop sells the first hop's minimum BTS so the pair cannot fail for a few missing satoshis.
+  - Slippage 0.5 / 1 / 2 % or a custom value, minimum received, price impact warnings, estimated BTS network fee.
   - Signs `liquidity_pool_exchange`.
 - **Limit orders:**
   - Defaults to the market mid price (bid/ask, else last trade, else pool price), with a 25–100 % balance shortcut. Limit and take-profit expiry default to never, and can be changed to a number of days.

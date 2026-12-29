@@ -4,6 +4,7 @@ import { useT } from '../lib/i18n';
 import { humanPrice, previewLimitOrderUpdate, updateOrderOp } from '../lib/wallet';
 import { knownAssetPrecision } from '../../../../src/lib/order-update';
 import { formatAmount, parseAmount, shownError } from '../../../../src/lib/amount';
+import { formatTradeError } from '../lib/errors';
 import type { LimitOrder } from '../lib/wallet-ctx';
 
 /** Change the price and/or amount of an open limit order (limit_order_update). */
@@ -64,7 +65,7 @@ export function EditOrder({
       });
       await onSubmit(op);
     } catch (e) {
-      setErr(shownError(e, t));
+      setErr(formatTradeError(e, t));
     } finally {
       lock.current.release();
       setBusy(false);
