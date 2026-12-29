@@ -31,8 +31,8 @@ export function AggregatorPage({ pay, recv }: { pay?: string; recv?: string }) {
 
   return (
     <div className="page agg-page" data-testid="aggregator-page">
-      <h1>{t('聚合闪兑', 'Aggregator swap')}</h1>
-      <p className="muted">{t('自动比较流动性池与订单簿，支持多跳与拆单，一笔交易原子成交。', 'Compares pools and the order book, supports multi-hop routes and splits, and settles atomically in one transaction.')}</p>
+      <h1>{t('闪兑', 'Swap')}</h1>
+      <p className="muted">{t('输入数量后自动询价，尽量换到更多币。', 'Enter an amount to get a quote aimed at receiving as much as possible.')}</p>
       {err ? <div className="empty-state"><Icon name="info" size={28} /><p>{err}</p></div> : null}
       {!err && !pair ? <p className="muted">{t('加载资产…', 'Loading assets…')}</p> : null}
       {pair ? <section className="panel trade-panel"><AggregatorForm payAsset={pair.pay} recvAsset={pair.recv} /></section> : null}

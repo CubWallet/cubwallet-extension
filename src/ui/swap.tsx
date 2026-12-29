@@ -5,7 +5,7 @@ import { AssetIcon, ChainIdNote, ColumnLayer, HelpTip, Icon, PageHeader, TxSucce
 import { AssetPicker, fiatLine, type AssetLite, type PriceMap } from './asset-picker';
 import { ConfirmFooter, ConfirmSummaryCard, DetailsFold, FeeLine, RiskBanner } from './confirm-card';
 import { ChangePreview } from './change-preview';
-import { formatAmount, parseAmount, shownError } from '../lib/amount';
+import { formatAmount, parseAmount, plainAmount, shownError } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { formatFiatFixed } from '../lib/prices';
 import { flipSwapPair } from '../lib/swap-flip';
@@ -18,7 +18,7 @@ import { useWhitelist } from './whitelist-store';
 import type { SimulationView } from '../lib/simulate';
 import type { Nav } from './nav';
 import { OrdersScreen } from './orders';
-import { preferSwapSource } from '../lib/aggregator';
+import { amountExceedsBalance, preferSwapSource, swapQuoteWanted } from '../lib/aggregator';
 import { AGGREGATOR_DEFAULT_HOPS, AggregatorConfirmScreen, AggregatorQuoteDetails, useAggregatorAssets, useAggregatorQuote } from './swap-aggregator';
 
 const SLIPPAGES = [10, 50, 100]; // 0.1% / 0.5% / 1%
@@ -87,7 +87,6 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [frozen, setFrozen] = useState<FrozenSwapQuote | null>(null);
   const [quoteChanged, setQuoteChanged] = useState(false);
   const [txid, setTxid] = useState<string | null>(null);
-  const [updated, setUpdated] = useState<number>(0);
   const [sim, setSim] = useState<SimulationView | null>(null);
   const [simFailed, setSimFailed] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -97,7 +96,6 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const [quoting, setQuoting] = useState(false);
   const [aggHops, setAggHops] = useState(AGGREGATOR_DEFAULT_HOPS);
   const [aggSplit, setAggSplit] = useState(true);
-  const [sourcePick, setSourcePick] = useState<'auto' | 'pool' | 'aggregator'>('auto');
   const [aggConfirm, setAggConfirm] = useState(false);
   const [aggTxid, setAggTxid] = useState<string | null>(null);
   const load = useAsync();
@@ -115,7 +113,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     const ids = [...new Set(balances.map((b) => b.asset_id).concat(fromId || [], toId ? [toId] : []))];
     void send<{ assets: PriceMap }>({ type: 'getPrices', assetIds: ids }).then((r) => setPrices(r.assets), () => setPrices(null));
   }, [balances, currency, fromId, toId, state.network]);
-  useEffect(() => { setRoutePick(null); setAck(false); setUnverifiedAck(false); setSourcePick('auto'); setAggConfirm(false); if (step === 'confirm') { setStep('form'); setFrozen(null); setQuoteChanged(false); } setTxid(null); setAggTxid(null); }, [fromId, toId]);
+  useEffect(() => { setRoutePick(null); setAck(false); setUnverifiedAck(false); setAggConfirm(false); if (step === 'confirm') { setStep('form'); setFrozen(null); setQuoteChanged(false); } setTxid(null); setAggTxid(null); }, [fromId, toId]);
 
   const assetOf = (id: string | null): AssetLite | null => {
     if (!id) return null;
@@ -141,7 +139,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   }
   const sellKey = sell?.toString() ?? '';
   const agg = useAggregatorQuote({
-    enabled: mainnet && !!from && from.precision >= 0 && !!toId && !!sell && !amountErr,
+    enabled: mainnet && !!from && from.precision >= 0 && swapQuoteWanted(amount, fromId, toId) && !!sell && !amountErr,
     assetIn: fromId,
     assetOut: toId,
     amountIn: amount,
@@ -149,7 +147,6 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     maxHops: aggHops,
     split: aggSplit,
   });
-  useEffect(() => { setSourcePick('auto'); }, [amount, slip, aggHops, aggSplit]);
   const quoteGen = useRef(0);
   const quoteBusy = useRef(false);
   const quoteAgain = useRef(false);
@@ -158,7 +155,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     if (quoteBusy.current) { if (!fromPoll) quoteAgain.current = true; return Promise.resolve(); }
     const gen = ++quoteGen.current;
     quoteBusy.current = true;
-    return send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => { if (quoteGen.current !== gen) return; setView(d); setUpdated(Date.now()); }, () => {}).finally(() => {
+    return send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => { if (quoteGen.current !== gen) return; setView(d); }, () => {}).finally(() => {
       if (quoteGen.current !== gen) return;
       quoteBusy.current = false;
       if (quoteAgain.current) { quoteAgain.current = false; void refreshRoutes(); }
@@ -173,7 +170,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
       quoteBusy.current = true;
       void send<SwapRoutesView>({ type: 'swapRoutes', from: fromId, ...(toId ? { to: toId } : {}), ...(sellKey ? { amount: sellKey, slippageBps: slip } : {}) }).then((d) => {
         if (!alive || quoteGen.current !== gen) return;
-        setView(d); setUpdated(Date.now()); setQuoting(false); load.setError(null);
+        setView(d); setQuoting(false); load.setError(null);
       }, (e) => { if (alive && quoteGen.current === gen) { setQuoting(false); load.setError?.(shownError(e, t)); } }).finally(() => {
         if (quoteGen.current !== gen) return;
         quoteBusy.current = false;
@@ -217,11 +214,16 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const nameOk = !simHigh || accountNameConfirmed(typedName, sim?.confirmName || account.name);
   const canSubmit = !!chosen && !!min && min > 0n && !!expected && expected > 0n && !insufficient && !feeShort && !amountErr && !account.watchOnly && (!high || ack) && (!needsUnverified || unverifiedAck) && !submit.busy && !!fromId && !!netFee && !(step === 'confirm' && quoteChanged) && (step !== 'confirm' || nameOk);
   const autoSource = preferSwapSource(chosen?.expectedOut, agg.quote?.amount_out);
-  const pickedSource = sourcePick === 'aggregator' && agg.quote ? 'aggregator' : sourcePick === 'pool' && chosen ? 'pool' : autoSource;
-  const useAgg = pickedSource === 'aggregator' && !!agg.quote;
-  const aggInsufficient = !!sell && sell > sellBal;
-  const canAggSubmit = useAgg && !!agg.quote && !amountErr && !account.watchOnly && !aggInsufficient && mainnet && !agg.quoting;
+  const useAgg = autoSource === 'aggregator' && !!agg.quote;
+  const shortBalance = amountExceedsBalance(sell, sellBal);
+  const aggFeeRaw = agg.quote?.network_fee_bts ? (() => { try { return BigInt(agg.quote!.network_fee_bts!); } catch { return 0n; } })() : 0n;
+  const aggFeeShort = useAgg && aggFeeRaw > 0n && (fromId === CORE ? (sell ?? 0n) + aggFeeRaw > coreBal : aggFeeRaw > coreBal);
+  const quotesSettled = !quoting && !agg.quoting;
+  const canAggSubmit = useAgg && !!agg.quote && !amountErr && !account.watchOnly && !shortBalance && !aggFeeShort && mainnet && quotesSettled;
+  const canPoolSubmit = canSubmit && quotesSettled;
   const shownOut = useAgg && agg.quote ? BigInt(agg.quote.amount_out) : expected;
+  const quotingAny = quoting || agg.quoting;
+  const noQuote = !!sell && !!toId && !chosen && !agg.quote && !quotingAny;
   const fmtA = (v: bigint | string, a: AssetLite | null) => (a ? `${formatAmount(v.toString(), a.precision)} ${a.symbol}` : v.toString());
   const rate = chosen && from && to && sell && sell > 0n ? Number(chosen.expectedOut) / 10 ** to.precision / (Number(sell) / 10 ** from.precision) : null;
 
@@ -262,15 +264,16 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
   const txUrl = txid ? explorer('tx', txid) : null;
   const flip = () => {
     const next = flipSwapPair(fromId, toId, balances.filter((b) => b.amount !== '0').map((b) => b.asset_id));
+    const nextAmount = shownOut && to ? plainAmount(shownOut.toString(), to.precision) : amount;
     setFromId(next.fromId);
     setToId(next.toId);
-    setAmount('');
+    if (nextAmount) setAmount(nextAmount);
   };
 
   if (aggTxid) {
     return (
       <TxSuccess
-        title={t('聚合兑换已提交', 'Aggregator swap submitted')}
+        title={t('兑换已提交', 'Swap submitted')}
         message={t('交易已提交。可以在区块浏览器查看。', 'The transaction was submitted. You can view it in the explorer.')}
         txid={aggTxid}
         txUrl={explorer('tx', aggTxid)}
@@ -424,16 +427,18 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     return Number.isFinite(v) ? formatFiatFixed(v, 'USD').replace('≈ ', '') : null;
   };
   const spot = rate ?? (view && view.from === fromId && view.to === toId ? view.indicative : null);
-  const rateText = spot != null && from && to
-    ? (rateInverted ? `1 ${to.symbol} = ${fmtRate(1 / spot)} ${from.symbol}` : `1 ${from.symbol} = ${fmtRate(spot)} ${to.symbol}`)
+  const aggRate = useAgg && agg.quote?.effective_rate != null ? Number(agg.quote.effective_rate) : null;
+  const shownRate = aggRate ?? spot;
+  const rateText = shownRate != null && from && to
+    ? (rateInverted ? `1 ${to.symbol} = ${fmtRate(1 / shownRate)} ${from.symbol}` : `1 ${from.symbol} = ${fmtRate(shownRate)} ${to.symbol}`)
     : null;
   const feeUsdRaw = netFee && prices?.['1.3.0']?.USD != null ? Number(netFee.amount) / 10 ** netFee.precision * prices['1.3.0']!.USD! : null;
   const feeUsd = feeUsdRaw == null ? null : feeUsdRaw > 0 && feeUsdRaw < 0.01 ? '<$0.01' : formatFiatFixed(feeUsdRaw, 'USD').replace('≈ ', '');
   const feeBts = netFee ? `${formatAmount(netFee.amount, netFee.precision)} ${netFee.symbol}` : '';
   return (
-    <div className="screen" data-testid="swap-screen">
+    <div className="screen swap-form-screen" data-testid="swap-screen">
       {embedded ? null : <PageHeader title={t('兑换', 'Swap')} onBack={nav.back} />}
-      <div className="screen-body">
+      <div className="screen-body swap-form-body">
         <div className="swap-card-head">
           <span className="small muted">{t(`滑点 ${slip / 100}%`, `Slippage ${slip / 100}%`)}</span>
           <button type="button" className="icon-btn swap-gear" data-testid="swap-settings" aria-label={t('兑换设置', 'Swap settings')} onClick={() => setShowSettings((v) => !v)}><Icon name="settings" size={18} /></button>
@@ -445,6 +450,15 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
                 <input className="slip-input" data-testid="slip-custom" placeholder={t('自定义 %', 'Custom %')} value={customSlip} inputMode="decimal" onChange={(e) => { const v = e.target.value; setCustomSlip(v); const n = Math.round(Number(v) * 100); if (v && Number.isFinite(n) && n >= 0 && n <= 5000) setSlip(n); }} />
               </div>
               {slip > 300 ? <span className="hint warn-text">{t('滑点较大,成交价可能明显差于报价', 'High slippage: you may get a much worse price')}</span> : <span className="hint page-title-row">{t('滑点', 'Slippage')}<HelpTip text={t('实际得到少于“最低接收”时交易会失败。', 'The swap fails if you would receive less than the minimum.')} /></span>}
+              {mainnet ? (
+                <>
+                  <div className="pop-title">{t('最多经过几跳', 'Max hops')}</div>
+                  <div className="chips" data-testid="swap-agg-hops">
+                    {[1, 2, 3].map((n) => <button type="button" key={n} className={`word-chip${aggHops === n ? ' on' : ''}`} data-testid={`swap-agg-hops-${n}`} onClick={() => setAggHops(n)}>{n}</button>)}
+                  </div>
+                  <label className="swap-agg-split" data-testid="swap-agg-split"><input type="checkbox" checked={aggSplit} onChange={(e) => setAggSplit(e.target.checked)} /> {t('允许拆成多条路径', 'Allow split routes')}</label>
+                </>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -460,7 +474,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             </div>
             <div className="swap-side-foot">
               <span className="small muted" data-testid="swap-fiat-from">{usd(sell, from) ?? (sell ? '' : '$0.00')}</span>
-              {from ? <span className="small muted" data-testid="swap-bal-from">{t('余额', 'Balance')} {balFrom ? formatAmount(balFrom.amount, balFrom.precision) : '0'}{reserved && reserved.maxSell > 0n && from.precision >= 0 ? <> <button type="button" className="link" data-testid="swap-max" onClick={() => setAmount(formatAmount(reserved.maxSell.toString(), from.precision).replace(/,/g, ''))}>{t('最大', 'Max')}</button></> : null}</span> : null}
+              {from ? <span className="small muted" data-testid="swap-bal-from">{t('余额', 'Balance')} {balFrom ? formatAmount(balFrom.amount, balFrom.precision) : '0'}{reserved && reserved.maxSell > 0n && from.precision >= 0 ? <> <button type="button" className="link" data-testid="swap-max" onClick={() => setAmount(plainAmount(reserved.maxSell.toString(), from.precision))}>{t('最大', 'Max')}</button></> : null}</span> : null}
             </div>
           </div>
           <button type="button" className="swap-flip" data-testid="swap-flip" title={t('上下互换', 'Flip')} onClick={flip}><span className="flip-arrows" aria-hidden>↑↓</span></button>
@@ -481,35 +495,25 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         </div>
 
         {amountErr ? <div className="error">{amountErr}</div> : null}
-        {!useAgg && feeShort ? <div className="error" data-testid="swap-fee-short">{t('BTS 余额不足以支付这条路径的网络手续费', 'Not enough BTS to pay this route\'s network fee')}</div> : null}
-        {useAgg && aggInsufficient ? <div className="error" data-testid="swap-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
-        {!useAgg && insufficient && !feeShort ? <div className="error" data-testid="swap-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
-        {(quoting || agg.quoting) && sell && !chosen && !agg.quote ? <div className="small muted">{t('报价中…', 'Quoting…')}</div> : null}
-        {!quoting && !agg.quoting && !agg.quote && toId && fromId && ((reachable != null && !reachable.includes(toId)) || (quoted && sell && routes.length === 0)) ? <div className="warn" data-testid="swap-nopool">{quoted?.error ? localizeError(quoted.error, lang) : t('没有找到兑换路径(没有直接流动池,也没有可用的两跳路径)。', 'No route found (no direct pool and no two-hop path).')}</div> : null}
-        {!mainnet ? <div className="warn" data-testid="swap-agg-mainnet">{t('聚合报价仅支持主网。原有兑换仍可使用。', 'Aggregator quotes are mainnet only. Pool swap still works.')}</div> : null}
-        {agg.error && sell ? <div className="warn" data-testid="swap-agg-error">{agg.error}</div> : null}
-        {sell && to && (chosen || agg.quote) ? (
-          <div className="swap-source" data-testid="swap-source">
-            <div className="small" data-testid="swap-source-label">{useAgg ? t('当前走聚合路由', 'Using the aggregator route') : t('当前走原有兑换', 'Using the pool swap')}</div>
-            <div className="chips">
-              <button type="button" className={`word-chip${useAgg ? ' on' : ''}`} data-testid="swap-source-agg" disabled={!agg.quote} onClick={() => setSourcePick('aggregator')}>{t('聚合路由', 'Aggregator')}{agg.quote && to ? ` · ${agg.quote.amount_out_human} ${to.symbol}` : ''}</button>
-              <button type="button" className={`word-chip${!useAgg && chosen ? ' on' : ''}`} data-testid="swap-source-pool" disabled={!chosen} onClick={() => setSourcePick('pool')}>{t('原有兑换', 'Pool swap')}{chosen && to ? ` · ${formatAmount(chosen.expectedOut, to.precision)} ${to.symbol}` : ''}</button>
-            </div>
-            <div className="chips" data-testid="swap-agg-hops">
-              <span className="small muted">{t('最大跳数', 'Max hops')}</span>
-              {[1, 2, 3].map((n) => <button type="button" key={n} className={`word-chip${aggHops === n ? ' on' : ''}`} data-testid={`swap-agg-hops-${n}`} onClick={() => setAggHops(n)}>{n}</button>)}
-            </div>
-            <label className="swap-agg-split" data-testid="swap-agg-split"><input type="checkbox" checked={aggSplit} onChange={(e) => setAggSplit(e.target.checked)} /> {t('拆单路由', 'Split routes')}</label>
-            {useAgg && agg.quote ? <AggregatorQuoteDetails quote={agg.quote} /> : null}
-          </div>
+        {shortBalance ? <div className="error" data-testid="swap-insufficient">{t('余额不足', 'Insufficient balance')}</div> : null}
+        {!shortBalance && !useAgg && feeShort ? <div className="error" data-testid="swap-fee-short">{t('BTS 余额不足以支付这条路径的网络手续费', 'Not enough BTS to pay this route\'s network fee')}</div> : null}
+        {!shortBalance && useAgg && aggFeeShort ? <div className="error" data-testid="swap-fee-short">{fromId === CORE ? t('BTS 余额不足以支付卖出数量和网络手续费', 'Not enough BTS for the sell amount plus the network fee') : t('BTS 余额不足以支付网络手续费', 'Not enough BTS for the network fee')}</div> : null}
+        {quotingAny && sell && !chosen && !agg.quote ? <div className="small muted" data-testid="swap-quoting">{t('正在询价…', 'Getting a quote…')}</div> : null}
+        {noQuote && !agg.error ? <div className="warn" data-testid="swap-nopool">{quoted?.error ? localizeError(quoted.error, lang) : t('没有找到可用报价，请稍后重试。', 'No quote is available. Try again later.')}</div> : null}
+        {agg.error && sell && !chosen && !agg.quote ? <div className="warn" data-testid="swap-agg-error">{agg.error}</div> : null}
+        {useAgg && agg.quote ? <AggregatorQuoteDetails quote={agg.quote} /> : null}
+        {!useAgg && chosen ? (
+          <details className="swap-route-fold" data-testid="swap-route-fold">
+            <summary>{t('路径明细', 'Route details')}</summary>
+            <RouteBreakdown route={chosen} assets={view?.assets} hops={chosen.hops.length > 1} />
+          </details>
         ) : null}
-        {!useAgg && chosen ? <RouteBreakdown route={chosen} assets={view?.assets} hops={chosen.hops.length > 1} /> : null}
 
-        {!useAgg && (rateText || netFee) ? (
+        {(rateText || (!useAgg && netFee)) ? (
           <div className="swap-info" data-testid="swap-info">
             <div className="swap-info-row">
               {rateText ? <button type="button" className="rate-btn" data-testid="swap-rate" title={t('点击切换方向', 'Tap to invert')} onClick={() => setRateInverted((v) => !v)}>{rateText}</button> : <span />}
-              {netFee ? (
+              {!useAgg && netFee ? (
                 <button type="button" className="fee-btn" data-testid="swap-fee-toggle" onClick={() => setShowDetails((v) => !v)}>
                   <Icon name="gas" size={14} />
                   <span>{feeBts}</span>
@@ -530,7 +534,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
                         {BigInt(h.takerMarketFee) > 0n ? <><dt>{t('买入资产市场费', 'Market fee (bought)')}</dt><dd>{fmtA(h.takerMarketFee, assetOf(h.receiveAsset))}</dd></> : null}
                       </React.Fragment>
                     ))}
-                    <dt>{t('最低接收', 'Minimum received')}</dt><dd data-testid="swap-min"><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
+                    <dt>{t('最低接收', 'Minimum received')}</dt><dd><b>{fmtA(min, to)}</b> <span className="small muted">({t('滑点', 'slippage')} {slip / 100}%)</span></dd>
                     <dt>{t('价格影响', 'Price impact')}</dt><dd data-testid="swap-impact" className={high ? 'bad-text' : impact >= PRICE_IMPACT_WARN_BPS ? 'warn-text' : ''}>{(impact / 100).toFixed(2)}%</dd>
                     <dt>{t('流动池', 'Pool')}</dt><dd>{chosen.hops.map((h) => `${assetSymbol(view?.assets, h.assetA)} / ${assetSymbol(view?.assets, h.assetB)}`).join(' → ')}</dd>
                   </>
@@ -542,6 +546,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
 
         {!useAgg && chosen && to && from && min ? (
           <>
+            <div className="small" data-testid="swap-min-line">{t('最少获得', 'Minimum received')} <b data-testid="swap-min">{fmtA(min, to)}</b></div>
             {showDetails ? chosen.hops.map((h) => <PoolCard key={h.poolId} pool={hopPool(h)} assets={view?.assets ?? {}} explorer={explorer} />) : null}
             {routes.length > 1 && showDetails ? (
               <label className="field">
@@ -554,16 +559,14 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
             {impact >= PRICE_IMPACT_WARN_BPS ? <div className={high ? 'error' : 'warn'} data-testid="swap-impact-warn">{t(`价格影响 ${(impact / 100).toFixed(2)}%:这条路径相对这笔数量较浅,成交价明显差于当前价格。`, `Price impact ${(impact / 100).toFixed(2)}%: the route is shallow for this size.`)}</div> : null}
             {high ? <label className="ack"><input type="checkbox" data-testid="swap-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} /> {t('我了解价格影响很大,仍然继续', 'I understand the high price impact')}</label> : null}
             {needsUnverified ? <label className="ack"><input type="checkbox" data-testid="swap-unverified-ack" checked={unverifiedAck} onChange={(e) => setUnverifiedAck(e.target.checked)} /> {t('我了解中间资产未经验证,仍然继续', 'I understand the intermediate asset is unverified')}</label> : null}
-            <div className="small muted page-title-row">{t(`报价 ${Math.max(0, Math.round((Date.now() - updated) / 1000))} 秒前更新`, `Quote updated ${Math.max(0, Math.round((Date.now() - updated) / 1000))}s ago`)}<HelpTip text={t('报价按池子当前链上状态精确计算,确认时钱包会再次核对。', 'The quote is computed from the pools’ current on-chain state and is checked again before signing.')} /></div>
           </>
         ) : null}
 
         <ErrorBox error={load.error ?? submit.error} />
-        {account.watchOnly ? <div className="warn">{t('观察账户不能兑换', 'Watch-only accounts cannot swap')}</div> : null}
-
-        <div className="row">
-          <button type="button" className="primary" data-testid="swap-next" disabled={useAgg ? !canAggSubmit : !canSubmit} onClick={() => { if (useAgg) setAggConfirm(true); else enterConfirm(); }}>{useAgg ? t('聚合兑换', 'Aggregator swap') : t('兑换', 'Swap')}</button>
-        </div>
+      </div>
+      <div className="swap-submit-bar">
+        {account.watchOnly ? <div className="warn small" data-testid="swap-watch-only">{t('观察账户不能兑换', 'Watch-only accounts cannot swap')}</div> : null}
+        <button type="button" className="primary" data-testid="swap-next" disabled={useAgg ? !canAggSubmit : !canPoolSubmit} onClick={() => { if (useAgg) setAggConfirm(true); else enterConfirm(); }}>{shortBalance ? t('余额不足', 'Insufficient balance') : quotingAny && sell && toId ? t('正在询价…', 'Getting a quote…') : t('兑换', 'Swap')}</button>
       </div>
       {picker ? (
         <AssetPicker
@@ -575,7 +578,14 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
           exclude={picker === 'from' ? toId : fromId}
           whitelist={whitelist?.assets ?? []}
           onClose={() => setPicker(null)}
-          onPick={(a) => { if (picker === 'from') { setFromId(a.id); if (a.id === toId) setToId(null); setAmount(''); } else setToId(a.id); setPicker(null); }}
+          onPick={(a) => {
+            if (picker === 'from') {
+              if (a.id === toId) { setFromId(a.id); setToId(fromId); }
+              else setFromId(a.id);
+            } else if (a.id === fromId && toId) { setFromId(toId); setToId(a.id); }
+            else setToId(a.id);
+            setPicker(null);
+          }}
         />
       ) : null}
     </div>

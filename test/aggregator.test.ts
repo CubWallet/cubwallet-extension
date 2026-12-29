@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  AGGREGATOR_QUOTE_DEBOUNCE_MS, aggregatorFailure, aggregatorQuoteBody, assertAggregatorOperations,
-  classifyAggregatorFailure, fetchAggregatorQuote, formatAggregatorRoute, preferSwapSource,
-  type AggregatorQuote,
+  AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS, aggregatorFailure, aggregatorQuoteBody, amountExceedsBalance,
+  assertAggregatorOperations, classifyAggregatorFailure, fetchAggregatorQuote, formatAggregatorRoute, parseSlippageBps,
+  preferSwapSource, serviceFeeText, swapQuoteWanted, type AggregatorQuote,
 } from '../src/lib/aggregator';
 import { shownError } from '../src/lib/amount';
 import { confirmVisual } from '../src/lib/confirm-visual';
@@ -49,11 +49,22 @@ describe('aggregator quote params and routes', () => {
     expect(() => aggregatorQuoteBody({ assetIn: '1.3.0', assetOut: '1.3.0', amountIn: '1', slippageBps: 50, maxHops: 3, split: true })).toThrow(/相同资产/);
     expect(() => aggregatorQuoteBody({ assetIn: '1.3.0', assetOut: '1.3.113', amountIn: '0', slippageBps: 50, maxHops: 3, split: true })).toThrow(/大于 0/);
     expect(AGGREGATOR_QUOTE_DEBOUNCE_MS).toBeGreaterThanOrEqual(400);
+    expect(AGGREGATOR_QUOTE_REFRESH_MS).toBeGreaterThanOrEqual(10_000);
     expect(preferSwapSource('100', '120')).toBe('aggregator');
     expect(preferSwapSource('120', '100')).toBe('pool');
     expect(preferSwapSource('100', '100')).toBe('pool');
     expect(preferSwapSource(null, '5')).toBe('aggregator');
     expect(preferSwapSource('5', null)).toBe('pool');
+    expect(swapQuoteWanted('10', '1.3.0', '1.3.113')).toBe(true);
+    expect(swapQuoteWanted('10', '1.3.0', '1.3.0')).toBe(false);
+    expect(swapQuoteWanted('', '1.3.0', '1.3.113')).toBe(false);
+    expect(amountExceedsBalance(1_000_000n, '999999')).toBe(true);
+    expect(amountExceedsBalance(1n, '1')).toBe(false);
+    expect(amountExceedsBalance(null, '0')).toBe(false);
+    expect(parseSlippageBps('', 50)).toBe(50);
+    expect(parseSlippageBps('0.5', 50)).toBe(50);
+    expect(parseSlippageBps('51', 50)).toBeNull();
+    expect(serviceFeeText({ asset_in: { id: '1.3.0', symbol: 'BTS', precision: 5 }, asset_out: { id: '1.3.113', symbol: 'CNY', precision: 4 }, amount_in: '1', amount_out: '1', amount_out_human: '1', min_amount_out: '1', min_amount_out_human: '1', routes: [], service_fee: { bps: 10, amount: '1000', amount_human: '0.01' } }, '无')).toBe('0.01 BTS（0.1%）');
   });
 
   it('formats pool and order-book hops in Chinese and English', () => {
@@ -87,11 +98,13 @@ describe('aggregator quote params and routes', () => {
 
     expect(classifyAggregatorFailure(new Error('The operation was aborted'), undefined).en).toMatch(/timed out/i);
     expect(classifyAggregatorFailure(new Error('Failed to fetch')).zh).toMatch(/不可用/);
-    expect(classifyAggregatorFailure(new Error('HTTP 429'), 429).zh).toMatch(/原有兑换不受影响/);
+    expect(classifyAggregatorFailure(new Error('HTTP 429'), 429).zh).toBe('报价请求过于频繁，请稍后再试。');
+    expect(classifyAggregatorFailure(new Error('HTTP 429'), 429).zh).not.toMatch(/原有兑换/);
     const limited = aggregatorFailure(new Error('HTTP 429'), 429);
     expect(shownError(limited, (zh, en) => en)).toMatch(/rate-limited/i);
     expect(shownError(limited, (zh) => zh)).toMatch(/过于频繁/);
-    expect(errorEnOf('聚合服务超时，请稍后重试。原有兑换不受影响。')).toMatch(/timed out/i);
+    expect(errorEnOf('报价超时，请稍后重试。')).toMatch(/timed out/i);
+    expect(errorEnOf('报价服务暂时不可用，请稍后重试。')).toMatch(/unavailable/i);
   });
 });
 
@@ -173,24 +186,52 @@ describe('aggregator confirm display and entry points', () => {
     expect(header).toContain('m-nav-');
     expect(app).toContain('AggregatorPage');
     expect(form).toContain('AGGREGATOR_QUOTE_DEBOUNCE_MS');
+    expect(form).toContain('AGGREGATOR_QUOTE_REFRESH_MS');
     expect(form).toContain('assertAggregatorOperations');
     expect(form).toContain('agg-service-fee');
+    expect(form).toContain('agg-routes-fold');
+    expect(form).toContain('agg-insufficient');
+    expect(form).not.toContain('agg-json');
+    expect(form).not.toContain('查看/复制交易 JSON');
+    expect(form).not.toContain('fetchAggregatorBuild({ ...buildBody(), account_id: w.account?.id ??');
     expect(swap).not.toContain('swap-tab-agg');
     expect(swap).toContain('swap-tab-orders');
     expect(swap).toContain('preferSwapSource');
-    expect(swap).toContain('swap-source-agg');
-    expect(swap).toContain('swap-source-pool');
+    expect(swap).toContain('amountExceedsBalance');
+    expect(swap).toContain('swapQuoteWanted');
+    expect(swap).not.toContain('swap-source-agg');
+    expect(swap).not.toContain('swap-source-pool');
+    expect(swap).not.toContain('当前走聚合路由');
+    expect(swap).not.toContain('当前走原有兑换');
     expect(swap).toContain('swap-agg-split');
+    expect(swap).toContain('swap-submit-bar');
+    expect(swap).toContain('plainAmount');
+    expect(swap).toContain('if (a.id === toId) { setFromId(a.id); setToId(fromId); }');
+    expect(ext).toContain('swap-agg-routes-fold');
+    expect(ext).toContain('swap-agg-fee');
+    expect(ext).toContain('swap-agg-netfee');
+    expect(swap).toContain('swap-watch-only');
+    expect(read('static/styles.css')).toContain('.swap-form-screen');
+    expect(read('static/styles.css')).toContain('.swap-submit-bar');
+    expect(swap).toContain('data-testid="swap-insufficient"');
     expect(swap).not.toContain('className="ack" data-testid="swap-agg-split"');
     expect(ext).toContain('previewAggregatorSwap');
     expect(ext).toContain('executeAggregatorSwap');
+    expect(ext).toContain('AGGREGATOR_QUOTE_REFRESH_MS');
+    expect(ext).toContain('setQuoting(wanted)');
+    expect(form).toContain('setQuoting(wanted)');
     expect(form).toContain('shownError');
     expect(ext).toContain('shownError');
     expect(ext).toContain('agg-confirm-ops');
+    expect(ext).toContain('agg-confirm-fee');
+    expect(ext).toContain('确认兑换');
     expect(ext).toContain('AGGREGATOR_QUOTE_DEBOUNCE_MS');
     expect(html).toContain('https://swap.bitface.date');
     expect(manifest.host_permissions).toEqual(['http://34.182.28.26/*']);
     expect(String(manifest.content_security_policy.extension_pages)).toMatch(/connect-src[^;]*https:/);
     expect(read('src/ui/swap.tsx')).toContain("setInterval(() => { if (step !== 'confirm') void refreshRoutes(true); }, 1000)");
+    expect(read('apps/trade/src/pages/Token.tsx')).toContain("href({ page: 'aggregator', pay: quote.symbol, recv: token.symbol })");
+    expect(read('apps/trade/src/styles.css')).not.toContain('.agg-json');
+    expect(read('static/manifest.json')).toContain('"version": "0.83.0"');
   });
 });

@@ -6,9 +6,9 @@ import { shownError } from '../lib/amount';
 import { confirmVisual } from '../lib/confirm-visual';
 import type { Operation } from '../lib/ops';
 import {
-  AGGREGATOR_DEFAULT_HOPS, AGGREGATOR_QUOTE_DEBOUNCE_MS,
-  aggregatorCheckFromQuote, aggregatorQuoteBody, assertAggregatorOperations, formatAggregatorRoute,
-  type AggregatorAsset, type AggregatorBuild, type AggregatorQuote,
+  AGGREGATOR_DEFAULT_HOPS, AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS,
+  aggregatorCheckFromQuote, aggregatorQuoteBody, assertAggregatorOperations, formatAggregatorRoute, serviceFeeText,
+  swapQuoteWanted, type AggregatorAsset, type AggregatorBuild, type AggregatorQuote,
 } from '../lib/aggregator';
 import type { WalletOpsPreview } from '../lib/messages';
 
@@ -37,36 +37,55 @@ export function useAggregatorQuote(input: {
   const [quoting, setQuoting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const gen = useRef(0);
+  const quoteRef = useRef<AggregatorQuote | null>(null);
+  quoteRef.current = quote;
 
-  useEffect(() => {
+  const load = (keepPrevious: boolean) => {
     const my = ++gen.current;
-    setQuote(null);
+    if (!keepPrevious) setQuote(null);
     setError(null);
-    if (!input.enabled || !input.assetIn || !input.assetOut || !input.amountIn || !(Number(input.amountIn) > 0) || input.assetIn === input.assetOut) {
+    if (!input.enabled || !swapQuoteWanted(input.amountIn, input.assetIn, input.assetOut)) {
       setQuoting(false);
       return;
     }
-    setQuoting(true);
-    const timer = setTimeout(() => {
-      let params;
-      try {
-        params = aggregatorQuoteBody({
-          assetIn: input.assetIn!, assetOut: input.assetOut!, amountIn: input.amountIn,
-          slippageBps: input.slippageBps, maxHops: input.maxHops, split: input.split,
-        });
-      } catch (e) {
-        if (gen.current === my) { setQuoting(false); setError(shownError(e, t)); }
-        return;
-      }
-      void send<AggregatorQuote>({ type: 'aggregatorQuote', params }).then((q) => {
-        if (gen.current !== my) return;
-        setQuote(q); setError(null); setQuoting(false);
-      }, (e) => {
-        if (gen.current !== my) return;
-        setQuote(null); setError(shownError(e, t)); setQuoting(false);
+    if (!keepPrevious) setQuoting(true);
+    let params;
+    try {
+      params = aggregatorQuoteBody({
+        assetIn: input.assetIn!, assetOut: input.assetOut!, amountIn: input.amountIn,
+        slippageBps: input.slippageBps, maxHops: input.maxHops, split: input.split,
       });
-    }, AGGREGATOR_QUOTE_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    } catch (e) {
+      if (gen.current === my) { setQuoting(false); setError(shownError(e, t)); }
+      return;
+    }
+    void send<AggregatorQuote>({ type: 'aggregatorQuote', params }).then((q) => {
+      if (gen.current !== my) return;
+      setQuote(q); setError(null); setQuoting(false);
+    }, (e) => {
+      if (gen.current !== my) return;
+      if (!keepPrevious || !quoteRef.current) { setQuote(null); setError(shownError(e, t)); }
+      setQuoting(false);
+    });
+  };
+
+  useEffect(() => {
+    setQuote(null);
+    setError(null);
+    const wanted = input.enabled && swapQuoteWanted(input.amountIn, input.assetIn, input.assetOut);
+    setQuoting(wanted);
+    const timer = setTimeout(() => load(false), wanted ? AGGREGATOR_QUOTE_DEBOUNCE_MS : 0);
+    return () => { clearTimeout(timer); gen.current += 1; };
+  }, [input.enabled, input.assetIn, input.assetOut, input.amountIn, input.slippageBps, input.maxHops, input.split]);
+
+  useEffect(() => {
+    if (!input.enabled) return;
+    const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!quoteRef.current) return;
+      load(true);
+    }, AGGREGATOR_QUOTE_REFRESH_MS);
+    return () => clearInterval(id);
   }, [input.enabled, input.assetIn, input.assetOut, input.amountIn, input.slippageBps, input.maxHops, input.split]);
 
   return { quote, quoting, error };
@@ -76,17 +95,24 @@ export function AggregatorQuoteDetails({ quote }: { quote: AggregatorQuote }) {
   const t = useT();
   const { lang } = usePrefs();
   return (
-    <dl className="kv-list small" data-testid="swap-agg-details">
-      <dt>{t('最少获得', 'Minimum received')}</dt><dd data-testid="swap-agg-min">{quote.min_amount_out_human} {quote.asset_out.symbol}</dd>
-      <dt>{t('服务费', 'Service fee')}</dt><dd data-testid="swap-agg-fee">{quote.service_fee && quote.service_fee.bps > 0 ? `${quote.service_fee.amount_human ?? quote.service_fee.amount} ${quote.asset_in.symbol}（${quote.service_fee.bps / 100}%）` : t('无', 'None')}</dd>
-      <dt>{t('策略', 'Strategy')}</dt><dd>{quote.strategy === 'split' ? t('拆单聚合', 'Split aggregation') : t('单一路径', 'Single route')}</dd>
-      {(quote.routes ?? []).map((r, i) => (
-        <React.Fragment key={i}>
-          <dt>{t('路由', 'Route')} {r.percent != null ? `${r.percent}%` : ''}</dt>
-          <dd data-testid={`swap-agg-route-${i}`}>{formatAggregatorRoute(r, lang)}</dd>
-        </React.Fragment>
-      ))}
-    </dl>
+    <div data-testid="swap-agg-details">
+      <dl className="kv-list small">
+        <dt>{t('最少获得', 'Minimum received')}</dt><dd data-testid="swap-agg-min"><span data-testid="swap-min">{quote.min_amount_out_human} {quote.asset_out.symbol}</span></dd>
+        <dt>{t('服务费', 'Service fee')}</dt><dd data-testid="swap-agg-fee">{serviceFeeText(quote, t('无', 'None'))}</dd>
+        {quote.network_fee_bts_human ? <><dt>{t('网络手续费', 'Network fee')}</dt><dd data-testid="swap-agg-netfee">{quote.network_fee_bts_human} BTS</dd></> : null}
+      </dl>
+      <details className="swap-route-fold" data-testid="swap-agg-routes-fold">
+        <summary data-testid="swap-agg-routes-toggle">{t('路径明细', 'Route details')}</summary>
+        <dl className="kv-list small">
+          {(quote.routes ?? []).map((r, i) => (
+            <React.Fragment key={i}>
+              <dt>{t('路径', 'Route')} {r.percent != null ? `${r.percent}%` : ''}</dt>
+              <dd data-testid={`swap-agg-route-${i}`}>{formatAggregatorRoute(r, lang)}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      </details>
+    </div>
   );
 }
 
@@ -142,7 +168,7 @@ export function AggregatorConfirmScreen({
     return (
       <div className="screen" data-testid="swap-agg-confirm-loading">
         <div className="screen-body">
-          <p className="muted">{t('正在准备聚合交易…', 'Preparing the aggregator transaction…')}</p>
+          <p className="muted">{t('正在准备交易…', 'Preparing the transaction…')}</p>
           <ErrorBox error={load.error} />
           <button type="button" className="link" data-testid="swap-agg-confirm-back" onClick={onBack}>{t('返回', 'Back')}</button>
         </div>
@@ -152,7 +178,7 @@ export function AggregatorConfirmScreen({
 
   return (
     <ConfirmOps
-      title={t('确认聚合兑换', 'Confirm aggregator swap')}
+      title={t('确认兑换', 'Confirm swap')}
       preview={preview}
       busy={submit.busy}
       error={submit.error}
@@ -162,13 +188,13 @@ export function AggregatorConfirmScreen({
       onBack={onBack}
       onSubmit={(pw, name) => void doSubmit(pw, name)}
       operations={builtOps}
-      headline={t(`聚合兑换 ${amount} ${paySymbol} → ${quote.asset_out.symbol}`, `Aggregator swap ${amount} ${paySymbol} → ${quote.asset_out.symbol}`)}
+      headline={t(`兑换 ${amount} ${paySymbol} → ${quote.asset_out.symbol}`, `Swap ${amount} ${paySymbol} → ${quote.asset_out.symbol}`)}
       details={(
         <>
           <dl className="kv-list small" data-testid="agg-confirm-details">
             <dt>{t('预计获得', 'Expected')}</dt><dd>{quote.amount_out_human} {quote.asset_out.symbol}</dd>
             <dt>{t('最少获得', 'Minimum received')}</dt><dd>{quote.min_amount_out_human} {quote.asset_out.symbol}</dd>
-            <dt>{t('服务费', 'Service fee')}</dt><dd data-testid="agg-confirm-fee">{quote.service_fee && quote.service_fee.bps > 0 ? `${quote.service_fee.amount_human ?? quote.service_fee.amount} ${quote.asset_in.symbol}（${quote.service_fee.bps / 100}%）` : t('无', 'None')}</dd>
+            <dt>{t('服务费', 'Service fee')}</dt><dd data-testid="agg-confirm-fee">{serviceFeeText(quote, t('无', 'None'))}</dd>
             <dt>{t('操作数', 'Operations')}</dt><dd>{builtOps?.length ?? 0}</dd>
           </dl>
           <ol className="agg-confirm-ops" data-testid="agg-confirm-ops">

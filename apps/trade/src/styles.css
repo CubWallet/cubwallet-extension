@@ -168,8 +168,9 @@ button.book-row:hover { background: var(--bg3) !important; }
 .agg-page { max-width: 520px; margin: 0 auto; }
 .agg-page h1 { margin-bottom: 6px; }
 .agg-leg { margin: 4px 0; text-align: right; }
-.agg-actions { display: flex; justify-content: flex-end; }
-.agg-json { max-height: 180px; overflow: auto; font-size: 11px; background: var(--bg2); border-radius: 8px; padding: 8px; white-space: pre-wrap; }
+.agg-fold { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--bg2); }
+.agg-fold summary { cursor: pointer; color: var(--fg2); font-size: 13px; }
+.agg-fold[open] summary { margin-bottom: 8px; }
 .agg-picker { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 40; padding: 16px; }
 .agg-picker-card { width: min(420px, 100%); max-height: 80vh; overflow: auto; background: var(--bg1); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .agg-picker-card ul { list-style: none; margin: 0; padding: 0; }
@@ -492,6 +493,10 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
   .fill-time-short { display: inline; white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
   .fill-meta { flex: none; }
   .side-toggle button, .cta { min-height: 44px; }
+  .agg-page { max-width: none; }
+  .agg-page .kv { grid-template-columns: 1fr; }
+  .agg-page .kv dd, .agg-leg { text-align: left; }
+  .agg-page .ab-asset { max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
 
   [data-testid="holdings-table"] th:nth-child(3),
   [data-testid="holdings-table"] td:nth-child(3),
