@@ -132,7 +132,6 @@ export function AddAccountScreen({ state, nav, initial }: { state: WalletState; 
   const [mode, setMode] = useState<'import' | 'create' | 'seed'>(initial === 'seed' ? 'seed' : initial === 'password' || initial === 'brain' || initial === 'wif' || initial === 'watch' ? 'import' : startCreate ? 'create' : 'import');
   const [legacy, setLegacy] = useState(initial === 'create');
   const [creatingSeed, setCreatingSeed] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
   const [seeds, setSeeds] = useState<SeedPublicInfo[] | null>(null);
   const [seedId, setSeedId] = useState('');
   const [walletPw, setWalletPw] = useState('');
@@ -180,7 +179,7 @@ export function AddAccountScreen({ state, nav, initial }: { state: WalletState; 
                 <label className="field"><span className="field-label">{t('钱包密码', 'Wallet password')}</span>
                   <input type="password" data-testid="hd-create-pw" value={walletPw} onChange={(e) => setWalletPw(e.target.value)} autoComplete="current-password" />
                 </label>
-                {walletPw ? <HdCreateAccountFlow network={state.network} walletPassword={walletPw} seedId={selected.seedId} accountIndex={selected.nextAccountIndex} fingerprint={selected.fingerprint} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后可用种子助记词导入。`, `"${r.name}" is not registered yet; once it is, import it with the seed phrase.`)); }} /> : <p className="muted small">{t('输入钱包密码后，将显示下一个账户序号和公钥。', 'Enter the wallet password to see the next account index and public keys.')}</p>}
+                {walletPw ? <HdCreateAccountFlow network={state.network} walletPassword={walletPw} seedId={selected.seedId} accountIndex={selected.nextAccountIndex} fingerprint={selected.fingerprint} onDone={() => void finish()} /> : <p className="muted small">{t('输入钱包密码后，将显示下一个账户序号和公钥。', 'Enter the wallet password to see the next account index and public keys.')}</p>}
                 <button type="button" className="link" data-testid="add-legacy-create" onClick={() => setLegacy(true)}>{t('创建新账户（每账户一份备份短语）', 'Create a new account (one backup phrase per account)')}</button>
               </>
             ) : noSeed ? (
@@ -192,12 +191,11 @@ export function AddAccountScreen({ state, nav, initial }: { state: WalletState; 
               </div>
             ) : (
               <>
-                <CreateAccountFlow network={state.network} onDone={(r) => { if (r.imported) void finish(); else setMsg(t(`「${r.name}」尚未注册；注册后用「导入现有账户 → 账户名 + 密码」和 12 个单词导入。`, `"${r.name}" is not registered yet; once it is, import it with name + the 12 words.`)); }} />
+                <CreateAccountFlow network={state.network} onDone={() => void finish()} />
               </>
             )}
           </div>
         ) : null}
-        {msg ? <div className="note" data-testid="add-pending">{msg}</div> : null}
       </div>
     </div>
   );

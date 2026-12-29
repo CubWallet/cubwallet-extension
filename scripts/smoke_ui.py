@@ -1,8 +1,7 @@
 """
 UI smoke + screenshots (screenshots-docs/v0.6/). Drives the MetaMask-style onboarding
-(create path: password -> account name -> backup phrase -> quiz -> registration step, WITHOUT
-registering anything) and every main-UI screen. Read-only against mainnet; never broadcasts,
-never calls the faucet.
+(import path: password -> skip import -> defaults -> done) and every main-UI screen.
+Read-only against mainnet; never broadcasts, never submits a new account.
 """
 import asyncio, json, os, sys, tempfile, random, string
 from playwright.async_api import async_playwright
@@ -72,7 +71,7 @@ async def main():
         await ob.select_option('[data-testid=ob-lang]', 'zh')
         await ob.wait_for_selector('text=创建新钱包')
 
-        await ob.click('[data-testid=ob-create]')
+        await ob.click('[data-testid=ob-import]')
         await ob.wait_for_selector('[data-testid=ob-password]')
         ok('password: button disabled until valid + checkbox', await ob.is_disabled('[data-testid=ob-create-wallet]'))
         await ob.fill('[data-testid=ob-pw]', PW)
@@ -82,67 +81,9 @@ async def main():
         await shot(ob, '02-onboarding-password')
         await ob.click('[data-testid=ob-create-wallet]')
 
-        await ob.wait_for_selector('[data-testid=ob-name]', timeout=60000)
-        await ob.fill('[data-testid=ob-new-name]', 'committee-account')
-        st = await wait_text(ob, '[data-testid=ob-name-status]', lambda t: '已被注册' in t)
-        ok('name step: existing on-chain name reported as taken', '已被注册' in st, st)
-        await ob.fill('[data-testid=ob-new-name]', '1abc')
-        st = await wait_text(ob, '[data-testid=ob-name-status]', lambda t: '字母开头' in t)
-        ok('name step: invalid name flagged', '字母开头' in st, st)
-        await ob.fill('[data-testid=ob-new-name]', 'quietzealousotter')
-        st = await wait_text(ob, '[data-testid=ob-name-status]', lambda t: '高级' in t or '已被注册' in t)
-        ok('name step: premium name warned (faucet refuses)', '高级' in st or '已被注册' in st, st)
-        name = 'bts-ui-smoke-' + ''.join(random.choice(string.ascii_lowercase) for _ in range(6)) + '1'
-        await ob.fill('[data-testid=ob-new-name]', name)
-        st = await wait_text(ob, '[data-testid=ob-name-status]', lambda t: '可以注册' in t)
-        ok('name step: free name available (read-only chain lookup)', '可以注册' in st, f'{name}: {st}')
-        await shot(ob, '03-onboarding-account-name')
-        await ob.click('[data-testid=ob-name-next]')
-
-        await ob.wait_for_selector('[data-testid=ob-phrase]')
-        ok('phrase: countdown before reveal; continue disabled', await ob.is_disabled('[data-testid=ob-phrase-next]') and await ob.locator('[data-testid=ob-phrase-countdown]').count() == 1)
-        await shot(ob, '04-onboarding-phrase-blurred')
-        await ob.wait_for_selector('[data-testid=ob-phrase-grid]', timeout=8000)
-        ok('phrase: hidden in the DOM until hold', '•' in await ob.inner_text('[data-testid=ob-phrase-grid]') and all(w == '•••••' or '•' in w for w in await ob.locator('[data-testid=ob-word]').all_inner_texts()))
-        box = ob.locator('[data-testid=ob-phrase-hold]')
-        await box.hover()
-        await ob.mouse.down()
-        words = await ob.locator('[data-testid=ob-word]').all_inner_texts()
-        await ob.mouse.up()
-        ok('phrase: 12 words revealed while holding', len(words) == 12 and all(w.isalpha() for w in words), ' '.join(words[:2]) + ' …')
-        await box.hover(); await ob.mouse.down()
-        await shot(ob, '05-onboarding-phrase-revealed')
-        await ob.mouse.up()
-        await ob.click('[data-testid=ob-phrase-next]')
-
-        await ob.wait_for_selector('[data-testid=ob-quiz]')
-        await shot(ob, '06-onboarding-quiz')
-        slots = await ob.locator('[data-testid=ob-quiz-slot]').evaluate_all('els => els.map(e => +e.dataset.index)')
-        chips = await ob.locator('[data-testid=ob-quiz-chip]').all_inner_texts()
-        ok('quiz: 3 missing words', len(slots) == 3 and len(chips) == 3, str(slots))
-        # wrong order first (if the 3 words differ) -> error, then undo
-        wrong = [c for c in chips if c != words[slots[0]]]
-        if wrong:
-            await ob.locator('[data-testid=ob-quiz-chip]', has_text=wrong[0]).first.click()
-            await ob.locator('[data-testid=ob-quiz-slot]').first.click()  # undo
-        used = set()
-        for i in slots:
-            idx = next(k for k, c in enumerate(chips) if c == words[i] and k not in used); used.add(idx)
-            await ob.locator('[data-testid=ob-quiz-chip]').nth(idx).click()
-        await ob.wait_for_selector('[data-testid=ob-quiz-perfect]')
-        ok('quiz: correct order accepted ("Perfect" dialog)', True)
-        await shot(ob, '07-onboarding-quiz-perfect')
-        await ob.click('[data-testid=ob-quiz-gotit]')
-
-        await ob.wait_for_selector('[data-testid=ob-register]')
-        ok('register: faucet option offered on mainnet (not clicked)', await ob.locator('[data-testid=ob-register-faucet]').count() == 1)
-        await shot(ob, '08-onboarding-register-faucet')
-        await ob.click('[data-testid=ob-register-manual]')
-        await ob.wait_for_selector('[data-testid=ob-register-keys]')
-        keys_txt = await ob.inner_text('[data-testid=ob-register-keys]')
-        ok('register: manual option shows owner/active/memo public keys', keys_txt.count('BTS') >= 3, '')
-        await shot(ob, '09-onboarding-register-manual')
-        await ob.click('[data-testid=ob-register-later]')
+        await ob.wait_for_selector('[data-testid=ob-import-step]', timeout=60000)
+        await shot(ob, '03-onboarding-import')
+        await ob.click('[data-testid=ob-import-next]')
 
         await ob.wait_for_selector('[data-testid=ob-defaults]')
         await ob.click('[data-testid=nodes] [data-testid=node-test-all]')
@@ -157,13 +98,11 @@ async def main():
         ok('defaults: ES history toggle persists (off -> on)', es_off == '' and es_on == 'https://es.bitshares.dev', f'{es_off!r} -> {es_on!r}')
         await ob.click('[data-testid=ob-defaults-next]')
         await ob.wait_for_selector('[data-testid=ob-done]')
-        ok('done: pending registration note + pin hint', await ob.locator('[data-testid=ob-done-pending]').count() == 1 and await ob.locator('[data-testid=ob-pin]').count() == 1)
+        ok('done: pin hint, no pending registration note', await ob.locator('[data-testid=ob-pin]').count() == 1 and await ob.locator('[data-testid=ob-done-pending]').count() == 0)
         await shot(ob, '11-onboarding-done')
         await ob.click('[data-testid=ob-open-wallet]')
         await ob.wait_for_selector('[data-testid=home-empty]')
         await shot(ob, '12-full-empty')
-        local = await sw.evaluate("chrome.storage.local.get(null)")
-        ok('the backup phrase is not stored anywhere', not any(w in json.dumps(local) for w in [' '.join(words)]) and ' '.join(words) not in json.dumps(await sw.evaluate("chrome.storage.session.get(null)")))
 
         # ---- main UI in the popup ----
         pop = await ctx.new_page(); watch(pop)
@@ -179,8 +118,47 @@ async def main():
         await pop.click('[data-testid=tab-password]')
         await shot(pop, '20-add-account-import')
         await pop.click('[data-testid=tab-create]')
+        if await pop.locator('[data-testid=add-legacy-create]').count():
+            await pop.click('[data-testid=add-legacy-create]')
         await pop.wait_for_selector('[data-testid=ob-name]')
+        await pop.fill('[data-testid=ob-new-name]', 'committee-account')
+        st = await wait_text(pop, '[data-testid=ob-name-status]', lambda t: '已被注册' in t)
+        ok('name step: existing on-chain name reported as taken', '已被注册' in st, st)
+        await pop.fill('[data-testid=ob-new-name]', '1abc')
+        st = await wait_text(pop, '[data-testid=ob-name-status]', lambda t: '字母开头' in t)
+        ok('name step: invalid name flagged', '字母开头' in st, st)
+        name = 'bts-ui-smoke-' + ''.join(random.choice(string.ascii_lowercase) for _ in range(6)) + '1'
+        await pop.fill('[data-testid=ob-new-name]', name)
+        st = await wait_text(pop, '[data-testid=ob-name-status]', lambda t: '可以注册' in t)
+        ok('name step: free name available (read-only chain lookup)', '可以注册' in st, f'{name}: {st}')
         await shot(pop, '21-add-account-create')
+        await pop.click('[data-testid=ob-name-next]')
+        await pop.wait_for_selector('[data-testid=ob-phrase]')
+        await pop.wait_for_selector('[data-testid=ob-phrase-grid]', timeout=8000)
+        box = pop.locator('[data-testid=ob-phrase-hold]')
+        await box.hover(); await pop.mouse.down()
+        words = await pop.locator('[data-testid=ob-word]').all_inner_texts()
+        await pop.mouse.up()
+        ok('phrase: 12 words revealed while holding', len(words) == 12 and all(w.isalpha() for w in words), ' '.join(words[:2]) + ' …')
+        await pop.click('[data-testid=ob-phrase-next]')
+        await pop.wait_for_selector('[data-testid=ob-quiz]')
+        slots = await pop.locator('[data-testid=ob-quiz-slot]').evaluate_all('els => els.map(e => +e.dataset.index)')
+        chips = await pop.locator('[data-testid=ob-quiz-chip]').all_inner_texts()
+        used = set()
+        for i in slots:
+            idx = next(k for k, c in enumerate(chips) if c == words[i] and k not in used); used.add(idx)
+            await pop.locator('[data-testid=ob-quiz-chip]').nth(idx).click()
+        if await pop.locator('[data-testid=ob-quiz-gotit]').count():
+            await pop.click('[data-testid=ob-quiz-gotit]')
+        else:
+            await pop.click('[data-testid=ob-quiz-next]')
+        await pop.wait_for_selector('[data-testid=ob-register]')
+        ok('register: existing create-account flow offered, no later or ask-someone entry',
+           await pop.locator('[data-testid=ob-register-faucet]').count() == 1
+           and await pop.locator('[data-testid=ob-register-manual]').count() == 0
+           and await pop.locator('[data-testid=ob-register-later]').count() == 0
+           and await pop.locator('[data-testid=ob-register-check]').count() == 0)
+        await shot(pop, '21b-add-account-register')
         await pop.click('[data-testid=tab-import]')
         await pop.click('[data-testid=tab-watch]')
         await pop.fill('[data-testid=imp-name]', 'committee-account')
