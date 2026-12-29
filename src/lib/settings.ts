@@ -19,7 +19,7 @@ export interface NetworkSettings {
   /** block explorer base url (hash routes #/tx/…, #/account/…); '' = no links */
   explorer: string;
 }
-export type Currency = 'none' | 'BTS' | 'USD' | 'CNY';
+export type Currency = 'none' | 'BTS' | 'USD' | 'CNY' | 'EUR';
 export type Language = 'zh' | 'en';
 export type Theme = 'light' | 'dark' | 'system';
 export interface Preferences {
@@ -272,7 +272,7 @@ export function normalizeSettings(stored: unknown): Settings {
 export function normalizePreferences(p: Partial<Preferences>): Preferences {
   const pick = <T extends string>(v: unknown, allowed: readonly T[], dflt: T): T => (allowed.includes(v as T) ? (v as T) : dflt);
   return {
-    currency: pick(p.currency, ['none', 'BTS', 'USD', 'CNY'] as const, DEFAULT_PREFERENCES.currency),
+    currency: pick(p.currency, ['none', 'BTS', 'USD', 'CNY', 'EUR'] as const, DEFAULT_PREFERENCES.currency),
     language: pick(p.language, ['zh', 'en'] as const, DEFAULT_PREFERENCES.language),
     hideZeroBalances: typeof p.hideZeroBalances === 'boolean' ? p.hideZeroBalances : DEFAULT_PREFERENCES.hideZeroBalances,
     theme: pick(p.theme, ['light', 'dark', 'system'] as const, DEFAULT_PREFERENCES.theme),

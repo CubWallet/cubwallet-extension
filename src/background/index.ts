@@ -2745,8 +2745,8 @@ async function pollPending() {
 }
 
 interface PriceMap {
-  bts: { CNY: number | null; USD: number | null };
-  assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
+  bts: { CNY: number | null; USD: number | null; EUR: number | null };
+  assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }>;
   asOf: number;
 }
 let priceCache: PriceCacheState = emptyPriceCache();
@@ -2812,9 +2812,17 @@ async function refreshBtsFiat(n: NetworkId) {
     const p = b.ok ? b.mid : null;
     if (p) { usd.push(p); break; }
   }
+  const eur: Array<number | null> = [];
+  for (const sym of FIAT_SYMBOLS.EUR) {
+    const a = await tickerBtsPerQuote(n, sym, 'BTS', false);
+    const b = a.ok && a.mid ? a : await tickerBtsPerQuote(n, 'BTS', sym, true);
+    const p = b.ok ? b.mid : null;
+    if (p) { eur.push(p); break; }
+  }
   priceCache.network = n;
   priceCache.btsCny = pickBtsFiat(cny);
   priceCache.btsUsd = pickBtsFiat(usd);
+  priceCache.btsEur = pickBtsFiat(eur);
   rememberAssetPrice(priceCache, '1.3.0', 1, Date.now());
   priceCache.at = Date.now();
 }
@@ -2840,9 +2848,10 @@ async function getPrices(assetIds: string[]): Promise<PriceMap> {
   for (const row of looked) {
     const cny = row.bts != null && priceCache.btsCny ? row.bts * priceCache.btsCny : null;
     const usd = row.bts != null && priceCache.btsUsd ? row.bts * priceCache.btsUsd : null;
-    out[row.id] = { bts: row.bts, CNY: cny, USD: usd };
+    const eurPx = row.bts != null && priceCache.btsEur ? row.bts * priceCache.btsEur : null;
+    out[row.id] = { bts: row.bts, CNY: cny, USD: usd, EUR: eurPx };
   }
-  return { bts: { CNY: priceCache.btsCny, USD: priceCache.btsUsd }, assets: out, asOf: priceCache.at };
+  return { bts: { CNY: priceCache.btsCny, USD: priceCache.btsUsd, EUR: priceCache.btsEur }, assets: out, asOf: priceCache.at };
 }
 
 async function lookupAccountsUi(prefix: string, limit?: number) {

@@ -1,6 +1,6 @@
 import type { BalanceView } from './messages';
 
-export type AssetPrice = { bts: number | null; CNY: number | null; USD: number | null };
+export type AssetPrice = { bts: number | null; CNY: number | null; USD: number | null; EUR?: number | null };
 export type AssetPriceMap = Record<string, AssetPrice>;
 
 /** Dust threshold in CNY. USD uses an equivalent small-value cutoff. */

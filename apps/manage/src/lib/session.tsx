@@ -89,7 +89,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const setPropose = useCallback((patch: Partial<ProposeDraft>) => setProposeState((cur) => ({ ...cur, ...patch })), []);
   const [currency, setCurrencyState] = useState<Fiat>(() => readStoredCurrency());
   const setCurrency = useCallback((c: Fiat) => {
-    const next = c === 'CNY' ? 'CNY' : 'USD';
+    const next = c === 'CNY' || c === 'EUR' ? c : 'USD';
     setCurrencyState(next);
     persistCurrency(next);
   }, []);

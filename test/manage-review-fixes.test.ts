@@ -27,6 +27,7 @@ const assets: Record<string, { id: string; symbol: string; precision: number }> 
   'HONEST.CNY': { id: '1.3.900', symbol: 'HONEST.CNY', precision: 4 },
   USD: { id: '1.3.121', symbol: 'USD', precision: 4 },
   'HONEST.USD': { id: '1.3.901', symbol: 'HONEST.USD', precision: 4 },
+  EUR: { id: '1.3.120', symbol: 'EUR', precision: 4 },
 };
 
 afterEach(() => {
@@ -44,8 +45,8 @@ function stubMarket() {
     if (method === 'get_ticker') {
       const base = String(params[0]);
       const quote = String(params[1]);
-      if (quote === 'BTS' && (base === 'HONEST.CNY' || base === 'CNY' || base === 'HONEST.USD' || base === 'USD')) {
-        return { latest: base.includes('CNY') ? '0.04' : '0.01' };
+      if (quote === 'BTS' && (base === 'HONEST.CNY' || base === 'CNY' || base === 'HONEST.USD' || base === 'USD' || base === 'EUR')) {
+        return { latest: base.includes('CNY') ? '0.04' : base === 'EUR' ? '0.009' : '0.01' };
       }
       if (base === 'BTS') return { latest: '1' };
       return { latest: '1' };
@@ -62,6 +63,8 @@ describe('overview valuation fixes', () => {
     expect(formatMoney(0.004, 'USD')).toBe('<$0.01');
     expect(formatMoney(0.004, 'CNY')).toBe('<¥0.01');
     expect(formatMoney(0, 'USD')).toBe('$0.00');
+    expect(formatMoney(1.2, 'EUR')).toBe('€1.20');
+    expect(formatMoney(-0.01, 'EUR')).toBe('-€0.01');
   });
 
   it('prefers HONEST.CNY and only prices the selected quote 1:1', async () => {
@@ -81,6 +84,16 @@ describe('overview valuation fixes', () => {
   it('values locked tickets from the BTS fiat unit even when available BTS is zero', async () => {
     stubMarket();
     await expect(ticketFiatFromLocked('200000', 'USD')).resolves.toBeCloseTo(0.02);
+  });
+
+  it('prices EUR from the committee EUR market', async () => {
+    expect(fiatQuoteSymbols('EUR')).toEqual(['EUR']);
+    stubMarket();
+    await expect(ticketFiatFromLocked('200000', 'EUR')).resolves.toBeCloseTo(0.018);
+    const priced = await loadFiatPrices([
+      { id: '1.3.120', symbol: 'EUR', precision: 4, amount: '20000' },
+    ], 'EUR');
+    expect(priced.rows.find((r) => r.symbol === 'EUR')?.fiat).toBe(2);
   });
 
   it('reuses get_ticker within the short TTL', async () => {

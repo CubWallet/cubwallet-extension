@@ -20,8 +20,8 @@ describe('whitelist file', () => {
     const main = file.assets.filter((e) => e.network === 'mainnet');
     expect(main[0]!.id).toBe('1.3.0');
     expect(new Set(main.map((e) => e.id)).size).toBe(main.length);
-    expect(main).toHaveLength(15);
-    expect(main.map((e) => e.symbol).at(-1)).toBe('EVRAZ');
+    expect(main).toHaveLength(17);
+    expect(main.map((e) => e.symbol).at(-1)).toBe('SILVER');
     for (const e of file.assets) {
       expect(e.symbol.startsWith('XBTSX.') || e.symbol.startsWith('GDEX.')).toBe(false);
       expect(['xbtsx', 'xbtsx-wallet', 'xbtsx-eth', 'xbts-hive', 'xbts-etc', 'xbts-binance', 'gdex-team']).not.toContain(e.issuer);
@@ -70,6 +70,10 @@ describe('lookalikes', () => {
     expect(lookalikeOf('H0NEST.USD', verified)).toBe('HONEST.USD');
     expect(lookalikeOf('CNV', [{ id: '1.3.9', symbol: 'TWENTIX' }])).toBeNull();
     expect(lookalikeOf('TWENTIXX', [{ id: '1.3.9', symbol: 'TWENTIX' }])).toBe('TWENTIX');
+    expect(lookalikeOf('G0LD', [{ id: '1.3.106', symbol: 'GOLD' }])).toBe('GOLD');
+    expect(lookalikeOf('GOLDD', [{ id: '1.3.106', symbol: 'GOLD' }])).toBe('GOLD');
+    expect(lookalikeOf('S1LVER', [{ id: '1.3.105', symbol: 'SILVER' }])).toBe('SILVER');
+    expect(lookalikeOf('SILVR', [{ id: '1.3.105', symbol: 'SILVER' }])).toBe('SILVER');
   });
   it('does not flag the verified asset itself or unrelated names', () => {
     expect(lookalikeOf('IOB.XRP', verified, '1.3.5537')).toBeNull();
@@ -82,6 +86,8 @@ describe('lookalikes', () => {
     expect(lookalikeOf('IOB.XLM', verified)).toBeNull();
     expect(lookalikeOf('IOB.USDTT', verified)).toBeNull();
     expect(lookalikeOf('CNYCNY.BTC', verified)).toBeNull();
+    expect(lookalikeOf('GOLD', [{ id: '1.3.106', symbol: 'GOLD' }], '1.3.106')).toBeNull();
+    expect(lookalikeOf('SILVER', [{ id: '1.3.105', symbol: 'SILVER' }], '1.3.105')).toBeNull();
   });
 });
 

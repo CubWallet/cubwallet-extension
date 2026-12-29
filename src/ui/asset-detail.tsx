@@ -3,7 +3,7 @@ import { send, useAsync, ErrorBox } from './common';
 import { useT, useExplorer, usePrefs } from './prefs';
 import { AssetIcon, HelpTip, Icon, PageHeader, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
-import { formatFiatFixed } from '../lib/prices';
+import { formatFiatFixed, isFiatCurrency } from '../lib/prices';
 import type { AssetDetails, WalletState } from '../lib/messages';
 import type { Nav } from './nav';
 import { openTrade, tradeAvailable } from '../lib/trade-link';
@@ -18,7 +18,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
   const account = state.accounts.find((a) => a.id === state.selectedAccountId);
   const currency = settings?.preferences.currency ?? 'CNY';
   const [info, setInfo] = useState<AssetDetails | null>(null);
-  const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> } | null>(null);
+  const [prices, setPrices] = useState<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }> } | null>(null);
   const { busy, error, run } = useAsync();
   const whitelist = useWhitelist(state.network);
   const verified = !!(info && (whitelist?.assets ?? []).some((a) => a.id === info.id));
@@ -27,7 +27,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
   }, [assetId, account?.id, state.network]);
   useEffect(() => {
     if (!info || currency === 'none') { setPrices(null); return; }
-    void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null }> }>({ type: 'getPrices', assetIds: [info.id] }).then(setPrices, () => setPrices(null));
+    void send<{ assets: Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }> }>({ type: 'getPrices', assetIds: [info.id] }).then(setPrices, () => setPrices(null));
   }, [info?.id, currency, state.network]);
   if (!info && (busy || !error)) {
     return (
@@ -49,7 +49,7 @@ export function AssetDetailScreen({ state, nav, assetId }: { state: WalletState;
   const unit = prices?.assets[info.id];
   let fiat: string | null = null;
   let priceLine: string | null = null;
-  if (amt != null && Number.isFinite(amt) && (currency === 'USD' || currency === 'CNY') && unit?.[currency] != null) {
+  if (amt != null && Number.isFinite(amt) && isFiatCurrency(currency) && unit?.[currency] != null) {
     fiat = formatFiatFixed(amt * unit[currency]!, currency);
     priceLine = formatFiatFixed(unit[currency]!, currency) + (lang === 'en' ? ' per token' : ' / 枚');
   } else if (amt != null && currency === 'BTS' && info.id !== '1.3.0' && unit?.bts != null) {

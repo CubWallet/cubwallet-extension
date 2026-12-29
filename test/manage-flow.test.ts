@@ -48,7 +48,9 @@ describe('manage valuation currency', () => {
     expect(readStoredCurrency()).toBe('CNY');
     persistCurrency('USD');
     expect(readStoredCurrency()).toBe('USD');
-    store.set(MANAGE_CURRENCY_KEY, 'EUR');
+    persistCurrency('EUR');
+    expect(readStoredCurrency()).toBe('EUR');
+    store.set(MANAGE_CURRENCY_KEY, 'HONEST.USD');
     expect(readStoredCurrency()).toBe('USD');
   });
 });
@@ -152,12 +154,13 @@ describe('manage flow pages', () => {
     expect(prefs).toContain('data-testid="currency-select"');
     expect(prefs).toContain('USD');
     expect(prefs).toContain('CNY');
+    expect(prefs).toContain('EUR');
     const session = read('../apps/manage/src/lib/session.tsx');
     expect(session).toContain('readStoredCurrency');
     expect(session).toContain('setCurrency');
     expect(session).toContain('setProposeState((cur) => (cur.on ? { ...cur, on: false } : cur))');
     const valuation = read('../apps/manage/src/lib/valuation.ts');
-    expect(valuation).toContain("=== 'CNY' ? 'CNY' : 'USD'");
+    expect(valuation).toContain("stored === 'CNY' || stored === 'EUR'");
     const propose = read('../apps/manage/src/components/propose.tsx');
     expect(propose).toContain('propose-active');
   });

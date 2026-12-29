@@ -9,7 +9,7 @@ import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { formatAmount } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
-import { formatFiatFixed } from '../lib/prices';
+import { formatFiatFixed, isFiatCurrency } from '../lib/prices';
 import { assetToFiat, isInsufficient, tryParseAmount } from '../lib/send-amount';
 import { acceptAccountLookup, normalizeAccountQuery } from '../lib/account-lookup';
 import { clearSendDraft, readSendDraft, writeSendDraft } from '../lib/send-draft';
@@ -17,7 +17,7 @@ import type { BalanceView, Contact, RecentRecipient, TransferPreview, WalletStat
 import type { Nav } from './nav';
 import { headerPrimaryName } from './product-copy';
 
-type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
+type PriceMap = Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }>;
 type Step = 'form' | 'confirm' | 'success';
 type FeeInfo = { maxDisplay: string; feeSameAsset: boolean; fee: string; feeAsset: string; feePrecision?: number };
 type ResolvedTo = { name: string; id: string } | 'missing' | 'error' | null;
@@ -26,7 +26,7 @@ function unitPriceOf(assetId: string, prices: PriceMap | null, currency: string)
   const unit = prices?.[assetId];
   if (!unit || currency === 'none') return null;
   if (currency === 'BTS') return assetId === '1.3.0' ? null : unit.bts;
-  if (currency === 'USD' || currency === 'CNY') return unit[currency];
+  if (isFiatCurrency(currency)) return unit[currency];
   return null;
 }
 
@@ -40,7 +40,7 @@ function fiatOfBalance(b: BalanceView, prices: PriceMap | null, currency: string
     if (per == null) return null;
     return `≈ ${formatAmount(Math.round(amt * per * 1e5).toString(), 5)} BTS`;
   }
-  if (currency !== 'USD' && currency !== 'CNY') return null;
+  if (!isFiatCurrency(currency)) return null;
   const per = prices?.[b.asset_id]?.[currency];
   if (per == null) return null;
   return formatFiatFixed(amt * per, currency);
@@ -52,7 +52,7 @@ function fiatOfAmount(assetAmount: string, precision: number, assetId: string, p
   const v = assetToFiat(assetAmount, precision, per);
   if (v == null) return null;
   if (currency === 'BTS') return `≈ ${formatAmount(Math.round(v * 1e5).toString(), 5)} BTS`;
-  if (currency === 'USD' || currency === 'CNY') return formatFiatFixed(v, currency);
+  if (isFiatCurrency(currency)) return formatFiatFixed(v, currency);
   return null;
 }
 

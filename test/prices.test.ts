@@ -25,6 +25,7 @@ describe('fiatValue', () => {
     expect(formatFiatFixed(0.001234, 'USD')).toBe('≈ $0.00');
     expect(formatFiatApprox(1234.5, 'USD')).toBe('≈ $1,234.50');
     expect(formatFiatFixed(0.016, 'CNY')).toBe('≈ ¥0.02');
+    expect(formatFiatFixed(12.3, 'EUR')).toBe('≈ €12.30');
   });
   it('inverts opposite-direction tickers', () => {
     expect(invertPrice(20)).toBeCloseTo(0.05);
@@ -47,6 +48,13 @@ describe('account display totals', () => {
   it('follows CNY, USD, or BTS, and is empty when nothing is quoted', () => {
     expect(totalDisplayValue(balances, prices, 'CNY')).toBeCloseTo(3.5);
     expect(totalDisplayValue(balances, prices, 'USD')).toBeCloseTo(0.49);
+    expect(totalDisplayValue([
+      { asset_id: '1.3.0', amount: '100000', precision: 5 },
+      { asset_id: '1.3.113', amount: '20000', precision: 4 },
+    ], {
+      '1.3.0': { bts: 1, CNY: 0.5, USD: 0.07, EUR: 0.06 },
+      '1.3.113': { bts: 3, CNY: 1.5, USD: 0.21, EUR: 0.18 },
+    }, 'EUR')).toBeCloseTo(0.42);
     expect(totalDisplayValue(balances, prices, 'BTS')).toBeCloseTo(7);
     expect(totalDisplayValue(balances, prices, 'none')).toBeNull();
     expect(totalDisplayValue(balances, {
@@ -65,6 +73,7 @@ describe('account display totals', () => {
     expect(formatDisplayTotal(Number.NaN, 'USD')).toBe('—');
     expect(formatDisplayTotal(3.5, 'CNY')).toBe('≈ ¥3.50');
     expect(formatDisplayTotal(0.49, 'USD')).toBe('≈ $0.49');
+    expect(formatDisplayTotal(0.42, 'EUR')).toBe('≈ €0.42');
     expect(formatDisplayTotal(7, 'BTS')).toBe('≈ 7 BTS');
     expect(formatDisplayTotal(null, 'CNY')).not.toMatch(/…|\.\.\./);
   });
@@ -74,7 +83,8 @@ describe('FIAT_SYMBOLS', () => {
   it('uses on-chain smartcoins only (no XBTSX/GDEX gateway assets)', () => {
     expect(FIAT_SYMBOLS.CNY).toEqual(['CNY', 'HONEST.CNY']);
     expect(FIAT_SYMBOLS.USD).toEqual(['HONEST.USD', 'USD']);
-    const all = [...FIAT_SYMBOLS.CNY, ...FIAT_SYMBOLS.USD].join(' ');
+    expect(FIAT_SYMBOLS.EUR).toEqual(['EUR']);
+    const all = [...FIAT_SYMBOLS.CNY, ...FIAT_SYMBOLS.USD, ...FIAT_SYMBOLS.EUR].join(' ');
     expect(all).not.toMatch(/XBTSX|GDEX/);
   });
 });

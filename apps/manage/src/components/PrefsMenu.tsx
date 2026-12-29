@@ -52,6 +52,7 @@ export function PrefsMenu() {
           <div className="seg" data-testid="currency-select">
             <button type="button" className={s.currency === 'USD' ? 'on' : ''} onClick={() => s.setCurrency('USD')}>USD</button>
             <button type="button" className={s.currency === 'CNY' ? 'on' : ''} onClick={() => s.setCurrency('CNY')}>CNY</button>
+            <button type="button" className={s.currency === 'EUR' ? 'on' : ''} onClick={() => s.setCurrency('EUR')}>EUR</button>
           </div>
           <div className="prefs-label">{t('语言', 'Language')}</div>
           <div className="seg" data-testid="lang-toggle">

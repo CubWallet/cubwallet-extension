@@ -162,6 +162,7 @@ function General({ nav }: { nav: Nav }) {
           <select data-testid="pref-currency" value={p.currency} onChange={(e) => upd({ currency: e.target.value })}>
             <option value="CNY">{t('人民币 (CNY)', 'Chinese Yuan (CNY)')}</option>
             <option value="USD">{t('美元 (USD)', 'US Dollar (USD)')}</option>
+            <option value="EUR">{t('欧元 (EUR)', 'Euro (EUR)')}</option>
             <option value="BTS">BTS</option>
             <option value="none">{t('不显示', 'Hidden')}</option>
           </select>

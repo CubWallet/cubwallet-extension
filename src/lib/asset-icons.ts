@@ -28,6 +28,8 @@ const BY_ID: Record<string, string> = {
   '1.3.121': FILES.usd, // bitUSD
   '1.3.103': FILES.btc, // bitBTC
   '1.3.119': FILES.jpy, // bitJPY
+  '1.3.106': FILES.gold, // bitGOLD
+  '1.3.105': FILES.silver, // bitSILVER
 };
 
 const BY_SYMBOL: Record<string, string> = {

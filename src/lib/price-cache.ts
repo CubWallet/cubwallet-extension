@@ -13,11 +13,12 @@ export interface PriceCacheState {
   at: number;
   btsCny: number | null;
   btsUsd: number | null;
+  btsEur: number | null;
   perAsset: Record<string, CachedAssetPrice>;
 }
 
 export function emptyPriceCache(network = ''): PriceCacheState {
-  return { network, at: 0, btsCny: null, btsUsd: null, perAsset: {} };
+  return { network, at: 0, btsCny: null, btsUsd: null, btsEur: null, perAsset: {} };
 }
 
 export function priceCacheFresh(cache: PriceCacheState, network: string, now: number, ttl = PRICE_CACHE_MS): boolean {
@@ -53,6 +54,7 @@ export function normalizePriceCache(raw: unknown, network: string): PriceCacheSt
     at: o.at,
     btsCny: typeof o.btsCny === 'number' && o.btsCny > 0 ? o.btsCny : null,
     btsUsd: typeof o.btsUsd === 'number' && o.btsUsd > 0 ? o.btsUsd : null,
+    btsEur: typeof o.btsEur === 'number' && o.btsEur > 0 ? o.btsEur : null,
     perAsset,
   };
 }

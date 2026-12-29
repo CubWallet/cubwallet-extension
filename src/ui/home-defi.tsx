@@ -4,13 +4,13 @@ import { useT, usePrefs } from './prefs';
 import { fmtTime } from './kit';
 import { formatAmount, shownError } from '../lib/amount';
 import { feeRatePercent } from '../lib/defi-ops';
-import { formatFiatFixed } from '../lib/prices';
+import { formatFiatFixed, isFiatCurrency } from '../lib/prices';
 import {
   formatCreditDuration, positionFiat, type HomeDefiView,
 } from '../lib/home-defi';
 import type { Currency } from '../lib/settings';
 
-type Prices = Record<string, { bts: number | null; CNY: number | null; USD: number | null }>;
+type Prices = Record<string, { bts: number | null; CNY: number | null; USD: number | null; EUR: number | null }>;
 
 export function HomeDefiPanel({
   view, loading, error, currency, prices, onRetry,   onPool, onCredit, onSmartcoin, onCreatePool,
@@ -46,7 +46,7 @@ export function HomeDefiPanel({
     if (!prices || currency === 'none') return null;
     const n = positionFiat(parts, prices, currency);
     if (n == null) return null;
-    if (currency === 'USD' || currency === 'CNY') return formatFiatFixed(n, currency);
+    if (isFiatCurrency(currency)) return formatFiatFixed(n, currency);
     return `≈ ${formatAmount(Math.round(n * 1e5).toString(), 5)} BTS`;
   };
   const rows = view.pools.length + view.offers.length + view.borrows.length + view.lends.length + view.calls.length;

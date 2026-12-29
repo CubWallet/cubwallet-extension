@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import type { ConfirmAssetAmt, ConfirmVisual } from '../lib/confirm-visual';
-import { formatFiatFixed } from '../lib/prices';
+import { formatFiatFixed, isFiatCurrency } from '../lib/prices';
 import { AssetIcon, Avatar } from './kit';
 import { usePrefs, useT } from './prefs';
 
-export type PriceMap = Record<string, { bts?: number | null; CNY?: number | null; USD?: number | null }>;
+export type PriceMap = Record<string, { bts?: number | null; CNY?: number | null; USD?: number | null; EUR?: number | null }>;
 
 export function fiatOfAsset(
   amt: ConfirmAssetAmt | undefined,
@@ -20,7 +20,7 @@ export function fiatOfAsset(
     if (unit?.bts == null) return null;
     return `≈ ${raw * unit.bts} BTS`;
   }
-  if (currency !== 'USD' && currency !== 'CNY') return null;
+  if (!isFiatCurrency(currency)) return null;
   const per = unit?.[currency];
   if (per == null) return null;
   return formatFiatFixed(raw * per, currency);
