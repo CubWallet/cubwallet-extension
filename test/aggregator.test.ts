@@ -238,6 +238,6 @@ describe('aggregator confirm display and entry points', () => {
     expect(read('apps/trade/src/components/SwapForm.tsx')).toContain('agg-settings');
     expect(read('apps/trade/src/components/TokenPicker.tsx')).toContain('agg-asset-search');
     expect(read('apps/trade/src/styles.css')).not.toContain('.agg-json');
-    expect(read('static/manifest.json')).toContain('"version": "0.84.0"');
+    expect(read('static/manifest.json')).toContain('"version": "0.85.0"');
   });
 });
