@@ -19,7 +19,7 @@ export function HelpScreen({ nav }: { nav: Nav }) {
         <section data-testid="help-account">
           <h2>{t('1. 创建或导入账户', '1. Create or import an account')}</h2>
           <ul>
-            <li>{t('BitShares 的账户名就是收款地址,新账户需要先在链上注册。', 'On BitShares the account name is your address; a new account has to be registered on chain first.')}</li>
+            <li>{t('BitShares 的账户名就是收款地址,新账户需要先通过现有创建账户流程在链上注册。', 'On BitShares the account name is your address; a new account is registered on chain through the existing create-account flow.')}</li>
             <li>{t('新建钱包会先备份一份种子助记词(默认 12 词,也可选 24 词),再用它创建账户 #0。之后添加账户默认继续用这份种子。', 'A new wallet first backs up one seed phrase (12 words by default, or 24). Account #0 is created from that seed. Later accounts use the same seed by default.')}</li>
             <li>{t('旧的创建方式仍可用:每个账户单独生成一份 12 词备份短语,恢复时必须同时提供账户名。', 'The older create flow is still available: each account gets its own 12-word backup phrase, and restore needs the account name as well.')}</li>
             <li>{t('导入:添加账户 → 导入现有账户,可用「账户名 + 密码或 12 词」、助记词 / 脑密钥、私钥,或只看不签的观察账户。', 'Import: Add account → Import existing, with "account name + password or 12 words", a mnemonic / brain key, a private key, or watch-only.')}</li>

@@ -35,6 +35,7 @@ describe('new wallet seed backup and account #0', () => {
     expect(read('src/ui/hd-account.tsx')).toContain("type: 'previewHdKeys'");
     expect(read('src/ui/hd-account.tsx')).toContain("type: 'registerHdAccount'");
     expect(read('src/ui/hd-account.tsx')).not.toMatch(/水龙头|faucet|referrer/i);
+    expect(read('src/ui/hd-account.tsx')).not.toMatch(/稍后注册|请他人注册|稍后再说/);
   });
 
   it('account #0 public keys match the approved SLIP-0048 vectors', async () => {

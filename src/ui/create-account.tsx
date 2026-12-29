@@ -6,18 +6,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { send, useAsync, ErrorBox } from './common';
 import { shownError } from '../lib/amount';
 import { useT } from './prefs';
-import { CopyChip, Modal, CountdownGate, CopyClearButton, HelpTip } from './kit';
+import { Modal, CountdownGate, CopyClearButton, HelpTip } from './kit';
 import { newBackupPhrase, phraseToPassword, quizIndices } from '../lib/backup';
 import { NAME_ERRORS } from '../lib/account-name';
-import { NETWORKS, NetworkId } from '../lib/networks';
+import { canSubmitAccountCreate, NETWORKS, NetworkId } from '../lib/networks';
 import type { NameCheck } from '../lib/messages';
 
 type Step = 'name' | 'phrase' | 'quiz' | 'register';
 
 export function CreateAccountFlow({ network, onDone, onImportInstead, onBackFromStart, onStep, walletPassword }: {
   network: NetworkId;
-  /** imported = account is on chain and in the wallet */
-  onDone: (r: { imported: boolean; name: string }) => void;
+  onDone: (r: { name: string }) => void;
   onImportInstead?: () => void;
   onBackFromStart?: () => void;
   onStep?: (s: Step) => void;
@@ -32,7 +31,7 @@ export function CreateAccountFlow({ network, onDone, onImportInstead, onBackFrom
       {step === 'name' && <NameStep network={network} initial={name} onBack={onBackFromStart} onImportInstead={onImportInstead} onNext={(n) => { setName(n); setWords(newBackupPhrase()); setStep('phrase'); }} />}
       {step === 'phrase' && <PhraseStep words={words} name={name} onBack={() => setStep('name')} onNext={() => setStep('quiz')} />}
       {step === 'quiz' && <QuizStep words={words} onBack={() => setStep('phrase')} onNext={() => setStep('register')} />}
-      {step === 'register' && <RegisterStep network={network} name={name} phrase={phraseToPassword(words)} walletPassword={walletPassword} onDone={onDone} />}
+      {step === 'register' && <RegisterStep network={network} name={name} phrase={phraseToPassword(words)} walletPassword={walletPassword} onDone={onDone} onBack={() => setStep('quiz')} />}
     </>
   );
 }
@@ -175,19 +174,19 @@ function QuizStep({ words, onNext, onBack }: { words: string[]; onNext: () => vo
   );
 }
 
-function RegisterStep({ network, name, phrase, walletPassword, onDone }: { network: NetworkId; name: string; phrase: string; walletPassword?: string; onDone: (r: { imported: boolean; name: string }) => void }) {
+function RegisterStep({ network, name, phrase, walletPassword, onDone, onBack }: { network: NetworkId; name: string; phrase: string; walletPassword?: string; onDone: (r: { name: string }) => void; onBack: () => void }) {
   const t = useT();
   const net = NETWORKS[network];
+  const canSubmit = canSubmitAccountCreate(network);
   const [pubs, setPubs] = useState<{ owner: string; active: string; memo: string } | null>(null);
-  const [manual, setManual] = useState(!net.faucet);
   const { busy, error, run } = useAsync();
-  const [checkMsg, setCheckMsg] = useState<string | null>(null);
   const [wp, setWp] = useState(walletPassword ?? '');
   const ownerPw = walletPassword || wp;
   const ownerPwReady = ownerPw.trim().length > 0;
   useEffect(() => { void send({ type: 'previewKeys', name, phrase }).then(setPubs, () => {}); }, [name, phrase]);
   return (
     <div className="ob-step" data-testid="ob-register">
+      <BackLink onClick={onBack} />
       <h1 className="ob-title">{t('在链上注册账户', 'Register the account on chain')}</h1>
       {!walletPassword ? (
         <label className="field">
@@ -199,45 +198,18 @@ function RegisterStep({ network, name, phrase, walletPassword, onDone }: { netwo
       <p className="muted">{t(
         `与以太坊不同,BitShares 账户必须先在链上注册(需要手续费),才能收款。账户名:${name}`,
         `Unlike Ethereum, a BitShares account must be registered on chain (a fee is required) before it can receive funds. Name: ${name}`)}</p>
-      {net.faucet && !manual ? (
-        <div className="card">
-          <b>{t('通过第三方服务免费注册', 'Free registration via a third-party service')}</b>
-          <p className="small muted">{t(
-            `将把账户名和 3 个公钥(不含私钥)发送给第三方服务,由其支付费用并在 ${net.label} 上创建账户。账户名和公钥会公开在链上。`,
-            `Sends the name and the 3 public keys (never private keys) to a third-party service, which pays the fee and creates the account on ${network}. Name and keys become public on chain.`)}</p>
-          <button className="primary big" data-testid="ob-register-faucet" disabled={busy || !pubs || !ownerPwReady} onClick={() => void run(async () => {
-            await send({ type: 'registerAccount', name, phrase, walletPassword: ownerPw });
-            onDone({ imported: true, name });
-          })}>{busy ? t('正在注册并等待上链…', 'Registering, waiting for the block…') : t(`注册 ${name}`, `Register ${name}`)}</button>
-          <button className="link" data-testid="ob-register-manual" onClick={() => setManual(true)}>{t('改为请他人注册 / 稍后注册', 'Ask someone else / register later')}</button>
-        </div>
-      ) : (
-        <div className="card" data-testid="ob-register-keys">
-          <b>{t('请注册人用以下公钥创建账户', 'Give these public keys to a registrar')}</b>
-          {!net.faucet ? <p className="small muted">{t(`${net.label} 目前不能免费注册。`, `Free registration is not available on ${network}.`)}</p> : null}
-          <p className="small muted">{t('可以请已有账户的朋友、交易所或网关用「注册账户」功能创建:', 'A friend with an account, an exchange or a gateway can create it with "register account":')}</p>
-          {pubs ? (['owner', 'active', 'memo'] as const).map((r) => (
-            <div key={r} className="kv"><span>{r}</span><CopyChip text={pubs[r]} display={`${pubs[r].slice(0, 12)}…${pubs[r].slice(-6)}`} /></div>
-          )) : null}
-          <div className="kv"><span>{t('账户名', 'name')}</span><CopyChip text={name} /></div>
-          <p className="small muted">{t('注册完成后,在钱包里选择「添加账户 → 账户名 + 密码」,输入账户名和 12 个单词即可导入。', 'After it is registered, use "Add account → account name + password" with the name and the 12 words.')}</p>
-          <button data-testid="ob-register-check" disabled={busy || !ownerPwReady} onClick={() => void run(async () => {
-            setCheckMsg(null);
-            try {
-              await send({ type: 'importAccountPassword', name, password: phrase, walletPassword: ownerPw, requireOwnerKey: true });
-              onDone({ imported: true, name });
-            } catch (e) {
-              setCheckMsg(shownError(e, t));
-            }
-          })}>{t('已注册,立即导入', 'Registered — import now')}</button>
-          {checkMsg ? <div className="small bad">{checkMsg}</div> : null}
-          {net.faucet ? <button className="link" onClick={() => setManual(false)}>{t('返回免费注册', 'Back to free registration')}</button> : null}
-        </div>
-      )}
-      <ErrorBox error={error} />
-      <div className="ob-actions col">
-        <button type="button" data-testid="ob-register-later" onClick={() => onDone({ imported: false, name })} disabled={busy}>{t('稍后再说', 'Do it later')}</button>
+      <div className="card">
+        <b>{t('通过现有创建账户流程注册', 'Register through the existing create-account flow')}</b>
+        <p className="small muted">{t(
+          `将把账户名和 3 个公钥(不含私钥)提交给现有创建账户流程,由其在 ${net.label} 上创建账户。账户名和公钥会公开在链上。`,
+          `Sends the name and the 3 public keys (never private keys) through the existing create-account flow, which creates the account on ${network}. Name and keys become public on chain.`)}</p>
+        {!canSubmit ? <p className="small muted">{t(`${net.label} 目前无法通过现有创建账户流程注册。`, `The existing create-account flow cannot register accounts on ${network}.`)}</p> : null}
+        <button className="primary big" data-testid="ob-register-faucet" disabled={busy || !pubs || !ownerPwReady} onClick={() => void run(async () => {
+          await send({ type: 'registerAccount', name, phrase, walletPassword: ownerPw });
+          onDone({ name });
+        })}>{busy ? t('正在注册并等待上链…', 'Registering, waiting for the block…') : t(`注册 ${name}`, `Register ${name}`)}</button>
       </div>
+      <ErrorBox error={error} />
     </div>
   );
 }

@@ -265,8 +265,6 @@ describe('wallet entry points', () => {
     const create = read('src/ui/create-account.tsx');
     expect(create).toContain('disabled={busy || !pubs || !ownerPwReady}');
     expect(create).toContain('walletPassword: ownerPw');
-    expect(create).toContain('requireOwnerKey: true');
-    expect(create).toContain('disabled={busy || !ownerPwReady}');
     expect(create).toContain('const ownerPwReady = ownerPw.trim().length > 0');
     expect(create).not.toContain('(walletPassword || wp).trim()');
     expect(create).toContain('必须填写钱包密码以保存 owner 私钥。');
