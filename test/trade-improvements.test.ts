@@ -117,6 +117,15 @@ describe('install guide dialog', () => {
     expect(header).not.toContain('href={WALLET_URL}');
     expect(read('apps/trade/src/components/InstallGuide.tsx')).toContain('createPortal');
   });
+  it('labels the disconnected wallet buttons as connect, including when the extension is missing', () => {
+    const header = read('apps/trade/src/components/Header.tsx');
+    expect(header).toContain("t('连接钱包', 'Connect wallet')");
+    expect(header).toContain("t('连接', 'Connect')");
+    expect(header).not.toContain("t('安装小熊钱包', 'Install CubWallet')");
+    expect(header).not.toContain("t('安装', 'Install')");
+    expect(header).toContain('setInstallOpen(true)');
+    expect(read('apps/trade/src/components/InstallGuide.tsx')).toContain("['安装小熊钱包', 'Install CubWallet']");
+  });
 });
 
 describe('pool poll interval and background market refresh', () => {

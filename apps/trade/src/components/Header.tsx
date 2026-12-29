@@ -173,7 +173,7 @@ export function ConnectButton({ big }: { big?: boolean }) {
   if (w.status === 'none') return (
     <>
       <button type="button" className={`connect ${big ? 'big' : ''}`} onClick={() => setInstallOpen(true)} data-testid="install-wallet">
-        <Icon name="wallet" /><span className="connect-full">{t('安装小熊钱包', 'Install CubWallet')}</span><span className="connect-short">{t('安装', 'Install')}</span>
+        <Icon name="wallet" /><span className="connect-full">{t('连接钱包', 'Connect wallet')}</span><span className="connect-short">{t('连接', 'Connect')}</span>
       </button>
       {installOpen ? <InstallGuideDialog onClose={() => setInstallOpen(false)} /> : null}
     </>
