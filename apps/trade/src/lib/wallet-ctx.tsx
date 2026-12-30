@@ -4,7 +4,14 @@ import { chainInfo, connectedAccounts, requestAccounts, signAndBroadcast, waitFo
 import { accountFromEventList, applyNetworkRead, isLiveAccountLoad, pickSilentAccount, signingBlocked } from './wallet-session';
 
 export interface Balance { asset_id: string; amount: bigint }
-export interface LimitOrder { id: string; expiration: string; seller: string; for_sale: string | number; sell_price: { base: { amount: string | number; asset_id: string }; quote: { amount: string | number; asset_id: string } } }
+export interface LimitOrder {
+  id: string;
+  expiration: string;
+  seller: string;
+  for_sale: string | number;
+  sell_price: { base: { amount: string | number; asset_id: string }; quote: { amount: string | number; asset_id: string } };
+  on_fill?: unknown;
+}
 
 interface WalletState {
   status: 'detecting' | 'none' | 'ready';

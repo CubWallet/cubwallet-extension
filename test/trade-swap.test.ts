@@ -48,6 +48,8 @@ describe('trade swap routes', () => {
     expect(read('apps/trade/src/components/SwapLimitForm.tsx')).toContain('wlById.get(a.id)');
     expect(page).toContain("t('限价', 'Limit')");
     expect(read('apps/trade/src/components/SwapLimitForm.tsx')).toContain('order-continue');
+    expect(read('apps/trade/src/components/SwapLimitForm.tsx')).toContain("t('至少买入', 'Min receive')");
+    expect(read('apps/trade/src/components/SwapLimitForm.tsx')).toContain('limit-order-form');
     expect(picker).toContain('SWAP_QUICK_SYMBOLS');
     expect(form).toContain('fetchAggregatorAssets');
     expect(form).toContain('AGGREGATOR_QUOTE_REFRESH_MS');
