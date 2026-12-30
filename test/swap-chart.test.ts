@@ -42,7 +42,7 @@ describe('swap pair chart', () => {
     expect(chart).toContain('swap-chart-empty');
     expect(chart).toContain("t('1天', '1D')");
     expect(css).toContain('.swap-stage.chart-open');
-    expect(css).toContain('grid-template-columns: minmax(0, 1.35fr) minmax(320px, 480px)');
+    expect(css).toContain('grid-template-columns: minmax(0, 1.35fr) minmax(0, 480px)');
     expect(css).toContain('@media (max-width: 899px)');
     expect(css).toContain('.swap-limit-card .limit-card-row .asset-pick');
     expect(css).toContain('width: max-content');
