@@ -675,7 +675,6 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .pool-amount-stack { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
 .pool-amount-box { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg2); color: var(--fg2); font-size: 13px; }
 .pool-amount-box input { width: 100%; border: none; background: transparent; padding: 0; font-size: 22px; color: var(--fg); }
-.pool-pair-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
 .pool-tier-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .pool-tier-row button { border-radius: 999px; padding: 5px 10px; }
 .pool-tier-row button.on { background: var(--accent); color: #0b0d14; border-color: var(--accent); }

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { parseAmount } from '../../../../src/lib/amount';
+import { formatAmount, parseAmount, plainAmount } from '../../../../src/lib/amount';
 import { useLang, useT } from '../lib/i18n';
-import { useMarket, type ChainAsset } from '../lib/data';
+import { useMarket, wlById, type ChainAsset } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import {
   fetchLpConfig, formatLpFeeBts, lpUnavailableMessage, prepareLpCreate, submitLpCreate,
@@ -16,9 +16,51 @@ import {
 } from '../lib/pool-exist';
 import type { PoolView } from '../lib/pool-display';
 import { ConnectButton } from '../components/Header';
-import { TokenIcon, useToast } from '../components/ui';
+import { Icon, TokenIcon, Verified, useToast } from '../components/ui';
 import { TokenPicker } from '../components/TokenPicker';
 import { type PickerAsset } from '../lib/swap-picker';
+
+function PoolAssetBox({
+  label, asset, amount, onAmount, onPick, balance, price, boxTestid, inputTestid, assetTestid, balTestid, maxTestid,
+}: {
+  label: string;
+  asset: ChainAsset | null;
+  amount: string;
+  onAmount: (value: string) => void;
+  onPick: () => void;
+  balance: bigint | null;
+  price: number | null;
+  boxTestid: string;
+  inputTestid: string;
+  assetTestid: string;
+  balTestid: string;
+  maxTestid: string;
+}) {
+  const t = useT();
+  return (
+    <div className="amount-box swap-box" data-testid={boxTestid}>
+      <div className="ab-top"><span className="muted small">{label}</span></div>
+      <div className="ab-main">
+        <input inputMode="decimal" placeholder="0" value={amount} onChange={(e) => onAmount(e.target.value.replace(/[^\d.]/g, ''))} data-testid={inputTestid} />
+        <button type="button" className="ab-asset" data-testid={assetTestid} onClick={onPick}>
+          {asset ? <TokenIcon id={asset.id} symbol={asset.symbol} size={22} /> : null}
+          {asset?.symbol ?? t('选择资产', 'Select')}
+          {asset && wlById.has(asset.id) ? <Verified title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}
+          <Icon name="down" size={14} />
+        </button>
+      </div>
+      <div className="ab-foot">
+        <span className="muted small">{amount && price != null ? `${t('价格', 'Price')} ${price}` : ''}</span>
+        {balance != null && asset ? (
+          <span className="muted small" data-testid={balTestid}>
+            {t('余额', 'Balance')} {formatAmount(balance, asset.precision)}{' '}
+            <button type="button" className="link" data-testid={maxTestid} onClick={() => onAmount(plainAmount(balance, asset.precision))}>{t('最大', 'Max')}</button>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export function PoolCreate() {
   const t = useT();
@@ -95,6 +137,9 @@ export function PoolCreate() {
     id: tok.id, symbol: tok.symbol, name: tok.name, precision: tok.precision,
     balanceRaw: w.balanceOf(tok.id), units: 0, usd: tok.priceUsd, verified: true, tvlBts: tok.tvlBts,
   })), [m.tokens, w]);
+
+  const balA = assetA && w.account ? w.balanceOf(assetA.id) : null;
+  const balB = assetB && w.account ? w.balanceOf(assetB.id) : null;
 
   const priceOf = (asset: ChainAsset | null) => {
     if (!asset || !cfg) return null;
@@ -178,14 +223,34 @@ export function PoolCreate() {
   return (
     <div className="swap-card pool-create-card" data-testid="pool-create">
       <div className="swap-card-head"><h1>{t('创建池子', 'Create pool')}</h1></div>
-      <div className="pool-pair-pick">
-        <button type="button" className="ab-asset" data-testid="pool-create-a" onClick={() => setPicker('A')}>
-          {assetA ? <><TokenIcon id={assetA.id} symbol={assetA.symbol} size={22} />{assetA.symbol}</> : t('选择资产 A', 'Choose asset A')}
-        </button>
-        <button type="button" className="ab-asset" data-testid="pool-create-b" onClick={() => setPicker('B')}>
-          {assetB ? <><TokenIcon id={assetB.id} symbol={assetB.symbol} size={22} />{assetB.symbol}</> : t('选择资产 B', 'Choose asset B')}
-        </button>
-      </div>
+      <PoolAssetBox
+        label={t('资产 A', 'Asset A')}
+        asset={assetA}
+        amount={amountA}
+        onAmount={setAmountA}
+        onPick={() => setPicker('A')}
+        balance={balA}
+        price={priceOf(assetA)}
+        boxTestid="pool-create-box-a"
+        inputTestid="pool-create-amount-a"
+        assetTestid="pool-create-a"
+        balTestid="pool-create-bal-a"
+        maxTestid="pool-create-max-a"
+      />
+      <PoolAssetBox
+        label={t('资产 B', 'Asset B')}
+        asset={assetB}
+        amount={amountB}
+        onAmount={setAmountB}
+        onPick={() => setPicker('B')}
+        balance={balB}
+        price={priceOf(assetB)}
+        boxTestid="pool-create-box-b"
+        inputTestid="pool-create-amount-b"
+        assetTestid="pool-create-b"
+        balTestid="pool-create-bal-b"
+        maxTestid="pool-create-max-b"
+      />
       <div className="pool-form">
         <div>
           <div className="muted small">{t('费率档位', 'Fee tier')}</div>
@@ -198,14 +263,6 @@ export function PoolCreate() {
             {cfg.feeTiers.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </select>
         </div>
-        <label className="pool-amount-box">{assetA?.symbol ?? t('数量 A', 'Amount A')}
-          <input inputMode="decimal" value={amountA} onChange={(e) => setAmountA(e.target.value.replace(/[^\d.]/g, ''))} data-testid="pool-create-amount-a" />
-          {amountA && priceOf(assetA) != null ? <span className="muted small">{t('价格', 'Price')} {priceOf(assetA)}</span> : null}
-        </label>
-        <label className="pool-amount-box">{assetB?.symbol ?? t('数量 B', 'Amount B')}
-          <input inputMode="decimal" value={amountB} onChange={(e) => setAmountB(e.target.value.replace(/[^\d.]/g, ''))} data-testid="pool-create-amount-b" />
-          {amountB && priceOf(assetB) != null ? <span className="muted small">{t('价格', 'Price')} {priceOf(assetB)}</span> : null}
-        </label>
       </div>
       {checking ? <p className="muted small" data-testid="pool-create-checking">{t('正在检查链上是否已有该流动池…', 'Checking the chain for an existing pool…')}</p> : null}
       {exists ? (
