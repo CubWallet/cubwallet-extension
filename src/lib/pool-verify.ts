@@ -4,11 +4,11 @@
  * A pool is verified only when it was created by the factory:
  * - the share asset symbol is `<LP_SHARE_PARENT_SYMBOL>.<index>`
  * - the share asset issuer is null-account (1.2.3)
- * - the withdrawal fee is 0
  *
- * Every other pool is unverified, even if its on-chain settings look safe.
- * Unverified pools still get a risk list from those settings. Underlying-asset
- * issuer powers are reported separately and do not change verified status.
+ * A non-zero withdrawal fee does not change verified status. Every other pool
+ * is unverified, even if its on-chain settings look safe. Unverified pools
+ * still get a risk list from those settings. Underlying-asset issuer powers
+ * are reported separately and do not change verified status.
  *
  * Callers must not render the share symbol or object ids.
  */
@@ -142,8 +142,7 @@ export function verifyPool(input: PoolVerifyInput): PoolVerifyResult {
   const share = input.share;
   const factoryShare = isFactoryShareSymbol(share?.symbol);
   const issuerLocked = share?.issuer === POOL_SHARE_ISSUER;
-  const withdrawalClear = Number.isInteger(input.withdrawalFeePercent) && input.withdrawalFeePercent === 0;
-  const verified = !!share?.id && factoryShare && issuerLocked && withdrawalClear;
+  const verified = !!share?.id && factoryShare && issuerLocked;
   const risks: PoolRisk[] = [];
   if (!verified) {
     if (!share?.id) risks.push(risk('share-missing', '无法读取份额资产状态', 'Could not read the share asset'));

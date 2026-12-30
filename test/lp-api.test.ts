@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  fetchLpConfig, formatLpFeeBts, isLpError, mapLpHttpError, parseLpConfig, parseLpPrepare,
-  prepareLpCreate, submitLpCreate,
-  LP_CHANGED_ZH, LP_PREPARE_TIMEOUT_MS, LP_SUBMIT_MAYBE_ZH, LP_SUBMIT_TIMEOUT_MS, LP_UNAVAILABLE_ZH,
+  fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, isHighWithdrawalFee, isLpError, mapLpHttpError,
+  parseCreateWithdrawalFee, parseLpConfig, parseLpPrepare, prepareLpCreate, submitLpCreate,
+  DEFAULT_WITHDRAWAL_FEE_MAX, LP_CHANGED_ZH, LP_PREPARE_TIMEOUT_MS, LP_SUBMIT_MAYBE_ZH, LP_SUBMIT_TIMEOUT_MS, LP_UNAVAILABLE_ZH,
 } from '../apps/trade/src/lib/lp-api';
 
 const liveConfig = {
@@ -81,6 +81,32 @@ describe('lp-api live fixtures', () => {
     expect(cfg.feeTiers.map((t) => t.label)).toEqual(['0.1%', '0.3%', '1%']);
     expect(cfg.createFeeBts).toBe('1503.69608');
     expect(formatLpFeeBts(cfg.createFeeBts!)).toBe('1,503.69608');
+    expect(cfg.withdrawalFeeSupported).toBe(true);
+    expect(cfg.withdrawalFeeMax).toBe(DEFAULT_WITHDRAWAL_FEE_MAX);
+    expect(cfg.withdrawalFeeTiers.map((t) => t.label)).toEqual(['0.1%', '0.3%', '0.5%', '1%']);
+  });
+
+  it('reads withdrawal_fee_max and disables the switch when the service sets the max to 0', () => {
+    const withMax = parseLpConfig({ ...liveConfig, withdrawal_fee_max: 50 });
+    expect(withMax.withdrawalFeeMax).toBe(50);
+    expect(withMax.withdrawalFeeTiers.map((t) => t.withdrawalFeePercent)).toEqual([10, 30, 50]);
+    const off = parseLpConfig({ ...liveConfig, withdrawal_fee_max: 0 });
+    expect(off.withdrawalFeeSupported).toBe(false);
+    expect(off.withdrawalFeeMax).toBe(0);
+  });
+
+  it('parses a free withdrawal fee into chain units and flags values above 1%', () => {
+    expect(parseCreateWithdrawalFee('0.01')).toBe(1);
+    expect(parseCreateWithdrawalFee('0.1')).toBe(10);
+    expect(parseCreateWithdrawalFee('2.5')).toBe(250);
+    expect(parseCreateWithdrawalFee('100')).toBe(10_000);
+    expect(parseCreateWithdrawalFee('0')).toBeNull();
+    expect(parseCreateWithdrawalFee('0.001')).toBeNull();
+    expect(parseCreateWithdrawalFee('100.01')).toBeNull();
+    expect(parseCreateWithdrawalFee('6', 500)).toBeNull();
+    expect(formatWithdrawalFeeInput(250)).toBe('2.5');
+    expect(isHighWithdrawalFee(100)).toBe(false);
+    expect(isHighWithdrawalFee(101)).toBe(true);
   });
 
   it('builds a Chinese summary from the live prepare payload and hides internal fields', () => {
@@ -92,6 +118,11 @@ describe('lp-api live fixtures', () => {
     expect(prepared.summary.initialPriceText).toBe('1 BTS = 0.14 CNY');
     expect(prepared.summary.feeTierLabel).toBe('0.1%');
     expect(prepared.summary.withdrawalFeeText).toBe('0');
+    const withFee = parseLpPrepare({
+      ...livePrepare,
+      details: { ...livePrepare.details, withdrawal_fee: 250, withdrawal_fee_percent: 0 },
+    });
+    expect(withFee.summary.withdrawalFeeText).toBe('2.5%');
     expect(prepared.summary.createFeeBts).toBe('1503.69608');
     expect(prepared.summary.shareAmountText).toBe('100');
     expect(prepared.summary.shareLabel).toBe('流动池份额');
@@ -169,6 +200,7 @@ describe('lp-api error mapping', () => {
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '资产不存在', code: 'asset_not_found' }).message).toBe('资产不存在');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '账户不存在', code: 'account_not_found' }).message).toBe('用户账户不存在');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '档位无效', code: 'invalid_fee_tier' }).message).toBe('费率档位无效');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '撤资费无效', code: 'invalid_withdrawal_fee' }).message).toBe('撤资费无效');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '未授权', code: 'asset_not_authorized' }).message).toBe('该资产未授权用于建池');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '余额不够', code: 'insufficient_balance' }).message).toMatch(/建池费、注入金额和转账手续费/);
     expect(mapLpHttpError('/api/lp/submit', 400, { error: '交易无效', code: 'invalid_tx' }).message).toBe('交易结构不符合建池流程');

@@ -650,8 +650,9 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .pool-icons { display: inline-flex; align-items: center; }
 .pool-icons .token-icon:last-child { margin-left: -10px; box-shadow: 0 0 0 2px var(--bg1); }
 .pool-tags { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
-.pool-fee-tag, .pool-ok-tag, .pool-risk-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 600; }
+.pool-fee-tag, .pool-ok-tag, .pool-risk-tag, .pool-wd-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 600; }
 .pool-fee-tag { background: var(--accent-soft); color: var(--accent2); }
+.pool-wd-tag { background: rgba(240, 185, 11, .14); color: var(--warn); }
 .pool-ok-tag { background: var(--up-soft); color: var(--up); }
 .pool-risk-tag { background: rgba(240, 185, 11, .14); color: var(--warn); }
 .pool-apr { color: var(--accent2); font-weight: 600; }
@@ -679,6 +680,14 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .pool-tier-row button { border-radius: 999px; padding: 5px 10px; }
 .pool-tier-row button.on { background: var(--accent); color: #0b0d14; border-color: var(--accent); }
 .pool-tier-select { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.pool-withdraw-fee { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.pool-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); cursor: pointer; width: fit-content; }
+.pool-switch.off { opacity: .55; cursor: not-allowed; }
+.pool-switch input { width: 36px; height: 20px; accent-color: var(--accent); }
+.pool-form .pool-withdraw-input { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.pool-withdraw-input input { flex: 1; width: auto; }
+.pool-withdraw-input span { flex: none; }
+.pool-withdraw-high { border: 1px solid rgba(246, 70, 93, .45); background: var(--down-soft); color: #ff8c9a; font-weight: 600; }
 .pool-exists { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; }
 .pool-other-fees { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .pool-other-fees a { font-size: 12px; padding: 4px 8px; border-radius: 999px; background: var(--bg2); color: var(--fg2); }
@@ -703,4 +712,6 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
   .pool-table { display: none; }
   .pool-cards { display: flex; }
   .pool-page-head { align-items: flex-start; }
+  .pool-withdraw-input { width: 100%; }
+  .pool-create-card { max-width: none; }
 }

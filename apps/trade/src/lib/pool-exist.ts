@@ -22,12 +22,22 @@ export function poolsForPairFee<T extends { pool: PoolObject }>(rows: T[], asset
   return poolsForPair(rows, assetA, assetB).filter((row) => row.pool.taker_fee_percent === fee);
 }
 
-export function verifiedPoolsForPairFee(rows: PoolView[], assetA: string, assetB: string, fee: number): PoolView[] {
-  return poolsForPairFee(rows, assetA, assetB, fee).filter((row) => row.verify.verified);
+export function poolsForPairFees<T extends { pool: PoolObject }>(
+  rows: T[], assetA: string, assetB: string, fee: number, withdrawalFee: number,
+): T[] {
+  return poolsForPairFee(rows, assetA, assetB, fee).filter((row) => row.pool.withdrawal_fee_percent === withdrawalFee);
 }
 
-export function unverifiedPoolsForPairFee(rows: PoolView[], assetA: string, assetB: string, fee: number): PoolView[] {
-  return poolsForPairFee(rows, assetA, assetB, fee).filter((row) => !row.verify.verified);
+export function verifiedPoolsForPairFee(
+  rows: PoolView[], assetA: string, assetB: string, fee: number, withdrawalFee = 0,
+): PoolView[] {
+  return poolsForPairFees(rows, assetA, assetB, fee, withdrawalFee).filter((row) => row.verify.verified);
+}
+
+export function unverifiedPoolsForPairFee(
+  rows: PoolView[], assetA: string, assetB: string, fee: number, withdrawalFee = 0,
+): PoolView[] {
+  return poolsForPairFees(rows, assetA, assetB, fee, withdrawalFee).filter((row) => !row.verify.verified);
 }
 
 export function primaryPool(rows: PoolView[]): PoolView | null {
@@ -47,16 +57,32 @@ export interface OtherFeeTier {
   href: string;
 }
 
-export function otherFeeTiers(rows: PoolView[], assetA: string, assetB: string, currentFee: number): OtherFeeTier[] {
-  const pair = poolsForPair(rows, assetA, assetB).filter((row) => row.pool.taker_fee_percent !== currentFee);
-  const fees = [...new Set(pair.map((row) => row.pool.taker_fee_percent))].sort((a, b) => a - b);
-  return fees.map((fee) => {
-    const same = pair.filter((row) => row.pool.taker_fee_percent === fee);
+function otherTierKey(fee: number, withdrawalFee: number): string {
+  return `${fee}:${withdrawalFee}`;
+}
+
+export function otherFeeTiers(
+  rows: PoolView[], assetA: string, assetB: string, currentFee: number, currentWithdrawal = 0,
+): OtherFeeTier[] {
+  const pair = poolsForPair(rows, assetA, assetB).filter((row) => (
+    row.pool.taker_fee_percent !== currentFee || row.pool.withdrawal_fee_percent !== currentWithdrawal
+  ));
+  const keys = [...new Set(pair.map((row) => otherTierKey(row.pool.taker_fee_percent, row.pool.withdrawal_fee_percent)))]
+    .sort((a, b) => {
+      const [feeA, wdA] = a.split(':').map(Number);
+      const [feeB, wdB] = b.split(':').map(Number);
+      return (feeA! - feeB!) || (wdA! - wdB!);
+    });
+  return keys.map((key) => {
+    const [fee, withdrawal] = key.split(':').map(Number) as [number, number];
+    const same = pair.filter((row) => row.pool.taker_fee_percent === fee && row.pool.withdrawal_fee_percent === withdrawal);
     const verified = same.some((row) => row.verify.verified);
     const pick = primaryPool(verified ? same.filter((row) => row.verify.verified) : same)!;
+    const feeLabel = poolFeeText(fee);
+    const label = withdrawal ? `${feeLabel} · ${poolFeeText(withdrawal)}` : feeLabel;
     return {
       fee,
-      label: poolFeeText(fee),
+      label,
       verified,
       href: poolDepositHref(pick, same),
     };
