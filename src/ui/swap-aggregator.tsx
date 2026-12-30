@@ -149,7 +149,7 @@ export function AggregatorConfirmScreen({
       const q = built.quote ?? quote;
       const ctx = aggregatorCheckFromQuote(accountId, q);
       const ops = assertAggregatorOperations(built.operations, ctx);
-      const p = await send<WalletOpsPreview>({ type: 'previewAggregatorSwap', operations: ops, ...ctx });
+      const p = await send<WalletOpsPreview>({ type: 'previewAggregatorSwap', operations: ops, ...ctx, legs: built.legs, quote: q });
       if (!alive) return;
       setBuiltOps(ops);
       setCheck(ctx);

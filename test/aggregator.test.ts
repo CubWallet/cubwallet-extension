@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS, aggregatorFailure, aggregatorQuoteBody, amountExceedsBalance,
-  assertAggregatorOperations, classifyAggregatorFailure, fetchAggregatorBuild, fetchAggregatorQuote, formatAggregatorRoute, parseSlippageBps,
+  aggregatorHopExpectedReceives, assertAggregatorOperations, classifyAggregatorFailure, fetchAggregatorBuild, fetchAggregatorQuote, formatAggregatorRoute, parseSlippageBps,
   preferSwapSource, reorderAggregatorFeeLast, serviceFeeText, swapQuoteWanted, type AggregatorQuote,
 } from '../src/lib/aggregator';
 import { shownError } from '../src/lib/amount';
@@ -137,6 +137,28 @@ describe('aggregator operation checks', () => {
     expect(mixed.map((op) => op[0])).toEqual([63, 1, 0]);
   });
 
+  it('maps build-tx hop amount_out onto operations in order', () => {
+    const operations = [
+      bookOp('1.2.99', '999000', '1.3.121', '1200798000', '1.3.0'),
+      poolOp('1.2.99', '1.19.60', '1706762216', '1.3.0', '5638959', '1.3.113'),
+      feeOp('1.2.99', '10000'),
+    ];
+    const legs = [{
+      hops: [
+        { type: 'ob', pool: null, from: '1.3.121', to: '1.3.0', amount_in: '999000', amount_out: '1706762216', min_to_receive: '1200798000' },
+        { type: 'lp', pool: '1.19.60', from: '1.3.0', to: '1.3.113', amount_in: '1706762216', amount_out: '5667296', min_to_receive: '5638959' },
+      ],
+    }];
+    expect(aggregatorHopExpectedReceives(operations, { legs })).toEqual([
+      { opIndex: 0, receiveAsset: '1.3.0', expected: 1_706_762_216n },
+      { opIndex: 1, receiveAsset: '1.3.113', expected: 5_667_296n },
+    ]);
+    expect(aggregatorHopExpectedReceives(operations, { routes: [{ hops: legs[0]!.hops }] })).toEqual([
+      { opIndex: 0, receiveAsset: '1.3.0', expected: 1_706_762_216n },
+      { opIndex: 1, receiveAsset: '1.3.113', expected: 5_667_296n },
+    ]);
+  });
+
   it('reorders build-tx operations so the fee transfer is last', async () => {
     const fee = feeOp('1.2.99', '1000');
     const hop = poolOp('1.2.99', '1.19.60', '999000', '1.3.0', '1', '1.3.113');
@@ -248,6 +270,7 @@ describe('aggregator confirm display and entry points', () => {
     expect(swap).toContain('data-testid="swap-insufficient"');
     expect(swap).not.toContain('className="ack" data-testid="swap-agg-split"');
     expect(ext).toContain('previewAggregatorSwap');
+    expect(ext).toContain('legs: built.legs');
     expect(ext).toContain('executeAggregatorSwap');
     expect(ext).toContain('AGGREGATOR_QUOTE_REFRESH_MS');
     expect(ext).toContain('setQuoting(wanted)');

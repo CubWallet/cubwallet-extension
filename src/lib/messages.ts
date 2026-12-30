@@ -252,7 +252,7 @@ export type UiRequest =
   | { type: 'aggregatorAssets' }
   | { type: 'aggregatorQuote'; params: import('./aggregator').AggregatorQuoteParams }
   | { type: 'aggregatorBuildTx'; params: import('./aggregator').AggregatorQuoteParams & { account_id: string } }
-  | { type: 'previewAggregatorSwap'; accountId: string; operations: unknown[]; assetIn: string; assetOut: string; serviceFeeAmount: string; serviceFeeAsset: string; serviceFeeTo?: string }
+  | { type: 'previewAggregatorSwap'; accountId: string; operations: unknown[]; assetIn: string; assetOut: string; serviceFeeAmount: string; serviceFeeAsset: string; serviceFeeTo?: string; legs?: import('./aggregator').AggregatorLeg[]; quote?: import('./aggregator').AggregatorQuote }
   | { type: 'executeAggregatorSwap'; accountId: string; operations: unknown[]; assetIn: string; assetOut: string; serviceFeeAmount: string; serviceFeeAsset: string; serviceFeeTo?: string; ownerPassword?: string; confirmName?: string }
   | { type: 'getLifetimeStatus'; accountId: string }
   | { type: 'getChainObject'; id: string }
