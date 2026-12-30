@@ -210,9 +210,40 @@ function contributingWeight(
   return Math.max(active, authorityWeight(accountId, 'owner', pubs, chain));
 }
 
+/** Owner requirements that involve this wallet, this origin, or the accounts that will sign. */
+export function localOwnerRequirementIds(
+  requiredOwner: string[],
+  localAccountIds: Iterable<string>,
+  chain?: ChainAuthMap,
+): string[] {
+  const local = new Set([...localAccountIds].filter((id) => id && id !== TEMP_ACCOUNT));
+  const out: string[] = [];
+  for (const id of requiredOwner) {
+    if (!id || id === TEMP_ACCOUNT) continue;
+    if (local.has(id)) {
+      out.push(id);
+      continue;
+    }
+    if (!chain) continue;
+    const tree = collectAuthorityAccountIds([{ id, role: 'owner' }], (accountId) => chain.get(accountId) ?? null);
+    if (tree.some((accountId) => local.has(accountId))) out.push(id);
+  }
+  return [...new Set(out)];
+}
+
+export function activeOnlyOwnerBlocked(
+  requiredOwner: string[],
+  localAccountIds: Iterable<string>,
+  chain?: ChainAuthMap,
+): boolean {
+  return localOwnerRequirementIds(requiredOwner, localAccountIds, chain).length > 0;
+}
+
 /**
  * Allow the request when each required account is either a directly authorized
  * signing account, or an authorized member can contribute weight on chain.
+ * With `allowForeignOwner`, owner requirements that do not involve a local
+ * account are left to other signers.
  */
 export function assertDappAuthoritiesAllowed(opts: {
   requiredActive: string[];
@@ -220,11 +251,17 @@ export function assertDappAuthoritiesAllowed(opts: {
   permitted: DappAccountRef[];
   signers: DappAccountRef[];
   chain: ChainAuthMap;
+  allowForeignOwner?: boolean;
+  localAccountIds?: Iterable<string>;
 }): void {
   const permittedIds = new Set(opts.permitted.map((a) => a.id));
   const signerPubs = pubsOfAccounts(opts.signers, true);
+  const localIds = opts.localAccountIds ?? [...opts.permitted.map((a) => a.id), ...opts.signers.map((a) => a.id)];
+  const ownerNeeds = opts.allowForeignOwner
+    ? localOwnerRequirementIds(opts.requiredOwner, localIds, opts.chain)
+    : opts.requiredOwner;
   const needs: { id: string; role: AuthRole }[] = [
-    ...opts.requiredOwner.filter((id) => id !== TEMP_ACCOUNT).map((id) => ({ id, role: 'owner' as const })),
+    ...ownerNeeds.filter((id) => id !== TEMP_ACCOUNT).map((id) => ({ id, role: 'owner' as const })),
     ...opts.requiredActive.filter((id) => id !== TEMP_ACCOUNT && !opts.requiredOwner.includes(id)).map((id) => ({ id, role: 'active' as const })),
   ];
   for (const need of needs) {

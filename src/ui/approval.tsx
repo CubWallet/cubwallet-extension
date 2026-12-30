@@ -7,6 +7,7 @@ import { formatAmount } from '../lib/amount';
 import { localizeError } from '../lib/error-en';
 import { deserializeTransaction } from '../lib/ops';
 import { describeTransaction, OpView, RISK_LABEL } from '../lib/describe';
+import { classifyOpSigners, opSignerLabel } from '../lib/op-signers';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
 import { isDangerWarning, txFeeSummary } from '../lib/confirm-visual';
 import { hexToBytes } from '../lib/bytes';
@@ -291,6 +292,7 @@ function SignPending({ view, busy, onReject }: { view: ApprovalView; busy: boole
       <header className="approval-head">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+        {view.activeOnly ? <p className="muted small" data-testid="active-only">{t('只用活跃权限签名，不会广播。', 'Signs with the active authority only and does not broadcast.')}</p> : null}
       </header>
       <div className="approval-body" data-testid={failed ? 'approval-load-error' : 'approval-loading'}>
         {failed ? (
@@ -350,6 +352,10 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
 
   if (decoded.err || !decoded.tx || !decoded.desc) return <div className="error">{t('无法解析待签名数据,已拒绝:', 'Could not parse the data to be signed; rejected:')}{decoded.err}<button onClick={onReject}>{t('拒绝', 'Reject')}</button></div>;
   const { tx, desc } = decoded;
+  const heldPubs = (view.keys ?? []).filter((k) => k.have).map((k) => k.pub);
+  const signerSides = tx.operations.map((op) => classifyOpSigners(op, view.myAccounts ?? [], heldPubs));
+  const signerLabels = signerSides.map((side) => opSignerLabel(side, lang));
+  const mixedSigners = signerSides.some((side) => side !== 'wallet');
   const sim = view.simulation;
   const high = !!(sim?.highRisk || sim?.risk === 'high' || desc.risk === 'high' || view.requiresOwner);
   const expectedName = sim?.confirmName || (view.ownerAccounts?.[0] && (view.accounts?.[view.ownerAccounts[0]] || view.ownerAccounts[0])) || (view.signers?.[0] && (view.accounts?.[view.signers[0].accountId] || view.signers[0].accountId)) || '';
@@ -406,9 +412,10 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
         <ul className="risk-reasons">
           {(sim?.highRiskReasons ?? []).map((r) => <li key={r.zh}>{lang === 'en' ? r.en : r.zh}</li>)}
         </ul>
-        {desc.ops.map((op) => (
+        {desc.ops.map((op, i) => (
           <div key={op.path} className="risk-wall-op">
             <div className="summary" data-testid="headline">{op.headline}</div>
+            {view.activeOnly || mixedSigners ? <div className="op-signer" data-testid="op-signer">{signerLabels[i]}</div> : null}
             <div className="summary" data-testid="summary" hidden>{op.summary}</div>
             {op.warnings.filter(isDangerWarning).map((w, i) => <div className="warn" key={w + i}>{w}</div>)}
             {op.nested?.length ? (
@@ -465,20 +472,32 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       <div className="approval-body">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+        {view.activeOnly ? <p className="muted small" data-testid="active-only">{t('只用活跃权限签名，不会广播。', 'Signs with the active authority only and does not broadcast.')}</p> : null}
+        {view.activeOnly || mixedSigners ? (
+          <p className="muted small" data-testid="signer-scope">
+            {t(
+              '每个操作都会标明由本钱包签名，还是由其他账户签名。本钱包只使用活跃权限，不会代其他账户签名。',
+              'Each operation is marked as signed by this wallet or by another account. This wallet uses the active authority only and does not sign for other accounts.',
+            )}
+          </p>
+        ) : null}
         <MultisigNote view={view} />
         <ChangePreview preview={sim?.preview ?? null} lang={lang} />
         <div className="muted small" data-testid="op-count">{t(`共 ${sim?.opCount ?? desc.opCount ?? desc.ops.length} 个操作`, `${sim?.opCount ?? desc.opCount ?? desc.ops.length} operations`)}</div>
         {desc.ops.length === 1 ? (
-          <ConfirmSummaryCard
-            visual={desc.ops[0]!.visual}
-            lang={lang}
-            fiatSend={fiatOfAsset(desc.ops[0]!.visual.send, prices, currency)}
-            fiatReceive={fiatOfAsset(desc.ops[0]!.visual.receive, prices, currency)}
-          />
+          <>
+            <ConfirmSummaryCard
+              visual={desc.ops[0]!.visual}
+              lang={lang}
+              fiatSend={fiatOfAsset(desc.ops[0]!.visual.send, prices, currency)}
+              fiatReceive={fiatOfAsset(desc.ops[0]!.visual.receive, prices, currency)}
+            />
+            {view.activeOnly || mixedSigners ? <p className="op-signer" data-testid="op-signer">{signerLabels[0]}</p> : null}
+          </>
         ) : (
           <div className="op-list" data-testid="op-list">
-            {desc.ops.map((op) => (
-              <OpLine key={op.path} visual={op.visual} lang={lang} risk={op.risk} index={op.index} defaultOpen={op.risk === 'high'}>
+            {desc.ops.map((op, i) => (
+              <OpLine key={op.path} visual={op.visual} lang={lang} risk={op.risk} index={op.index} defaultOpen={op.risk === 'high'} signerLabel={view.activeOnly || mixedSigners ? signerLabels[i] : undefined}>
                 <ConfirmSummaryCard
                   visual={op.visual}
                   lang={lang}

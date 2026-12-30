@@ -240,7 +240,7 @@ describe('dApp activity and auto-lock', () => {
   });
 
   it('treats user and privileged dApp methods as activity', () => {
-    for (const method of ['bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast', 'bts_signMessage', 'bts_memoCrypt', 'bts_openAccountRekey']) {
+    for (const method of ['bts_requestAccounts', 'bts_signTransaction', 'bts_signActiveTransaction', 'bts_signAndBroadcast', 'bts_signMessage', 'bts_memoCrypt', 'bts_openAccountRekey']) {
       expect(dappMethodTouchesAutoLock(method), method).toBe(true);
     }
   });

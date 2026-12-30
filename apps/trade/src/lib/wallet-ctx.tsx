@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { chain } from './chain';
-import { chainInfo, connectedAccounts, requestAccounts, signAndBroadcast, waitForProvider, type Account, type Operation, type Provider } from './wallet';
+import { chainInfo, connectedAccounts, requestAccounts, signActiveTransaction, signAndBroadcast, waitForProvider, type Account, type ActiveSignResult, type Operation, type Provider } from './wallet';
 import { accountFromEventList, applyNetworkRead, isLiveAccountLoad, pickSilentAccount, signingBlocked } from './wallet-session';
 
 export interface Balance { asset_id: string; amount: bigint }
@@ -29,6 +29,7 @@ interface WalletState {
   refresh: () => Promise<void>;
   recheckNetwork: () => Promise<void>;
   sign: (ops: Operation[]) => Promise<{ txid: string; broadcasted: boolean }>;
+  signActive: (transaction: unknown) => Promise<ActiveSignResult>;
   balanceOf: (assetId: string) => bigint;
 }
 const Ctx = createContext<WalletState | null>(null);
@@ -203,7 +204,13 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     timersRef.current.push(setTimeout(later, 3500), setTimeout(later, 9000));
     return r;
   }, [provider, wrongNetwork, networkUnknown, loadAccount]);
+  const signActive = useCallback(async (transaction: unknown) => {
+    if (!provider) throw new Error('wallet not found');
+    if (networkUnknown) throw new Error('wallet network unknown; re-detect');
+    if (wrongNetwork) throw new Error(`wallet is on ${wrongNetwork}; switch to mainnet`);
+    return signActiveTransaction(provider, transaction, accountRef.current ? [accountRef.current.id] : undefined);
+  }, [provider, wrongNetwork, networkUnknown]);
   const balanceOf = useCallback((id: string) => balances.find((b) => b.asset_id === id)?.amount ?? 0n, [balances]);
 
-  return <Ctx.Provider value={{ status, provider, account, wrongNetwork, networkUnknown, signBlocked: blocked, connecting, balances, orders, error, connect, disconnect, refresh, recheckNetwork, sign, balanceOf }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ status, provider, account, wrongNetwork, networkUnknown, signBlocked: blocked, connecting, balances, orders, error, connect, disconnect, refresh, recheckNetwork, sign, signActive, balanceOf }}>{children}</Ctx.Provider>;
 }

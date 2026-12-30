@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
-/** Hash routes (GitHub Pages friendly): #/  #/swap  #/tokens  #/token/SYMBOL  #/portfolio  #/perps */
-export type Route = { page: 'discover' } | { page: 'swap'; pay?: string; recv?: string } | { page: 'tokens' } | { page: 'token'; symbol: string; quote?: string } | { page: 'portfolio' } | { page: 'perps' };
+/** Hash routes (GitHub Pages friendly): #/  #/swap  #/tokens  #/token/SYMBOL  #/portfolio  #/perps  #/pools  #/pool/A/B */
+export type PoolTab = 'all' | 'positions' | 'create';
+export type Route =
+  | { page: 'discover' }
+  | { page: 'swap'; pay?: string; recv?: string }
+  | { page: 'tokens' }
+  | { page: 'token'; symbol: string; quote?: string }
+  | { page: 'portfolio' }
+  | { page: 'perps' }
+  | { page: 'pools'; tab?: PoolTab }
+  | { page: 'pool'; left: string; right: string; fee: string; index: number };
 
 function swapParams(q: URLSearchParams): { pay?: string; recv?: string } {
   return { pay: q.get('pay')?.toUpperCase() || undefined, recv: q.get('recv')?.toUpperCase() || undefined };
@@ -16,6 +25,14 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === 'portfolio') return { page: 'portfolio' };
   if (parts[0] === 'perps') return { page: 'perps' };
   if (parts[0] === 'swap' || parts[0] === 'aggregator') return { page: 'swap', ...swapParams(q) };
+  if (parts[0] === 'pools') {
+    const tab = parts[1] === 'positions' || parts[1] === 'create' ? parts[1] : 'all';
+    return { page: 'pools', tab };
+  }
+  if (parts[0] === 'pool' && parts[1] && parts[2]) {
+    const n = Number(q.get('n') || '1');
+    return { page: 'pool', left: parts[1].toUpperCase(), right: parts[2].toUpperCase(), fee: q.get('fee') || '0.2', index: Number.isInteger(n) && n > 0 ? n : 1 };
+  }
   return { page: 'discover' };
 }
 
@@ -40,6 +57,17 @@ export const href = (r: Route): string => {
     if (r.recv) q.set('recv', r.recv);
     const qs = q.toString();
     return qs ? `#/swap?${qs}` : '#/swap';
+  }
+  if (r.page === 'pools') {
+    if (r.tab === 'positions') return '#/pools/positions';
+    if (r.tab === 'create') return '#/pools/create';
+    return '#/pools';
+  }
+  if (r.page === 'pool') {
+    const q = new URLSearchParams();
+    q.set('fee', r.fee);
+    if (r.index > 1) q.set('n', String(r.index));
+    return `#/pool/${encodeURIComponent(r.left)}/${encodeURIComponent(r.right)}?${q.toString()}`;
   }
   return `#/${r.page}`;
 };

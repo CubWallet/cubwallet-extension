@@ -170,7 +170,7 @@ export function txErrorAside(txError: string | undefined, note?: { zh: string; e
 }
 
 export function OpLine({
-  visual, lang, defaultOpen, children, risk, index,
+  visual, lang, defaultOpen, children, risk, index, signerLabel,
 }: {
   visual: ConfirmVisual;
   lang: 'zh' | 'en';
@@ -178,6 +178,7 @@ export function OpLine({
   children?: React.ReactNode;
   risk: string;
   index: number;
+  signerLabel?: string;
 }) {
   const [open, setOpen] = useState(!!defaultOpen);
   const headline = lang === 'en' ? visual.headlineEn : visual.headlineZh;
@@ -186,6 +187,7 @@ export function OpLine({
       <button type="button" className="op-line-head" data-testid="op-line-toggle" onClick={() => setOpen(!open)}>
         <span className="muted small">#{index + 1}</span>
         <span className="op-line-text" data-testid="headline">{headline}</span>
+        {signerLabel ? <span className="op-signer" data-testid="op-signer">{signerLabel}</span> : null}
         <span className="muted small">{open ? '▾' : '▸'}</span>
       </button>
       {open ? <div className="op-line-body">{children}</div> : null}

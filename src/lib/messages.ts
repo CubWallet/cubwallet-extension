@@ -128,6 +128,8 @@ export interface ApprovalView {
   // sign
   txHex?: string;
   broadcast?: boolean;
+  /** dApp asked to sign with active authority only. */
+  activeOnly?: boolean;
   accounts?: Record<string, string>;
   assets?: Record<string, { symbol: string; precision: number; issuer?: string }>;
   memos?: Record<string, string>;

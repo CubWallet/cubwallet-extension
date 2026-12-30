@@ -44,6 +44,20 @@ export async function signAndBroadcast(p: Provider, operations: Operation[]): Pr
   return p.request({ method: 'bts_signAndBroadcast', params: { operations } });
 }
 
+export interface ActiveSignResult {
+  txid: string;
+  broadcasted: boolean;
+  signed_transaction?: Record<string, unknown>;
+  signed?: Record<string, unknown>;
+  addedSignatures?: string[];
+  weightSatisfied?: boolean;
+}
+
+/** Sign a prepared transaction with active authority only. The wallet does not broadcast. */
+export async function signActiveTransaction(p: Provider, transaction: unknown, signers?: string[]): Promise<ActiveSignResult> {
+  return p.request({ method: 'bts_signActiveTransaction', params: { transaction, ...(signers?.length ? { signers } : {}) } });
+}
+
 export const swapOp = (account: string, pool: string, sell: { amount: bigint; asset_id: string }, minReceive: { amount: bigint; asset_id: string }): Operation => [
   'liquidity_pool_exchange',
   { account, pool, amount_to_sell: { amount: sell.amount.toString(), asset_id: sell.asset_id }, min_to_receive: { amount: minReceive.amount.toString(), asset_id: minReceive.asset_id }, extensions: [] },

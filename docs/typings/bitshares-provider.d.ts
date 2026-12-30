@@ -145,6 +145,11 @@ export interface CubWalletProvider {
   request(args: { method: 'bts_accounts'; params?: unknown }): Promise<CubAccount[]>;
   request(args: { method: 'bts_requestAccounts'; params?: unknown }): Promise<CubAccount[]>;
   request(args: { method: 'bts_signTransaction'; params: CubSignParams }): Promise<CubSignResult>;
+  /**
+   * Sign without broadcasting, using active authority only.
+   * Rejects if the transaction needs owner authority. `broadcasted` is always false.
+   */
+  request(args: { method: 'bts_signActiveTransaction'; params: CubSignParams }): Promise<CubSignResult>;
   request(args: { method: 'bts_signAndBroadcast'; params: CubSignParams }): Promise<CubSignResult>;
   request(args: { method: 'bts_signMessage'; params: CubSignMessageParams }): Promise<CubSignMessageResult>;
   /**
