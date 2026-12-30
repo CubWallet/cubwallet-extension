@@ -16,6 +16,7 @@ import { formatAmount } from './amount';
 import { cloneAuthority, diffAuthority, totalWeight, walletControls, type Authority } from './authority';
 import { OPS_BY_ID, type OpDef } from './ops';
 import { asBig, type Operation, type SimulateCtx } from './simulate';
+import { NULL_ACCOUNT_ID } from './account-control';
 
 export interface AccountAuthSnap {
   owner?: Authority;
@@ -1065,6 +1066,7 @@ function currentAccount(id: unknown, ctx: PreviewCtx): boolean {
 function accountName(id: unknown, ctx: PreviewCtx): string {
   if (id == null) return '';
   const s = String(id);
+  if (s === NULL_ACCOUNT_ID) return '空账户（销毁）';
   return ctx.accountNames[s] || s;
 }
 

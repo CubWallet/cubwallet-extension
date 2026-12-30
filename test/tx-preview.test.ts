@@ -169,6 +169,13 @@ describe('buildTxPreview balance changes', () => {
     ]);
   });
 
+  it('names the null account as a burn lock on a transfer preview', () => {
+    const p = buildTxPreview([
+      op('transfer', { fee: fee('10000'), from: '1.2.100', to: '1.2.3', amount: { amount: '1000', asset_id: BTS } }),
+    ], ctx());
+    expect(p.parties).toEqual([{ roleZh: '收款人', roleEn: 'recipient', name: '空账户（销毁）' }]);
+  });
+
   it('flags an insufficient balance without counting proposal-only spends', () => {
     const poor = buildTxPreview([
       op('transfer', {

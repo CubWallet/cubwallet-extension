@@ -164,6 +164,7 @@ describe('lp-api live fixtures', () => {
     expect(feeItemsMinTotal(prepared.feeItems)).toBe(BigInt(liveConfig.factory_fee_total));
     const blob = JSON.stringify({ rows: prepared.detailRows, summary: prepared.summary, items: prepared.feeItems });
     expect(blob).not.toMatch(/LPTOKEN|claim_amount|share_precision|account_name|1\.2\.|1\.3\.|1\.19\./);
+    expect(prepared.summary.lockedSharesText).toBe('');
     expect(prepared.detailRows.map((row) => row.label)).toEqual([
       '建池账户', '注入资产 A', '注入资产 B', '初始价格', '费率档位', '撤资费', '建池费', '转账手续费', '需准备 BTS 合计', '将获得',
     ]);
@@ -208,6 +209,57 @@ describe('lp-api live fixtures', () => {
     expect(prepared.feeItems.map((item) => item.label)).not.toContain('服务费');
   });
 
+  it('shows received shares, permanently locked shares, and the lock-transfer fee from the new prepare fields', () => {
+    const factoryFees = { ...liveConfig.factory_fees, share_lock_transfer: '86869' };
+    const prepared = parseLpPrepare({
+      ...livePrepare,
+      transaction: {
+        ...livePrepare.transaction,
+        operations: Array.from({ length: 10 }, (_, i) => ['transfer', { fee: { amount: 0, asset_id: '1.3.0' }, n: i }]),
+      },
+      details: {
+        ...livePrepare.details,
+        factory_fees: factoryFees,
+        factory_fee_total: '150456477',
+        create_price: '150456477',
+        share_amount_total: '10001000',
+        locked_shares: '1000',
+        share_amount: '10000000',
+        share_precision: 5,
+      },
+    });
+    expect(prepared.transaction.operations).toHaveLength(10);
+    expect(prepared.summary.shareAmountText).toBe('100');
+    expect(prepared.summary.lockedSharesText).toBe('0.01');
+    expect(prepared.feeItems.map((item) => item.label)).toEqual([
+      '创建份额资产', '提取手续费池', '创建流动池', '首笔注资', '转出份额', '锁定最小流动性', '移交发行人',
+    ]);
+    expect(prepared.feeItems.find((item) => item.label === '锁定最小流动性')?.amountBts).toBe('0.86869');
+    expect(prepared.detailRows.map((row) => row.label)).toContain('永久锁定');
+    expect(prepared.detailRows.find((row) => row.label === '将获得')?.value).toBe('100 流动池份额');
+    expect(prepared.detailRows.find((row) => row.label === '永久锁定')?.value).toBe('0.01 流动池份额');
+    const blob = JSON.stringify({ rows: prepared.detailRows, summary: prepared.summary, items: prepared.feeItems });
+    expect(blob).not.toMatch(/LPTOKEN|1\.2\.|1\.3\.|1\.19\./);
+  });
+
+  it('derives received shares from the total minus the lock when share_amount is missing', () => {
+    const { share_amount: _omit, ...details } = livePrepare.details;
+    const prepared = parseLpPrepare({
+      ...livePrepare,
+      details: { ...details, share_amount_total: '10001000', locked_shares: '1000', share_precision: 5 },
+    });
+    expect(prepared.summary.shareAmountText).toBe('100');
+    expect(prepared.summary.lockedSharesText).toBe('0.01');
+  });
+
+  it('reads the created pool id from the submit response without requiring it', async () => {
+    const { parseLpSubmitResult } = await import('../apps/trade/src/lib/lp-api');
+    expect(parseLpSubmitResult({ txid: 'ab'.repeat(20), pool: '1.19.88' })).toEqual({ txid: 'ab'.repeat(20), pool: '1.19.88' });
+    expect(parseLpSubmitResult({ txid: 'ab'.repeat(20), pool: { id: '1.19.88', share_asset: '1.3.9001' } }).pool).toBe('1.19.88');
+    expect(parseLpSubmitResult({ txid: 'ab'.repeat(20), pool: '1.3.9001' }).pool).toBe('1.3.9001');
+    expect(parseLpSubmitResult({ txid: 'ab'.repeat(20) }).pool).toBeNull();
+  });
+
   it('adds a service fee line when the service fee is not zero and keeps factory fees equal to factory_fee_total', () => {
     const prepared = parseLpPrepare({
       ...livePrepare,
@@ -225,6 +277,7 @@ describe('lp-api error mapping', () => {
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '请求字段不合法', code: 'invalid_request' }).message).toBe('建池请求无效，请检查后重试');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '不是 JSON', code: 'invalid_json' }).message).toBe('建池请求格式无效');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '金额无效', code: 'invalid_amount' }).message).toBe('注入金额无效或超出上限');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: 'too small', code: 'amount_too_small' }).message).toBe('注入数量太少，请增加数量');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '资产无效', code: 'invalid_asset' }).message).toBe('资产参数无效');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '资产不存在', code: 'asset_not_found' }).message).toBe('资产不存在');
     expect(mapLpHttpError('/api/lp/prepare', 400, { error: '账户不存在', code: 'account_not_found' }).message).toBe('用户账户不存在');

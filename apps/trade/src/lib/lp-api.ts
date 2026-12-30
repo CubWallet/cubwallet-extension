@@ -172,6 +172,8 @@ export interface LpCreateSummary {
   totalPayBts: string | null;
   shareAmountText: string;
   shareLabel: string;
+  /** Formatted locked shares when the service reports a permanent lock. Empty when the field is absent. */
+  lockedSharesText: string;
   feeItems: LpFeeItem[];
 }
 
@@ -207,6 +209,7 @@ const CODE_MESSAGES: Record<string, { zh: string; en: string; kind: LpErrorKind 
   invalid_request: { zh: '建池请求无效，请检查后重试', en: 'The pool creation request is invalid. Check it and try again.', kind: 'client' },
   invalid_json: { zh: '建池请求格式无效', en: 'The pool creation request format is invalid.', kind: 'client' },
   invalid_amount: { zh: '注入金额无效或超出上限', en: 'The deposit amount is invalid or above the limit.', kind: 'client' },
+  amount_too_small: { zh: '注入数量太少，请增加数量', en: 'The deposit is too small. Increase the amount.', kind: 'client' },
   invalid_asset: { zh: '资产参数无效', en: 'The asset parameter is invalid.', kind: 'client' },
   asset_not_found: { zh: '资产不存在', en: 'The asset was not found.', kind: 'client' },
   account_not_found: { zh: '用户账户不存在', en: 'The account was not found.', kind: 'client' },
@@ -241,6 +244,7 @@ const FACTORY_FEE_LABELS: { key: string; zh: string }[] = [
   { key: 'liquidity_pool_create', zh: '创建流动池' },
   { key: 'liquidity_pool_deposit', zh: '首笔注资' },
   { key: 'share_transfer', zh: '转出份额' },
+  { key: 'share_lock_transfer', zh: '锁定最小流动性' },
   { key: 'asset_update_issuer', zh: '移交发行人' },
 ];
 
@@ -651,9 +655,16 @@ export function parseLpCreateSummary(detailsRaw: unknown, feeBts: string | null)
   const transferFeeBts = parseUserTransferFeeBts(details);
   const totalPayBts = parseTotalPayBts(details, createFeeBts, transferFeeBts);
   const sharePrecision = Number(details.share_precision ?? details.sharePrecision);
-  const shareAmount = parseMinUnits(details.share_amount ?? details.shareAmount);
+  const lockedShares = parseMinUnits(details.locked_shares ?? details.lockedShares);
+  const shareTotal = parseMinUnits(details.share_amount_total ?? details.shareAmountTotal);
+  const shareReceived = parseMinUnits(details.share_amount ?? details.shareAmount);
+  const shareAmount = shareReceived
+    ?? (shareTotal != null && lockedShares != null && shareTotal >= lockedShares ? shareTotal - lockedShares : shareTotal);
   const shareAmountText = shareAmount != null && Number.isInteger(sharePrecision) && sharePrecision >= 0
     ? formatAmount(shareAmount, sharePrecision)
+    : '';
+  const lockedSharesText = lockedShares != null && lockedShares > 0n && Number.isInteger(sharePrecision) && sharePrecision >= 0
+    ? formatAmount(lockedShares, sharePrecision)
     : '';
   const feeItems = factoryFeeItems(details.factory_fees ?? details.factoryFees, details.service_fee ?? details.serviceFee);
   return {
@@ -670,6 +681,7 @@ export function parseLpCreateSummary(detailsRaw: unknown, feeBts: string | null)
     totalPayBts,
     shareAmountText,
     shareLabel: '流动池份额',
+    lockedSharesText,
     feeItems,
   };
 }
@@ -687,6 +699,7 @@ function summaryRows(summary: LpCreateSummary): LpDetailRow[] {
   if (summary.transferFeeBts) push('转账手续费', `${formatLpFeeBts(summary.transferFeeBts)} BTS`);
   if (summary.totalPayBts) push('需准备 BTS 合计', `${formatLpFeeBts(summary.totalPayBts)} BTS`);
   if (summary.shareAmountText) push('将获得', `${summary.shareAmountText} ${summary.shareLabel}`);
+  if (summary.lockedSharesText) push('永久锁定', `${summary.lockedSharesText} ${summary.shareLabel}`);
   return rows;
 }
 
@@ -747,13 +760,35 @@ function parseLegacyFeeItems(raw: unknown): LpFeeItem[] {
   return [];
 }
 
+export interface LpSubmitResult {
+  txid: string;
+  /** Pool id or share-asset id from the service. Used only to open the created pool; never shown. */
+  pool: string | null;
+}
+
+function parseCreatedPoolRef(raw: unknown): string | null {
+  if (typeof raw === 'string' && /^1\.(?:3|19)\.\d+$/.test(raw.trim())) return raw.trim();
+  const o = asRecord(raw);
+  if (!o) return null;
+  for (const key of ['id', 'pool_id', 'poolId', 'share_asset', 'shareAsset', 'share_asset_id', 'shareAssetId']) {
+    const hit = parseCreatedPoolRef(o[key]);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 export function parseLpSubmit(raw: unknown): string {
+  return parseLpSubmitResult(raw).txid;
+}
+
+export function parseLpSubmitResult(raw: unknown): LpSubmitResult {
   const o = asRecord(raw);
   const id = o ? (o.txid ?? o.transaction_id ?? o.transactionId ?? o.id) : raw;
   if (typeof id !== 'string' || !/^[0-9a-f]{40}$/i.test(id)) {
     throw biError('建池服务没有返回交易编号', 'The pool service did not return a transaction id');
   }
-  return id.toLowerCase();
+  const pool = o ? (parseCreatedPoolRef(o.pool) ?? parseCreatedPoolRef(o.pool_id) ?? parseCreatedPoolRef(o.share_asset_id) ?? parseCreatedPoolRef(o.share_asset)) : null;
+  return { txid: id.toLowerCase(), pool };
 }
 
 function timeoutFor(path: string): number {
@@ -835,8 +870,8 @@ export async function prepareLpCreate(body: LpPrepareRequest, fetchImpl?: FetchL
   return parseLpPrepare(await lpRequest('/api/lp/prepare', { method: 'POST', body }, fetchImpl));
 }
 
-export async function submitLpCreate(body: LpSubmitRequest, fetchImpl?: FetchLike): Promise<string> {
-  return parseLpSubmit(await lpRequest('/api/lp/submit', { method: 'POST', body }, fetchImpl));
+export async function submitLpCreate(body: LpSubmitRequest, fetchImpl?: FetchLike): Promise<LpSubmitResult> {
+  return parseLpSubmitResult(await lpRequest('/api/lp/submit', { method: 'POST', body }, fetchImpl));
 }
 
 export function lpUnavailableMessage(t: (zh: string, en: string) => string): string {

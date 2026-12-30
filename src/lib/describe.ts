@@ -7,6 +7,7 @@ import { biError, formatAmount } from './amount';
 import { OPS_BY_ID, Operation, Risk, Transaction, requiredAuthorities, MAX_PROPOSAL_DEPTH, countOperations, HIGH_RISK_OP_COUNT } from './ops';
 import { confirmVisual, headlineOf } from './confirm-visual';
 import { isPermanentExpiration, takeProfitFromOnFill, takeProfitSummary } from './limit-order';
+import { NULL_ACCOUNT_ID } from './account-control';
 
 export interface Resolved {
   accounts: Record<string, string>; // id -> name
@@ -355,6 +356,7 @@ export class Fmt {
   private get en() { return this.r.lang === 'en'; }
   acct = (id: unknown): string => {
     const s = String(id);
+    if (s === NULL_ACCOUNT_ID) return this.en ? `null account (burn) [${NULL_ACCOUNT_ID}]` : `空账户（销毁）[${NULL_ACCOUNT_ID}]`;
     if (s === '1.2.4') return this.en ? 'temp-account [1.2.4]' : 'temp-account [1.2.4](临时账户)';
     const n = this.r.accounts[s];
     const mine = this.r.myAccounts.includes(s) ? (this.en ? ' (mine)' : '(我的账户)') : '';
@@ -737,7 +739,7 @@ export function describeOperation(op: Operation, index: number, r: Resolved, pat
     } catch { /* shown elsewhere */ }
   }
 
-  if (def.name === 'transfer' && !r.accounts[d.to]) warnings.push(lang === 'en'
+  if (def.name === 'transfer' && String(d.to ?? '') !== NULL_ACCOUNT_ID && !r.accounts[d.to]) warnings.push(lang === 'en'
     ? 'The recipient account name could not be resolved. Check the account id carefully.'
     : '收款账户名无法解析,请仔细核对账户 ID');
   if (def.virtual) warnings.push(lang === 'en'

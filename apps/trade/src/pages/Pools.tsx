@@ -5,7 +5,7 @@ import { useWallet } from '../lib/wallet-ctx';
 import { href, type Route } from '../lib/router';
 import { hydratePools, loadHeldPoolViews } from '../lib/pool-chain';
 import {
-  amountText, displayPair, poolHref, poolIsEmpty, poolMatchesRoute, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, sortPoolsForRoute,
+  amountText, displayPair, poolHref, poolIsEmpty, poolListWithdrawalQuery, poolMatchesRoute, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, sortPoolsForRoute,
   type PoolView,
 } from '../lib/pool-display';
 import { formatPoolApr, poolMarketMetrics, priceBtsLookup, sumKnown, type PoolMarketMetrics } from '../lib/pool-metrics';
@@ -24,7 +24,7 @@ const PAGE_SIZE = 20;
 export function PoolsPage({ route }: { route: Route }) {
   const t = useT();
   const tab: Tab = route.page === 'pools' ? (route.tab ?? 'all') : 'all';
-  if (route.page === 'pool') return <PoolDetail left={route.left} right={route.right} fee={route.fee} index={route.index} created={route.created} />;
+  if (route.page === 'pool') return <PoolDetail left={route.left} right={route.right} fee={route.fee} wd={route.wd} index={route.index} created={route.created} />;
   return (
     <div className="page pools-page" data-testid="pools-page">
       <div className="page-head pool-page-head">
@@ -51,8 +51,13 @@ export function PoolsPage({ route }: { route: Route }) {
 
 function routeIndex(row: PoolView, rows: PoolView[]): number {
   const [left, right] = displayPair(row.assetA, row.assetB);
-  const same = sortPoolsForRoute(rows.filter((x) => poolMatchesRoute(x, left.symbol, right.symbol, row.pool.taker_fee_percent)));
+  const wd = poolListWithdrawalQuery(row.pool.withdrawal_fee_percent) ?? null;
+  const same = sortPoolsForRoute(rows.filter((x) => poolMatchesRoute(x, left.symbol, right.symbol, row.pool.taker_fee_percent, wd)));
   return Math.max(1, same.findIndex((x) => x.pool.id === row.pool.id) + 1);
+}
+
+function poolLink(row: PoolView, rows: PoolView[]): string {
+  return poolHref(row.assetA, row.assetB, row.pool.taker_fee_percent, routeIndex(row, rows), poolListWithdrawalQuery(row.pool.withdrawal_fee_percent));
 }
 
 function metricOf(row: PoolView, m: ReturnType<typeof useMarket>): PoolMarketMetrics {
@@ -175,7 +180,7 @@ function AllPools() {
                   const [left, right] = displayPair(r.assetA, r.assetB);
                   const title = poolTitle(r.assetA, r.assetB, r.pool.taker_fee_percent);
                   const wdTag = poolWithdrawalFeeTag(r.pool.withdrawal_fee_percent, lang === 'en' ? 'en' : 'zh');
-                  const to = poolHref(r.assetA, r.assetB, r.pool.taker_fee_percent, routeIndex(r, rows));
+                  const to = poolLink(r, rows);
                   return (
                     <tr key={r.pool.id} className="clickable" data-testid="pool-list-row" onClick={() => { location.hash = to; }}>
                       <td>
@@ -205,7 +210,7 @@ function AllPools() {
               {pageRows.map(({ row: r, metrics }) => {
                 const [left, right] = displayPair(r.assetA, r.assetB);
                 const wdTag = poolWithdrawalFeeTag(r.pool.withdrawal_fee_percent, lang === 'en' ? 'en' : 'zh');
-                const to = poolHref(r.assetA, r.assetB, r.pool.taker_fee_percent, routeIndex(r, rows));
+                const to = poolLink(r, rows);
                 return (
                   <a key={r.pool.id} className="pool-card" href={to} data-testid="pool-list-card">
                     <div className="tok">
@@ -346,7 +351,7 @@ function MyPositions() {
               const title = poolTitle(r.assetA, r.assetB, r.pool.taker_fee_percent);
               const wdTag = poolWithdrawalFeeTag(r.pool.withdrawal_fee_percent, lang === 'en' ? 'en' : 'zh');
               return (
-                <a key={r.pool.id} className="pool-pos" href={poolHref(r.assetA, r.assetB, r.pool.taker_fee_percent)} data-testid="pool-position-row">
+                <a key={r.pool.id} className="pool-pos" href={poolLink(r, rows)} data-testid="pool-position-row">
                   <span className="pool-icons"><TokenIcon id={left.id} symbol={left.symbol} size={28} /><TokenIcon id={right.id} symbol={right.symbol} size={28} /></span>
                   <span className="grow">
                     <b data-testid="pool-title">{title}</b>

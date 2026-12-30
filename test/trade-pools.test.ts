@@ -3,8 +3,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { href, parseRoute } from '../apps/trade/src/lib/router';
 import {
-  feeQuery, parseFeeQuery, poolHref, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, textHidesInternalIds,
+  feeQuery, parseFeeQuery, poolHref, poolListWithdrawalQuery, poolMatchesRoute, poolRefMatches, poolTitle, poolWithdrawalFeeTag,
+  redeemableAmounts, sharePercent, sortPoolsForRoute, textHidesInternalIds, type PoolView,
 } from '../apps/trade/src/lib/pool-display';
+import { parseIncomingTransaction } from '../src/lib/incoming-tx';
+import { describeTransaction } from '../src/lib/describe';
 import { quoteWithdraw } from '../src/lib/swap';
 import {
   fetchLpConfig, formatLpFeeBts, parseLpConfig, parseLpPrepare, parseLpSubmit, prepareLpCreate, submitLpCreate, LP_API_ORIGIN,
@@ -36,10 +39,17 @@ describe('trade pool routes and labels', () => {
     expect(parseRoute('#/pools/positions')).toEqual({ page: 'pools', tab: 'positions' });
     expect(parseRoute('#/pools/create')).toEqual({ page: 'pools', tab: 'create' });
     expect(parseRoute('#/pool/bts/cny?fee=0.2')).toEqual({ page: 'pool', left: 'BTS', right: 'CNY', fee: '0.2', index: 1 });
+    expect(parseRoute('#/pool/bts/cny?fee=0.2&wd=0.5&n=2')).toEqual({ page: 'pool', left: 'BTS', right: 'CNY', fee: '0.2', wd: '0.5', index: 2 });
     expect(href({ page: 'pools' })).toBe('#/pools');
     expect(href({ page: 'pools', tab: 'create' })).toBe('#/pools/create');
+    expect(href({ page: 'pool', left: 'BTS', right: 'CNY', fee: '0.2', wd: '0.5', index: 2 })).toBe('#/pool/BTS/CNY?fee=0.2&wd=0.5&n=2');
     expect(poolHref(bts, cny, 20)).toBe('#/pool/BTS/CNY?fee=0.2');
+    expect(poolHref(bts, cny, 20, 1, 50)).toBe('#/pool/BTS/CNY?fee=0.2&wd=0.5');
+    expect(poolHref(bts, cny, 20, 2, 0)).toBe('#/pool/BTS/CNY?fee=0.2&wd=0&n=2');
+    expect(poolListWithdrawalQuery(0)).toBeUndefined();
+    expect(poolListWithdrawalQuery(50)).toBe(50);
     expect(poolHref(bts, cny, 20)).not.toMatch(/1\.(2|3|19)\./);
+    expect(poolHref(bts, cny, 20, 1, 50)).not.toMatch(/1\.(2|3|19)\./);
   });
 
   it('labels a pool as the two assets and the taker fee', () => {
@@ -65,6 +75,28 @@ describe('trade pool routes and labels', () => {
     expect(poolWithdrawalFeeTag(0, 'zh')).toBeNull();
     expect(poolWithdrawalFeeTag(50, 'zh')).toBe('撤资费 0.5%');
     expect(poolWithdrawalFeeTag(250, 'en')).toBe('Withdrawal fee 2.5%');
+  });
+
+  it('sorts verified pools first, then by size, and filters by withdrawal fee', () => {
+    const view = (id: string, verified: boolean, balance: string, withdrawal: number, share = '1.3.9000'): PoolView => ({
+      pool: { ...pool, id, share_asset: share, balance_a: balance, balance_b: '1', withdrawal_fee_percent: withdrawal },
+      assetA: bts,
+      assetB: cny,
+      sharePrecision: 5,
+      shareSupply: 100n,
+      maxSupply: 1000n,
+      verify: { verified, factoryShare: verified, risks: [], assetRisks: [] },
+    });
+    const unverifiedBig = view('1.19.1', false, '90000000', 0);
+    const verifiedSmall = view('1.19.2', true, '1000', 0, '1.3.9002');
+    const verifiedWd = view('1.19.3', true, '80000000', 50, '1.3.9003');
+    const ordered = sortPoolsForRoute([unverifiedBig, verifiedWd, verifiedSmall]);
+    expect(ordered.map((row) => row.pool.id)).toEqual(['1.19.3', '1.19.2', '1.19.1']);
+    const wdMatches = [unverifiedBig, verifiedSmall, verifiedWd].filter((row) => poolMatchesRoute(row, 'BTS', 'CNY', 20, 50));
+    expect(wdMatches.map((row) => row.pool.id)).toEqual(['1.19.3']);
+    expect(poolRefMatches(verifiedSmall, '1.19.2')).toBe(true);
+    expect(poolRefMatches(verifiedSmall, '1.3.9002')).toBe(true);
+    expect(poolRefMatches(verifiedSmall, '1.19.9')).toBe(false);
   });
 
   it('quotes the deducted withdrawal fee and the amount actually received', () => {
@@ -143,8 +175,9 @@ describe('trade pool create client', () => {
       account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20', withdrawal_fee: 0,
     });
     expect(seen[0]!.url).toBe(`${LP_API_ORIGIN}/api/lp/prepare`);
-    const txid = await submitLpCreate({ transaction: prepared.transaction, signatures: ['cd'.repeat(65)] }, fetchImpl);
-    expect(txid).toBe('ab'.repeat(20));
+    const submitted = await submitLpCreate({ transaction: prepared.transaction, signatures: ['cd'.repeat(65)] }, fetchImpl);
+    expect(submitted.txid).toBe('ab'.repeat(20));
+    expect(submitted.pool).toBeNull();
     expect(JSON.parse(seen[1]!.body!)).toMatchObject({ signatures: ['cd'.repeat(65)] });
     expect(parseLpPrepare({ transaction: prepared.transaction, details: {} }).feeBts).toBeNull();
     expect(parseLpSubmit({ transaction_id: 'ef'.repeat(20) })).toBe('ef'.repeat(20));
@@ -161,6 +194,34 @@ describe('trade pool create client', () => {
     const tx = { operations: [] };
     await signActiveTransaction(provider as never, tx, ['1.2.9']);
     expect(calls[0]).toEqual({ method: 'bts_signActiveTransaction', params: { transaction: tx, signers: ['1.2.9'] } });
+  });
+
+  it('accepts a 10-operation factory create transaction and describes the lock transfer', () => {
+    const fee = { amount: '1', asset_id: '1.3.0' };
+    const operations = [
+      ['transfer', { fee, from: '1.2.9', to: '1.2.8', amount: { amount: '1000', asset_id: '1.3.0' }, extensions: [] }],
+      ['asset_create', { fee, issuer: '1.2.8', symbol: 'POOLSHARE', precision: 5, common_options: { max_supply: '1000000', market_fee_percent: 0, max_market_fee: '0', issuer_permissions: 0, flags: 0, core_exchange_rate: { base: { amount: '1', asset_id: '1.3.0' }, quote: { amount: '1', asset_id: '1.3.0' } }, whitelist_authorities: [], blacklist_authorities: [], whitelist_markets: [], blacklist_markets: [], description: '' }, is_prediction_market: false, extensions: [] }],
+      ['asset_claim_pool', { fee, issuer: '1.2.8', asset_id: '1.3.9001', amount_to_claim: { amount: '1', asset_id: '1.3.0' }, extensions: [] }],
+      ['liquidity_pool_create', { fee, account: '1.2.8', asset_a: '1.3.0', asset_b: '1.3.113', share_asset: '1.3.9001', taker_fee_percent: 20, withdrawal_fee_percent: 0, extensions: [] }],
+      ['liquidity_pool_deposit', { fee, account: '1.2.8', pool: '1.19.88', amount_a: { amount: '100000', asset_id: '1.3.0' }, amount_b: { amount: '2000', asset_id: '1.3.113' }, extensions: [] }],
+      ['transfer', { fee, from: '1.2.9', to: '1.2.8', amount: { amount: '100000', asset_id: '1.3.0' }, extensions: [] }],
+      ['transfer', { fee, from: '1.2.9', to: '1.2.8', amount: { amount: '2000', asset_id: '1.3.113' }, extensions: [] }],
+      ['transfer', { fee, from: '1.2.8', to: '1.2.9', amount: { amount: '10000000', asset_id: '1.3.9001' }, extensions: [] }],
+      ['transfer', { fee, from: '1.2.8', to: '1.2.3', amount: { amount: '1000', asset_id: '1.3.9001' }, extensions: [] }],
+      ['asset_update_issuer', { fee, issuer: '1.2.8', asset_to_update: '1.3.9001', new_issuer: '1.2.3', extensions: [] }],
+    ];
+    const parsed = parseIncomingTransaction({
+      ref_block_num: 1, ref_block_prefix: 2, expiration: '2030-01-01T00:00:00', operations, extensions: [], signatures: [],
+    });
+    expect(parsed.tx.operations).toHaveLength(10);
+    expect(parsed.tx.operations[8]![0]).toBe(0);
+    const desc = describeTransaction(parsed.tx, {
+      accounts: { '1.2.8': 'factory', '1.2.9': 'alice' },
+      assets: { '1.3.0': { symbol: 'BTS', precision: 5 }, '1.3.113': { symbol: 'CNY', precision: 4 }, '1.3.9001': { symbol: 'POOLSHARE', precision: 5 } },
+      myAccounts: ['1.2.9'],
+    });
+    expect(desc.opCount).toBe(10);
+    expect(desc.ops[8]!.summary).toContain('空账户（销毁）');
   });
 });
 
@@ -245,6 +306,14 @@ describe('trade pool UI and wallet method', () => {
     expect(read('apps/trade/src/styles.css')).toContain('white-space: nowrap');
     expect(read('apps/trade/src/styles.css')).toContain('.pool-wd-tag');
     expect(read('apps/trade/src/styles.css')).toContain('.pool-withdraw-high');
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('永久锁定');
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('为防止流动池被撤空，少量份额会永久锁定在空账户');
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('rememberCreatedPool(submitted.pool)');
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('poolHref(assetA, assetB, selectedTier.takerFeePercent, 1, wd)');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('readCreatedPoolRef');
+    expect(read('apps/trade/src/lib/lp-api.ts')).toContain("share_lock_transfer");
+    expect(read('apps/trade/src/lib/lp-api.ts')).toContain('锁定最小流动性');
+    expect(read('apps/trade/src/lib/lp-api.ts')).toContain('amount_too_small');
   });
 
   it('reuses the Swap amount box and shows wallet balances on create', () => {

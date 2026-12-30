@@ -13,7 +13,7 @@ import {
 import { formatPoolFeePercent } from '../../../../src/lib/pool-create';
 import { formatTradeError } from '../lib/errors';
 import { hydratePools, loadPoolsForPair } from '../lib/pool-chain';
-import { poolHref } from '../lib/pool-display';
+import { poolHref, rememberCreatedPool } from '../lib/pool-display';
 import {
   otherFeeHint, otherFeeTiers, poolDepositHref, primaryPool,
   unverifiedPoolsForPairFee, verifiedPoolsForPairFee,
@@ -266,13 +266,15 @@ export function PoolCreate() {
       const signatures = signed.addedSignatures?.length ? [...(tx?.signatures ?? signed.addedSignatures)] : (tx?.signatures ?? []);
       if (!signatures.length) throw new Error(t('钱包没有返回签名', 'The wallet did not return a signature'));
       setPhase('submit');
-      await submitLpCreate({ transaction: tx ?? prepared.transaction, signatures });
+      const submitted = await submitLpCreate({ transaction: tx ?? prepared.transaction, signatures });
       toast({ kind: 'ok', text: t('流动池已创建。', 'Pool created.'), link: undefined });
       markJustCreated();
+      rememberCreatedPool(submitted.pool);
       m.refresh();
       void w.refresh();
       if (assetA && assetB && selectedTier) {
-        location.hash = `${poolHref(assetA, assetB, selectedTier.takerFeePercent)}&created=1`;
+        const wd = withdrawalFee < 0 ? 0 : withdrawalFee;
+        location.hash = `${poolHref(assetA, assetB, selectedTier.takerFeePercent, 1, wd)}&created=1`;
       } else {
         location.hash = '#/pools/positions';
       }
@@ -478,7 +480,13 @@ export function PoolCreate() {
             {summary.transferFeeBts ? <><dt>{t('转账手续费', 'Transfer fee')}</dt><dd>{formatLpFeeBts(summary.transferFeeBts)} BTS</dd></> : null}
             {summary.totalPayBts ? <><dt>{t('需准备 BTS 合计', 'BTS to prepare')}</dt><dd data-testid="pool-create-total">{formatLpFeeBts(summary.totalPayBts)} BTS</dd></> : null}
             {summary.shareAmountText ? <><dt>{t('将获得', 'You will receive')}</dt><dd data-testid="pool-create-shares">{summary.shareAmountText} {t('流动池份额', 'pool shares')}</dd></> : null}
+            {summary.lockedSharesText ? <><dt>{t('永久锁定', 'Permanently locked')}</dt><dd data-testid="pool-create-locked">{summary.lockedSharesText} {t('流动池份额', 'pool shares')}</dd></> : null}
           </dl>
+          {summary.lockedSharesText ? (
+            <p className="muted small" data-testid="pool-create-locked-note">
+              {t('为防止流动池被撤空，少量份额会永久锁定在空账户', 'A small amount of shares is permanently locked in the null account so the pool cannot be emptied.')}
+            </p>
+          ) : null}
           {summary.feeItems.length ? (
             <details className="pool-create-fee-breakdown" data-testid="pool-create-fee-items">
               <summary>{t('建池费明细', 'Creation fee breakdown')}</summary>

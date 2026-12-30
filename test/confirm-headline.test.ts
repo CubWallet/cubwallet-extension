@@ -57,6 +57,23 @@ describe('confirm headlines: specific wording', () => {
     expect(v.from?.name).toBe('alice');
   });
 
+  it('describes a transfer to the null account as a burn lock', () => {
+    const burn = normalizeOperations([['transfer', {
+      fee: { amount: 0, asset_id: '1.3.0' }, from: '1.2.5', to: '1.2.3',
+      amount: { amount: '1000', asset_id: '1.3.1000' }, extensions: [],
+    }]])[0] as Operation;
+    const v = confirmVisual(burn, r);
+    expect(v.headlineZh).toBe('转账 1,000 TESTCOIN 给 空账户（销毁）');
+    expect(v.headlineEn).toBe('Send 1,000 TESTCOIN to 空账户（销毁）');
+    expect(v.to?.name).toBe('空账户（销毁）');
+    const desc = describeTransaction({
+      ref_block_num: 1, ref_block_prefix: 2, expiration: '2030-01-01T00:00:00',
+      operations: [burn], extensions: [],
+    }, r);
+    expect(desc.ops[0]!.summary).toContain('空账户（销毁）');
+    expect(desc.ops[0]!.warnings.join()).not.toContain('收款账户名无法解析');
+  });
+
   it('liquidity_pool_exchange', () => {
     const v = confirmVisual(op('liquidity_pool_exchange'), r);
     expect(v.headlineZh).toBe('用 1 BTS 换 约 0.0001 CNY');
