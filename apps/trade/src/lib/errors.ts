@@ -109,6 +109,9 @@ export function formatTradeError(e: unknown, t: Translate): string {
   if (has(blob, /建池服务暂不可用|Pool creation is unavailable/i)) {
     return t('建池服务暂不可用', 'Pool creation is unavailable right now');
   }
+  if (has(blob, /该流动池已存在|This liquidity pool already exists/i)) {
+    return t('该流动池已存在', 'This liquidity pool already exists');
+  }
   if (has(blob, /不支持的方法: bts_signActiveTransaction|Unsupported method: bts_signActiveTransaction/i)) {
     return t('请更新小熊钱包后再创建流动池。', 'Update CubWallet before creating a pool.');
   }

@@ -1,13 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { parseAmount } from '../../../../src/lib/amount';
-import { useT } from '../lib/i18n';
+import { useLang, useT } from '../lib/i18n';
 import { useMarket, type ChainAsset } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import {
   fetchLpConfig, formatLpFeeBts, lpUnavailableMessage, prepareLpCreate, submitLpCreate,
+  duplicatePoolPayload,
   type LpConfig, type LpPrepareResult,
 } from '../lib/lp-api';
 import { formatTradeError } from '../lib/errors';
+import { hydratePools, loadPoolsForPair } from '../lib/pool-chain';
+import {
+  otherFeeHint, otherFeeTiers, poolDepositHref, primaryPool,
+  unverifiedPoolsForPairFee, verifiedPoolsForPairFee,
+} from '../lib/pool-exist';
+import type { PoolView } from '../lib/pool-display';
 import { ConnectButton } from '../components/Header';
 import { TokenIcon, useToast } from '../components/ui';
 import { TokenPicker } from '../components/TokenPicker';
@@ -15,6 +22,7 @@ import { type PickerAsset } from '../lib/swap-picker';
 
 export function PoolCreate() {
   const t = useT();
+  const { lang } = useLang();
   const m = useMarket();
   const w = useWallet();
   const toast = useToast();
@@ -29,6 +37,9 @@ export function PoolCreate() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [prepared, setPrepared] = useState<LpPrepareResult | null>(null);
+  const [pairPools, setPairPools] = useState<PoolView[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [prepareExists, setPrepareExists] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -48,7 +59,37 @@ export function PoolCreate() {
     });
   }, [m.loadAssets]);
 
-  useEffect(() => { setPrepared(null); }, [assetA?.id, assetB?.id, tier, amountA, amountB]);
+  useEffect(() => { setPrepared(null); setPrepareExists(false); }, [assetA?.id, assetB?.id, tier, amountA, amountB]);
+
+  const selectedTier = cfg?.feeTiers.find((x) => x.id === tier) ?? null;
+
+  useEffect(() => {
+    if (!assetA || !assetB || assetA.id === assetB.id || !selectedTier) {
+      setPairPools([]);
+      setChecking(false);
+      return;
+    }
+    let alive = true;
+    setChecking(true);
+    const known = new Map([...m.assets.values()].map((a) => [a.id, { id: a.id, symbol: a.symbol, precision: a.precision }]));
+    const cached = m.pools.filter((p) => (p.asset_a === assetA.id && p.asset_b === assetB.id) || (p.asset_a === assetB.id && p.asset_b === assetA.id));
+    void (async () => {
+      try {
+        if (cached.length) {
+          const local = await hydratePools(cached, known);
+          if (alive) setPairPools(local);
+        }
+        const remote = await loadPoolsForPair(assetA.id, assetB.id);
+        const views = await hydratePools(remote.length ? remote : cached, known);
+        if (alive) setPairPools(views);
+      } catch {
+        if (alive && !cached.length) setPairPools([]);
+      } finally {
+        if (alive) setChecking(false);
+      }
+    })();
+    return () => { alive = false; };
+  }, [assetA?.id, assetB?.id, selectedTier?.takerFeePercent, m.pools, m.assets]);
 
   const pickerAssets: PickerAsset[] = useMemo(() => m.tokens.map((tok) => ({
     id: tok.id, symbol: tok.symbol, name: tok.name, precision: tok.precision,
@@ -60,13 +101,27 @@ export function PoolCreate() {
     return cfg.prices[asset.symbol] ?? cfg.prices[asset.id] ?? (asset.symbol === 'BTS' && m.btsUsd ? m.btsUsd : null);
   };
 
+  const fee = selectedTier?.takerFeePercent;
+  const verifiedSame = assetA && assetB && fee != null ? verifiedPoolsForPairFee(pairPools, assetA.id, assetB.id, fee) : [];
+  const unverifiedSame = assetA && assetB && fee != null ? unverifiedPoolsForPairFee(pairPools, assetA.id, assetB.id, fee) : [];
+  const existing = primaryPool(verifiedSame);
+  const exists = !!existing || prepareExists;
+  const others = assetA && assetB && fee != null ? otherFeeTiers(pairPools, assetA.id, assetB.id, fee) : [];
+  const depositHref = existing ? poolDepositHref(existing, verifiedSame) : null;
+
   const fail = (e: unknown) => {
+    const raw = `${formatTradeError(e, t)} ${String((e as Error).message ?? '')}`;
+    if (duplicatePoolPayload(e) || duplicatePoolPayload(raw) || /该流动池已存在|This liquidity pool already exists/.test(raw)) {
+      setPrepareExists(true);
+      setErr(t('该流动池已存在', 'This liquidity pool already exists'));
+      return;
+    }
     const msg = formatTradeError(e, t);
     setErr(/建池服务暂不可用|Pool creation is unavailable/i.test(msg + String((e as Error).message ?? '')) ? lpUnavailableMessage(t) : msg);
   };
 
   const prepare = async () => {
-    if (!w.account || !assetA || !assetB || !cfg) return;
+    if (!w.account || !assetA || !assetB || !cfg || exists) return;
     setErr('');
     setBusy(true);
     setPrepared(null);
@@ -89,7 +144,7 @@ export function PoolCreate() {
   };
 
   const confirm = async () => {
-    if (!prepared) return;
+    if (!prepared || exists) return;
     setErr('');
     setBusy(true);
     try {
@@ -119,30 +174,56 @@ export function PoolCreate() {
 
   const estimate = cfg.createFeeBts ? formatLpFeeBts(cfg.createFeeBts) : null;
   const actualFee = prepared?.feeBts ? formatLpFeeBts(prepared.feeBts) : null;
+  const locale = lang === 'en' ? 'en' : 'zh';
   return (
     <div className="swap-card pool-create-card" data-testid="pool-create">
       <div className="swap-card-head"><h1>{t('创建池子', 'Create pool')}</h1></div>
-      <div className="pool-form">
+      <div className="pool-pair-pick">
         <button type="button" className="ab-asset" data-testid="pool-create-a" onClick={() => setPicker('A')}>
           {assetA ? <><TokenIcon id={assetA.id} symbol={assetA.symbol} size={22} />{assetA.symbol}</> : t('选择资产 A', 'Choose asset A')}
         </button>
         <button type="button" className="ab-asset" data-testid="pool-create-b" onClick={() => setPicker('B')}>
           {assetB ? <><TokenIcon id={assetB.id} symbol={assetB.symbol} size={22} />{assetB.symbol}</> : t('选择资产 B', 'Choose asset B')}
         </button>
-        <label>{t('费率档位', 'Fee tier')}
-          <select value={tier} onChange={(e) => setTier(e.target.value)} data-testid="pool-create-tier">
+      </div>
+      <div className="pool-form">
+        <div>
+          <div className="muted small">{t('费率档位', 'Fee tier')}</div>
+          <div className="pool-tier-row" data-testid="pool-create-tier">
+            {cfg.feeTiers.map((x) => (
+              <button key={x.id} type="button" className={tier === x.id ? 'on' : ''} onClick={() => setTier(x.id)}>{x.label}</button>
+            ))}
+          </div>
+          <select className="pool-tier-select" value={tier} onChange={(e) => setTier(e.target.value)} aria-label={t('费率档位', 'Fee tier')}>
             {cfg.feeTiers.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </select>
-        </label>
-        <label>{assetA?.symbol ?? t('数量 A', 'Amount A')}
+        </div>
+        <label className="pool-amount-box">{assetA?.symbol ?? t('数量 A', 'Amount A')}
           <input inputMode="decimal" value={amountA} onChange={(e) => setAmountA(e.target.value.replace(/[^\d.]/g, ''))} data-testid="pool-create-amount-a" />
           {amountA && priceOf(assetA) != null ? <span className="muted small">{t('价格', 'Price')} {priceOf(assetA)}</span> : null}
         </label>
-        <label>{assetB?.symbol ?? t('数量 B', 'Amount B')}
+        <label className="pool-amount-box">{assetB?.symbol ?? t('数量 B', 'Amount B')}
           <input inputMode="decimal" value={amountB} onChange={(e) => setAmountB(e.target.value.replace(/[^\d.]/g, ''))} data-testid="pool-create-amount-b" />
           {amountB && priceOf(assetB) != null ? <span className="muted small">{t('价格', 'Price')} {priceOf(assetB)}</span> : null}
         </label>
       </div>
+      {checking ? <p className="muted small" data-testid="pool-create-checking">{t('正在检查链上是否已有该流动池…', 'Checking the chain for an existing pool…')}</p> : null}
+      {exists ? (
+        <div className="warn-box pool-exists" data-testid="pool-create-exists">
+          <b>{t('该流动池已存在', 'This liquidity pool already exists')}</b>
+          {depositHref ? <a className="btn" href={depositHref} data-testid="pool-create-deposit">{t('去注资', 'Deposit')}</a> : null}
+        </div>
+      ) : null}
+      {!exists && unverifiedSame.length ? (
+        <div className="warn-box" data-testid="pool-create-unverified-similar">{t('已有未核实的同类池子，建议创建已核实版本', 'An unverified pool already exists for this pair and fee. Creating a verified pool is recommended.')}</div>
+      ) : null}
+      {others.length ? (
+        <div className="pool-other-fees" data-testid="pool-create-other-fees">
+          {others.map((item) => (
+            <a key={item.fee} href={item.href}>{otherFeeHint(item, locale)}</a>
+          ))}
+        </div>
+      ) : null}
       {prepared ? (
         <div className="pool-create-details" data-testid="pool-create-details">
           {actualFee ? <p data-testid="pool-create-actual-fee">{t(`实际建池费 ${actualFee} BTS`, `Actual pool creation fee: ${actualFee} BTS`)}</p> : null}
@@ -171,12 +252,13 @@ export function PoolCreate() {
             : t('建池费按链上实际手续费收取', 'The pool creation fee is charged at the actual on-chain fee.')}
         </p>
       )}
-      {err ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
+      {err && err !== t('该流动池已存在', 'This liquidity pool already exists') ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
+      {exists && err ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
       {!w.account ? <ConnectButton big /> : (
         <button
           type="button"
           className="connect big"
-          disabled={busy || w.signBlocked || !assetA || !assetB || !amountA || !amountB}
+          disabled={busy || checking || exists || w.signBlocked || !assetA || !assetB || !amountA || !amountB}
           onClick={() => void (prepared ? confirm() : prepare())}
           data-testid="pool-create-submit"
         >

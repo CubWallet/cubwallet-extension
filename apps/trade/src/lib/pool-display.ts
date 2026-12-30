@@ -4,6 +4,7 @@
  */
 import { formatAmount, plainAmount } from '../../../../src/lib/amount';
 import { formatPoolFeePercent } from '../../../../src/lib/pool-create';
+import type { PoolVerifyResult } from '../../../../src/lib/pool-verify';
 import { quoteWithdraw, type PoolObject } from '../../../../src/lib/swap';
 
 export interface PoolAssetView {
@@ -19,6 +20,7 @@ export interface PoolView {
   sharePrecision: number;
   shareSupply: bigint;
   maxSupply: bigint;
+  verify: PoolVerifyResult;
 }
 
 const OBJECT_ID = /\b1\.(?:2|3|19)\.\d+\b/;

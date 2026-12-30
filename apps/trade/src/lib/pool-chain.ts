@@ -1,15 +1,14 @@
-/** Read native pool state for the trade site. Object ids stay in memory and are not rendered. */
+/** Read native pool state for the trade site. Object ids and share symbols stay in memory and are not rendered. */
 import { chain } from './chain';
+import { verifyPool, type PoolVerifyAsset } from '../../../../src/lib/pool-verify';
 import type { PoolObject } from '../../../../src/lib/swap';
 import type { PoolAssetView, PoolView } from './pool-display';
+import { mergePoolObjects } from './pool-exist';
 
-interface AssetObj {
-  id: string;
-  symbol: string;
+interface AssetObj extends PoolVerifyAsset {
   precision: number;
   dynamic_asset_data_id?: string;
-  issuer?: string;
-  options?: { max_supply?: string | number };
+  options?: PoolVerifyAsset['options'] & { max_supply?: string | number };
 }
 
 async function assetsById(ids: string[]): Promise<Map<string, AssetObj>> {
@@ -23,7 +22,10 @@ async function assetsById(ids: string[]): Promise<Map<string, AssetObj>> {
   return out;
 }
 
-function asPool(raw: Record<string, unknown> | PoolObject): PoolObject {
+export function asPool(raw: Record<string, unknown> | PoolObject): PoolObject {
+  const statistics = raw && typeof raw === 'object' && 'statistics' in raw && raw.statistics && typeof raw.statistics === 'object'
+    ? raw.statistics as Record<string, unknown>
+    : undefined;
   return {
     id: String(raw.id),
     asset_a: String(raw.asset_a),
@@ -34,6 +36,7 @@ function asPool(raw: Record<string, unknown> | PoolObject): PoolObject {
     taker_fee_percent: Number(raw.taker_fee_percent ?? 0),
     withdrawal_fee_percent: Number(raw.withdrawal_fee_percent ?? 0),
     virtual_value: String(raw.virtual_value ?? 0),
+    ...(statistics ? { statistics } : {}),
   };
 }
 
@@ -61,6 +64,13 @@ function assetView(id: string, assets: Map<string, AssetObj>, fallback?: PoolAss
   return { id, symbol: '—', precision: 5 };
 }
 
+function verifyAsset(id: string, assets: Map<string, AssetObj>, fallback?: PoolAssetView): PoolVerifyAsset | null {
+  const a = assets.get(id);
+  if (a) return a;
+  if (fallback) return { id: fallback.id, symbol: fallback.symbol };
+  return null;
+}
+
 export async function hydratePools(pools: PoolObject[], known: Map<string, PoolAssetView> = new Map()): Promise<PoolView[]> {
   if (!pools.length) return [];
   const ids = pools.flatMap((p) => [p.asset_a, p.asset_b, p.share_asset]);
@@ -68,13 +78,21 @@ export async function hydratePools(pools: PoolObject[], known: Map<string, PoolA
   const shares = await suppliesOf(pools.map((p) => p.share_asset), assets);
   return pools.map((pool) => {
     const share = shares.get(pool.share_asset);
+    const assetA = assetView(pool.asset_a, assets, known.get(pool.asset_a));
+    const assetB = assetView(pool.asset_b, assets, known.get(pool.asset_b));
     return {
       pool,
-      assetA: assetView(pool.asset_a, assets, known.get(pool.asset_a)),
-      assetB: assetView(pool.asset_b, assets, known.get(pool.asset_b)),
+      assetA,
+      assetB,
       sharePrecision: share?.precision ?? 8,
       shareSupply: share?.supply ?? 0n,
       maxSupply: share?.max ?? 0n,
+      verify: verifyPool({
+        withdrawalFeePercent: pool.withdrawal_fee_percent,
+        share: verifyAsset(pool.share_asset, assets),
+        assetA: verifyAsset(pool.asset_a, assets, assetA),
+        assetB: verifyAsset(pool.asset_b, assets, assetB),
+      }),
     };
   });
 }
@@ -82,7 +100,7 @@ export async function hydratePools(pools: PoolObject[], known: Map<string, PoolA
 export async function loadHeldPoolViews(shareBalances: { asset_id: string; amount: bigint }[]): Promise<Array<PoolView & { shares: bigint }>> {
   const held = shareBalances.filter((b) => b.amount > 0n);
   if (!held.length) return [];
-  const raw = await chain.db<Array<Record<string, unknown> | null>>('get_liquidity_pools_by_share_asset', held.map((b) => b.asset_id), false).catch(() => [] as Array<Record<string, unknown> | null>);
+  const raw = await chain.db<Array<Record<string, unknown> | null>>('get_liquidity_pools_by_share_asset', held.map((b) => b.asset_id), true).catch(() => [] as Array<Record<string, unknown> | null>);
   const pools = (raw || []).filter((p): p is Record<string, unknown> => !!p?.id).map(asPool);
   const views = await hydratePools(pools);
   const amountOf = new Map(held.map((b) => [b.asset_id, b.amount]));
@@ -90,8 +108,18 @@ export async function loadHeldPoolViews(shareBalances: { asset_id: string; amoun
 }
 
 export async function refreshPool(poolId: string): Promise<PoolView | null> {
-  const [raw] = await chain.db<Array<Record<string, unknown> | null>>('get_liquidity_pools', [poolId], false, false);
+  const [raw] = await chain.db<Array<Record<string, unknown> | null>>('get_liquidity_pools', [poolId], true);
   if (!raw) return null;
   const [view] = await hydratePools([asPool(raw)]);
   return view ?? null;
+}
+
+/** Pools for one pair, either asset order, including pools created by anyone. */
+export async function loadPoolsForPair(assetA: string, assetB: string): Promise<PoolObject[]> {
+  const load = async (a: string, b: string) => {
+    const rows = await chain.db<Array<Record<string, unknown> | null>>('get_liquidity_pools_by_both_assets', a, b, 101, null, true).catch(() => [] as Array<Record<string, unknown> | null>);
+    return (rows || []).filter((p): p is Record<string, unknown> => !!p?.id).map(asPool);
+  };
+  const [ab, ba] = await Promise.all([load(assetA, assetB), load(assetB, assetA)]);
+  return mergePoolObjects([ab, ba]);
 }

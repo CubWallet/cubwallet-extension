@@ -8,6 +8,8 @@ import { biError } from '../../../../src/lib/amount';
 export const LP_API_ORIGIN = 'https://p2p.bitface.date';
 export const LP_UNAVAILABLE_ZH = '建池服务暂不可用';
 export const LP_UNAVAILABLE_EN = 'Pool creation is unavailable right now';
+export const LP_POOL_EXISTS_ZH = '该流动池已存在';
+export const LP_POOL_EXISTS_EN = 'This liquidity pool already exists';
 const LP_TIMEOUT_MS = 12_000;
 
 export interface LpFeeTier {
@@ -65,6 +67,15 @@ function unavailable(): Error {
   return biError(LP_UNAVAILABLE_ZH, LP_UNAVAILABLE_EN);
 }
 
+function duplicatePool(): Error {
+  return biError(LP_POOL_EXISTS_ZH, LP_POOL_EXISTS_EN);
+}
+
+export function duplicatePoolPayload(raw: unknown): boolean {
+  const text = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
+  return /该流动池已存在|流动池已存在|pool already exists|already exists.*pool|duplicate pool|pool.*duplicate/i.test(text);
+}
+
 function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 }
@@ -118,7 +129,7 @@ function parseTier(raw: unknown, index: number): LpFeeTier | null {
 const INTERNAL_ID = /\b1\.(?:2|3|19)\.\d+\b/;
 
 function hidesInternal(text: string): boolean {
-  return INTERNAL_ID.test(text) || /CUBLP/i.test(text);
+  return INTERNAL_ID.test(text) || /LPTOKEN|CUBLP/i.test(text);
 }
 
 export function parseBtsAmount(raw: unknown): string | null {
@@ -261,7 +272,9 @@ async function lpRequest(path: string, init: { method: 'GET' | 'POST'; body?: un
       signal: ctrl?.signal,
     });
     const data = await res.json().catch(() => ({}));
+    if (path === '/api/lp/prepare' && duplicatePoolPayload(data)) throw duplicatePool();
     if (!res.ok) throw unavailable();
+    if (path === '/api/lp/prepare' && duplicatePoolPayload(data) && !asRecord(data)?.transaction) throw duplicatePool();
     return data;
   } catch (e) {
     if (e && typeof e === 'object' && 'en' in e) throw e;

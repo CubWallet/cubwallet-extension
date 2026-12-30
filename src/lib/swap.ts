@@ -25,6 +25,8 @@ export interface PoolObject {
   taker_fee_percent: number;
   withdrawal_fee_percent: number;
   virtual_value: string | number;
+  /** Present when the node was asked for pool statistics. */
+  statistics?: Record<string, unknown>;
 }
 export interface Quote {
   poolId: string;

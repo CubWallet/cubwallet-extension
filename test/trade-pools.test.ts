@@ -57,7 +57,7 @@ describe('trade pool routes and labels', () => {
     expect(redeem.b).toBeGreaterThan(0n);
     const line = `${poolTitle(bts, cny, 20)} 50 · ${sharePercent(50n, 100n)}`;
     expect(textHidesInternalIds(line)).toBe(true);
-    expect(line).not.toMatch(/CUBLP|share_asset/i);
+    expect(line).not.toMatch(/LPTOKEN|CUBLP|share_asset/i);
   });
 });
 
@@ -167,14 +167,26 @@ describe('trade pool UI and wallet method', () => {
   it('does not render share symbols or object ids in pool pages', () => {
     for (const file of ['apps/trade/src/pages/Pools.tsx', 'apps/trade/src/pages/PoolDetail.tsx', 'apps/trade/src/pages/PoolCreate.tsx']) {
       const src = read(file);
-      expect(src).not.toMatch(/CUBLP/);
+      expect(src).not.toMatch(/LPTOKEN|CUBLP/);
       expect(src).not.toMatch(/share\.symbol/);
       expect(src).not.toMatch(/1\.19\./);
       expect(src).not.toMatch(/data-testid="pool-title">\{[^}]*id/);
     }
     expect(read('apps/trade/src/components/Header.tsx')).toContain("t('流动池', 'Pools')");
     expect(read('apps/trade/src/pages/Pools.tsx')).toContain('setRows((cur) => (cur.length ? [] : cur))');
+    expect(read('apps/trade/src/pages/Pools.tsx')).toContain('显示未核实池子');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('我已知晓该未核实池子的风险');
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('该流动池已存在');
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('去注资');
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('已有未核实的同类池子，建议创建已核实版本');
     expect(read('apps/trade/src/styles.css')).toContain('white-space: nowrap');
+  });
+
+  it('maps a prepare duplicate error to the same exists message', async () => {
+    const { prepareLpCreate } = await import('../apps/trade/src/lib/lp-api');
+    await expect(prepareLpCreate({
+      account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '1', amount_b: '1', fee_tier: 't20',
+    }, async () => ({ ok: false, status: 409, json: async () => ({ error: 'pool already exists' }) }))).rejects.toThrow('该流动池已存在');
   });
 
   it('adds an active-only sign method that never broadcasts', () => {
