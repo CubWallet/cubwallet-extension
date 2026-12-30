@@ -47,7 +47,10 @@ export function primaryPool(rows: PoolView[]): PoolView | null {
 export function poolDepositHref(view: PoolView, siblings: PoolView[] = [view]): string {
   const ordered = sortPoolsForRoute(siblings);
   const index = Math.max(1, ordered.findIndex((row) => row.pool.id === view.pool.id) + 1);
-  return poolHref(view.assetA, view.assetB, view.pool.taker_fee_percent, index);
+  return poolHref(
+    view.assetA, view.assetB, view.pool.taker_fee_percent, index,
+    view.pool.withdrawal_fee_percent > 0 ? view.pool.withdrawal_fee_percent : undefined,
+  );
 }
 
 export interface OtherFeeTier {

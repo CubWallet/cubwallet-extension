@@ -6,6 +6,7 @@
 import { formatAmount } from './amount';
 import { OPS_BY_ID, Operation, Transaction } from './ops';
 import type { Resolved } from './describe';
+import { NULL_ACCOUNT_ID } from './account-control';
 
 export interface ConfirmAssetAmt {
   assetId: string;
@@ -41,6 +42,9 @@ export function isDangerWarning(w: string): boolean {
 
 function party(r: Resolved, id: unknown): ConfirmParty {
   const s = String(id ?? '');
+  if (s === NULL_ACCOUNT_ID) {
+    return { id: s, name: r.lang === 'en' ? 'null account (burn)' : '空账户（销毁）' };
+  }
   return { id: s, name: r.accounts[s] || s };
 }
 

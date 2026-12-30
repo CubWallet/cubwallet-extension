@@ -47,12 +47,26 @@ export function poolTitle(assetA: PoolAssetView, assetB: PoolAssetView, takerFee
   return `${left.symbol} / ${right.symbol} · ${poolFeeText(takerFeePercent)}`;
 }
 
-export function poolHref(assetA: PoolAssetView, assetB: PoolAssetView, takerFeePercent: number, index = 1): string {
+export function poolHref(
+  assetA: PoolAssetView,
+  assetB: PoolAssetView,
+  takerFeePercent: number,
+  index = 1,
+  withdrawalFeePercent?: number | null,
+): string {
   const [left, right] = displayPair(assetA, assetB);
   const q = new URLSearchParams();
   q.set('fee', feeQuery(takerFeePercent));
+  if (withdrawalFeePercent != null && Number.isInteger(withdrawalFeePercent) && withdrawalFeePercent >= 0) {
+    q.set('wd', feeQuery(withdrawalFeePercent));
+  }
   if (index > 1) q.set('n', String(index));
   return `#/pool/${encodeURIComponent(left.symbol)}/${encodeURIComponent(right.symbol)}?${q.toString()}`;
+}
+
+/** List and position links include `wd` only when the pool charges a withdrawal fee. */
+export function poolListWithdrawalQuery(withdrawalFeePercent: number): number | undefined {
+  return Number.isInteger(withdrawalFeePercent) && withdrawalFeePercent > 0 ? withdrawalFeePercent : undefined;
 }
 
 export function feeQuery(takerFeePercent: number): string {
@@ -111,19 +125,47 @@ export function poolMatchesRoute(
   left: string,
   right: string,
   fee: number,
+  withdrawalFee?: number | null,
 ): boolean {
   if (view.pool.taker_fee_percent !== fee) return false;
+  if (withdrawalFee != null && view.pool.withdrawal_fee_percent !== withdrawalFee) return false;
   const symbols = new Set([view.assetA.symbol, view.assetB.symbol]);
   return symbols.has(left) && symbols.has(right) && left !== right;
 }
 
-export function sortPoolsForRoute<T extends { pool: PoolObject }>(rows: T[]): T[] {
+export function sortPoolsForRoute<T extends { pool: PoolObject; verify?: { verified?: boolean } }>(rows: T[]): T[] {
   return [...rows].sort((x, y) => {
+    const vx = x.verify?.verified ? 1 : 0;
+    const vy = y.verify?.verified ? 1 : 0;
+    if (vx !== vy) return vy - vx;
     const tx = BigInt(x.pool.balance_a || 0) + BigInt(x.pool.balance_b || 0);
     const ty = BigInt(y.pool.balance_a || 0) + BigInt(y.pool.balance_b || 0);
     if (tx === ty) return x.pool.id < y.pool.id ? -1 : 1;
     return tx > ty ? -1 : 1;
   });
+}
+
+export function poolRefMatches(view: { pool: PoolObject }, ref: string | null | undefined): boolean {
+  if (!ref) return false;
+  return view.pool.id === ref || view.pool.share_asset === ref;
+}
+
+export const CREATED_POOL_STORAGE_KEY = 'lp-created-pool';
+
+export function rememberCreatedPool(ref: string | null | undefined): void {
+  try {
+    if (ref) sessionStorage.setItem(CREATED_POOL_STORAGE_KEY, ref);
+    else sessionStorage.removeItem(CREATED_POOL_STORAGE_KEY);
+  } catch { /* ignore */ }
+}
+
+export function readCreatedPoolRef(): string | null {
+  try {
+    const raw = sessionStorage.getItem(CREATED_POOL_STORAGE_KEY);
+    return raw && /^1\.(?:3|19)\.\d+$/.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
 }
 
 export function tvlBtsOf(pool: PoolObject, assetA: PoolAssetView, assetB: PoolAssetView, priceBts: (id: string, symbol: string) => number | null): number | null {

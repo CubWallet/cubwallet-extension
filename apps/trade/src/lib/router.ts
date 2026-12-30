@@ -9,7 +9,7 @@ export type Route =
   | { page: 'portfolio' }
   | { page: 'perps' }
   | { page: 'pools'; tab?: PoolTab }
-  | { page: 'pool'; left: string; right: string; fee: string; index: number; created?: boolean };
+  | { page: 'pool'; left: string; right: string; fee: string; index: number; wd?: string; created?: boolean };
 
 function swapParams(q: URLSearchParams): { pay?: string; recv?: string } {
   return { pay: q.get('pay')?.toUpperCase() || undefined, recv: q.get('recv')?.toUpperCase() || undefined };
@@ -32,7 +32,13 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === 'pool' && parts[1] && parts[2]) {
     const n = Number(q.get('n') || '1');
     const created = q.get('created') === '1';
-    return { page: 'pool', left: parts[1].toUpperCase(), right: parts[2].toUpperCase(), fee: q.get('fee') || '0.2', index: Number.isInteger(n) && n > 0 ? n : 1, ...(created ? { created: true } : {}) };
+    const wd = q.get('wd');
+    return {
+      page: 'pool', left: parts[1].toUpperCase(), right: parts[2].toUpperCase(), fee: q.get('fee') || '0.2',
+      index: Number.isInteger(n) && n > 0 ? n : 1,
+      ...(wd ? { wd } : {}),
+      ...(created ? { created: true } : {}),
+    };
   }
   return { page: 'discover' };
 }
@@ -67,6 +73,7 @@ export const href = (r: Route): string => {
   if (r.page === 'pool') {
     const q = new URLSearchParams();
     q.set('fee', r.fee);
+    if (r.wd) q.set('wd', r.wd);
     if (r.index > 1) q.set('n', String(r.index));
     if (r.created) q.set('created', '1');
     return `#/pool/${encodeURIComponent(r.left)}/${encodeURIComponent(r.right)}?${q.toString()}`;

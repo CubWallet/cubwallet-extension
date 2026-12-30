@@ -7,7 +7,8 @@ import { useMarket } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import { hydratePools } from '../lib/pool-chain';
 import {
-  amountText, displayPair, parseFeeQuery, poolMatchesRoute, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, sortPoolsForRoute,
+  amountText, displayPair, parseFeeQuery, poolHref, poolMatchesRoute, poolRefMatches, poolTitle, poolWithdrawalFeeTag,
+  readCreatedPoolRef, redeemableAmounts, sharePercent, sortPoolsForRoute,
   type PoolView,
 } from '../lib/pool-display';
 import { formatPoolFeePercent } from '../../../../src/lib/pool-create';
@@ -17,13 +18,14 @@ import { formatTradeError } from '../lib/errors';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Skeleton, Tabs, TokenIcon, useToast } from '../components/ui';
 
-export function PoolDetail({ left, right, fee, index, created }: { left: string; right: string; fee: string; index: number; created?: boolean }) {
+export function PoolDetail({ left, right, fee, wd, index, created }: { left: string; right: string; fee: string; wd?: string; index: number; created?: boolean }) {
   const t = useT();
   const { lang } = useLang();
   const m = useMarket();
   const w = useWallet();
   const toast = useToast();
   const feeN = parseFeeQuery(fee);
+  const wdN = wd != null && wd !== '' ? parseFeeQuery(wd) : null;
   const [views, setViews] = useState<PoolView[]>([]);
   const [mode, setMode] = useState<'deposit' | 'withdraw'>('deposit');
   const [aStr, setA] = useState('');
@@ -53,15 +55,18 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
       if (Date.now() - started > 45_000) clearInterval(timer);
     }, 3000);
     return () => clearInterval(timer);
-  }, [created, left, right, fee]);
+  }, [created, left, right, fee, wd]);
 
-  useEffect(() => { setAck(false); }, [left, right, fee, index]);
+  useEffect(() => { setAck(false); }, [left, right, fee, wd, index]);
 
   const matches = useMemo(() => {
     if (feeN == null) return [];
-    return sortPoolsForRoute(views.filter((v) => poolMatchesRoute(v, left, right, feeN)));
-  }, [views, left, right, feeN]);
-  const view = matches[Math.max(0, index - 1)] ?? matches[0] ?? null;
+    if (wd != null && wd !== '' && wdN == null) return [];
+    return sortPoolsForRoute(views.filter((v) => poolMatchesRoute(v, left, right, feeN, wdN)));
+  }, [views, left, right, feeN, wd, wdN]);
+  const createdRef = created ? readCreatedPoolRef() : null;
+  const createdView = createdRef ? views.find((v) => poolRefMatches(v, createdRef)) ?? null : null;
+  const view = (created && index <= 1 && createdView) ? createdView : (matches[Math.max(0, index - 1)] ?? matches[0] ?? null);
   const shares = view ? (w.balances.find((b) => b.asset_id === view.pool.share_asset)?.amount ?? 0n) : 0n;
 
   useEffect(() => {
@@ -238,7 +243,7 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
       {matches.length > 1 ? (
         <div className="pool-siblings" data-testid="pool-siblings">
           {matches.map((row, i) => (
-            <a key={row.pool.id} className={i + 1 === index || (index <= 1 && i === 0) ? 'on' : ''} href={`#/pool/${encodeURIComponent(left)}/${encodeURIComponent(right)}?fee=${encodeURIComponent(fee)}&n=${i + 1}`}>
+            <a key={row.pool.id} className={row.pool.id === view.pool.id ? 'on' : ''} href={poolHref(row.assetA, row.assetB, row.pool.taker_fee_percent, i + 1, wdN)}>
               {t('池子', 'Pool')} {i + 1}{row.verify.verified ? '' : ` · ${t('未核实', 'Unverified')}`}
             </a>
           ))}
