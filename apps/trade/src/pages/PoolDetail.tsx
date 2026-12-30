@@ -5,7 +5,8 @@ import { poolRiskText } from '../../../../src/lib/pool-verify';
 import { useLang, useT } from '../lib/i18n';
 import { useMarket } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
-import { hydratePools } from '../lib/pool-chain';
+import { cachedPoolViews, hydratePools, invalidateHydratedPools, peekHydratedPools } from '../lib/pool-chain';
+import { poolDetailPhase } from '../lib/pool-load';
 import {
   amountText, displayPair, parseFeeQuery, poolHref, poolMatchesRoute, poolRefMatches, poolTitle, poolWithdrawalFeeTag,
   readCreatedPoolRef, redeemableAmounts, sharePercent, sortPoolsForRoute,
@@ -26,7 +27,10 @@ export function PoolDetail({ left, right, fee, wd, index, created }: { left: str
   const toast = useToast();
   const feeN = parseFeeQuery(fee);
   const wdN = wd != null && wd !== '' ? parseFeeQuery(wd) : null;
-  const [views, setViews] = useState<PoolView[]>([]);
+  const [views, setViews] = useState<PoolView[]>(() => initialPoolViews(m.pools));
+  const [hydrateDone, setHydrateDone] = useState(() => poolHydrateReady(m.ready, m.pools));
+  const [hydrateError, setHydrateError] = useState(false);
+  const [hydrateTick, setHydrateTick] = useState(0);
   const [mode, setMode] = useState<'deposit' | 'withdraw'>('deposit');
   const [aStr, setA] = useState('');
   const [bStr, setB] = useState('');
@@ -39,9 +43,41 @@ export function PoolDetail({ left, right, fee, wd, index, created }: { left: str
   useEffect(() => {
     let alive = true;
     const known = new Map([...m.assets.values()].map((a) => [a.id, { id: a.id, symbol: a.symbol, precision: a.precision }]));
-    void hydratePools(m.pools, known).then((list) => { if (alive) setViews(list); });
+    if (!m.pools.length) {
+      const partial = cachedPoolViews();
+      if (partial.length) setViews((cur) => (cur.length ? cur : partial));
+      if (m.ready) {
+        setViews([]);
+        setHydrateDone(true);
+        setHydrateError(false);
+      }
+      return () => { alive = false; };
+    }
+    const cached = peekHydratedPools(m.pools);
+    if (cached) {
+      setViews(cached);
+      if (m.ready) {
+        setHydrateDone(true);
+        setHydrateError(false);
+      }
+    } else {
+      const partial = cachedPoolViews();
+      if (partial.length) setViews((cur) => (cur.length ? cur : partial));
+      if (m.ready) setHydrateDone(false);
+    }
+    if (!m.ready) return () => { alive = false; };
+    void hydratePools(m.pools, known).then((list) => {
+      if (!alive) return;
+      setViews(list);
+      setHydrateDone(true);
+      setHydrateError(false);
+    }, () => {
+      if (!alive) return;
+      setHydrateError(true);
+      setHydrateDone(true);
+    });
     return () => { alive = false; };
-  }, [m.pools, m.assets]);
+  }, [m.pools, m.assets, m.ready, hydrateTick]);
 
   useEffect(() => {
     if (!created) { setSyncing(false); return; }
@@ -143,35 +179,46 @@ export function PoolDetail({ left, right, fee, wd, index, created }: { left: str
     } finally { setBusy(false); }
   };
 
-  if (!m.ready && !view && !created) {
-    return (
-      <div className="page pools-page" data-testid="pool-detail-skeleton" aria-busy="true">
-        <Skeleton w={88} h={12} />
-        <div className="pool-detail-head">
-          <Skeleton w={36} h={36} />
-          <div className="grow">
-            <Skeleton w="46%" h={22} />
-            <div className="pool-skel-gap"><Skeleton w="30%" h={12} /></div>
-          </div>
-        </div>
-        <div className="pool-stats">
-          {[0, 1, 2, 3].map((i) => <div key={i} className="pool-stat"><Skeleton w="40%" h={10} /><Skeleton w="55%" h={18} /></div>)}
-        </div>
-        <div className="pool-detail-grid">
-          <Panel><Skeleton w="70%" h={14} /><div className="pool-skel-gap"><Skeleton w="55%" h={14} /></div></Panel>
-          <Panel><Skeleton w="100%" h={36} /><div className="pool-skel-gap"><Skeleton w="100%" h={72} /></div></Panel>
-        </div>
-      </div>
-    );
+  const phase = poolDetailPhase({
+    hasView: !!view,
+    created: !!created,
+    syncing,
+    marketReady: m.ready,
+    marketError: !!m.error,
+    hydrateDone,
+    hydrateError,
+  });
+  const retryLoad = () => {
+    invalidateHydratedPools();
+    setHydrateError(false);
+    setHydrateDone(false);
+    setHydrateTick((n) => n + 1);
+    m.refresh();
+  };
+
+  if (phase === 'loading') {
+    return <PoolDetailSkeleton />;
   }
-  if (!view && (created || syncing)) {
+  if (phase === 'syncing') {
     return (
       <div className="page" data-testid="pool-created-syncing">
         <div className="empty-state"><Icon name="info" size={28} /><p>{t('刚创建，数据同步中', 'Just created. Data is syncing.')}</p><a href="#/pools/positions">{t('查看我的仓位', 'View my positions')}</a></div>
       </div>
     );
   }
-  if (!view) {
+  if (phase === 'error') {
+    return (
+      <div className="page" data-testid="pool-detail-error">
+        <div className="empty-state">
+          <Icon name="info" size={28} />
+          <p>{t('暂时无法读取这个流动池。', 'Could not load this pool right now.')}</p>
+          <button type="button" className="btn" data-testid="pool-detail-retry" onClick={retryLoad}>{t('重试', 'Retry')}</button>
+          <a href="#/pools">{t('返回全部池子', 'Back to pools')}</a>
+        </div>
+      </div>
+    );
+  }
+  if (phase === 'missing' || !view) {
     return (
       <div className="page" data-testid="pool-missing">
         <div className="empty-state"><Icon name="info" size={28} /><p>{t('找不到这个流动池。', 'This pool was not found.')}</p><a href="#/pools">{t('返回全部池子', 'Back to pools')}</a></div>
@@ -299,6 +346,56 @@ export function PoolDetail({ left, right, fee, wd, index, created }: { left: str
               {busy ? t('请在钱包中确认…', 'Confirm in wallet…') : mode === 'deposit' ? t('注资', 'Deposit') : t('撤资', 'Withdraw')}
             </button>
           )}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+function initialPoolViews(pools: Parameters<typeof peekHydratedPools>[0]): PoolView[] {
+  if (pools.length) {
+    const full = peekHydratedPools(pools);
+    if (full) return full;
+  }
+  return cachedPoolViews();
+}
+
+function poolHydrateReady(marketReady: boolean, pools: Parameters<typeof peekHydratedPools>[0]): boolean {
+  if (!marketReady) return false;
+  if (!pools.length) return true;
+  return peekHydratedPools(pools) != null;
+}
+
+function PoolDetailSkeleton() {
+  const t = useT();
+  return (
+    <div className="page pools-page" data-testid="pool-detail-skeleton" aria-busy="true">
+      <a className="muted small" href="#/pools">{t('← 全部池子', '← All pools')}</a>
+      <div className="pool-detail-head">
+        <span className="pool-icons"><Skeleton w={36} h={36} /><Skeleton w={36} h={36} /></span>
+        <div className="grow">
+          <Skeleton w="46%" h={22} />
+          <div className="pool-tags pool-skel-gap">
+            <Skeleton w={52} h={18} />
+            <Skeleton w={44} h={18} />
+          </div>
+          <div className="pool-skel-gap"><Skeleton w="62%" h={12} /></div>
+        </div>
+      </div>
+      <div className="pool-stats">
+        {[0, 1, 2, 3].map((i) => <div key={i} className="pool-stat"><Skeleton w="40%" h={10} /><Skeleton w="55%" h={18} /></div>)}
+      </div>
+      <div className="pool-detail-grid">
+        <Panel title={t('我的仓位', 'My position')}>
+          <Skeleton w="70%" h={14} />
+          <div className="pool-skel-gap"><Skeleton w="55%" h={14} /></div>
+          <div className="pool-skel-gap"><Skeleton w="80%" h={14} /></div>
+        </Panel>
+        <Panel>
+          <div className="pool-skel-gap"><Skeleton w="100%" h={36} /></div>
+          <div className="pool-skel-gap"><Skeleton w="100%" h={72} /></div>
+          <div className="pool-skel-gap"><Skeleton w="100%" h={72} /></div>
+          <div className="pool-skel-gap"><Skeleton w="100%" h={40} /></div>
         </Panel>
       </div>
     </div>

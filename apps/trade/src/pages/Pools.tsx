@@ -3,7 +3,8 @@ import { useLang, useT } from '../lib/i18n';
 import { useMarket } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import { href, type Route } from '../lib/router';
-import { hydratePools, loadHeldPoolViews } from '../lib/pool-chain';
+import { cachedPoolViews, hydratePools, invalidateHydratedPools, loadHeldPoolViews, peekHydratedPools } from '../lib/pool-chain';
+import { poolListPhase, poolPositionsPhase } from '../lib/pool-load';
 import {
   amountText, displayPair, poolHref, poolIsEmpty, poolListWithdrawalQuery, poolMatchesRoute, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, sortPoolsForRoute,
   type PoolView,
@@ -75,7 +76,8 @@ function AllPools() {
   const t = useT();
   const { lang } = useLang();
   const m = useMarket();
-  const [rows, setRows] = useState<PoolView[]>([]);
+  const [rows, setRows] = useState<PoolView[]>(() => (m.pools.length ? peekHydratedPools(m.pools) : null) ?? cachedPoolViews());
+  const [hydrateDone, setHydrateDone] = useState(() => m.ready && (!m.pools.length || peekHydratedPools(m.pools) != null));
   const [q, setQ] = useState('');
   const [hideEmpty, setHideEmpty] = useState(true);
   const [showUnverified, setShowUnverified] = useState(false);
@@ -83,15 +85,44 @@ function AllPools() {
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
   const [err, setErr] = useState('');
+  const [hydrateTick, setHydrateTick] = useState(0);
 
   useEffect(() => {
     let alive = true;
     const known = new Map([...m.assets.values()].map((a) => [a.id, { id: a.id, symbol: a.symbol, precision: a.precision }]));
-    void hydratePools(m.pools, known).then((list) => { if (alive) { setRows(list); setErr(''); } }, () => { if (alive) setErr(t('暂时无法读取流动池。', 'Could not load pools right now.')); });
+    if (!m.pools.length) {
+      if (m.ready) {
+        setRows([]);
+        setHydrateDone(true);
+        setErr('');
+      }
+      return () => { alive = false; };
+    }
+    const cached = peekHydratedPools(m.pools);
+    if (cached) {
+      setRows(cached);
+      if (m.ready) {
+        setHydrateDone(true);
+        setErr('');
+      }
+    } else if (m.ready) {
+      setHydrateDone(false);
+    }
+    if (!m.ready) return () => { alive = false; };
+    void hydratePools(m.pools, known).then((list) => {
+      if (!alive) return;
+      setRows(list);
+      setHydrateDone(true);
+      setErr('');
+    }, () => {
+      if (!alive) return;
+      setErr(t('暂时无法读取流动池。', 'Could not load pools right now.'));
+      setHydrateDone(true);
+    });
     return () => { alive = false; };
     // `t` is recreated every render; listing it here would reload pools forever.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [m.pools, m.assets]);
+  }, [m.pools, m.assets, m.ready, hydrateTick]);
 
   useEffect(() => { setPage(1); }, [q, hideEmpty, showUnverified, sortKey, sortDir]);
 
@@ -147,8 +178,13 @@ function AllPools() {
           <label className="muted small pool-hide"><input type="checkbox" checked={hideEmpty} onChange={() => setHideEmpty((v) => !v)} data-testid="pool-hide-empty" />{t('隐藏空池', 'Hide empty pools')}</label>
           <label className="muted small pool-hide"><input type="checkbox" checked={showUnverified} onChange={() => setShowUnverified((v) => !v)} data-testid="pool-show-unverified" />{t('显示未核实池子', 'Show unverified pools')}</label>
         </div>
-        {err ? <div className="err-box small">{err}</div> : null}
-        {!m.ready && !rows.length ? (
+        {err ? (
+          <div className="err-box small" data-testid="pool-list-error">
+            {err}{' '}
+            <button type="button" className="link" data-testid="pool-list-retry" onClick={() => { invalidateHydratedPools(); setErr(''); setHydrateDone(false); setHydrateTick((n) => n + 1); m.refresh(); }}>{t('重试', 'Retry')}</button>
+          </div>
+        ) : null}
+        {poolListPhase({ hasRows: rows.length > 0, marketReady: m.ready, marketError: !!m.error, hydrateDone, hydrateError: !!err }) === 'loading' ? (
           <div className="pool-skel-list" data-testid="pool-list-skeleton" aria-busy="true">
             {[0, 1, 2].map((i) => (
               <div key={i} className="pool-skel-row">
@@ -242,7 +278,7 @@ function AllPools() {
               </div>
             ) : null}
           </>
-        ) : m.ready ? (
+        ) : m.ready && hydrateDone && !err && !pageRows.length ? (
           <div className="empty-state">
             <Icon name="info" size={28} />
             <p>{showUnverified ? t('没有符合条件的流动池。', 'No pools match these filters.') : t('当前没有已核实的流动池。可打开「显示未核实池子」查看其他池子。', 'There are no verified pools right now. Turn on “Show unverified pools” to see the others.')}</p>
@@ -259,8 +295,10 @@ function MyPositions() {
   const w = useWallet();
   const m = useMarket();
   const [rows, setRows] = useState<Array<PoolView & { shares: bigint }>>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState('');
+  const [loadTick, setLoadTick] = useState(0);
   const [justCreated, setJustCreated] = useState(() => {
     try { return sessionStorage.getItem('lp-just-created') === '1'; } catch { return false; }
   });
@@ -268,15 +306,17 @@ function MyPositions() {
   useEffect(() => {
     if (!w.account) {
       setRows((cur) => (cur.length ? [] : cur));
+      setLoaded(false);
+      setBusy(false);
       return;
     }
     let alive = true;
     setBusy(true);
-    void loadHeldPoolViews(w.balances).then((list) => { if (alive) { setRows(list); setErr(''); } }, () => { if (alive) setErr(t('暂时无法读取仓位。', 'Could not load positions right now.')); }).finally(() => { if (alive) setBusy(false); });
+    void loadHeldPoolViews(w.balances).then((list) => { if (alive) { setRows(list); setErr(''); setLoaded(true); } }, () => { if (alive) { setErr(t('暂时无法读取仓位。', 'Could not load positions right now.')); setLoaded(true); } }).finally(() => { if (alive) setBusy(false); });
     return () => { alive = false; };
     // `t` is recreated every render; listing it here would retrigger this effect forever.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [w.account, w.balances]);
+  }, [w.account, w.balances, loadTick]);
 
   useEffect(() => {
     if (!justCreated) return;
@@ -326,8 +366,13 @@ function MyPositions() {
         <div className="pool-stat"><span className="muted small">{t('仓位估值', 'Position value')}</span><b>{fmtUsd(total)}</b></div>
       </div>
       <Panel testid="pool-positions">
-        {err ? <div className="err-box small">{err}</div> : null}
-        {busy && !rows.length ? (
+        {err ? (
+          <div className="err-box small" data-testid="pool-positions-error">
+            {err}{' '}
+            <button type="button" className="link" data-testid="pool-positions-retry" onClick={() => { setErr(''); setLoaded(false); setBusy(true); setLoadTick((n) => n + 1); }}>{t('重试', 'Retry')}</button>
+          </div>
+        ) : null}
+        {poolPositionsPhase({ hasAccount: true, hasRows: rows.length > 0, loaded: loaded && !busy, error: !!err, justCreated }) === 'loading' ? (
           <div className="pool-skel-list" data-testid="pool-positions-skeleton" aria-busy="true">
             {[0, 1].map((i) => (
               <div key={i} className="pool-skel-row">
@@ -340,8 +385,8 @@ function MyPositions() {
             ))}
           </div>
         ) : null}
-        {!busy && !rows.length && justCreated ? <div className="empty-state" data-testid="pool-positions-syncing"><p>{t('刚创建，数据同步中', 'Just created. Data is syncing.')}</p></div> : null}
-        {!busy && !rows.length && !justCreated ? <div className="empty-state"><p>{t('当前账户还没有流动池仓位。', 'This account has no pool positions yet.')}</p><a className="btn" href="#/pools">{t('查看全部池子', 'Browse pools')}</a></div> : null}
+        {poolPositionsPhase({ hasAccount: true, hasRows: rows.length > 0, loaded: loaded && !busy, error: !!err, justCreated }) === 'syncing' ? <div className="empty-state" data-testid="pool-positions-syncing"><p>{t('刚创建，数据同步中', 'Just created. Data is syncing.')}</p></div> : null}
+        {poolPositionsPhase({ hasAccount: true, hasRows: rows.length > 0, loaded: loaded && !busy, error: !!err, justCreated }) === 'empty' ? <div className="empty-state"><p>{t('当前账户还没有流动池仓位。', 'This account has no pool positions yet.')}</p><a className="btn" href="#/pools">{t('查看全部池子', 'Browse pools')}</a></div> : null}
         {rows.length ? (
           <div className="pool-pos-list" data-testid="pool-positions-list">
             {rows.map((r) => {

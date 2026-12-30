@@ -254,6 +254,13 @@ describe('trade pool UI and wallet method', () => {
     expect(createPage).not.toContain('if (!cfg) return');
     expect(read('apps/trade/src/pages/Pools.tsx')).toContain('pool-list-skeleton');
     expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('pool-detail-skeleton');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('poolDetailPhase');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('pool-detail-retry');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('找不到这个流动池。');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).not.toContain('if (!m.ready && !view && !created)');
+    expect(read('apps/trade/src/pages/Pools.tsx')).toContain('poolPositionsPhase');
+    expect(read('apps/trade/src/pages/Pools.tsx')).toContain('pool-positions-retry');
+    expect(read('apps/trade/src/lib/pool-chain.ts')).toContain('peekHydratedPools');
     expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('本池撤资费');
     expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('实际到手');
     expect(read('apps/trade/src/pages/PoolDetail.tsx')).not.toContain('撤资费不为 0');

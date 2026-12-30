@@ -71,8 +71,48 @@ function verifyAsset(id: string, assets: Map<string, AssetObj>, fallback?: PoolA
   return null;
 }
 
-export async function hydratePools(pools: PoolObject[], known: Map<string, PoolAssetView> = new Map()): Promise<PoolView[]> {
+function poolStamp(pool: PoolObject): string {
+  return [
+    pool.id, pool.asset_a, pool.asset_b, pool.share_asset,
+    pool.balance_a, pool.balance_b, pool.taker_fee_percent, pool.withdrawal_fee_percent,
+  ].join(':');
+}
+
+/** Fingerprint of a pool set. Detail and list reuse hydrated views when this matches. */
+export function poolHydrateKey(pools: PoolObject[]): string {
+  return pools.map(poolStamp).join('|');
+}
+
+const hydratedById = new Map<string, { stamp: string; view: PoolView }>();
+const inflight = new Map<string, Promise<PoolView[]>>();
+
+function rememberHydrated(views: PoolView[]): void {
+  for (const view of views) hydratedById.set(view.pool.id, { stamp: poolStamp(view.pool), view });
+}
+
+/** Cached views for this exact pool set, or null when any pool is missing or stale. */
+export function peekHydratedPools(pools: PoolObject[]): PoolView[] | null {
   if (!pools.length) return [];
+  const out: PoolView[] = [];
+  for (const pool of pools) {
+    const hit = hydratedById.get(pool.id);
+    if (!hit || hit.stamp !== poolStamp(pool)) return null;
+    out.push(hit.view);
+  }
+  return out;
+}
+
+/** Any hydrated views still in memory, including a subset from the list or positions page. */
+export function cachedPoolViews(): PoolView[] {
+  return [...hydratedById.values()].map((row) => row.view);
+}
+
+export function invalidateHydratedPools(): void {
+  hydratedById.clear();
+  inflight.clear();
+}
+
+async function hydratePoolsUncached(pools: PoolObject[], known: Map<string, PoolAssetView>): Promise<PoolView[]> {
   const ids = pools.flatMap((p) => [p.asset_a, p.asset_b, p.share_asset]);
   const assets = await assetsById(ids);
   const shares = await suppliesOf(pools.map((p) => p.share_asset), assets);
@@ -95,6 +135,23 @@ export async function hydratePools(pools: PoolObject[], known: Map<string, PoolA
       }),
     };
   });
+}
+
+export async function hydratePools(pools: PoolObject[], known: Map<string, PoolAssetView> = new Map()): Promise<PoolView[]> {
+  if (!pools.length) return [];
+  const cached = peekHydratedPools(pools);
+  if (cached) return cached;
+  const key = poolHydrateKey(pools);
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  const promise = hydratePoolsUncached(pools, known).then((views) => {
+    rememberHydrated(views);
+    return views;
+  }).finally(() => {
+    if (inflight.get(key) === promise) inflight.delete(key);
+  });
+  inflight.set(key, promise);
+  return promise;
 }
 
 export async function loadHeldPoolViews(shareBalances: { asset_id: string; amount: bigint }[]): Promise<Array<PoolView & { shares: bigint }>> {
