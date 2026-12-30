@@ -2,7 +2,7 @@
 title: API reference
 nav: API reference
 order: 4
-description: Parameters, return values and errors for bts_chainId, bts_accounts, bts_requestAccounts, bts_signTransaction, bts_signAndBroadcast and bts_signMessage.
+description: Parameters, return values and errors for bts_chainId, bts_accounts, bts_requestAccounts, bts_signTransaction, bts_signActiveTransaction, bts_signAndBroadcast and bts_signMessage.
 ---
 
 # API reference
@@ -14,7 +14,7 @@ const result = await window.bitshares.request({ method, params });
 ```
 
 - `method` must be a string, otherwise the promise rejects with `method required`.
-- `params` is optional. `bts_signTransaction` and `bts_signAndBroadcast` read `params.operations`, or a complete `params.transaction` (optionally with `params.signers`). `bts_signMessage` reads `params.message`, and optionally `encoding` and `account`.
+- `params` is optional. `bts_signTransaction`, `bts_signActiveTransaction` and `bts_signAndBroadcast` read `params.operations`, or a complete `params.transaction` (optionally with `params.signers`). `bts_signMessage` reads `params.message`, and optionally `encoding` and `account`.
 - On success the promise resolves to that method's return value. On failure it rejects an `Error` that has **only a `message` string, and no numeric error code**. See [Errors](errors.html) for the full list.
 - An unknown method returns `不支持的方法: <method>`.
 
@@ -167,6 +167,22 @@ A request that sends `transaction` returns both `signed` and `signed_transaction
 - Every account that must sign or encrypt a memo has to be authorized for this origin and must have a private key in the wallet (not watch-only). If that account is a multisig, signing is also allowed when an authorized non-watch member can add weight through the on-chain `active` / `owner` authority.
 
 The call opens an approval window. The window is filled from a decode of the transaction bytes plus chain lookups (account names, asset symbols, decrypted memos, pool quotes, risk flags), not by echoing your JSON.
+
+## `bts_signActiveTransaction` {#bts_signActiveTransaction}
+
+Builds and signs a transaction **without broadcasting it**, and **only with the active authority**. The approval window is labelled as sign-only and lists every operation. Use this when the caller will handle the signed transaction afterwards and must not use owner authority.
+
+**Parameters:** the same as `bts_signTransaction`. Send `operations`, or a complete `transaction` (optionally with `signers`). With a complete transaction the wallet signs those bytes as-is, does not rewrite the reference block, expiration, fees or `extensions`, and keeps existing signatures.
+
+**Return value:** the same shape as `bts_signTransaction`. `broadcasted` is always `false`. A request that sends `transaction` also returns `signed`, `addedSignatures` and `weightSatisfied`.
+
+**Limits:**
+
+- If the transaction needs owner authority, the call is rejected at once: `此请求只允许使用活跃权限签名` / `This request may only be signed with the active authority`. The wallet does not ask for the owner password and does not use an owner private key.
+- After the user approves, the wallet returns the signature result and does not send the transaction to a node.
+- The approval window shows every operation decoded from the transaction bytes. If the user rejects, nothing is signed.
+
+Preconditions match `bts_signTransaction`: call `bts_requestAccounts` first, and every signing account must be authorized and not watch-only.
 
 ## `bts_signAndBroadcast` {#bts_signAndBroadcast}
 

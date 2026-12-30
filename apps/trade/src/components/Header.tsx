@@ -16,11 +16,12 @@ export function Header({ route }: { route: Route }) {
   const nav: { id: Route['page']; label: string; to: Route }[] = [
     { id: 'discover', label: t('发现', 'Discover'), to: { page: 'discover' } },
     { id: 'swap', label: 'Swap', to: { page: 'swap' } },
+    { id: 'pools', label: t('流动池', 'Pools'), to: { page: 'pools' } },
     { id: 'tokens', label: t('代币', 'Tokens'), to: { page: 'tokens' } },
     { id: 'perps', label: t('合约', 'Perps'), to: { page: 'perps' } },
     { id: 'portfolio', label: t('资产', 'Portfolio'), to: { page: 'portfolio' } },
   ];
-  const active = route.page === 'token' ? 'tokens' : route.page;
+  const active = route.page === 'token' ? 'tokens' : route.page === 'pool' ? 'pools' : route.page;
   const activeItem = nav.find((n) => n.id === active) ?? nav[0]!;
   const [sectionOpen, setSectionOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);

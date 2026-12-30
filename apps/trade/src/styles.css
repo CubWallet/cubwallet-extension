@@ -25,17 +25,17 @@ input:focus, select:focus { border-color: var(--accent); }
 @keyframes sk { to { background-position: -200% 0; } }
 
 /* top bar */
-.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 22px; height: 60px; padding: 0 18px; background: rgba(14, 15, 19, .92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+.topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 14px; height: 60px; padding: 0 18px; background: rgba(14, 15, 19, .92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 9px; color: var(--fg); font-size: 17px; letter-spacing: .2px; white-space: nowrap; }
 .brand:hover { text-decoration: none; }
 .brand img { border-radius: 8px; }
 .brand b { color: var(--accent2); }
-.mainnav { display: flex; gap: 4px; }
-.mainnav a { color: var(--fg2); padding: 7px 12px; border-radius: 10px; font-weight: 500; position: relative; }
+.mainnav { display: flex; gap: 2px; flex: none; }
+.mainnav a { color: var(--fg2); padding: 7px 10px; border-radius: 10px; font-weight: 500; position: relative; white-space: nowrap; }
 .mainnav a:hover { color: var(--fg); background: var(--bg2); text-decoration: none; }
 .mainnav a.on { color: var(--fg); background: var(--bg2); }
 .soon-dot { font-size: 10px; margin-left: 5px; padding: 1px 5px; border-radius: 6px; background: var(--accent-soft); color: var(--accent2); vertical-align: 1px; }
-.search { position: relative; flex: 1; max-width: 460px; display: flex; align-items: center; gap: 8px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 12px; padding: 0 10px; color: var(--fg3); }
+.search { position: relative; flex: 1 1 180px; max-width: 460px; min-width: 140px; display: flex; align-items: center; gap: 8px; background: var(--bg2); border: 1px solid var(--line2); border-radius: 12px; padding: 0 10px; color: var(--fg3); }
 .search input { flex: 1; border: none; background: transparent; padding: 9px 0; }
 .search kbd { font: 11px ui-monospace, monospace; color: var(--fg3); border: 1px solid var(--line2); border-radius: 5px; padding: 0 5px; }
 .search-pop { position: absolute; top: 44px; left: 0; right: 0; background: var(--bg1); border: 1px solid var(--line2); border-radius: 14px; padding: 6px; box-shadow: 0 20px 50px rgba(0,0,0,.5); max-height: 70vh; overflow: auto; }
@@ -636,4 +636,27 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 
 @media (max-width: 400px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* pools */
+.pools-page { max-width: 1080px; }
+.pool-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.pool-toolbar .filter { flex: 1; min-width: 180px; }
+.pool-hide { display: inline-flex; align-items: center; gap: 6px; }
+.pool-icons { display: inline-flex; align-items: center; }
+.pool-icons .token-icon:last-child { margin-left: -8px; }
+.pool-pos-list { display: flex; flex-direction: column; gap: 8px; }
+.pool-pos { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; color: var(--fg); background: var(--bg2); }
+.pool-pos:hover { text-decoration: none; border-color: var(--line2); }
+.pool-detail-head { display: flex; align-items: center; gap: 14px; margin: 12px 0 16px; }
+.pool-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); gap: 12px; align-items: start; }
+.pool-form { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+.pool-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--fg2); }
+.pool-form input, .pool-form select { width: 100%; }
+.pool-create-card { margin: 8px auto 0; }
+.pool-siblings { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.pool-siblings a { padding: 6px 10px; border-radius: 10px; background: var(--bg2); color: var(--fg2); }
+.pool-siblings a.on { color: var(--fg); background: var(--bg3); }
+@media (max-width: 899px) {
+  .pool-detail-grid { grid-template-columns: 1fr; }
 }

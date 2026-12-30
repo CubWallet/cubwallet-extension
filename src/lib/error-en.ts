@@ -203,6 +203,7 @@ const EXACT: Record<string, string> = {
   "最长期限无效": "The maximum duration is invalid",
   "有效期必须大于 0 秒": "The lifetime must be greater than 0 seconds",
   "未授权:请先调用 bts_requestAccounts": "Not authorized: call bts_requestAccounts first",
+  "此请求只允许使用活跃权限签名": "This request may only be signed with the active authority",
   "解开的不是订单聊天密钥": "The opened value is not an order chat key",
   "备注请求不完整": "The memo request is incomplete",
   "参数必须是对象": "Parameters must be an object",

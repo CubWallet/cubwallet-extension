@@ -106,6 +106,15 @@ export function formatTradeError(e: unknown, t: Translate): string {
   if (has(blob, /聚合|aggregator|hop must|operation format|disallowed operation|no swap operations|fill-or-kill|全部成交否则取消|操作账户必须是|操作格式无效|不允许的操作|缺少兑换操作/i)) {
     return t('这笔兑换暂时无法完成，请重新获取报价后再试。', 'This swap cannot be completed right now. Get a new quote and try again.');
   }
+  if (has(blob, /建池服务暂不可用|Pool creation is unavailable/i)) {
+    return t('建池服务暂不可用', 'Pool creation is unavailable right now');
+  }
+  if (has(blob, /不支持的方法: bts_signActiveTransaction|Unsupported method: bts_signActiveTransaction/i)) {
+    return t('请更新小熊钱包后再创建流动池。', 'Update CubWallet before creating a pool.');
+  }
+  if (has(blob, /此请求只允许使用活跃权限签名|may only be signed with the active authority/i)) {
+    return t('这笔交易需要当前账户的活跃权限签名。', 'This transaction must be signed with the active authority.');
+  }
 
   if (has(blob, /cannot connect|no node reachable|chain_id mismatch|get_chain_id failed|connection closed/i)) {
     return t('暂时连不上 BitShares 节点，请稍后重试。', 'Cannot reach a BitShares node right now. Try again later.');

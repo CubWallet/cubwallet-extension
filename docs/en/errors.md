@@ -116,6 +116,7 @@ These appear when the user has already confirmed but the wallet cannot finish si
 | `本钱包没有账户 <id> 的 active 私钥` | The active private key for that account is missing |
 | `本钱包没有公钥 <pub> 对应的私钥` | The named public key is not in the wallet |
 | `dApp 不能在未明确同意的情况下使用 owner 私钥` | An owner key was required for a named key without the extra consent step |
+| `此请求只允许使用活跃权限签名` / `This request may only be signed with the active authority` | `bts_signActiveTransaction` was given a transaction that needs owner authority |
 | `本钱包没有满足盲输入所需权限的密钥` | No key satisfies the blinded input authority |
 | `没有可用于签名的密钥` | No signing key could be selected |
 | `请选择至少一个账户` | No account was checked in the connect window |

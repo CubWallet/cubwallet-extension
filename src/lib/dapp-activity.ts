@@ -5,6 +5,7 @@
 const TOUCH_METHODS = new Set([
   'bts_requestAccounts',
   'bts_signTransaction',
+  'bts_signActiveTransaction',
   'bts_signAndBroadcast',
   'bts_signMessage',
   'bts_memoCrypt',

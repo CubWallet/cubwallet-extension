@@ -1781,7 +1781,11 @@ interface DappSignJob {
   mode: 'legacy' | 'transaction';
   existingSignatures: string[];
   requestedSigners?: string[];
+  /** Sign with active authority only. Owner keys are never used. */
+  activeOnly?: boolean;
 }
+
+const ACTIVE_ONLY_ZH = '此请求只允许使用活跃权限签名';
 
 interface Pending {
   view: ApprovalView;
@@ -2215,6 +2219,7 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
   let txError: string | undefined = guardError;
   if (broadcast && assessed.refuseBroadcast && !txError) txError = assessed.noteZh || assessed.refuseBroadcast;
   if (dappAssessed && broadcast && !dappAssessed.weightSatisfied && !txError) txError = PARTIAL_WEIGHT_ZH;
+  if (dapp?.activeOnly && (req.owner.length || assessed.needsOwner) && !txError) txError = ACTIVE_ONLY_ZH;
   if (feeResult.error) {
     simulation = escalateSimulationRisk(simulation, [FEE_UNKNOWN_REASON], simulation.confirmName);
   } else if (feeResult.fees) {
@@ -2234,6 +2239,7 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     createdAt: Date.now(),
     txHex: bytesToHex(bytes),
     broadcast,
+    activeOnly: !!dapp?.activeOnly,
     accounts,
     assets,
     memos,
@@ -2766,6 +2772,7 @@ async function signBytes(
       });
       const privBytes: Uint8Array[] = [];
       try {
+        if (dapp.activeOnly && (req.owner.length || plan.needsOwner)) throw new Error(ACTIVE_ONLY_ZH);
         if (plan.needsOwner) {
           if (!ownerPassword) throw new Error(OWNER_PASSWORD_MESSAGE);
           const rec = await store.getOwnerVault();
@@ -5623,12 +5630,15 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       return openApproval(view);
     }
     case 'bts_signTransaction':
+    case 'bts_signActiveTransaction':
     case 'bts_signAndBroadcast': {
       const allowed = await permittedAccounts(origin, n);
       if (!allowed.length) throw new Error('未授权:请先调用 bts_requestAccounts');
       await syncDerivedPubs(meta);
       const incoming = hasIncomingTransaction(params);
       const requestedSigners = parseRequestedSigners(params?.signers);
+      const activeOnly = method === 'bts_signActiveTransaction';
+      const broadcast = method === 'bts_signAndBroadcast';
       let operations: Operation[];
       let tx: Transaction;
       let bytes: Uint8Array;
@@ -5644,6 +5654,7 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
         operations = normalizeOperations(params?.operations);
       }
       const req = txAuthorities(operations!);
+      if (activeOnly && req.owner.length) throw new Error(ACTIVE_ONLY_ZH);
       for (const s of plaintextMemoSenders(operations!)) {
         if (!allowed.some((a) => a.id === s)) throw new Error(`账户 ${s} 未授权给此站点`);
         const m = meta.accounts.find((a) => a.id === s && a.network === n);
@@ -5654,7 +5665,7 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       for (const au of req.authorities) {
         if (!(au?.key_auths ?? []).some(([k]: [string]) => allowedPubs.has(k))) throw new Error('盲输入所需的密钥不属于已授权给此站点的账户(钱包不支持盲转账一次性密钥)');
       }
-      const dappSign: DappSignJob = { mode: incoming ? 'transaction' : 'legacy', existingSignatures, requestedSigners };
+      const dappSign: DappSignJob = { mode: incoming ? 'transaction' : 'legacy', existingSignatures, requestedSigners, activeOnly };
       const stub: ApprovalView = {
         id: crypto.randomUUID(),
         kind: 'sign',
@@ -5664,7 +5675,8 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
         prefix: NETWORKS[n].prefix,
         createdAt: Date.now(),
         loading: true,
-        broadcast: method === 'bts_signAndBroadcast',
+        broadcast,
+        activeOnly,
       };
       const cache = newSignRpcCache();
       return openApproval(stub, (p) => {
@@ -5685,7 +5697,7 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
               ({ tx, bytes } = await buildTransaction(n, operations!, cache));
             }
             if (!pending.get(stub.id)) return;
-            const view = await viewForSign(n, origin, tx!, bytes!, method === 'bts_signAndBroadcast', dappSign, [], cache);
+            const view = await viewForSign(n, origin, tx!, bytes!, broadcast, dappSign, [], cache);
             const current = pending.get(stub.id);
             if (!current) return;
             current.bytes = bytes!;

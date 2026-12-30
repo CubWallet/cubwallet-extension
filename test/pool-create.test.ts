@@ -5,7 +5,7 @@ import { NEW_ASSET_PLACEHOLDER } from '../src/lib/asset-ops';
 import { errorEnOf } from '../src/lib/error-en';
 import { parseHash } from '../src/ui/route';
 import {
-  PoolInputError, assertPoolCreateBundle, assertPoolCreateShape, compilePoolCreate,
+  DEFAULT_WITHDRAWAL_FEE_TEXT, PoolInputError, assertPoolCreateBundle, assertPoolCreateShape, compilePoolCreate,
   defaultShareSupplyWhole, formatPoolFeePercent, orderPoolAssets, parsePoolFeePercent,
   shareAssetIssues, suggestShareSymbol, type PoolCreateDraft, type ShareAssetSnapshot,
 } from '../src/lib/pool-create';
@@ -58,6 +58,10 @@ function names(ops: { 0: number }[]) {
 }
 
 describe('pool fee percent', () => {
+  it('defaults the withdrawal fee to 0', () => {
+    expect(DEFAULT_WITHDRAWAL_FEE_TEXT).toBe('0');
+    expect(parsePoolFeePercent(DEFAULT_WITHDRAWAL_FEE_TEXT, 'withdrawal')).toBe(0);
+  });
   it('stores hundredths of a percent and rejects values outside 0–100%', () => {
     expect(parsePoolFeePercent('0.2', 'taker')).toBe(20);
     expect(parsePoolFeePercent('0.1', 'withdrawal')).toBe(10);

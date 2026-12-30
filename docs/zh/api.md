@@ -2,7 +2,7 @@
 title: API 参考
 nav: API 参考
 order: 4
-description: bts_chainId、bts_accounts、bts_requestAccounts、bts_signTransaction、bts_signAndBroadcast、bts_signMessage 的参数、返回值和错误。
+description: bts_chainId、bts_accounts、bts_requestAccounts、bts_signTransaction、bts_signActiveTransaction、bts_signAndBroadcast、bts_signMessage 的参数、返回值和错误。
 ---
 
 # API 参考
@@ -14,7 +14,7 @@ const result = await window.bitshares.request({ method, params });
 ```
 
 - `method` 必须是字符串，否则 Promise 会以错误 `method required` 拒绝。
-- `params` 可选。`bts_signTransaction` 和 `bts_signAndBroadcast` 读取 `params.operations`，或读取完整的 `params.transaction`（可附带 `params.signers`）。`bts_signMessage` 读取 `params.message`，以及可选的 `encoding` 和 `account`。
+- `params` 可选。`bts_signTransaction`、`bts_signActiveTransaction` 和 `bts_signAndBroadcast` 读取 `params.operations`，或读取完整的 `params.transaction`（可附带 `params.signers`）。`bts_signMessage` 读取 `params.message`，以及可选的 `encoding` 和 `account`。
 - 成功时 resolve 为该方法的返回值；失败时 reject 一个 `Error`，**只有 `message` 字符串，没有数字错误码**。完整错误列表见 [错误](errors.html)。
 - 未知方法会返回：`不支持的方法: <method>`。
 
@@ -167,6 +167,22 @@ const result = await window.bitshares.request({ method, params });
 - 操作中需要签名或加密备注的账户，必须已授权给本站，且在钱包里有对应私钥（不能是观察账户）。若该账户是多签账户，只要本站已授权的非观察成员能按链上 `active` / `owner` 权限提供权重，也可以签名。
 
 调用后会打开确认窗口。窗口展示的内容来自对交易字节的解码和链上查询（账户名、资产符号、备注明文、流动池报价、风险提示等），不是把你传入的 JSON 直接显示出来。
+
+## `bts_signActiveTransaction` {#bts_signActiveTransaction}
+
+构造并签名一笔交易，**不广播**，并且**只用活跃权限**。确认窗口会标明这是“只签名”，并列出每一个操作。适用于需要把签好的交易交给调用方继续处理、且不能动用 owner 权限的场景。
+
+**参数：** 与 `bts_signTransaction` 相同。可传 `operations`，或传完整的 `transaction`（可附带 `signers`）。传入完整交易时，钱包按原字节签名，不改引用区块、过期时间、手续费或 `extensions`，并保留已有签名。
+
+**返回值：** 与 `bts_signTransaction` 相同，`broadcasted` 始终为 `false`。传入 `transaction` 时同样返回 `signed`、`addedSignatures` 和 `weightSatisfied`。
+
+**限制：**
+
+- 交易若需要 owner 权限，立即拒绝：`此请求只允许使用活跃权限签名`。钱包不会弹出 owner 密码框，也不会使用 owner 私钥。
+- 用户确认后只返回签名结果，钱包不会把交易发到节点。
+- 确认窗口会展示从交易字节解码出的每一个操作，用户拒绝则不会签名。
+
+前置条件与 `bts_signTransaction` 相同：须先 `bts_requestAccounts`，签名账户须已授权且不是观察账户。
 
 ## `bts_signAndBroadcast` {#bts_signAndBroadcast}
 

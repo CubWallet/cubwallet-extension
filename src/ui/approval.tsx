@@ -291,6 +291,7 @@ function SignPending({ view, busy, onReject }: { view: ApprovalView; busy: boole
       <header className="approval-head">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+        {view.activeOnly ? <p className="muted small" data-testid="active-only">{t('只用活跃权限签名，不会广播。', 'Signs with the active authority only and does not broadcast.')}</p> : null}
       </header>
       <div className="approval-body" data-testid={failed ? 'approval-load-error' : 'approval-loading'}>
         {failed ? (
@@ -465,6 +466,7 @@ function Sign({ view, busy, onApprove, onReject }: { view: ApprovalView; busy: b
       <div className="approval-body">
         <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
         <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+        {view.activeOnly ? <p className="muted small" data-testid="active-only">{t('只用活跃权限签名，不会广播。', 'Signs with the active authority only and does not broadcast.')}</p> : null}
         <MultisigNote view={view} />
         <ChangePreview preview={sim?.preview ?? null} lang={lang} />
         <div className="muted small" data-testid="op-count">{t(`共 ${sim?.opCount ?? desc.opCount ?? desc.ops.length} 个操作`, `${sim?.opCount ?? desc.opCount ?? desc.ops.length} operations`)}</div>

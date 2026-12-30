@@ -47,6 +47,10 @@ The page **never handles private keys**:
   - Transfer (转账) on desktop: send from holdings through the wallet confirmation.
   - Small and unpriced balances are folded away.
   - Open orders with cancel and cancel-all, and a link to the account history in the block explorer.
+- **Pools** (`#/pools`):
+  - Native BitShares pools listed as `BTS / CNY · 0.2%` (the two assets and the taker fee). Share-asset symbols and object ids are not shown.
+  - Pool detail, deposit and withdraw. A position shows share amount, pool share, and the two assets that can be redeemed.
+  - Create pool: pick a pair, a fee tier and the first deposit. The page shows a 1,000 BTS creation fee. It reads `GET https://p2p.bitface.date/api/lp/config`, asks `POST /api/lp/prepare` for an unsigned transaction, signs with `bts_signActiveTransaction` (active authority, no broadcast), then `POST /api/lp/submit`. If that service is down, the create tab shows 「建池服务暂不可用」 and the other pool pages keep working.
 - **Perps** (`#/perps`): a "Coming soon" page.
 - **UI language:** Chinese by default, with an English toggle (saved in `localStorage`).
 

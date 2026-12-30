@@ -31,8 +31,8 @@ export const WHITE_LIST_FLAG = 0x02;
 export const DEFAULT_SHARE_PRECISION = 8;
 /** 0.2% — stored as 20 hundredths of a percent. */
 export const DEFAULT_TAKER_FEE_TEXT = '0.2';
-/** 0.1% */
-export const DEFAULT_WITHDRAWAL_FEE_TEXT = '0.1';
+/** 0% — new pools start with no withdrawal fee. */
+export const DEFAULT_WITHDRAWAL_FEE_TEXT = '0';
 
 export class PoolInputError extends Error {
   readonly en: string;

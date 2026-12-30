@@ -34,7 +34,7 @@ describe('developer docs and dApp test page', () => {
     expect(inpage).toMatch(/bitshares#initialized/);
 
     const bg = read('src/background/index.ts');
-    for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast', 'bts_signMessage']) {
+    for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signActiveTransaction', 'bts_signAndBroadcast', 'bts_signMessage']) {
       expect(bg).toContain(`'${m}'`);
     }
     expect(bg).toMatch(/event: 'lock'/);
@@ -45,7 +45,7 @@ describe('developer docs and dApp test page', () => {
     for (const lang of ['', 'en/']) {
       const api = read(`docs-dist/${lang}api.html`);
       const events = read(`docs-dist/${lang}events.html`);
-      for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signAndBroadcast', 'bts_signMessage']) {
+      for (const m of ['bts_chainId', 'bts_accounts', 'bts_requestAccounts', 'bts_signTransaction', 'bts_signActiveTransaction', 'bts_signAndBroadcast', 'bts_signMessage']) {
         expect(api).toContain(m);
         expect(api).toContain(`id="${m}"`);
       }
@@ -97,6 +97,7 @@ describe('developer docs and dApp test page', () => {
     const dts = read('docs/typings/bitshares-provider.d.ts');
     expect(dts).toContain('interface CubWalletProvider');
     expect(dts).toContain('isCubWallet: true');
+    expect(dts).toContain("method: 'bts_signActiveTransaction'");
     expect(dts).toContain("method: 'bts_signAndBroadcast'");
     expect(dts).toContain("method: 'bts_signMessage'");
     expect(dts).toContain('CubSignMessageResult');
