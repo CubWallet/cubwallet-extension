@@ -16,6 +16,7 @@ import { amountUsdOf, priceBtsOf, swapPickerSearchText, usdValueOf, type PickerA
 import { ConnectButton } from './Header';
 import { Icon, TokenIcon, Verified, explorer, useToast } from './ui';
 import { TokenPicker } from './TokenPicker';
+import { PairPriceChart } from './PairPriceChart';
 import { createSubmitLock } from '../lib/submit-lock';
 
 const FALLBACK_PAY: AggregatorAsset = { id: '1.3.0', symbol: 'BTS', precision: 5 };
@@ -39,7 +40,7 @@ function asLite(a: ChainAsset | AggregatorAsset): AggregatorAsset {
   return { id: a.id, symbol: a.symbol, precision: a.precision };
 }
 
-export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: ChainAsset | null; recvAsset?: ChainAsset | null; submitBlocked?: string | null }) {
+export function SwapForm({ payAsset, recvAsset, submitBlocked, showChart, onToggleChart }: { payAsset?: ChainAsset | null; recvAsset?: ChainAsset | null; submitBlocked?: string | null; showChart: boolean; onToggleChart: () => void }) {
   const t = useT();
   const { lang } = useLang();
   const w = useWallet();
@@ -244,9 +245,20 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
   };
 
   return (
+    <div className={`swap-stage${showChart ? ' chart-open' : ''}`}>
+      {showChart ? (
+        <PairPriceChart
+          sell={pay}
+          receive={recv}
+          sellSymbol={pay.symbol}
+          receiveSymbol={recv.symbol}
+        />
+      ) : null}
     <div className="swap-card" data-testid="agg-form">
       <div className="swap-card-head">
         <h1>Swap</h1>
+        <div className="swap-card-actions">
+          <button type="button" className={`icon-btn limit-chart${showChart ? ' on' : ''}`} data-testid="agg-chart" aria-label={t('价格走势', 'Price chart')} onClick={onToggleChart}><Icon name="candles" size={18} /></button>
         <div className="swap-settings" ref={settingsRef}>
           <button type="button" className="swap-gear" data-testid="agg-settings" aria-expanded={settingsOpen} title={t('设置', 'Settings')} onClick={() => setSettingsOpen((x) => !x)}>
             <Icon name="settings" size={18} />
@@ -268,6 +280,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
               </label>
             </div>
           ) : null}
+        </div>
         </div>
       </div>
       {assetErr ? (
@@ -340,6 +353,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
         </button>
       )}
       {picker ? <TokenPicker assets={pickerAssets} connected={!!w.account} mode={picker === 'in' ? 'from' : 'to'} onPick={pickAsset} onClose={() => setPicker(null)} /> : null}
+    </div>
     </div>
   );
 }
