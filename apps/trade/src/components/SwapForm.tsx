@@ -12,9 +12,9 @@ import {
 } from '../../../../src/lib/aggregator';
 import { formatTradeError } from '../lib/errors';
 import { fmtUsd } from '../lib/market';
-import { amountUsdOf, assetFullName, assetSearchText, priceBtsOf, usdValueOf, type PickerAsset } from '../lib/swap-picker';
+import { amountUsdOf, priceBtsOf, swapPickerSearchText, usdValueOf, type PickerAsset } from '../lib/swap-picker';
 import { ConnectButton } from './Header';
-import { Icon, TokenIcon, explorer, useToast } from './ui';
+import { Icon, TokenIcon, Verified, explorer, useToast } from './ui';
 import { TokenPicker } from './TokenPicker';
 import { createSubmitLock } from '../lib/submit-lock';
 
@@ -152,16 +152,12 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
     return () => clearInterval(id);
   }, [quoteData?.amount_out, amount, pay.id, recv.id, slipBps, hops, split]);
 
-  const nameOf = (a: AggregatorAsset) => assetFullName({
-    symbol: a.symbol,
-    description: m.assets.get(a.id)?.options?.description,
-    siteName: wlById.get(a.id)?.name,
-  });
   const priceOf = (id: string) => priceBtsOf(id, m.tokens, m.liquidity);
 
   const pickerAssets = useMemo<PickerAsset[]>(() => {
     const source = assets.length ? assets : [pay, recv];
     return source.map((a) => {
+      const wl = wlById.get(a.id);
       const bal = w.account ? w.balanceOf(a.id) : 0n;
       const units = Number(bal) / 10 ** a.precision;
       return {
@@ -169,19 +165,16 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
         symbol: a.symbol,
         precision: a.precision,
         hub: a.hub,
-        name: nameOf(a),
-        searchText: assetSearchText({
-          symbol: a.symbol,
-          description: m.assets.get(a.id)?.options?.description,
-          siteName: wlById.get(a.id)?.name,
-        }),
+        name: wl?.name ?? '',
+        searchText: swapPickerSearchText({ verified: !!wl, whitelistName: wl?.name }),
         balanceRaw: bal,
         units: Number.isFinite(units) ? units : 0,
         usd: w.account && bal > 0n ? usdValueOf(units, priceOf(a.id), m.btsUsd) : null,
-        verified: wlById.has(a.id),
+        verified: !!wl,
+        tvlBts: m.liquidity.get(a.id)?.tvl_bts ?? null,
       };
     });
-  }, [assets, pay, recv, w.account, w.balances, m.assets, m.tokens, m.liquidity, m.btsUsd]);
+  }, [assets, pay, recv, w.account, w.balances, m.tokens, m.liquidity, m.btsUsd]);
 
   const bal = w.account ? w.balanceOf(pay.id) : null;
   const recvBal = w.account ? w.balanceOf(recv.id) : null;
@@ -275,7 +268,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
         <div className="ab-main">
           <input inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} data-testid="agg-pay-input" />
           <button type="button" className="ab-asset" data-testid="agg-pay-asset" onClick={() => setPicker('in')}>
-            <TokenIcon id={pay.id} symbol={pay.symbol} size={22} />{pay.symbol}<Icon name="down" size={14} />
+            <TokenIcon id={pay.id} symbol={pay.symbol} size={22} />{pay.symbol}{wlById.has(pay.id) ? <Verified title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}<Icon name="down" size={14} />
           </button>
         </div>
         <div className="ab-foot">
@@ -289,7 +282,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
         <div className="ab-main">
           <input readOnly value={quoteData?.amount_out_human ?? ''} placeholder={quoting ? '…' : '0'} data-testid="agg-recv-input" />
           <button type="button" className="ab-asset" data-testid="agg-recv-asset" onClick={() => setPicker('out')}>
-            <TokenIcon id={recv.id} symbol={recv.symbol} size={22} />{recv.symbol}<Icon name="down" size={14} />
+            <TokenIcon id={recv.id} symbol={recv.symbol} size={22} />{recv.symbol}{wlById.has(recv.id) ? <Verified title={t('已验证(白名单)', 'Verified (whitelist)')} /> : null}<Icon name="down" size={14} />
           </button>
         </div>
         <div className="ab-foot">

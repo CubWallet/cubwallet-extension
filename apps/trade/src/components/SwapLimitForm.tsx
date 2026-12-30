@@ -13,7 +13,7 @@ import {
 import { createSubmitLock } from '../lib/submit-lock';
 import { CORE_ASSET, estimateOpFee, feeBalanceIssue, loadGlobalProperties, maxSellAfterFee, OP_LIMIT_ORDER_CREATE, opFeeParams } from '../lib/fees';
 import { formatTradeError } from '../lib/errors';
-import { assetFullName, assetSearchText, priceBtsOf, usdValueOf, type PickerAsset } from '../lib/swap-picker';
+import { priceBtsOf, swapPickerSearchText, usdValueOf, type PickerAsset } from '../lib/swap-picker';
 import { fetchAggregatorAssets, type AggregatorAsset } from '../../../../src/lib/aggregator';
 import { bucketToPairCandle, type MarketCandle } from '../../../../src/lib/market-candles';
 import { invertCandle } from '../../../../src/lib/market-candles';
@@ -166,6 +166,7 @@ export function SwapLimitForm({ submitBlocked }: { submitBlocked?: string | null
     return source.map((a) => {
       const chainA = m.assets.get(a.id);
       const precision = chainA?.precision ?? a.precision;
+      const wl = wlById.get(a.id);
       const bal = w.account ? w.balanceOf(a.id) : 0n;
       const units = Number(bal) / 10 ** precision;
       return {
@@ -173,12 +174,13 @@ export function SwapLimitForm({ submitBlocked }: { submitBlocked?: string | null
         symbol: a.symbol,
         precision,
         hub: 'hub' in a ? a.hub : undefined,
-        name: assetFullName({ symbol: a.symbol, description: chainA?.options?.description, siteName: wlById.get(a.id)?.name }),
-        searchText: assetSearchText({ symbol: a.symbol, description: chainA?.options?.description, siteName: wlById.get(a.id)?.name }),
+        name: wl?.name ?? '',
+        searchText: swapPickerSearchText({ verified: !!wl, whitelistName: wl?.name }),
         balanceRaw: bal,
         units: Number.isFinite(units) ? units : 0,
         usd: w.account && bal > 0n ? usdValueOf(units, priceBtsOf(a.id, m.tokens, m.liquidity), m.btsUsd) : null,
-        verified: wlById.has(a.id),
+        verified: !!wl,
+        tvlBts: m.liquidity.get(a.id)?.tvl_bts ?? null,
       };
     });
   }, [assets, sell, recv, w.account, w.balances, m.assets, m.tokens, m.liquidity, m.btsUsd]);

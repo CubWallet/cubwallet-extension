@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useT } from '../lib/i18n';
+import { useLang, useT } from '../lib/i18n';
 import { TokenIcon, Verified } from './ui';
 import {
-  SWAP_QUICK_SYMBOLS, filterAndSortPickerAssets, pickerBalanceView,
+  SWAP_QUICK_SYMBOLS, filterAndSortPickerAssets, pickerBalanceView, swapPickerSubtitle,
   type PickerAsset,
 } from '../lib/swap-picker';
 
@@ -16,6 +16,7 @@ export function TokenPicker({
   onClose: () => void;
 }) {
   const t = useT();
+  const { lang } = useLang();
   const [search, setSearch] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -104,7 +105,7 @@ export function TokenPicker({
                         <b>{a.symbol}</b>
                         {a.verified ? <Verified title={t('已验证(白名单)', 'Verified (whitelist)')} /> : <span className="tag-unverified" data-testid="unverified-tag">{t('未验证', 'unverified')}</span>}
                       </span>
-                      <span className="muted small picker-name">{[a.name, a.verified ? '' : a.id].filter(Boolean).join(' · ')}</span>
+                      <span className="muted small picker-name">{swapPickerSubtitle({ verified: a.verified, whitelistName: a.name, id: a.id, tvlBts: a.tvlBts, searching: !!q, lang })}</span>
                     </span>
                     {bal ? (
                       <span className="picker-bal" data-testid={`agg-asset-bal-${a.id}`}>

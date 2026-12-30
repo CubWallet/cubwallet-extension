@@ -195,9 +195,9 @@ button.book-row:hover { background: var(--bg3) !important; }
 .picker-row:hover { background: var(--bg3) !important; }
 .picker-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .pick-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.pick-title b { font-size: 15px; font-weight: 600; }
-.picker-meta b, .picker-name { font-size: 15px; font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.picker-name { font-size: 12px; font-weight: 400; }
+.pick-title b { font-size: 14px; font-weight: 700; }
+.picker-meta b { font-size: 14px; font-weight: 700; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.picker-name { font-size: 12px; font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .swap-hub-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
 .swap-hub-tabs button { border: none; background: transparent; border-radius: 9px; padding: 8px; justify-content: center; color: var(--fg2); font-weight: 600; }
 .swap-hub-tabs button.on { background: var(--bg1); color: var(--fg); }

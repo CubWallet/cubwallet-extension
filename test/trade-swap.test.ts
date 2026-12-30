@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalHash, href, parseRoute } from '../apps/trade/src/lib/router';
 import {
-  amountUsdOf, assetFullName, assetMatchesQuery, filterAndSortPickerAssets, listedAssetName, pickerBalanceView,
+  amountUsdOf, assetMatchesQuery, filterAndSortPickerAssets, listedAssetName, pickerBalanceView, swapPickerSearchText, swapPickerSubtitle,
   priceBtsOf, sortPickerAssets, usdValueOf, visiblePickerRange, type PickerAsset,
 } from '../apps/trade/src/lib/swap-picker';
 
@@ -42,6 +42,10 @@ describe('trade swap routes', () => {
     expect(picker).toContain('选择买入资产');
     expect(picker).toContain('已验证(白名单)');
     expect(picker).toContain('picker-name');
+    expect(picker).toContain('swapPickerSubtitle');
+    expect(form).toContain('wlById.get(a.id)');
+    expect(form).toContain('已验证(白名单)');
+    expect(read('apps/trade/src/components/SwapLimitForm.tsx')).toContain('wlById.get(a.id)');
     expect(page).toContain("t('限价', 'Limit')");
     expect(read('apps/trade/src/components/SwapLimitForm.tsx')).toContain('order-continue');
     expect(picker).toContain('SWAP_QUICK_SYMBOLS');
@@ -53,37 +57,36 @@ describe('trade swap routes', () => {
 });
 
 describe('trade swap token picker', () => {
-  it('resolves full names from curated labels, then a short chain name, then the symbol', () => {
-    expect(assetFullName({ symbol: 'CNY', description: '{"main":"1 Chinese Yuan, 1元人民币","short_name":"Yuan"}' })).toBe('人民币 / Chinese Yuan');
-    expect(assetFullName({ symbol: 'CNY', description: '{"short_name":"Yuan"}' })).toBe('人民币 / Chinese Yuan');
-    expect(assetFullName({ symbol: 'USD' })).toBe('美元 / US Dollar');
-    expect(assetFullName({ symbol: 'GOLD' })).toBe('黄金 / Gold');
-    expect(assetFullName({ symbol: 'DEFI', description: 'BTSDAO是一个去中心化自治组织，致力于推动 BitShares 生态发展与社区治理。', siteName: 'DEFI (DAOswap governance token)' })).toBe('DEFI (DAOswap governance token)');
-    expect(assetFullName({ symbol: 'BOND.CNY', description: '用于池子和网格的交易媒介，这段链上描述明显超过可读名称长度，因此界面应改用资产缩写而不是整段说明文字。' })).toBe('BOND.CNY');
-    expect(assetFullName({ symbol: 'BOND.CNY', description: '{"main":"用于池子和网格的交易媒介，相当于稳定币。","short_name":"Bond CNY"}' })).toBe('Bond CNY');
-    expect(assetFullName({ symbol: 'CNC', description: 'Global China Cash(CNC) 1 CNC = 1 CNY.' })).toBe('CNC');
-    expect(assetFullName({ symbol: 'HONEST.CNYSHORT', description: '{"main":"HONEST.CNYSHORT is a longer description that should not be shown as the asset name"' })).toBe('HONEST.CNYSHORT');
-    expect(assetFullName({ symbol: 'HONEST.CNYSHORT', description: '{"main":"Honest CNY Short","short_name":"CNYS"}' })).toBe('Honest CNY Short');
-    expect(assetFullName({ symbol: 'FOO.BAR', description: '1 Foo Bar token' })).toBe('FOO.BAR');
-    expect(assetFullName({ symbol: 'BTS', description: '', siteName: 'BitShares' })).toBe('BitShares');
-    expect(assetFullName({ symbol: 'FOO.BAR' })).toBe('FOO.BAR');
+  it('keeps curated list names on token pages, while the Swap picker uses whitelist names', () => {
     expect(listedAssetName('CNY', 'bitCNY (smartcoin)')).toBe('人民币 / Chinese Yuan');
     expect(listedAssetName('USD', 'bitUSD (smartcoin)')).toBe('美元 / US Dollar');
     expect(listedAssetName('EUR', 'bitEUR (smartcoin)')).toBe('欧元 / Euro');
     expect(listedAssetName('FOO.BAR', '1 Foo Bar token')).toBe('FOO.BAR');
   });
 
+  it('uses the plugin whitelist name under the symbol, and the asset id for unverified rows', () => {
+    expect(swapPickerSubtitle({ verified: true, whitelistName: 'bitCNY (smartcoin)', id: '1.3.113' })).toBe('bitCNY (smartcoin)');
+    expect(swapPickerSubtitle({ verified: true, whitelistName: 'bitUSD (smartcoin)', id: '1.3.121' })).toBe('bitUSD (smartcoin)');
+    expect(swapPickerSubtitle({ verified: true, whitelistName: 'bitBTC (smartcoin)', id: '1.3.103' })).toBe('bitBTC (smartcoin)');
+    expect(swapPickerSubtitle({ verified: true, whitelistName: 'EVRAZ', id: '1.3.2512' })).toBe('EVRAZ');
+    expect(swapPickerSubtitle({ verified: false, whitelistName: 'Honest Chinese Yuan MPA', id: '1.3.5641' })).toBe('1.3.5641');
+    expect(swapPickerSubtitle({ verified: false, id: '1.3.5641', searching: true, tvlBts: 3900, lang: 'zh' })).toBe('1.3.5641 · 流动性 ≈ 3.9k BTS');
+    expect(swapPickerSubtitle({ verified: false, id: '1.3.5641', searching: true, tvlBts: 3900, lang: 'en' })).toBe('1.3.5641 · liquidity ≈ 3.9k BTS');
+    expect(swapPickerSearchText({ verified: true, whitelistName: 'bitCNY (smartcoin)' })).toBe('bitCNY (smartcoin)');
+    expect(swapPickerSearchText({ verified: false, whitelistName: 'Honest Money' })).toBe('');
+  });
+
   it('searches by name, symbol or 1.3.x id', () => {
     const assets = [
       row({ id: '1.3.0', symbol: 'BTS', name: 'BitShares' }),
-      row({ id: '1.3.113', symbol: 'CNY', name: '人民币 / Chinese Yuan', searchText: '人民币 Chinese Yuan 1 Chinese Yuan, 1元人民币 Yuan' }),
+      row({ id: '1.3.113', symbol: 'CNY', name: 'bitCNY (smartcoin)', searchText: 'bitCNY (smartcoin)' }),
       row({ id: '1.3.121', symbol: 'USD', name: 'bitUSD (smartcoin)' }),
     ];
-    expect(assets.filter((a) => assetMatchesQuery(a, 'yuan')).map((a) => a.symbol)).toEqual(['CNY']);
+    expect(assets.filter((a) => assetMatchesQuery(a, 'bitcny')).map((a) => a.symbol)).toEqual(['CNY']);
     expect(assets.filter((a) => assetMatchesQuery(a, 'bts')).map((a) => a.symbol)).toEqual(['BTS']);
     expect(assets.filter((a) => assetMatchesQuery(a, '1.3.121')).map((a) => a.symbol)).toEqual(['USD']);
-    expect(filterAndSortPickerAssets(assets, 'smartcoin').map((a) => a.id)).toEqual(['1.3.121']);
-    expect(assetMatchesQuery({ id: '1.3.200', symbol: 'CNC', name: 'CNC', searchText: 'Global China Cash(CNC) 1 CNC = 1 CNY.' }, 'cny')).toBe(true);
+    expect(filterAndSortPickerAssets(assets, 'smartcoin').map((a) => a.id)).toEqual(['1.3.113', '1.3.121']);
+    expect(assetMatchesQuery({ id: '1.3.5641', symbol: 'HONEST.CNY', name: '', searchText: '' }, 'cny')).toBe(true);
   });
 
   it('sorts assets with a balance first by USD value, then leaves the rest in place', () => {
