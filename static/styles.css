@@ -450,7 +450,7 @@ body.full .unlock-wrap { max-width: min(440px, var(--full-col)); margin: 40px au
 .limit-chart-panel { background: var(--bg2); border-radius: 20px; padding: 8px 8px 6px; }
 .limit-chart-panel .chart { position: relative; height: auto; }
 .limit-chart-panel .chart-plot { position: relative; height: 200px; }
-.limit-chart-panel .chart svg { display: block; }
+.limit-chart-panel .chart svg { display: block; overflow: visible; }
 .limit-chart-panel .chart-empty { display: flex; height: 200px; align-items: center; justify-content: center; }
 .limit-chart-panel .chart .grid { stroke: var(--line); stroke-dasharray: 2 4; }
 .limit-chart-panel .chart .axis { fill: var(--fg3); font-size: 10px; }

@@ -12,6 +12,8 @@ export function SwapPage({ pay, recv }: { pay?: string; recv?: string }) {
   const [pair, setPair] = useState<{ pay: ChainAsset; recv: ChainAsset } | null>(null);
   const [err, setErr] = useState('');
   const [hub, setHub] = useState<'swap' | 'limit'>('swap');
+  const [showChart, setShowChart] = useState(false);
+  const toggleChart = () => setShowChart((v) => !v);
 
   useEffect(() => {
     let alive = true;
@@ -33,7 +35,7 @@ export function SwapPage({ pay, recv }: { pay?: string; recv?: string }) {
   }, [pay, recv]);
 
   return (
-    <div className="page swap-page" data-testid="swap-page">
+    <div className={`page swap-page${showChart ? ' chart-open' : ''}`} data-testid="swap-page">
       <Tabs
         value={hub}
         onChange={setHub}
@@ -41,11 +43,11 @@ export function SwapPage({ pay, recv }: { pay?: string; recv?: string }) {
         className="swap-hub-tabs"
         items={[{ id: 'swap', label: t('兑换', 'Swap') }, { id: 'limit', label: t('限价', 'Limit') }]}
       />
-      {hub === 'limit' ? <SwapLimitForm /> : (
+      {hub === 'limit' ? <SwapLimitForm showChart={showChart} onToggleChart={toggleChart} /> : (
         <>
           {err ? <div className="empty-state"><Icon name="info" size={28} /><p>{err}</p></div> : null}
           {!err && !pair ? <p className="muted">{t('加载资产…', 'Loading assets…')}</p> : null}
-          {pair ? <SwapForm payAsset={pair.pay} recvAsset={pair.recv} /> : null}
+          {pair ? <SwapForm payAsset={pair.pay} recvAsset={pair.recv} showChart={showChart} onToggleChart={toggleChart} /> : null}
         </>
       )}
     </div>

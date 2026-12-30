@@ -9,7 +9,8 @@ import type { AssetRef, BalanceView, OpenOrderView, WalletState } from '../lib/m
 import { ConfirmOps, useOpsFlow } from './ops-flow';
 import { formatProposalExpiration } from '../lib/proposal-wrap';
 import type { ConfirmVisual } from '../lib/confirm-visual';
-import { displayPrice, formatOrderPrice, markupLimitPrice, MarketMid } from '../lib/market-mid';
+import { markupLimitPrice, MarketMid } from '../lib/market-mid';
+import { displayLimitPrice, formatLimitPrice } from '../lib/limit-price';
 import { buildLimitOrderUpdate, humanPrice, knownAssetPrecision, previewLimitOrderUpdate } from '../lib/order-update';
 import {
   assetWithExactSymbol, buildLimitOrderCreate, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
@@ -17,7 +18,7 @@ import {
 } from '../lib/limit-order';
 import {
   DEFAULT_LIMIT_RECV_SYMBOL, DEFAULT_LIMIT_SELL_SYMBOL, LIMIT_ORDER_DAY_CHIPS as DAY_CHIPS,
-  LIMIT_ORDER_PCT_CHIPS as PCT_CHIPS, invertLimitPriceText as invertPriceText, sellAmountFromReceive,
+  LIMIT_ORDER_PCT_CHIPS as PCT_CHIPS, applyInvertedPriceInput, invertLimitPriceText as invertPriceText, sellAmountFromReceive,
 } from '../lib/limit-order-form';
 import { usePropose } from './propose';
 import { PriceChart } from './price-chart';
@@ -52,6 +53,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const [buyAmt, setBuyAmt] = useState('');
   const [price, setPrice] = useState('');
   const [priceInv, setPriceInv] = useState(false);
+  const [invDraft, setInvDraft] = useState<string | null>(null);
   const [side, setSide] = useState<'sell' | 'buy'>('sell');
   const [pctPick, setPctPick] = useState<'market' | '1' | '5' | '10' | null>('market');
   const [showChart, setShowChart] = useState(false);
@@ -86,11 +88,11 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     void send<MarketMid>({ type: 'getMarketMid', sell: sellAst.id, receive: recvAst.id }).then((m) => {
       if (`${sellAst.id}/${recvAst.id}` !== pair) return;
       setMid(m);
-      if (applyPrice && m.mid != null) { setPrice(formatOrderPrice(m.mid, recvAst.precision)); setPriceAuto(true); setPctPick('market'); setPriceInv(false); }
+      if (applyPrice && m.mid != null) { setPrice(formatLimitPrice(m.mid)); setPriceAuto(true); setPctPick('market'); setPriceInv(false); setInvDraft(null); }
     }, () => setMid(null)).finally(() => setMidBusy(false));
   };
   // new market pair: fetch its mid price and prefill (unless the user typed a price for this pair)
-  useEffect(() => { setPriceAuto(true); loadMid(true); }, [sellAst?.id, recvAst?.id]);
+  useEffect(() => { setPriceAuto(true); setInvDraft(null); loadMid(true); }, [sellAst?.id, recvAst?.id]);
   useEffect(() => {
     if (!showChart || !sellAst || !recvAst || sellAst.id === recvAst.id) { setCandles([]); return; }
     let alive = true;
@@ -141,6 +143,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
 
   const typedPrice = () => {
     if (!priceInv) return price;
+    if (invDraft != null) return invDraft;
     return invertPriceText(price, recvAst?.precision ?? 8);
   };
   const place = async () => {
@@ -263,7 +266,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const resetForm = () => {
     setAmount(''); setBuyAmt(''); setFormError(null); setDays('forever'); setFok(false);
     setTpMode('none'); setTpSpread('1'); setTpSize('100'); setTpDays('forever');
-    setPriceInv(false); setPctPick('market');
+    setPriceInv(false); setInvDraft(null); setPctPick('market');
     loadMid(true);
   };
   const swapPair = () => {
@@ -273,6 +276,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
     setBuyAmt(side === 'sell' ? amount : sellEst.replace(/,/g, ''));
     if (price) setPrice(invertPriceText(typedPrice(), nextRecv?.precision ?? 8) || price);
     setPriceInv(false);
+    setInvDraft(null);
     setSide((s) => (s === 'sell' ? 'buy' : 'sell'));
     setPctPick(null);
   };
@@ -290,20 +294,22 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
   const applyPct = (pct: number | 'market') => {
     if (mid?.mid == null || !recvAst) return;
     const next = pct === 'market' ? mid.mid : markupLimitPrice(mid.mid, pct);
-    setPrice(formatOrderPrice(next, recvAst.precision));
+    setPrice(formatLimitPrice(next));
     setPriceAuto(pct === 'market');
     setPriceInv(false);
+    setInvDraft(null);
     setPctPick(pct === 'market' ? 'market' : String(pct) as '1' | '5' | '10');
   };
-  const shownPrice = priceInv ? invertPriceText(price, sellAst?.precision ?? 8) : price;
+  const shownPrice = priceInv && invDraft != null ? invDraft : (priceInv ? invertPriceText(price, sellAst?.precision ?? 8) : price);
   const onPriceInput = (raw: string) => {
     const v = raw.trim();
     setPriceAuto(false);
     setPctPick(null);
-    if (!priceInv) { setPrice(v); return; }
+    if (!priceInv) { setInvDraft(null); setPrice(v); return; }
+    setInvDraft(v);
     if (!v) { setPrice(''); return; }
     const n = Number(v);
-    if (Number.isFinite(n) && n > 0) setPrice(invertPriceText(v, recvAst?.precision ?? 8));
+    if (Number.isFinite(n) && n > 0) setPrice(applyInvertedPriceInput(v, true, recvAst?.precision ?? 8));
   };
   const quoteSym = priceInv ? (sellAst?.symbol ?? '—') : (recvAst?.symbol ?? '—');
   const baseAst = priceInv ? recvAst : sellAst;
@@ -338,7 +344,7 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                 )}
                 <span className="limit-price-actions">
                   <button type="button" className={`icon-btn limit-chart${showChart ? ' on' : ''}`} data-testid="order-chart" aria-label={t('价格走势', 'Price chart')} onClick={() => setShowChart((v) => !v)}><Icon name="candles" size={18} /></button>
-                  <button type="button" className="icon-btn" data-testid="order-price-invert" aria-label={t('翻转价格方向', 'Invert price')} onClick={() => setPriceInv((v) => !v)}><Icon name="swap" size={16} /></button>
+                  <button type="button" className="icon-btn" data-testid="order-price-invert" aria-label={t('翻转价格方向', 'Invert price')} onClick={() => { setInvDraft(null); setPriceInv((v) => !v); }}><Icon name="swap" size={16} /></button>
                 </span>
               </div>
               <div className="limit-card-row">
@@ -353,12 +359,12 @@ export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, fo
                 <span className="small muted">
                   {mid?.mid != null ? (
                     <>
-                      {mid.source === 'book' ? t('中间价', 'Mid') : mid.source === 'last' ? t('最新成交价', 'Last price') : t('流动池价格', 'Pool price')} <b data-testid="order-mid-value">{displayPrice(priceInv && mid.mid ? 1 / mid.mid : mid.mid)}</b>
+                      {mid.source === 'book' ? t('中间价', 'Mid') : mid.source === 'last' ? t('最新成交价', 'Last price') : t('流动池价格', 'Pool price')} <b data-testid="order-mid-value">{displayLimitPrice(priceInv && mid.mid ? 1 / mid.mid : mid.mid)}</b>
                       {priceInv && sellAst && recvAst ? <span> {sellAst.symbol}/{recvAst.symbol}</span> : recvAst && sellAst ? <span> {recvAst.symbol}/{sellAst.symbol}</span> : null}
                     </>
                   ) : midBusy ? t('读取市场价格…', 'Loading market price…') : t('这个市场暂无价格', 'No market price')}
                 </span>
-                {mid?.mid != null ? <button type="button" className="link small" data-testid="order-mid-reset" disabled={priceAuto && price === formatOrderPrice(mid.mid, recvAst?.precision ?? 8)} onClick={() => loadMid(true)} title={t('重新读取并填入中间价', 'Reload and use the mid price')}>↺ {t('中间价', 'Mid')}</button> : null}
+                {mid?.mid != null ? <button type="button" className="link small" data-testid="order-mid-reset" disabled={priceAuto && price === formatLimitPrice(mid.mid)} onClick={() => loadMid(true)} title={t('重新读取并填入中间价', 'Reload and use the mid price')}>↺ {t('中间价', 'Mid')}</button> : null}
               </div>
             </div>
             <div className="limit-pair">
