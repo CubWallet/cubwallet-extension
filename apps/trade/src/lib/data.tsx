@@ -12,6 +12,8 @@ export interface ChainAsset extends Omit<SwapAsset, 'options'> {
   issuer: string;
   dynamic_asset_data_id?: string;
   bitasset_data_id?: string;
+  /** Set when this asset is a liquidity-pool share. */
+  for_liquidity_pool?: string;
   options: SwapAsset['options'] & { description?: string };
 }
 export interface WlEntry { network: string; id: string; symbol: string; name: string; issuer?: string; logo: string; logo_placeholder?: boolean; website?: string; tags?: string[]; rank: number; tvl_bts?: number; volume_7d_bts?: number }

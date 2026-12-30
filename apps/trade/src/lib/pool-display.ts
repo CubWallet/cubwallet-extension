@@ -100,6 +100,27 @@ export function redeemableAmounts(pool: PoolObject, shares: bigint, shareSupply:
   }
 }
 
+/**
+ * Pre-fee proportional claim on pool reserves.
+ * Portfolio value uses this amount. Withdrawal fees are applied only in redeemableAmounts.
+ */
+export function proportionalAmounts(pool: PoolObject, shares: bigint, shareSupply: bigint): { a: bigint; b: bigint } {
+  if (shares <= 0n || shareSupply <= 0n) return { a: 0n, b: 0n };
+  const balA = BigInt(pool.balance_a || 0);
+  const balB = BigInt(pool.balance_b || 0);
+  if (balA <= 0n && balB <= 0n) return { a: 0n, b: 0n };
+  const take = shares > shareSupply ? shareSupply : shares;
+  if (take === shareSupply) return { a: balA, b: balB };
+  return { a: (take * balA) / shareSupply, b: (take * balB) / shareSupply };
+}
+
+/** Portfolio label: pair, share kind and taker fee. Share symbols stay off the page. */
+export function lpShareTitle(assetA: PoolAssetView, assetB: PoolAssetView, takerFeePercent: number, lang: 'zh' | 'en'): string {
+  const [left, right] = displayPair(assetA, assetB);
+  const kind = lang === 'en' ? 'pool shares' : '流动池份额';
+  return `${left.symbol}/${right.symbol} ${kind} · ${poolFeeText(takerFeePercent)}`;
+}
+
 export function formatShareLine(shares: bigint, precision: number, percent: string, redeemA: string, redeemB: string, symA: string, symB: string): string {
   return `${formatAmount(shares, precision)} · ${percent} · ${redeemA} ${symA} + ${redeemB} ${symB}`;
 }

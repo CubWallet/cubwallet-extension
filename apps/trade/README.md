@@ -43,6 +43,7 @@ The page **never handles private keys**:
   - Signs `limit_order_create`; cancelling signs `limit_order_cancel`.
 - **Portfolio** (`#/portfolio`):
   - Balances with USD values and 24h change.
+  - Liquidity-pool share assets (`for_liquidity_pool`) are listed in a separate 「流动池份额」 section. The row is named by the pool, for example `BTS/USD 流动池份额 · 1%`, with stacked pair icons, a verified or unverified tag, and a withdrawal-fee tag when the fee is not zero. Share symbols and object ids stay hidden. The value is the pre-fee proportional share of the two pool assets, priced the same way as ordinary holdings, and it is included in the total. The row also shows `≈ x A + y B` and the pool share. A non-zero withdrawal fee adds the after-fee redeemable amounts. Each row links to the pool detail page.
   - Receive (收款): account name and ID with copy buttons, and a locally generated QR of the account name. Shown above Transfer, including on phones (Receive is display-only).
   - Transfer (转账) on desktop: send from holdings through the wallet confirmation.
   - Small and unpriced balances are folded away.

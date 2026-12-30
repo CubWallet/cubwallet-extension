@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useT } from '../lib/i18n';
+import { useLang, useT } from '../lib/i18n';
 import { useMarket } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import { usePortfolio } from '../lib/portfolio';
@@ -12,6 +12,7 @@ import { TokenList, TokenTable, useSparkFor } from './Tokens';
 import { formatAmount } from '../../../../src/lib/amount';
 import { formatTradeError } from '../lib/errors';
 import { listedAssetName } from '../lib/swap-picker';
+import { lpTitleOf } from '../lib/portfolio-lp';
 
 function NodeForm({ idPrefix = '' }: { idPrefix?: string }) {
   const t = useT();
@@ -39,6 +40,7 @@ function NodeForm({ idPrefix = '' }: { idPrefix?: string }) {
 
 export function AccountCard() {
   const t = useT();
+  const { lang } = useLang();
   const w = useWallet();
   const m = useMarket();
   const pf = usePortfolio();
@@ -61,13 +63,20 @@ export function AccountCard() {
           </div>
         ) : tab === 'holdings' ? (
           <div className="hold-list" data-testid="holdings-mini">
-            {pf.holdings.slice(0, 12).map((h) => (
-              <a key={h.id} className="hold-row" href={href({ page: 'token', symbol: h.symbol })}>
-                <TokenIcon id={h.id} symbol={h.symbol} size={28} />
-                <span className="grow"><b>{h.symbol}</b><br /><span className="muted small">{formatAmount(h.amount, h.precision)}</span></span>
-                <span className="r"><span>{fmtUsd(h.usd)}</span><br /><Pct v={h.change24h} /></span>
-              </a>
-            ))}
+            {pf.holdings.slice(0, 12).map((h) => {
+              const lp = h.lp;
+              const title = lp ? lpTitleOf(lp, lang === 'en' ? 'en' : 'zh') : h.displayName;
+              const to = lp?.href ?? (h.kind === 'lp' ? '#/portfolio' : href({ page: 'token', symbol: h.symbol }));
+              return (
+                <a key={h.id} className="hold-row" href={to} data-testid={h.kind === 'lp' ? 'holding-mini-lp' : 'holding-mini'}>
+                  {lp?.left && lp.right ? (
+                    <span className="pool-icons"><TokenIcon id={lp.left.id} symbol={lp.left.symbol} size={22} /><TokenIcon id={lp.right.id} symbol={lp.right.symbol} size={22} /></span>
+                  ) : <TokenIcon id={h.id} symbol={h.kind === 'lp' ? 'LP' : h.symbol} size={28} />}
+                  <span className="grow"><b>{title}</b><br /><span className="muted small">{h.kind === 'lp' ? (lp?.breakdown || (lp?.status === 'loading' ? t('读取流动池…', 'Loading pool…') : t('流动池份额', 'Pool shares'))) : formatAmount(h.amount, h.precision)}</span></span>
+                  <span className="r"><span>{fmtUsd(h.usd)}</span><br /><Pct v={h.change24h} /></span>
+                </a>
+              );
+            })}
             {!pf.holdings.length ? <div className="empty-state muted small">{t('没有余额', 'No balances')}</div> : null}
           </div>
         ) : (

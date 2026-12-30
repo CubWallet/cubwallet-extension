@@ -154,6 +154,20 @@ export async function hydratePools(pools: PoolObject[], known: Map<string, PoolA
   return promise;
 }
 
+/** Load pools by object id in batches. Callers pass `for_liquidity_pool` ids from share assets. */
+export async function loadPoolsByObjectIds(ids: string[]): Promise<PoolView[]> {
+  const uniq = [...new Set(ids.filter((id) => /^1\.19\.\d+$/.test(id)))];
+  if (!uniq.length) return [];
+  const raw: Array<Record<string, unknown> | null> = [];
+  for (let i = 0; i < uniq.length; i += 100) {
+    const chunk = uniq.slice(i, i + 100);
+    const rows = await chain.db<Array<Record<string, unknown> | null>>('get_objects', chunk);
+    raw.push(...(rows || []));
+  }
+  const pools = raw.filter((p): p is Record<string, unknown> => !!p?.id && String(p.id).startsWith('1.19.')).map(asPool);
+  return hydratePools(pools);
+}
+
 export async function loadHeldPoolViews(shareBalances: { asset_id: string; amount: bigint }[]): Promise<Array<PoolView & { shares: bigint }>> {
   const held = shareBalances.filter((b) => b.amount > 0n);
   if (!held.length) return [];

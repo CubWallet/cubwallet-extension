@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useT } from '../lib/i18n';
+import { useLang, useT } from '../lib/i18n';
+import { lpTitleOf } from '../lib/portfolio-lp';
 import { chain } from '../lib/chain';
 import { useWallet } from '../lib/wallet-ctx';
 import type { Holding } from '../lib/portfolio';
@@ -18,7 +19,9 @@ const loadFeeParams = () => (feeCache ??= chain.db('get_global_properties').then
 /** Desktop transfer dialog: recipient, asset (from holdings), amount with max, optional memo. */
 export function TransferDialog({ holdings, assetId, onClose }: { holdings: Holding[]; assetId?: string; onClose: () => void }) {
   const t = useT();
+  const { lang } = useLang();
   const w = useWallet();
+  const labelOf = (x: Holding) => (x.lp ? lpTitleOf(x.lp, lang === 'en' ? 'en' : 'zh') : x.displayName);
   const toast = useToast();
   const me = w.account!;
   const [to, setTo] = useState('');
@@ -109,14 +112,14 @@ export function TransferDialog({ holdings, assetId, onClose }: { holdings: Holdi
           <div className="field">
             <span className="muted small">{t('资产', 'Asset')}</span>
             <button type="button" className="asset-pick" onClick={() => setPicking((x) => !x)} data-testid="transfer-asset">
-              {h ? <><TokenIcon id={h.id} symbol={h.symbol} size={22} /><b>{h.symbol}</b><span className="muted small">{h.id}</span></> : <span className="muted">{t('选择资产', 'Select asset')}</span>}
+              {h ? <>{h.lp?.left && h.lp.right ? <span className="pool-icons"><TokenIcon id={h.lp.left.id} symbol={h.lp.left.symbol} size={22} /><TokenIcon id={h.lp.right.id} symbol={h.lp.right.symbol} size={22} /></span> : <TokenIcon id={h.id} symbol={h.kind === 'lp' ? 'LP' : h.symbol} size={22} />}<b>{labelOf(h)}</b>{h.kind === 'lp' ? null : <span className="muted small">{h.id}</span>}</> : <span className="muted">{t('选择资产', 'Select asset')}</span>}
               <Icon name="down" className="pick-caret" />
             </button>
             {picking ? (
               <div className="asset-list" data-testid="transfer-asset-list">
                 {holdings.map((x) => (
                   <button type="button" key={x.id} className={x.id === asset ? 'on' : ''} onClick={() => { setAsset(x.id); setPicking(false); setAmount(''); setTouched((s) => ({ ...s, amount: false })); }} data-testid="transfer-asset-opt">
-                    <TokenIcon id={x.id} symbol={x.symbol} size={22} /><b>{x.symbol}</b><span className="muted small">{x.id}</span>
+                    {x.lp?.left && x.lp.right ? <span className="pool-icons"><TokenIcon id={x.lp.left.id} symbol={x.lp.left.symbol} size={22} /><TokenIcon id={x.lp.right.id} symbol={x.lp.right.symbol} size={22} /></span> : <TokenIcon id={x.id} symbol={x.kind === 'lp' ? 'LP' : x.symbol} size={22} />}<b>{labelOf(x)}</b>{x.kind === 'lp' ? null : <span className="muted small">{x.id}</span>}
                     <span className="r">{formatAmount(x.amount, x.precision)}</span>
                   </button>
                 ))}
@@ -129,7 +132,7 @@ export function TransferDialog({ holdings, assetId, onClose }: { holdings: Holdi
             </div>
             <div className="ab-main">
               <input inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ''))} onBlur={() => setTouched((x) => ({ ...x, amount: true }))} data-testid="transfer-amount" />
-              {h ? <span className="ab-asset"><TokenIcon id={h.id} symbol={h.symbol} size={22} />{h.symbol}</span> : null}
+              {h ? <span className="ab-asset"><TokenIcon id={h.id} symbol={h.kind === 'lp' ? 'LP' : h.symbol} size={22} />{labelOf(h)}</span> : null}
             </div>
           </div>
           {amtErr ? <span className="field-err" data-testid="transfer-amount-err">{amtErr}</span> : null}
