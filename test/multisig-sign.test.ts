@@ -6,8 +6,8 @@ import {
 } from '../src/lib/incoming-tx';
 import { publicKeyFromPrivate, publicKeyToString, randomPrivateKey } from '../src/lib/keys';
 import {
-  assessDappSigning, assertDappAuthoritiesAllowed, authoritySatisfied, authorityWeight,
-  collectAuthorityAccountIds, dappPrivsToSign, MAX_AUTHORITY_DEPTH, PARTIAL_WEIGHT_ZH,
+  activeOnlyOwnerBlocked, assessDappSigning, assertDappAuthoritiesAllowed, authoritySatisfied, authorityWeight,
+  collectAuthorityAccountIds, dappPrivsToSign, localOwnerRequirementIds, MAX_AUTHORITY_DEPTH, PARTIAL_WEIGHT_ZH,
   pubsInAuthorityTree, resolveDappSigners, type DappAccountRef,
 } from '../src/lib/multisig-sign';
 import { serializeTransaction, type Transaction } from '../src/lib/ops';
@@ -269,5 +269,55 @@ describe('dApp authorization and key matching', () => {
     });
     expect(open.needsOwner).toBe(false);
     expect(dappPrivsToSign(open, true).map((k) => k.derivedPub)).toEqual([ownerPub]);
+  });
+
+  it('lets active-only signing proceed when only a third-party account needs owner', () => {
+    const issuerOwner = pubOf(randomPrivateKey());
+    const mixed = chainMap({
+      '1.2.17': { active: auth(1, [[memberPub, 1]]) },
+      '1.2.99': { active: auth(1, [[pubOf(randomPrivateKey()), 1]]), owner: auth(1, [[issuerOwner, 1]]) },
+    });
+    expect(localOwnerRequirementIds(['1.2.99'], ['1.2.17'], mixed)).toEqual([]);
+    expect(activeOnlyOwnerBlocked(['1.2.99'], ['1.2.17'], mixed)).toBe(false);
+    expect(() => assertDappAuthoritiesAllowed({
+      requiredActive: ['1.2.17'], requiredOwner: ['1.2.99'],
+      permitted: [account('1.2.17', [memberPub])],
+      signers: [account('1.2.17', [memberPub])],
+      chain: mixed,
+    })).toThrow('账户 1.2.99 未授权给此站点');
+    expect(() => assertDappAuthoritiesAllowed({
+      requiredActive: ['1.2.17'], requiredOwner: ['1.2.99'],
+      permitted: [account('1.2.17', [memberPub])],
+      signers: [account('1.2.17', [memberPub])],
+      chain: mixed,
+      allowForeignOwner: true,
+      localAccountIds: ['1.2.17'],
+    })).not.toThrow();
+
+    const plan = assessDappSigning({
+      activeIds: ['1.2.17'], ownerIds: localOwnerRequirementIds(['1.2.99'], ['1.2.17'], mixed),
+      chain: mixed, prefix: PREFIX, existingPubs: [], signerAccountIds: ['1.2.17'],
+      signers: [account('1.2.17', [memberPub])], ownerUnlocked: false, keys: [key(memberPriv, '1.2.17')],
+    });
+    expect(plan.needsOwner).toBe(false);
+    expect(plan.refuseSign).toBeUndefined();
+    expect(dappPrivsToSign(plan, false).map((k) => k.derivedPub)).toEqual([memberPub]);
+  });
+
+  it('still blocks active-only signing when this wallet needs owner', () => {
+    const nested = chainMap({
+      '1.2.17': { active: auth(1, [[memberPub, 1]]), owner: auth(1, [[memberPub, 1]]) },
+      '1.2.99': { active: auth(1, [[pubOf(randomPrivateKey()), 1]]), owner: auth(1, [], [['1.2.17', 1]]) },
+    });
+    expect(activeOnlyOwnerBlocked(['1.2.17'], ['1.2.17'], nested)).toBe(true);
+    expect(activeOnlyOwnerBlocked(['1.2.99'], ['1.2.17'], nested)).toBe(true);
+    expect(() => assertDappAuthoritiesAllowed({
+      requiredActive: [], requiredOwner: ['1.2.17'],
+      permitted: [account('1.2.17', [memberPub])],
+      signers: [account('1.2.17', [memberPub])],
+      chain: nested,
+      allowForeignOwner: true,
+      localAccountIds: ['1.2.17'],
+    })).not.toThrow();
   });
 });

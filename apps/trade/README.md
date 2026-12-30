@@ -50,7 +50,7 @@ The page **never handles private keys**:
 - **Pools** (`#/pools`):
   - Native BitShares pools listed as `BTS / CNY · 0.2%` (the two assets and the taker fee). Share-asset symbols and object ids are not shown.
   - Pool detail, deposit and withdraw. A position shows share amount, pool share, and the two assets that can be redeemed.
-  - Create pool: pick a pair, a fee tier and the first deposit. The page shows a 1,000 BTS creation fee. It reads `GET https://p2p.bitface.date/api/lp/config`, asks `POST /api/lp/prepare` for an unsigned transaction, signs with `bts_signActiveTransaction` (active authority, no broadcast), then `POST /api/lp/submit`. If that service is down, the create tab shows 「建池服务暂不可用」 and the other pool pages keep working.
+  - Create pool: pick a pair, a fee tier and the first deposit. The page reads the current fee estimate from `GET https://p2p.bitface.date/api/lp/config` and shows it as 「建池费约 … BTS，按链上实际手续费收取」. After `POST /api/lp/prepare`, the confirmation uses the actual amount and itemized details from that response. The unsigned transaction is signed with `bts_signActiveTransaction` (active authority, no broadcast), then sent to `POST /api/lp/submit`. If that service is down, the create tab shows 「建池服务暂不可用」 and does not show a fee. The other pool pages keep working.
 - **Perps** (`#/perps`): a "Coming soon" page.
 - **UI language:** Chinese by default, with an English toggle (saved in `localStorage`).
 

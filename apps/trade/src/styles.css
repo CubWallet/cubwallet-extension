@@ -654,6 +654,9 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .pool-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--fg2); }
 .pool-form input, .pool-form select { width: 100%; }
 .pool-create-card { margin: 8px auto 0; }
+.pool-create-details { margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg2); }
+.pool-create-details ul { margin: 6px 0 0; padding-left: 18px; }
+.pool-create-details li { margin: 2px 0; }
 .pool-siblings { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .pool-siblings a { padding: 6px 10px; border-radius: 10px; background: var(--bg2); color: var(--fg2); }
 .pool-siblings a.on { color: var(--fg); background: var(--bg3); }

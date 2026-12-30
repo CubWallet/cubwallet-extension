@@ -78,7 +78,8 @@ import {
   recoverSignaturePubs, signaturesAdded, transactionSignResult,
 } from '../lib/incoming-tx';
 import {
-  assessDappSigning, assertDappAuthoritiesAllowed, dappPrivsToSign, MAX_AUTHORITY_ACCOUNTS,
+  activeOnlyOwnerBlocked, assessDappSigning, assertDappAuthoritiesAllowed, dappPrivsToSign,
+  localOwnerRequirementIds, MAX_AUTHORITY_ACCOUNTS,
   PARTIAL_WEIGHT_EN, PARTIAL_WEIGHT_ZH, resolveDappSigners, type ChainAuthMap, type DappAccountRef,
 } from '../lib/multisig-sign';
 import { applyDeltas, asBig, collateralRatioX1000, feedAsDebtPerCollateral, ratioWarning } from '../lib/smartcoin';
@@ -2219,7 +2220,15 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
   let txError: string | undefined = guardError;
   if (broadcast && assessed.refuseBroadcast && !txError) txError = assessed.noteZh || assessed.refuseBroadcast;
   if (dappAssessed && broadcast && !dappAssessed.weightSatisfied && !txError) txError = PARTIAL_WEIGHT_ZH;
-  if (dapp?.activeOnly && (req.owner.length || assessed.needsOwner) && !txError) txError = ACTIVE_ONLY_ZH;
+  if (dapp?.activeOnly && !txError) {
+    const localIds = [
+      ...meta.accounts.filter((a) => a.network === n).map((a) => a.id),
+      ...((await permittedAccounts(origin, n)).map((a) => a.id)),
+      ...(dapp.requestedSigners ?? []),
+    ];
+    const chain = await loadChainAuthTree(n, [...req.owner, ...req.active], cache);
+    if (activeOnlyOwnerBlocked(req.owner, localIds, chain) || assessed.needsOwner) txError = ACTIVE_ONLY_ZH;
+  }
   if (feeResult.error) {
     simulation = escalateSimulationRisk(simulation, [FEE_UNKNOWN_REASON], simulation.confirmName);
   } else if (feeResult.fees) {
@@ -2719,9 +2728,15 @@ async function dappSigningAssessment(
   const chain = await loadChainAuthTree(n, [...req.owner, ...req.active], cache);
   const existingPubs = recoverSignaturePubs(net.chainId, bytes, dapp.existingSignatures, net.prefix);
   const sets = signerHeldPubs(signers);
+  const localIds = [
+    ...meta.accounts.filter((a) => a.network === n).map((a) => a.id),
+    ...permitted.map((a) => a.id),
+    ...signers.map((s) => s.id),
+  ];
+  const ownerIds = dapp.activeOnly ? localOwnerRequirementIds(req.owner, localIds, chain) : req.owner;
   return assessDappSigning({
     activeIds: req.active,
-    ownerIds: req.owner,
+    ownerIds,
     chain,
     prefix: net.prefix,
     existingPubs,
@@ -2754,9 +2769,15 @@ async function signBytes(
       const main = vaultMaterial(data, net.chainId, 'main').filter((k) => signerIds.has(k.accountId));
       const legacyOwner = vaultMaterial(data, net.chainId, 'owner').filter((k) => signerIds.has(k.accountId));
       const legacyPubs = resolveKeyMaterial(legacyOwner, net.prefix).map((k) => k.derivedPub);
+      const localIds = [
+        ...meta.accounts.filter((a) => a.network === n).map((a) => a.id),
+        ...permitted.map((a) => a.id),
+        ...signers.map((s) => s.id),
+      ];
+      const ownerIds = dapp.activeOnly ? localOwnerRequirementIds(req.owner, localIds, chain) : req.owner;
       const base = {
         activeIds: req.active,
-        ownerIds: req.owner,
+        ownerIds,
         chain,
         prefix: net.prefix,
         existingPubs,
@@ -2772,8 +2793,9 @@ async function signBytes(
       });
       const privBytes: Uint8Array[] = [];
       try {
-        if (dapp.activeOnly && (req.owner.length || plan.needsOwner)) throw new Error(ACTIVE_ONLY_ZH);
-        if (plan.needsOwner) {
+        if (dapp.activeOnly) {
+          if (activeOnlyOwnerBlocked(req.owner, localIds, chain) || plan.needsOwner) throw new Error(ACTIVE_ONLY_ZH);
+        } else if (plan.needsOwner) {
           if (!ownerPassword) throw new Error(OWNER_PASSWORD_MESSAGE);
           const rec = await store.getOwnerVault();
           const unlocked = rec ? vaultMaterial((await unlockOwnerRecord(ownerPassword, rec)).data, net.chainId, 'owner').filter((k) => signerIds.has(k.accountId)) : [];
@@ -5654,7 +5676,13 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
         operations = normalizeOperations(params?.operations);
       }
       const req = txAuthorities(operations!);
-      if (activeOnly && req.owner.length) throw new Error(ACTIVE_ONLY_ZH);
+      if (activeOnly) {
+        const localIds = [
+          ...meta.accounts.filter((a) => a.network === n).map((a) => a.id),
+          ...allowed.map((a) => a.id),
+        ];
+        if (activeOnlyOwnerBlocked(req.owner, localIds)) throw new Error(ACTIVE_ONLY_ZH);
+      }
       for (const s of plaintextMemoSenders(operations!)) {
         if (!allowed.some((a) => a.id === s)) throw new Error(`账户 ${s} 未授权给此站点`);
         const m = meta.accounts.find((a) => a.id === s && a.network === n);
@@ -5687,8 +5715,15 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
             const permitted = dappAccountRefs(meta, n, new Set(allowed.map((a) => a.id)));
             const signers = resolveDappSigners(permitted, requestedSigners);
             const chain = await loadChainAuthTree(n, [...req.owner, ...req.active], cache);
+            const localIds = [
+              ...meta.accounts.filter((a) => a.network === n).map((a) => a.id),
+              ...permitted.map((a) => a.id),
+              ...signers.map((s) => s.id),
+            ];
+            if (activeOnly && activeOnlyOwnerBlocked(req.owner, localIds, chain)) throw new Error(ACTIVE_ONLY_ZH);
             assertDappAuthoritiesAllowed({
               requiredActive: req.active, requiredOwner: req.owner, permitted, signers, chain,
+              allowForeignOwner: activeOnly, localAccountIds: localIds,
             });
             if (incoming) {
               await assertTxGuards(n, tx!, cache);

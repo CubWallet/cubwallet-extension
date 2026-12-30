@@ -925,6 +925,7 @@ body.full .swap-form-screen { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .op-line-caution { border-color: var(--warn); }
 .op-line-head { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: var(--bg2); border-radius: 0; padding: 10px 12px; }
 .op-line-text { flex: 1; font-weight: 600; }
+.op-signer { flex: 0 0 auto; font-size: 12px; font-weight: 600; color: var(--fg2); white-space: nowrap; }
 .op-line-body { padding: 8px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .risk-nested { margin: 6px 0 0; padding-left: 18px; }
 .risk-banner-inputs { display: flex; flex-direction: column; gap: 8px; }

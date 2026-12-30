@@ -6,7 +6,7 @@ import {
   feeQuery, parseFeeQuery, poolHref, poolTitle, redeemableAmounts, sharePercent, textHidesInternalIds,
 } from '../apps/trade/src/lib/pool-display';
 import {
-  fetchLpConfig, parseLpConfig, parseLpPrepare, parseLpSubmit, prepareLpCreate, submitLpCreate, LP_API_ORIGIN,
+  fetchLpConfig, formatLpFeeBts, parseLpConfig, parseLpPrepare, parseLpSubmit, prepareLpCreate, submitLpCreate, LP_API_ORIGIN,
 } from '../apps/trade/src/lib/lp-api';
 import { signActiveTransaction } from '../apps/trade/src/lib/wallet';
 import { DEFAULT_WITHDRAWAL_FEE_TEXT } from '../src/lib/pool-create';
@@ -62,15 +62,24 @@ describe('trade pool routes and labels', () => {
 });
 
 describe('trade pool create client', () => {
-  it('parses fee tiers and prices from config', () => {
+  it('parses fee tiers, prices and the live create-fee estimate from config', () => {
     const cfg = parseLpConfig({
       fee_tiers: [{ id: 't20', taker_fee_percent: 20 }, '0.5'],
       prices: { BTS: 0.01, CNY: 0.14 },
-      create_fee_bts: '1000',
+      create_fee_bts: '1503.7',
     });
     expect(cfg.feeTiers.map((t) => t.label)).toEqual(['0.2%', '0.5%']);
     expect(cfg.prices.BTS).toBe(0.01);
-    expect(cfg.createFeeBts).toBe('1000');
+    expect(cfg.createFeeBts).toBe('1503.7');
+    expect(formatLpFeeBts(cfg.createFeeBts!)).toBe('1,503.7');
+  });
+
+  it('does not invent a create fee when config omits one', () => {
+    const cfg = parseLpConfig({
+      fee_tiers: [{ id: 't20', taker_fee_percent: 20 }],
+      prices: { BTS: 0.01 },
+    });
+    expect(cfg.createFeeBts).toBeNull();
   });
 
   it('treats a missing config as unavailable', async () => {
@@ -86,7 +95,14 @@ describe('trade pool create client', () => {
           ok: true, status: 200,
           json: async () => ({
             transaction: { ref_block_num: 1, ref_block_prefix: 2, expiration: '2026-12-30T00:00:00', operations: [['transfer', { fee: { amount: 1, asset_id: '1.3.0' } }]], extensions: [], signatures: [] },
-            details: { fee: '1000' },
+            details: {
+              fee: '1503.7',
+              items: [
+                { label: '创建份额资产', amount_bts: '12.5' },
+                { label: '创建流动池', amount_bts: '1491.2' },
+              ],
+              pair: 'BTS / CNY',
+            },
           }),
         };
       }
@@ -96,6 +112,12 @@ describe('trade pool create client', () => {
       account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20',
     }, fetchImpl);
     expect(prepared.transaction.operations).toHaveLength(1);
+    expect(prepared.feeBts).toBe('1503.7');
+    expect(prepared.feeItems).toEqual([
+      { label: '创建份额资产', amountBts: '12.5' },
+      { label: '创建流动池', amountBts: '1491.2' },
+    ]);
+    expect(prepared.detailRows).toEqual([{ label: 'pair', value: 'BTS / CNY' }]);
     expect(JSON.parse(seen[0]!.body!)).toEqual({
       account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20',
     });
@@ -103,7 +125,7 @@ describe('trade pool create client', () => {
     const txid = await submitLpCreate({ transaction: prepared.transaction, signatures: ['cd'.repeat(65)] }, fetchImpl);
     expect(txid).toBe('ab'.repeat(20));
     expect(JSON.parse(seen[1]!.body!)).toMatchObject({ signatures: ['cd'.repeat(65)] });
-    expect(parseLpPrepare({ transaction: prepared.transaction, details: {} }).transaction).toBeTruthy();
+    expect(parseLpPrepare({ transaction: prepared.transaction, details: {} }).feeBts).toBeNull();
     expect(parseLpSubmit({ transaction_id: 'ef'.repeat(20) })).toBe('ef'.repeat(20));
   });
 
@@ -124,13 +146,22 @@ describe('trade pool create client', () => {
 describe('trade pool UI and wallet method', () => {
   it('defaults the withdrawal fee to 0 and keeps create unavailable copy', () => {
     expect(DEFAULT_WITHDRAWAL_FEE_TEXT).toBe('0');
-    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('建池费');
-    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('formatCreateFee');
-    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('account: w.account.name');
-    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('signed.broadcasted');
-    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('lpUnavailableMessage');
+    const createPage = read('apps/trade/src/pages/PoolCreate.tsx');
+    expect(createPage).toContain('建池费约 ${estimate} BTS，按链上实际手续费收取');
+    expect(createPage).toContain('实际建池费');
+    expect(createPage).toContain('formatLpFeeBts');
+    expect(createPage).toContain('account: w.account.name');
+    expect(createPage).toContain('signed.broadcasted');
+    expect(createPage).toContain('lpUnavailableMessage');
+    expect(createPage).not.toMatch(/1,?500/);
+    expect(createPage).not.toMatch(/1,?000 BTS/);
+    expect(createPage).not.toContain('LP_CREATE_FEE_BTS');
     expect(read('apps/trade/src/lib/lp-api.ts')).toContain('建池服务暂不可用');
+    expect(read('apps/trade/src/lib/lp-api.ts')).not.toContain('LP_CREATE_FEE_BTS');
     expect(read('apps/trade/index.html')).toContain('https://p2p.bitface.date');
+    const unavailable = createPage.slice(createPage.indexOf('pool-create-unavailable'), createPage.indexOf('pool-create-loading'));
+    expect(unavailable).toContain('lpUnavailableMessage');
+    expect(unavailable).not.toContain('BTS');
   });
 
   it('does not render share symbols or object ids in pool pages', () => {
@@ -154,9 +185,15 @@ describe('trade pool UI and wallet method', () => {
     const signCase = bg.slice(bg.indexOf("case 'bts_signActiveTransaction'"), bg.indexOf("case 'bts_signMessage'"));
     expect(signCase).toContain("broadcast = method === 'bts_signAndBroadcast'");
     expect(read('src/ui/approval.tsx')).toContain('只用活跃权限签名，不会广播');
+    expect(read('src/ui/approval.tsx')).toContain('本钱包签名');
+    expect(read('src/ui/approval.tsx')).toContain('其他账户签名');
     expect(read('src/content/inpage.ts')).toContain('bts_signActiveTransaction');
     expect(read('docs/zh/api.md')).toContain('bts_signActiveTransaction');
+    expect(read('docs/zh/api.md')).toContain('若只有其他账户需要 owner 权限，钱包不拒绝');
     expect(read('docs/zh/errors.md')).toContain('此请求只允许使用活跃权限签名');
     expect(read('src/lib/error-en.ts')).toContain('This request may only be signed with the active authority');
+    expect(bg).toContain('activeOnlyOwnerBlocked');
+    expect(bg).toContain('allowForeignOwner: activeOnly');
+    expect(bg).not.toContain('if (activeOnly && req.owner.length)');
   });
 });

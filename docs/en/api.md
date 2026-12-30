@@ -178,9 +178,10 @@ Builds and signs a transaction **without broadcasting it**, and **only with the 
 
 **Limits:**
 
-- If the transaction needs owner authority, the call is rejected at once: `此请求只允许使用活跃权限签名` / `This request may only be signed with the active authority`. The wallet does not ask for the owner password and does not use an owner private key.
+- If an account in this wallet, an account authorized for this origin, or an account that will sign needs owner authority, the call is rejected at once: `此请求只允许使用活跃权限签名` / `This request may only be signed with the active authority`. The wallet does not ask for the owner password and does not use an owner private key.
+- If only another account needs owner authority, the wallet does not reject and does not sign for that account. This wallet still signs with the active authority only.
 - After the user approves, the wallet returns the signature result and does not send the transaction to a node.
-- The approval window shows every operation decoded from the transaction bytes. If the user rejects, nothing is signed.
+- The approval window shows every operation decoded from the transaction bytes and marks whether this wallet or another account signs it. If the user rejects, nothing is signed.
 
 Preconditions match `bts_signTransaction`: call `bts_requestAccounts` first, and every signing account must be authorized and not watch-only.
 

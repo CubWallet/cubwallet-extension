@@ -6,7 +6,6 @@
 import { biError } from '../../../../src/lib/amount';
 
 export const LP_API_ORIGIN = 'https://p2p.bitface.date';
-export const LP_CREATE_FEE_BTS = '1000';
 export const LP_UNAVAILABLE_ZH = '建池服务暂不可用';
 export const LP_UNAVAILABLE_EN = 'Pool creation is unavailable right now';
 const LP_TIMEOUT_MS = 12_000;
@@ -20,7 +19,13 @@ export interface LpFeeTier {
 export interface LpConfig {
   feeTiers: LpFeeTier[];
   prices: Record<string, number>;
-  createFeeBts: string;
+  /** Live estimate from the pool service. Null when the service did not send one. */
+  createFeeBts: string | null;
+}
+
+export interface LpFeeItem {
+  label: string;
+  amountBts: string;
 }
 
 export interface LpPrepareRequest {
@@ -32,9 +37,17 @@ export interface LpPrepareRequest {
   fee_tier: string;
 }
 
+export interface LpDetailRow {
+  label: string;
+  value: string;
+}
+
 export interface LpPrepareResult {
   transaction: Record<string, unknown>;
   details: Record<string, unknown>;
+  feeBts: string | null;
+  feeItems: LpFeeItem[];
+  detailRows: LpDetailRow[];
 }
 
 export interface LpSubmitRequest {
@@ -102,6 +115,87 @@ function parseTier(raw: unknown, index: number): LpFeeTier | null {
   return { id: id || String(index), takerFeePercent: hundredths, label };
 }
 
+const INTERNAL_ID = /\b1\.(?:2|3|19)\.\d+\b/;
+
+function hidesInternal(text: string): boolean {
+  return INTERNAL_ID.test(text) || /CUBLP/i.test(text);
+}
+
+export function parseBtsAmount(raw: unknown): string | null {
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'object') {
+    const o = asRecord(raw);
+    if (!o) return null;
+    return parseBtsAmount(o.bts ?? o.amount_bts ?? o.amountBts ?? o.create_fee_bts ?? o.fee_bts ?? o.amount ?? o.value ?? o.fee);
+  }
+  const s = String(raw).trim().replace(/,/g, '').replace(/\s*BTS$/i, '');
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  return s;
+}
+
+export function formatLpFeeBts(raw: string): string {
+  const n = Number(String(raw).replace(/,/g, ''));
+  if (!Number.isFinite(n)) return raw;
+  return n.toLocaleString('en-US', { maximumFractionDigits: 8 });
+}
+
+const DETAIL_SKIP = new Set([
+  'items', 'fees', 'breakdown', 'fee_items', 'transaction', 'operations', 'signatures',
+  'create_fee_bts', 'fee_bts', 'actual_fee_bts', 'actualFeeBts', 'fee', 'total_fee', 'totalFee',
+]);
+
+function detailValue(raw: unknown): string | null {
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  if (typeof raw === 'boolean') return raw ? 'true' : 'false';
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    return s && !hidesInternal(s) ? s : null;
+  }
+  return null;
+}
+
+function parseDetailRows(raw: unknown): LpDetailRow[] {
+  if (Array.isArray(raw)) {
+    return raw.flatMap((row) => {
+      const o = asRecord(row);
+      if (!o) return [];
+      const label = String(o.label ?? o.name ?? o.title ?? o.item ?? '').trim();
+      const value = detailValue(o.value ?? o.text ?? o.amount_bts ?? o.amountBts ?? o.amount ?? o.fee);
+      if (!label || !value || hidesInternal(label)) return [];
+      return [{ label, value }];
+    });
+  }
+  const o = asRecord(raw);
+  if (!o) return [];
+  return Object.entries(o).flatMap(([label, value]) => {
+    if (DETAIL_SKIP.has(label)) return [];
+    const text = detailValue(value);
+    if (!label.trim() || !text || hidesInternal(label)) return [];
+    return [{ label: label.trim(), value: text }];
+  });
+}
+
+function parseFeeItems(raw: unknown): LpFeeItem[] {
+  if (Array.isArray(raw)) {
+    return raw.flatMap((row) => {
+      const o = asRecord(row);
+      if (!o) return [];
+      const label = String(o.label ?? o.name ?? o.title ?? o.item ?? o.op ?? '').trim();
+      const amountBts = parseBtsAmount(o.amount_bts ?? o.amountBts ?? o.bts ?? o.fee_bts ?? o.fee ?? o.amount);
+      if (!label || !amountBts || hidesInternal(label)) return [];
+      return [{ label, amountBts }];
+    });
+  }
+  const o = asRecord(raw);
+  if (!o) return [];
+  return Object.entries(o).flatMap(([label, value]) => {
+    const amountBts = parseBtsAmount(value);
+    if (!label.trim() || !amountBts || hidesInternal(label)) return [];
+    return [{ label: label.trim(), amountBts }];
+  });
+}
+
 function parsePrices(raw: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   const o = asRecord(raw);
@@ -121,9 +215,11 @@ export function parseLpConfig(raw: unknown): LpConfig {
   const feeTiers = tierSrc.map(parseTier).filter((x): x is LpFeeTier => !!x);
   if (!feeTiers.length) throw unavailable();
   const prices = parsePrices(o.prices ?? o.asset_prices ?? o.assetPrices);
-  const feeRaw = o.create_fee_bts ?? o.createFeeBts ?? o.create_fee ?? LP_CREATE_FEE_BTS;
-  const createFeeBts = String(feeRaw ?? LP_CREATE_FEE_BTS);
-  return { feeTiers, prices, createFeeBts: createFeeBts || LP_CREATE_FEE_BTS };
+  const createFeeBts = parseBtsAmount(
+    o.create_fee_bts ?? o.createFeeBts ?? o.estimated_fee_bts ?? o.estimatedFeeBts
+    ?? o.estimated_create_fee_bts ?? o.create_fee ?? o.fee_bts ?? o.fee_estimate ?? o.feeEstimate,
+  );
+  return { feeTiers, prices, createFeeBts };
 }
 
 export function parseLpPrepare(raw: unknown): LpPrepareResult {
@@ -134,7 +230,13 @@ export function parseLpPrepare(raw: unknown): LpPrepareResult {
     throw biError('建池服务没有返回可签名的交易', 'The pool service did not return a signable transaction');
   }
   const details = asRecord(o.details ?? o.summary ?? o.preview) ?? {};
-  return { transaction: tx, details };
+  const feeBts = parseBtsAmount(
+    o.create_fee_bts ?? o.fee_bts ?? o.actual_fee_bts ?? o.actualFeeBts ?? o.fee
+    ?? details.create_fee_bts ?? details.fee_bts ?? details.actual_fee_bts ?? details.fee ?? details.total_fee ?? details.totalFee,
+  );
+  const feeItems = parseFeeItems(details.items ?? details.fees ?? details.breakdown ?? details.fee_items ?? o.items ?? o.fees ?? o.breakdown);
+  const detailRows = parseDetailRows(details.lines ?? details.rows ?? details.summary_lines ?? details.fields ?? details);
+  return { transaction: tx, details, feeBts, feeItems, detailRows };
 }
 
 export function parseLpSubmit(raw: unknown): string {

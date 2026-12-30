@@ -116,7 +116,7 @@ description: CubWallet 提供者没有数字错误码，失败时只返回 Error
 | `本钱包没有账户 <id> 的 active 私钥` | 缺少该账户的 active 私钥 |
 | `本钱包没有公钥 <pub> 对应的私钥` | 操作指定的公钥不在钱包中 |
 | `dApp 不能在未明确同意的情况下使用 owner 私钥` | 试图在未再授权的情况下用 owner 密钥满足指定公钥 |
-| `此请求只允许使用活跃权限签名` / `This request may only be signed with the active authority` | `bts_signActiveTransaction` 遇到需要 owner 权限的交易 |
+| `此请求只允许使用活跃权限签名` / `This request may only be signed with the active authority` | `bts_signActiveTransaction` 遇到本钱包、已授权账户或本次签名账户需要 owner 权限 |
 | `本钱包没有满足盲输入所需权限的密钥` | 盲输入权限无法满足 |
 | `没有可用于签名的密钥` | 选不到任何签名密钥 |
 | `请选择至少一个账户` | 连接确认时没有勾选账户 |
