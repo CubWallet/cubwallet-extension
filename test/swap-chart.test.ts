@@ -31,12 +31,18 @@ describe('swap pair chart', () => {
     const css = read('apps/trade/src/styles.css');
     expect(page).toContain('useState(false)');
     expect(page).toContain('showChart={showChart}');
+    expect(page).toContain("showChart ? ' chart-open'");
     expect(swap).toContain('data-testid="agg-chart"');
+    expect(swap).toContain('{showChart ? (');
     expect(swap).toContain('PairPriceChart');
     expect(swap).toContain('AGGREGATOR_QUOTE_DEBOUNCE_MS');
     expect(limit).toContain('PairPriceChart');
+    expect(limit).toContain('{showChart ? (');
     expect(limit).toContain('onToggleChart');
     expect(limit).not.toContain('setShowChart');
+    const orders = read('src/ui/orders.tsx');
+    expect(orders).toContain('const [showChart, setShowChart] = useState(false)');
+    expect(orders).toContain('{showChart ? (');
     expect(chart).toContain('loadPairMarketCandles');
     expect(chart).toContain('PriceChart');
     expect(chart).toContain('swap-chart-empty');

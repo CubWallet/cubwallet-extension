@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { displayLimitPrice, formatLimitPrice, invertLimitPriceExact } from '../src/lib/limit-price';
+import { chartAxisPad, displayLimitPrice, formatLimitPrice, invertLimitPriceExact } from '../src/lib/limit-price';
 import { invertLimitPriceText, typedLimitPrice } from '../src/lib/limit-order-form';
 
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
@@ -52,5 +52,19 @@ describe('limit price rounding', () => {
     expect(form).toContain('formatLimitPrice');
     expect(trade).toContain('onPriceInput');
     expect(trade).toContain('setPrice(v)');
+  });
+
+  it('formats chart hover, axis and last-price labels with the same rule, and sizes the axis gutter to fit', () => {
+    expect(displayLimitPrice(0.0355193)).toBe('0.0355');
+    expect(displayLimitPrice(0.0372848)).toBe('0.0373');
+    const chart = read('src/ui/price-chart.tsx');
+    expect(chart).toContain("from '../lib/limit-price'");
+    expect(chart).toContain('displayLimitPrice');
+    expect(chart).toContain('chartAxisPad');
+    expect(chart).not.toContain('fmtPrice(p, g.sig)');
+    expect(chart).not.toContain('fmtPrice(last.close, g.sig)');
+    expect(chartAxisPad(['0.0355', '0.0373'], true)).toBeGreaterThanOrEqual(54);
+    expect(chartAxisPad(['0.00001235'], true)).toBeGreaterThan(chartAxisPad(['0.0355'], true));
+    expect(chartAxisPad(['0.00001235'], false)).toBeGreaterThanOrEqual(64);
   });
 });

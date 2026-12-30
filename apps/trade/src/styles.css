@@ -139,7 +139,7 @@ a.mini-row:hover { background: var(--bg2); border-radius: 8px; text-decoration: 
 .col-main, .col-trade { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .chart-tools { display: flex; gap: 8px; }
 .chart { position: relative; height: 430px; }
-.chart svg { display: block; }
+.chart svg { display: block; overflow: visible; }
 .chart-empty { display: flex; height: 100%; align-items: center; justify-content: center; }
 .ohlc { position: absolute; top: 0; left: 8px; display: flex; gap: 10px; font-size: 12px; pointer-events: none; flex-wrap: wrap; }
 .chart .grid { stroke: var(--line); stroke-dasharray: 2 4; }
@@ -181,7 +181,7 @@ button.book-row:hover { background: var(--bg3) !important; }
 .limit-chart-panel { background: var(--bg2); border-radius: 20px; padding: 8px 8px 6px; min-width: 0; max-width: 100%; overflow: hidden; }
 .limit-chart-panel .chart { position: relative; height: auto; width: 100%; max-width: 100%; }
 .limit-chart-panel .chart-plot { position: relative; height: 280px; width: 100%; max-width: 100%; }
-.limit-chart-panel .chart svg { display: block; max-width: 100%; }
+.limit-chart-panel .chart svg { display: block; max-width: 100%; overflow: visible; }
 .limit-chart-panel .chart-empty { display: flex; height: 280px; align-items: center; justify-content: center; }
 .limit-chart-panel .chart .grid { stroke: var(--line); stroke-dasharray: 2 4; }
 .limit-chart-panel .chart .axis { fill: var(--fg3); font-size: 10px; }

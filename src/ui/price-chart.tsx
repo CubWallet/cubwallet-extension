@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MarketCandle as Candle } from '../lib/market-candles';
+import { chartAxisPad, displayLimitPrice } from '../lib/limit-price';
 import { displayPrice } from '../lib/market-mid';
 
-const fmtPrice = (v: number | null | undefined, _sig?: number) => displayPrice(v ?? null);
+const fmtPrice = (v: number | null | undefined) => displayLimitPrice(v ?? null);
 const fmtCompact = (v: number) => {
   const a = Math.abs(v);
   if (a >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
@@ -26,7 +27,22 @@ export function PriceChart({ candles, mode, span, bucket, lang, quote, compact }
     return () => ro.disconnect();
   }, [compact]);
   const { w, h } = size;
-  const pad = compact ? { l: 4, r: 54, t: 10, b: 22 } : PAD;
+  const basePad = compact ? { l: 4, r: 54, t: 10, b: 22 } : PAD;
+  const priceLabels = useMemo(() => {
+    const labels: string[] = [];
+    if (!candles.length) return labels;
+    let lo = Infinity, hi = -Infinity;
+    for (const c of candles) {
+      labels.push(fmtPrice(c.open), fmtPrice(c.high), fmtPrice(c.low), fmtPrice(c.close));
+      lo = Math.min(lo, mode === 'line' ? c.close : c.low);
+      hi = Math.max(hi, mode === 'line' ? c.close : c.high);
+    }
+    { const midP = (lo + hi) / 2, minR = Math.abs(midP) * 0.02; if (hi - lo < minR) { lo = midP - minR / 2; hi = midP + minR / 2; } }
+    const padV = (hi - lo) * 0.08; lo -= padV; hi += padV;
+    for (let i = 0; i < 5; i++) labels.push(fmtPrice(lo + ((hi - lo) * (i + 0.5)) / 5));
+    return labels;
+  }, [candles, mode]);
+  const pad = { ...basePad, r: chartAxisPad(priceLabels, !!compact) };
   const volH = compact ? Math.max(22, h * 0.16) : Math.max(40, h * 0.18);
   const plotH = h - pad.t - pad.b - volH - 6;
   const plotW = w - pad.l - pad.r;
@@ -43,9 +59,7 @@ export function PriceChart({ candles, mode, span, bucket, lang, quote, compact }
     const y = (p: number) => pad.t + (1 - (p - lo) / (hi - lo)) * plotH;
     const bw = Math.max(1.5, Math.min(14, (plotW * step) / Math.max(1, t1 - t0) * 0.7));
     const ticks = Array.from({ length: 5 }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / 5);
-    // enough significant digits that neighbouring axis labels differ
-    const sig = Math.min(10, Math.max(4, Math.ceil(Math.log10(Math.abs(hi) / Math.max(1e-18, (hi - lo) / 5))) + 2));
-    return { lo, hi, vmax, x, y, bw, ticks, t0, t1, step, sig };
+    return { lo, hi, vmax, x, y, bw, ticks, t0, t1, step };
   }, [candles, mode, plotW, plotH, span, bucket, pad.l, pad.t]);
 
   const fmtT = (ms: number) => {
@@ -91,7 +105,7 @@ export function PriceChart({ candles, mode, span, bucket, lang, quote, compact }
   ) : null;
 
   const svg = !g ? <div className="chart-empty muted">{lang === 'zh' ? '该时间段没有成交' : 'No trades in this period'}</div> : (
-    <svg width={w} height={h} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+    <svg width={w} height={h} overflow="visible" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
       <defs>
         <linearGradient id="area" x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor={up ? 'var(--up)' : 'var(--down)'} stopOpacity="0.28" />
@@ -102,7 +116,7 @@ export function PriceChart({ candles, mode, span, bucket, lang, quote, compact }
         <g key={p}>
           <line x1={pad.l} x2={w - pad.r} y1={g.y(p)} y2={g.y(p)} className="grid" />
           {/* hide an axis label that the last-price tag would cover */}
-          {last && Math.abs(g.y(p) - g.y(last.close)) < 16 ? null : <text x={w - pad.r + 6} y={g.y(p) + 4} className="axis">{fmtPrice(p, g.sig)}</text>}
+          {last && Math.abs(g.y(p) - g.y(last.close)) < 16 ? null : <text x={w - pad.r + 6} y={g.y(p) + 4} className="axis">{fmtPrice(p)}</text>}
         </g>
       ))}
       {timeTicks.map((f) => {
@@ -133,7 +147,7 @@ export function PriceChart({ candles, mode, span, bucket, lang, quote, compact }
         <g>
           <line x1={pad.l} x2={w - pad.r} y1={g.y(last.close)} y2={g.y(last.close)} className={`lastline ${up ? 'up' : 'down'}`} />
           <rect x={w - pad.r + 2} y={Math.max(2, Math.min(h - pad.b - 18, g.y(last.close) - 9))} width={pad.r - 4} height={18} rx={4} className={`lasttag ${up ? 'up' : 'down'}`} />
-          <text x={w - pad.r + 6} y={Math.max(15, Math.min(h - pad.b - 5, g.y(last.close) + 4))} className="lasttext">{fmtPrice(last.close, g.sig)}</text>
+          <text x={w - pad.r + 6} y={Math.max(15, Math.min(h - pad.b - 5, g.y(last.close) + 4))} className="lasttext">{fmtPrice(last.close)}</text>
         </g>
       ) : null}
       {hover != null && candles[hover] ? (
