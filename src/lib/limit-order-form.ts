@@ -3,7 +3,7 @@
  * Price is receive units per 1 sold unit, matching limit_order_create.
  */
 import { amountFromPrice, formatAmount, parseAmount } from './amount';
-import { formatLimitPrice, invertLimitPriceExact } from './limit-price';
+import { formatOrderPrice } from './market-mid';
 import {
   isPermanentExpiration, limitOrderExpiration, takeProfitFromOnFill, takeProfitSummary,
   type TakeProfitAction,
@@ -17,10 +17,10 @@ export const LIMIT_ORDER_PCT_CHIPS = [1, 5, 10] as const;
 export const DEFAULT_LIMIT_RECV_SYMBOL = 'USD';
 export const DEFAULT_LIMIT_SELL_SYMBOL = 'BTS';
 
-export function invertLimitPriceText(price: string, _precision: number): string {
+export function invertLimitPriceText(price: string, precision: number): string {
   const n = Number(price);
   if (!Number.isFinite(n) || n <= 0) return '';
-  return formatLimitPrice(1 / n);
+  return formatOrderPrice(1 / n, precision);
 }
 
 /** Sell amount that covers `recvRaw` at `price`, rounded up so the order is not below the asked receive. */
@@ -44,12 +44,12 @@ export function shownLimitPrice(price: string, inverted: boolean, sellPrecision:
   return inverted ? invertLimitPriceText(price, sellPrecision) : price;
 }
 
-export function applyInvertedPriceInput(raw: string, inverted: boolean, _receivePrecision: number): string {
+export function applyInvertedPriceInput(raw: string, inverted: boolean, receivePrecision: number): string {
   const v = raw.trim();
   if (!inverted) return v;
   if (!v) return '';
   const n = Number(v);
-  if (Number.isFinite(n) && n > 0) return invertLimitPriceExact(v);
+  if (Number.isFinite(n) && n > 0) return invertLimitPriceText(v, receivePrecision);
   return '';
 }
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import { invertCandle, type MarketCandle } from '../../../../src/lib/market-candles';
-import { displayLimitPrice } from '../../../../src/lib/limit-price';
+import { displayPrice } from '../../../../src/lib/market-mid';
 import {
   loadPairMarketCandles, pairChartChange, SWAP_CHART_RANGE_KEYS, swapChartRange,
   type PairAsset, type SwapChartRange,
@@ -46,7 +46,7 @@ export function PairPriceChart({
         <div>
           <div className="swap-chart-pair" data-testid="swap-chart-pair">{base && quote ? `${base}/${quote}` : '—'}</div>
           <div className="swap-chart-px">
-            <b data-testid="swap-chart-price">{displayLimitPrice(price)}</b>
+            <b data-testid="swap-chart-price">{displayPrice(price)}</b>
             {changePct != null ? (
               <span className={up ? 'up' : 'down'} data-testid="swap-chart-change">{`${changePct > 0 ? '+' : ''}${changePct.toFixed(2)}%`}</span>
             ) : null}

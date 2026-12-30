@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "types": [], "lib": ["ES2022", "DOM", "DOM.Iterable"] },
-  "include": ["src", "../../src/lib/swap.ts", "../../src/lib/amount.ts", "../../src/lib/market-mid.ts", "../../src/lib/asset-rank.ts", "../../src/lib/whitelist.ts", "../../src/lib/swap-guard.ts", "../../src/lib/aggregator.ts", "../../src/lib/error-en.ts", "../../src/lib/asset-info.ts", "../../src/lib/limit-order.ts", "../../src/lib/limit-order-form.ts", "../../src/lib/help-tip.tsx", "../../src/lib/smartcoin.ts", "../../src/lib/proposal-wrap.ts"]
+  "include": ["src", "../../src/lib/swap.ts", "../../src/lib/amount.ts", "../../src/lib/market-mid.ts", "../../src/lib/asset-rank.ts", "../../src/lib/whitelist.ts", "../../src/lib/swap-guard.ts", "../../src/lib/aggregator.ts", "../../src/lib/error-en.ts", "../../src/lib/asset-info.ts", "../../src/lib/limit-order.ts", "../../src/lib/limit-order-form.ts", "../../src/lib/help-tip.tsx", "../../src/lib/smartcoin.ts", "../../src/lib/proposal-wrap.ts", "../../src/lib/picker-usd.ts", "../../src/lib/chart-axis.ts"]
 }

@@ -4,8 +4,7 @@ import { useWallet } from '../lib/wallet-ctx';
 import { chain } from '../lib/chain';
 import { useMarket, wlById, type ChainAsset } from '../lib/data';
 import { formatAmount, plainAmount, amountFromPrice, parseAmount } from '../../../../src/lib/amount';
-import { markupLimitPrice, marketMid, type MarketMid } from '../../../../src/lib/market-mid';
-import { displayLimitPrice, formatLimitPrice } from '../../../../src/lib/limit-price';
+import { formatOrderPrice, markupLimitPrice, marketMid, displayPrice, type MarketMid } from '../../../../src/lib/market-mid';
 import { cancelOrderOp, limitOrderOp } from '../lib/wallet';
 import {
   assetWithExactSymbol, parseGraphenePercent, takeProfitExpirationSeconds, type TakeProfitMode,
@@ -55,7 +54,6 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
   const [priceInv, setPriceInv] = useState(false);
   const [side, setSide] = useState<'sell' | 'buy'>('sell');
   const [pctPick, setPctPick] = useState<'market' | '1' | '5' | '10' | null>('market');
-  const [invDraft, setInvDraft] = useState<string | null>(null);
   const [days, setDays] = useState('forever');
   const [fok, setFok] = useState(false);
   const [tpMode, setTpMode] = useState<TakeProfitMode>('none');
@@ -111,16 +109,15 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
       const next = marketMid({ bid: ticker?.highest_bid, ask: ticker?.lowest_ask, last: ticker?.latest, pool });
       setMid(next);
       if (applyPrice && next.mid != null) {
-        setPrice(formatLimitPrice(next.mid));
+        setPrice(formatOrderPrice(next.mid, recv.precision));
         setPriceAuto(true);
         setPctPick('market');
         setPriceInv(false);
-        setInvDraft(null);
       }
     }, () => setMid(null)).finally(() => setMidBusy(false));
   };
 
-  useEffect(() => { setPriceAuto(true); setInvDraft(null); loadMid(true); }, [sell?.id, recv?.id]);
+  useEffect(() => { setPriceAuto(true); loadMid(true); }, [sell?.id, recv?.id]);
 
   const pickerAssets = useMemo<PickerAsset[]>(() => {
     const source = assets.length ? assets : [sell, recv].filter(Boolean) as ChainAsset[];
@@ -146,7 +143,7 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
     });
   }, [assets, sell, recv, w.account, w.balances, m.assets, m.tokens, m.liquidity, m.btsUsd]);
 
-  const px = priceInv && invDraft != null ? invDraft : typedLimitPrice(price, priceInv, recv?.precision ?? 8);
+  const px = typedLimitPrice(price, priceInv, recv?.precision ?? 8);
   let recvEst = '';
   let sellEst = '';
   try {
@@ -165,20 +162,17 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
   const applyPct = (pct: number | 'market') => {
     if (mid?.mid == null || !recv) return;
     const next = pct === 'market' ? mid.mid : markupLimitPrice(mid.mid, pct);
-    setPrice(formatLimitPrice(next));
+    setPrice(formatOrderPrice(next, recv.precision));
     setPriceAuto(pct === 'market');
     setPriceInv(false);
-    setInvDraft(null);
     setPctPick(pct === 'market' ? 'market' : String(pct) as '1' | '5' | '10');
   };
-  const shownPrice = priceInv && invDraft != null ? invDraft : shownLimitPrice(price, priceInv, sell?.precision ?? 8);
+  const shownPrice = shownLimitPrice(price, priceInv, sell?.precision ?? 8);
   const onPriceInput = (raw: string) => {
-    const v = raw.trim();
     setPriceAuto(false);
     setPctPick(null);
-    if (!priceInv) { setInvDraft(null); setPrice(v); return; }
-    setInvDraft(v);
     const next = applyInvertedPriceInput(raw, priceInv, recv?.precision ?? 8);
+    if (!priceInv) { setPrice(next); return; }
     if (!raw.trim()) { setPrice(''); return; }
     if (next) setPrice(next);
   };
@@ -192,7 +186,6 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
     setBuyAmt(side === 'sell' ? amount : sellEst.replace(/,/g, ''));
     if (price) setPrice(invertLimitPriceText(typedLimitPrice(price, priceInv, recv?.precision ?? 8), nextRecv?.precision ?? 8) || price);
     setPriceInv(false);
-    setInvDraft(null);
     setSide((s) => (s === 'sell' ? 'buy' : 'sell'));
     setPctPick(null);
   };
@@ -213,7 +206,7 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
   const resetForm = () => {
     setAmount(''); setBuyAmt(''); setFormError(null); setDays('forever'); setFok(false);
     setTpMode('none'); setTpSpread('1'); setTpSize('100'); setTpDays('forever');
-    setPriceInv(false); setInvDraft(null); setPctPick('market');
+    setPriceInv(false); setPctPick('market');
     loadMid(true);
   };
 
@@ -295,7 +288,7 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
             ) : <span className="small muted" data-testid="order-price-label">{t('限价', 'Limit price')}</span>}
             <span className="limit-price-actions">
               <button type="button" className={`icon-btn limit-chart${showChart ? ' on' : ''}`} data-testid="order-chart" aria-label={t('价格走势', 'Price chart')} onClick={onToggleChart}><Icon name="candles" size={18} /></button>
-              <button type="button" className="icon-btn" data-testid="order-price-invert" aria-label={t('翻转价格方向', 'Invert price')} onClick={() => { setInvDraft(null); setPriceInv((v) => !v); }}><Icon name="swap" size={16} /></button>
+              <button type="button" className="icon-btn" data-testid="order-price-invert" aria-label={t('翻转价格方向', 'Invert price')} onClick={() => setPriceInv((v) => !v)}><Icon name="swap" size={16} /></button>
             </span>
           </div>
           <div className="limit-card-row">
@@ -310,12 +303,12 @@ export function SwapLimitForm({ submitBlocked, showChart, onToggleChart }: { sub
             <span className="small muted">
               {mid?.mid != null ? (
                 <>
-                  {mid.source === 'book' ? t('中间价', 'Mid') : mid.source === 'last' ? t('最新成交价', 'Last price') : t('流动池价格', 'Pool price')} <b data-testid="order-mid-value">{displayLimitPrice(priceInv && mid.mid ? 1 / mid.mid : mid.mid)}</b>
+                  {mid.source === 'book' ? t('中间价', 'Mid') : mid.source === 'last' ? t('最新成交价', 'Last price') : t('流动池价格', 'Pool price')} <b data-testid="order-mid-value">{displayPrice(priceInv && mid.mid ? 1 / mid.mid : mid.mid)}</b>
                   {priceInv && sell && recv ? <span> {sell.symbol}/{recv.symbol}</span> : recv && sell ? <span> {recv.symbol}/{sell.symbol}</span> : null}
                 </>
               ) : midBusy ? t('读取市场价格…', 'Loading market price…') : t('这个市场暂无价格', 'No market price')}
             </span>
-            {mid?.mid != null ? <button type="button" className="link small" data-testid="order-mid-reset" disabled={priceAuto && !!recv && price === formatLimitPrice(mid.mid)} onClick={() => loadMid(true)} title={t('重新读取并填入中间价', 'Reload and use the mid price')}>↺ {t('中间价', 'Mid')}</button> : null}
+            {mid?.mid != null ? <button type="button" className="link small" data-testid="order-mid-reset" disabled={priceAuto && !!recv && price === formatOrderPrice(mid.mid, recv.precision)} onClick={() => loadMid(true)} title={t('重新读取并填入中间价', 'Reload and use the mid price')}>↺ {t('中间价', 'Mid')}</button> : null}
           </div>
         </div>
         <div className="limit-pair">
