@@ -53,6 +53,7 @@ import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
 import { aggregatorHopExpectedReceives, assertAggregatorOperations, fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote, type AggregatorCheck, type HopExpectedReceive } from '../lib/aggregator';
+import { signApprovalConfirmBlocked } from '../lib/approval-load';
 import { takeLimitSell, type LimitOrderLevel } from '../lib/order-fill';
 import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
@@ -1523,26 +1524,116 @@ function hasZeroFeeDeep(o: Operation): boolean {
   return OPS_BY_ID.get(o[0])?.name === 'proposal_create' && ((o[1].proposed_ops as any[]) ?? []).some((w) => hasZeroFeeDeep(w.op));
 }
 
-async function buildTransaction(n: NetworkId, operations: Operation[]): Promise<{ tx: Transaction; bytes: Uint8Array }> {
+type ChainAuthTree = Map<string, { active: ReturnType<typeof cloneAuthority>; owner: ReturnType<typeof cloneAuthority> } | null>;
+
+interface SignRpcCache {
+  authTree?: ChainAuthTree;
+  fees: Map<string, unknown[]>;
+  structFees: Map<string, unknown[]>;
+  dgp?: any;
+  chainId?: string;
+}
+
+function newSignRpcCache(): SignRpcCache {
+  return { fees: new Map(), structFees: new Map() };
+}
+
+function stripFeeAmounts(ops: Operation[], assetId: string): unknown {
+  return ops.map((o) => {
+    const data = { ...(o[1] as Record<string, unknown>) };
+    const fee = data.fee && typeof data.fee === 'object' ? { ...(data.fee as Record<string, unknown>), amount: 0 } : { amount: 0, asset_id: assetId };
+    data.fee = fee;
+    if (OPS_BY_ID.get(o[0])?.name === 'proposal_create') {
+      data.proposed_ops = ((data.proposed_ops as { op: Operation }[] | undefined) ?? []).map((w) => ({
+        ...w,
+        op: (stripFeeAmounts([w.op], assetId) as [number, Record<string, unknown>][])[0],
+      }));
+    }
+    return [o[0], data];
+  });
+}
+
+function feeCacheKey(ops: Operation[], assetId: string): string {
+  return `${assetId}:${JSON.stringify(ops)}`;
+}
+
+function structFeeCacheKey(ops: Operation[], assetId: string): string {
+  return `${assetId}:${JSON.stringify(stripFeeAmounts(ops, assetId))}`;
+}
+
+function feeRowAmount(row: unknown): { amount: bigint; assetId: string } | null {
+  const top = Array.isArray(row) ? row[0] : row;
+  if (!top || typeof top !== 'object') return null;
+  const fee = top as { amount?: unknown; asset_id?: unknown };
+  try {
+    return { amount: BigInt(String(fee.amount ?? 0)), assetId: String(fee.asset_id ?? '1.3.0') };
+  } catch {
+    return null;
+  }
+}
+
+function suppliedFeesMatchRequired(ops: Operation[], rows: unknown[], assetId: string): boolean {
+  if (rows.length !== ops.length) return false;
+  return ops.every((op, i) => {
+    const supplied = op[1].fee as { amount?: unknown; asset_id?: string } | undefined;
+    const req = feeRowAmount(rows[i]);
+    if (!req) return false;
+    let amount = 0n;
+    try { amount = BigInt(String(supplied?.amount ?? 0)); } catch { return false; }
+    if (String(supplied?.asset_id ?? '1.3.0') !== assetId || req.assetId !== assetId || amount !== req.amount) return false;
+    if (OPS_BY_ID.get(op[0])?.name !== 'proposal_create') return true;
+    const inner = ((op[1].proposed_ops as { op: Operation }[] | undefined) ?? []).map((w) => w.op);
+    const nested = Array.isArray(rows[i]) ? ((rows[i] as unknown[])[1] as unknown[] | undefined) : undefined;
+    return Array.isArray(nested) ? suppliedFeesMatchRequired(inner, nested, assetId) : inner.length === 0;
+  });
+}
+
+async function cachedRequiredFees(n: NetworkId, ops: Operation[], assetId: string, cache?: SignRpcCache): Promise<unknown[]> {
+  const key = feeCacheKey(ops, assetId);
+  const hit = cache?.fees.get(key);
+  if (hit) return hit;
+  const rows = await client(n).getRequiredFees(ops, assetId);
+  cache?.fees.set(key, rows);
+  cache?.structFees.set(structFeeCacheKey(ops, assetId), rows);
+  return rows;
+}
+
+async function requiredFeesForAssessment(n: NetworkId, ops: Operation[], assetId: string, cache?: SignRpcCache): Promise<unknown[]> {
+  const exact = cache?.fees.get(feeCacheKey(ops, assetId));
+  if (exact) return exact;
+  const structural = cache?.structFees.get(structFeeCacheKey(ops, assetId));
+  if (structural && suppliedFeesMatchRequired(ops, structural, assetId)) {
+    cache?.fees.set(feeCacheKey(ops, assetId), structural);
+    return structural;
+  }
+  return cachedRequiredFees(n, ops, assetId, cache);
+}
+
+async function buildTransaction(n: NetworkId, operations: Operation[], cache?: SignRpcCache): Promise<{ tx: Transaction; bytes: Uint8Array }> {
   const c = client(n);
   assertSignable(operations);
   const needFee = operations.map((o) => isZeroFee(o[1].fee));
   const needAny = operations.map(hasZeroFeeDeep);
   ensureFeeFields(operations);
-  if (needAny.some(Boolean)) {
+  const feeJob = (async () => {
+    if (!needAny.some(Boolean)) return;
     const byAsset = new Map<string, number[]>();
     operations.forEach((o, i) => {
       if (!needAny[i]) return;
       const a = String((o[1].fee as any).asset_id ?? '1.3.0');
       byAsset.set(a, [...(byAsset.get(a) ?? []), i]);
     });
-    for (const [assetId, idx] of byAsset) {
+    await Promise.all([...byAsset.entries()].map(async ([assetId, idx]) => {
       const sub = idx.map((i) => operations[i] as Operation);
-      const fees = await c.getRequiredFees(sub, assetId);
+      const fees = await cachedRequiredFees(n, sub, assetId, cache);
       applyFees(sub, fees, idx.map((i) => needFee[i] as boolean));
-    }
-  }
-  const dgp = await c.getDynamicGlobalProperties();
+    }));
+  })();
+  const dgpJob = cache?.dgp ? Promise.resolve(cache.dgp) : c.getDynamicGlobalProperties().then((dgp) => {
+    if (cache) cache.dgp = dgp;
+    return dgp;
+  });
+  const [, dgp] = await Promise.all([feeJob, dgpJob]);
   const headId = hexToBytes(dgp.head_block_id);
   const ref_block_prefix = new DataView(headId.buffer, headId.byteOffset + 4, 4).getUint32(0, true);
   const headTime = Date.parse(dgp.time + 'Z');
@@ -1553,7 +1644,7 @@ async function buildTransaction(n: NetworkId, operations: Operation[]): Promise<
 }
 
 /** Compare supplied fees with get_required_fees. Does not rewrite operation bytes. */
-async function assessOperationFees(n: NetworkId, ops: Operation[]) {
+async function assessOperationFees(n: NetworkId, ops: Operation[], cache?: SignRpcCache) {
   const assets = [...new Set(ops.flatMap(function walk(o: Operation): string[] {
     const id = String((o[1].fee as { asset_id?: string } | undefined)?.asset_id ?? '1.3.0');
     const inner = OPS_BY_ID.get(o[0])?.name === 'proposal_create'
@@ -1563,13 +1654,13 @@ async function assessOperationFees(n: NetworkId, ops: Operation[]) {
   }))];
   const quotes: FeeQuote[] = [];
   const byAsset = new Map<string, unknown[] | null>();
-  for (const assetId of assets) {
+  await Promise.all(assets.map(async (assetId) => {
     try {
-      byAsset.set(assetId, await client(n).getRequiredFees(ops, assetId));
+      byAsset.set(assetId, await requiredFeesForAssessment(n, ops, assetId, cache));
     } catch {
       byAsset.set(assetId, null);
     }
-  }
+  }));
   const feeAmount = (op: Operation) => {
     const fee = op[1].fee as { amount?: unknown; asset_id?: string } | undefined;
     let amount = 0n;
@@ -1839,12 +1930,22 @@ async function closeApproval(id: string, p: Pending) {
 }
 
 
-async function assertTxGuards(n: NetworkId, tx: { expiration: string }) {
+async function assertTxGuards(n: NetworkId, tx: { expiration: string }, cache?: SignRpcCache) {
   const net = NETWORKS[n];
   const c = client(n);
   const [chainId, dgp] = await Promise.all([
-    c.call<string>('database', 'get_chain_id', []),
-    c.getDynamicGlobalProperties(),
+    cache?.chainId
+      ? Promise.resolve(cache.chainId)
+      : c.call<string>('database', 'get_chain_id', []).then((id) => {
+        if (cache) cache.chainId = String(id);
+        return id;
+      }),
+    cache?.dgp
+      ? Promise.resolve(cache.dgp)
+      : c.getDynamicGlobalProperties().then((row) => {
+        if (cache) cache.dgp = row;
+        return row;
+      }),
   ]);
   assertChainId(net.chainId, String(chainId));
   const head = String(dgp?.time ?? dgp?.head_block_time ?? '');
@@ -1996,63 +2097,99 @@ async function currentFeedInputOf(n: NetworkId, debtAssetId: string, debtPrecisi
   }
 }
 
-async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean, dapp?: DappSignJob, hopExpected: HopExpectedReceive[] = []): Promise<ApprovalView> {
+async function decryptSignMemos(ops: Operation[]): Promise<Record<string, string>> {
+  const memos: Record<string, string> = {};
+  const found = collectMemos(ops);
+  if (!found.length || !(await isUnlocked())) return memos;
+  await withVault(async (data) => {
+    for (const { path, memo: m } of found) {
+      const k = data.accounts.flatMap((a) => a.keys).find((x) => x.pub === m.from || x.pub === m.to);
+      if (!k) continue;
+      const priv = hexToBytes(k.priv);
+      try {
+        const other = parsePublicKey(k.pub === m.from ? m.to : m.from).bytes;
+        memos[path] = await decryptMemo(priv, other, String(m.nonce), hexToBytes(m.message));
+      } catch {
+        memos[path] = '(备注解密失败)';
+      } finally {
+        wipe(priv);
+      }
+    }
+  });
+  return memos;
+}
+
+async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean, dapp?: DappSignJob, hopExpected: HopExpectedReceive[] = [], cache: SignRpcCache = newSignRpcCache()): Promise<ApprovalView> {
   const net = NETWORKS[n];
   // everything shown is derived from the bytes, not from caller-supplied JSON
   const decoded = deserializeTransaction(bytes, net.prefix);
   const meta = await store.getMeta();
   const req = txAuthorities(decoded.operations);
-  const dappAssessed = dapp ? await dappSigningAssessment(n, origin, meta, req, bytes, dapp) : null;
-  const assessed = dappAssessed ?? await signingAssessment(n, meta, req);
-  const signers = assessed.accounts.map((a) => ({ accountId: a.accountId, role: a.role, enoughWeight: a.enough }));
-  const myPubSet = new Set(meta.accounts.filter((a) => a.network === n && !a.watchOnly).flatMap((a) => a.pubs.filter((p) => p.role !== 'owner' || a.hasOwnerKey).map((p) => p.pub)));
-  const keys = req.keys.map((pub) => ({ pub, have: myPubSet.has(pub) }));
-
-  // on-chain contents of proposals being approved / deleted
-  const proposals: Record<string, { operations: Operation[]; expiration_time?: string } | null> = {};
   const propIds = decoded.operations.filter((o) => ['proposal_update', 'proposal_delete'].includes(OPS_BY_ID.get(o[0])?.name ?? '')).map((o) => String(o[1].proposal));
-  if (propIds.length) {
+
+  const assessedP = dapp
+    ? dappSigningAssessment(n, origin, meta, req, bytes, dapp, cache).then((dappAssessed) => ({ dappAssessed, assessed: dappAssessed }))
+    : signingAssessment(n, meta, req).then((assessed) => ({ dappAssessed: null as Awaited<ReturnType<typeof dappSigningAssessment>> | null, assessed }));
+  const proposalsP = (async () => {
+    const proposals: Record<string, { operations: Operation[]; expiration_time?: string } | null> = {};
+    if (!propIds.length) return proposals;
     const objs = await client(n).getObjects(propIds);
     propIds.forEach((pid, i) => {
       const o = objs[i];
       proposals[pid] = o ? { operations: o.proposed_transaction?.operations ?? [], expiration_time: o.expiration_time } : null;
     });
-  }
+    return proposals;
+  })();
+  const swapsP = swapChecks(n, decoded.operations);
+  const booksP = fillOrKillBookQuotes(n, decoded.operations);
+  const guardsP = assertTxGuards(n, decoded, cache).then(() => undefined as string | undefined, (e) => (e as Error).message);
+  const feesP = assessOperationFees(n, decoded.operations, cache).then(
+    (fees) => ({ fees, error: null as unknown }),
+    (error) => ({ fees: null, error }),
+  );
+  const memosP = decryptSignMemos(decoded.operations);
+
+  const [{ dappAssessed, assessed }, proposals, swaps, bookExpected, guardError, feeResult, memos] = await Promise.all([
+    assessedP, proposalsP, swapsP, booksP, guardsP, feesP, memosP,
+  ]);
+  const signers = assessed.accounts.map((a) => ({ accountId: a.accountId, role: a.role, enoughWeight: a.enough }));
+  const myPubSet = new Set(meta.accounts.filter((a) => a.network === n && !a.watchOnly).flatMap((a) => a.pubs.filter((p) => p.role !== 'owner' || a.hasOwnerKey).map((p) => p.pub)));
+  const keys = req.keys.map((pub) => ({ pub, have: myPubSet.has(pub) }));
+
   const ids = collectIds({ operations: [...decoded.operations, ...Object.values(proposals).flatMap((p) => p?.operations ?? [])] });
-  const swaps = await swapChecks(n, decoded.operations);
   for (const sw of swaps) if (sw.pool) ids.assets.push(sw.pool.asset_a, sw.pool.asset_b, sw.pool.share_asset);
   ids.assets = [...new Set(ids.assets)];
-
-  const memos: Record<string, string> = {};
-  const found = collectMemos(decoded.operations);
-  if (found.length && (await isUnlocked())) {
-    await withVault(async (data) => {
-      for (const { path, memo: m } of found) {
-        const k = data.accounts.flatMap((a) => a.keys).find((x) => x.pub === m.from || x.pub === m.to);
-        if (!k) continue;
-        const priv = hexToBytes(k.priv);
-        try {
-          const other = parsePublicKey(k.pub === m.from ? m.to : m.from).bytes;
-          memos[path] = await decryptMemo(priv, other, String(m.nonce), hexToBytes(m.message));
-        } catch {
-          memos[path] = '(备注解密失败)';
-        } finally {
-          wipe(priv);
-        }
-      }
-    });
-  }
-  const accounts = await resolveAccounts(n, ids.accounts);
-  let assets: Record<string, { symbol: string; precision: number; issuer?: string }> = {};
-  let absentAssets: string[] = [];
-  let assetFailed = false;
-  try {
-    assets = await resolveAssets(n, ids.assets);
-    absentAssets = ids.assets.filter((id) => /^1\.3\.\d+$/.test(id) && !assets[id]);
-  } catch {
-    assetFailed = true;
+  const accountIds = [...ids.accounts];
+  if (dappAssessed) {
+    accountIds.push(
+      ...dappAssessed.members.flatMap((m) => [m.signerId, m.requiredId]),
+      ...dappAssessed.accounts.map((a) => a.accountId),
+    );
   }
   const myAccounts = meta.accounts.filter((a) => a.network === n).map((a) => a.id);
+  const perspective = signers[0]?.accountId ?? myAccounts[0] ?? '';
+  const accountsP = resolveAccounts(n, [...new Set(accountIds.filter(Boolean))]);
+  const assetsP = (async () => {
+    try {
+      const assets = await resolveAssets(n, ids.assets);
+      return { assets, absentAssets: ids.assets.filter((id) => /^1\.3\.\d+$/.test(id) && !assets[id]), assetFailed: false };
+    } catch {
+      return { assets: {} as Record<string, { symbol: string; precision: number; issuer?: string }>, absentAssets: [] as string[], assetFailed: true };
+    }
+  })();
+  const balancesP = (async () => {
+    const balances: Record<string, bigint> = {};
+    if (!perspective) return { balances, loaded: false, failed: false };
+    try {
+      const bals = await client(n).getAccountBalances(perspective);
+      for (const b of bals) balances[b.asset_id] = BigInt(String(b.amount));
+      return { balances, loaded: true, failed: false };
+    } catch {
+      return { balances, loaded: false, failed: true };
+    }
+  })();
+  const [accounts, assetResult, balanceResult] = await Promise.all([accountsP, assetsP, balancesP]);
+  const { assets, absentAssets, assetFailed } = assetResult;
   const poolQuotes = swaps.flatMap((s) => {
     if (!s.pool || s.expectedReceive == null) return [];
     const op = decoded.operations[Number(s.path)];
@@ -2068,32 +2205,24 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
       }];
     } catch { return []; }
   });
-  const bookExpected = await fillOrKillBookQuotes(n, decoded.operations);
   const previewExpected = mergeHopExpected(hopExpected, bookExpected);
-  let simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes, { absentAssets, failed: assetFailed }, previewExpected);
-  let txError: string | undefined;
-  try {
-    await assertTxGuards(n, decoded);
-  } catch (e) {
-    txError = (e as Error).message;
-  }
+  let simulation = await buildSimulation(
+    n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes,
+    { absentAssets, failed: assetFailed || balanceResult.failed }, previewExpected,
+    { balances: balanceResult.balances, loaded: balanceResult.loaded, failed: balanceResult.failed },
+  );
+  let txError: string | undefined = guardError;
   if (broadcast && assessed.refuseBroadcast && !txError) txError = assessed.noteZh || assessed.refuseBroadcast;
   if (dappAssessed && broadcast && !dappAssessed.weightSatisfied && !txError) txError = PARTIAL_WEIGHT_ZH;
-  try {
-    const fees = await assessOperationFees(n, decoded.operations);
-    if (fees.reject && !txError) txError = FEE_REJECT_MESSAGE;
-    if (fees.high) simulation = escalateSimulationRisk(simulation, fees.reasons, simulation.confirmName || accounts[signers[0]?.accountId ?? ''] || '');
-  } catch {
+  if (feeResult.error) {
     simulation = escalateSimulationRisk(simulation, [FEE_UNKNOWN_REASON], simulation.confirmName);
+  } else if (feeResult.fees) {
+    if (feeResult.fees.reject && !txError) txError = FEE_REJECT_MESSAGE;
+    if (feeResult.fees.high) simulation = escalateSimulationRisk(simulation, feeResult.fees.reasons, simulation.confirmName || accounts[signers[0]?.accountId ?? ''] || '');
   }
   const ownerAccounts = assessed.needsOwnerIds;
   const requiresOwner = assessed.needsOwner;
   const authNote = assessed.noteZh ? { zh: assessed.noteZh, en: assessed.noteEn } : undefined;
-  const names = dappAssessed ? await resolveAccounts(n, [
-    ...dappAssessed.members.flatMap((m) => [m.signerId, m.requiredId]),
-    ...dappAssessed.accounts.map((a) => a.accountId),
-  ]) : {};
-  Object.assign(accounts, names);
   return {
     id: crypto.randomUUID(),
     kind: 'sign',
@@ -2120,9 +2249,9 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     multisig: dappAssessed ? {
       members: dappAssessed.members.map((m) => ({
         signerId: m.signerId,
-        signerName: names[m.signerId] || m.signerId,
+        signerName: accounts[m.signerId] || m.signerId,
         requiredId: m.requiredId,
-        requiredName: names[m.requiredId] || m.requiredId,
+        requiredName: accounts[m.requiredId] || m.requiredId,
         role: m.role,
       })),
       accounts: dappAssessed.accounts,
@@ -2528,8 +2657,9 @@ async function signingAssessment(n: NetworkId, meta: Meta, req: RequiredAuth) {
   });
 }
 
-async function loadChainAuthTree(n: NetworkId, seeds: string[]) {
-  const chain = new Map<string, { active: ReturnType<typeof cloneAuthority>; owner: ReturnType<typeof cloneAuthority> } | null>();
+async function loadChainAuthTree(n: NetworkId, seeds: string[], cache?: SignRpcCache): Promise<ChainAuthTree> {
+  if (cache?.authTree) return cache.authTree;
+  const chain: ChainAuthTree = new Map();
   const queue = [...new Set(seeds.filter((id) => id && id !== TEMP_ACCOUNT))];
   while (queue.length && chain.size < MAX_AUTHORITY_ACCOUNTS) {
     const batch = queue.splice(0, Math.min(50, MAX_AUTHORITY_ACCOUNTS - chain.size)).filter((id) => !chain.has(id));
@@ -2546,6 +2676,7 @@ async function loadChainAuthTree(n: NetworkId, seeds: string[]) {
       }
     });
   }
+  if (cache) cache.authTree = chain;
   return chain;
 }
 
@@ -2571,14 +2702,14 @@ function signerHeldPubs(signers: DappAccountRef[]) {
 }
 
 async function dappSigningAssessment(
-  n: NetworkId, origin: string, meta: Meta, req: RequiredAuth, bytes: Uint8Array, dapp: DappSignJob,
+  n: NetworkId, origin: string, meta: Meta, req: RequiredAuth, bytes: Uint8Array, dapp: DappSignJob, cache?: SignRpcCache,
 ) {
   await syncDerivedPubs(meta);
   const net = NETWORKS[n];
   const allowed = await permittedAccounts(origin, n);
   const permitted = dappAccountRefs(meta, n, new Set(allowed.map((a) => a.id)));
   const signers = resolveDappSigners(permitted, dapp.requestedSigners);
-  const chain = await loadChainAuthTree(n, [...req.owner, ...req.active]);
+  const chain = await loadChainAuthTree(n, [...req.owner, ...req.active], cache);
   const existingPubs = recoverSignaturePubs(net.chainId, bytes, dapp.existingSignatures, net.prefix);
   const sets = signerHeldPubs(signers);
   return assessDappSigning({
@@ -2722,6 +2853,9 @@ async function resolveApproval(id: string, approved: boolean, accountIds?: strin
     return { rejected: true };
   }
   if (!(await isUnlocked())) throw new Error(p.view.kind === 'message' ? dappText(lang, MSG.unlock) : '请先解锁');
+  if (p.view.kind === 'sign' && signApprovalConfirmBlocked(p.view)) {
+    throw new Error(p.view.loadError || '交易详情尚未加载完成，请稍候');
+  }
   if (p.view.kind === 'sign' && p.view.txError) throw new Error(p.view.txError);
   if (p.view.kind === 'sign') {
     if (!p.bytes || !p.view.txHex) throw new Error('internal: bytes mismatch');
@@ -3184,16 +3318,17 @@ async function buildSimulation(
   poolQuotes: { poolId: string; receiveAsset: string; expected: bigint; opIndex?: number }[] = [],
   assetNote?: { absentAssets?: string[]; failed?: boolean },
   hopExpected: HopExpectedReceive[] = [],
+  preloadedBalances?: { balances: Record<string, bigint>; loaded: boolean; failed: boolean },
 ) {
   const meta = await store.getMeta();
   const perspective = signers[0]?.accountId ?? myAccounts[0] ?? '';
   const accountName = (perspective && accounts[perspective])
     || meta.accounts.find((a) => a.id === perspective)?.name
     || perspective;
-  const balances: Record<string, bigint> = {};
-  let balancesLoaded = false;
-  let queryFailed = !!assetNote?.failed;
-  if (perspective) {
+  const balances: Record<string, bigint> = { ...(preloadedBalances?.balances ?? {}) };
+  let balancesLoaded = !!preloadedBalances?.loaded;
+  let queryFailed = !!assetNote?.failed || !!preloadedBalances?.failed;
+  if (!preloadedBalances && perspective) {
     try {
       const bals = await client(n).getAccountBalances(perspective);
       for (const b of bals) balances[b.asset_id] = BigInt(String(b.amount));
@@ -5072,9 +5207,9 @@ async function handleUi(req: UiRequest): Promise<unknown> {
       const p = pending.get(req.id);
       if (!p) throw new Error('请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。');
       // refresh memo decryption after an unlock that happened inside the approval window
-      if (p.view.kind === 'sign' && p.bytes && Object.keys(p.view.memos ?? {}).length === 0 && (await isUnlocked())) {
+      if (p.view.kind === 'sign' && !p.view.loading && !p.view.loadError && p.bytes && Object.keys(p.view.memos ?? {}).length === 0 && (await isUnlocked())) {
         const refreshed = await viewForSign(p.view.network, p.view.origin, deserializeTransaction(p.bytes, p.view.prefix), p.bytes, !!p.view.broadcast, p.dappSign);
-        p.view = { ...refreshed, id: p.view.id, createdAt: p.view.createdAt };
+        p.view = { ...refreshed, id: p.view.id, createdAt: p.view.createdAt, loading: false };
       }
       if (p.view.kind === 'connect') {
         const meta = await store.getMeta();
@@ -5510,17 +5645,10 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
         bytes = parsed.bytes;
         existingSignatures = parsed.signatures;
         if (plaintextMemoSenders(operations).size) throw new Error('传入的交易含明文备注,不能改写原交易字节');
-        await assertTxGuards(n, tx);
       } else {
         operations = normalizeOperations(params?.operations);
       }
       const req = txAuthorities(operations!);
-      const permitted = dappAccountRefs(meta, n, new Set(allowed.map((a) => a.id)));
-      const signers = resolveDappSigners(permitted, requestedSigners);
-      const chain = await loadChainAuthTree(n, [...req.owner, ...req.active]);
-      assertDappAuthoritiesAllowed({
-        requiredActive: req.active, requiredOwner: req.owner, permitted, signers, chain,
-      });
       for (const s of plaintextMemoSenders(operations!)) {
         if (!allowed.some((a) => a.id === s)) throw new Error(`账户 ${s} 未授权给此站点`);
         const m = meta.accounts.find((a) => a.id === s && a.network === n);
@@ -5531,15 +5659,48 @@ async function handleDapp(origin: string, method: string, params: any): Promise<
       for (const au of req.authorities) {
         if (!(au?.key_auths ?? []).some(([k]: [string]) => allowedPubs.has(k))) throw new Error('盲输入所需的密钥不属于已授权给此站点的账户(钱包不支持盲转账一次性密钥)');
       }
-      if (!incoming) {
-        await encryptPlainMemos(n, operations!);
-        ({ tx, bytes } = await buildTransaction(n, operations!));
-      }
       const dappSign: DappSignJob = { mode: incoming ? 'transaction' : 'legacy', existingSignatures, requestedSigners };
-      const view = await viewForSign(n, origin, tx!, bytes!, method === 'bts_signAndBroadcast', dappSign);
-      return openApproval(view, (p) => {
-        p.bytes = bytes!;
+      const stub: ApprovalView = {
+        id: crypto.randomUUID(),
+        kind: 'sign',
+        origin,
+        network: n,
+        chainId: NETWORKS[n].chainId,
+        prefix: NETWORKS[n].prefix,
+        createdAt: Date.now(),
+        loading: true,
+        broadcast: method === 'bts_signAndBroadcast',
+      };
+      const cache = newSignRpcCache();
+      return openApproval(stub, (p) => {
         p.dappSign = dappSign;
+        if (incoming) p.bytes = bytes;
+        void (async () => {
+          try {
+            const permitted = dappAccountRefs(meta, n, new Set(allowed.map((a) => a.id)));
+            const signers = resolveDappSigners(permitted, requestedSigners);
+            const chain = await loadChainAuthTree(n, [...req.owner, ...req.active], cache);
+            assertDappAuthoritiesAllowed({
+              requiredActive: req.active, requiredOwner: req.owner, permitted, signers, chain,
+            });
+            if (incoming) {
+              await assertTxGuards(n, tx!, cache);
+            } else {
+              await encryptPlainMemos(n, operations!);
+              ({ tx, bytes } = await buildTransaction(n, operations!, cache));
+            }
+            if (!pending.get(stub.id)) return;
+            const view = await viewForSign(n, origin, tx!, bytes!, method === 'bts_signAndBroadcast', dappSign, [], cache);
+            const current = pending.get(stub.id);
+            if (!current) return;
+            current.bytes = bytes!;
+            current.view = { ...view, id: stub.id, createdAt: stub.createdAt, loading: false };
+          } catch (e) {
+            const current = pending.get(stub.id);
+            if (!current) return;
+            current.view = { ...current.view, loading: false, loadError: (e as Error).message || '无法加载交易详情' };
+          }
+        })();
       });
     }
     case 'bts_signMessage':

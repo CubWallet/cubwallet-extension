@@ -7,8 +7,8 @@ import { confirmVisual } from '../lib/confirm-visual';
 import type { Operation } from '../lib/ops';
 import {
   AGGREGATOR_DEFAULT_HOPS, AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS,
-  aggregatorCheckFromQuote, aggregatorQuoteBody, assertAggregatorOperations, formatAggregatorRoute, serviceFeeText,
-  swapQuoteWanted, type AggregatorAsset, type AggregatorBuild, type AggregatorQuote,
+  abortAggregatorQuotes, aggregatorCheckFromQuote, aggregatorQuoteBody, assertAggregatorOperations, formatAggregatorRoute, serviceFeeText,
+  swapQuoteWanted, type AggregatorAsset, type AggregatorBuild, type AggregatorQuote, type AggregatorQuoteParams,
 } from '../lib/aggregator';
 import type { WalletOpsPreview } from '../lib/messages';
 
@@ -31,13 +31,16 @@ export function useAggregatorQuote(input: {
   slippageBps: number;
   maxHops: number;
   split: boolean;
-}): { quote: AggregatorQuote | null; quoting: boolean; error: string | null } {
+  paused?: boolean;
+}): { quote: AggregatorQuote | null; quoting: boolean; error: string | null; params: AggregatorQuoteParams | null } {
   const t = useT();
   const [quote, setQuote] = useState<AggregatorQuote | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const gen = useRef(0);
   const quoteRef = useRef<AggregatorQuote | null>(null);
+  const paramsRef = useRef<AggregatorQuoteParams | null>(null);
+  const [params, setParams] = useState<AggregatorQuoteParams | null>(null);
   quoteRef.current = quote;
 
   const load = (keepPrevious: boolean) => {
@@ -61,6 +64,8 @@ export function useAggregatorQuote(input: {
     }
     void send<AggregatorQuote>({ type: 'aggregatorQuote', params }).then((q) => {
       if (gen.current !== my) return;
+      paramsRef.current = params;
+      setParams(params);
       setQuote(q); setError(null); setQuoting(false);
     }, (e) => {
       if (gen.current !== my) return;
@@ -81,14 +86,22 @@ export function useAggregatorQuote(input: {
   useEffect(() => {
     if (!input.enabled) return;
     const id = setInterval(() => {
+      if (input.paused) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       if (!quoteRef.current) return;
       load(true);
     }, AGGREGATOR_QUOTE_REFRESH_MS);
     return () => clearInterval(id);
-  }, [input.enabled, input.assetIn, input.assetOut, input.amountIn, input.slippageBps, input.maxHops, input.split]);
+  }, [input.enabled, input.paused, input.assetIn, input.assetOut, input.amountIn, input.slippageBps, input.maxHops, input.split]);
 
-  return { quote, quoting, error };
+  useEffect(() => {
+    if (!input.paused) return;
+    gen.current += 1;
+    abortAggregatorQuotes();
+    setQuoting(false);
+  }, [input.paused]);
+
+  return { quote, quoting, error, params: params ?? paramsRef.current };
 }
 
 export function AggregatorQuoteDetails({ quote }: { quote: AggregatorQuote }) {
@@ -117,7 +130,7 @@ export function AggregatorQuoteDetails({ quote }: { quote: AggregatorQuote }) {
 }
 
 export function AggregatorConfirmScreen({
-  accountId, accountName, amount, paySymbol, quote, hops, split, slippageBps, onBack, onDone,
+  accountId, accountName, amount, paySymbol, quote, hops, split, slippageBps, quoteParams, onBack, onDone,
 }: {
   accountId: string;
   accountName: string;
@@ -127,6 +140,7 @@ export function AggregatorConfirmScreen({
   hops: number;
   split: boolean;
   slippageBps: number;
+  quoteParams?: AggregatorQuoteParams | null;
   onBack: () => void;
   onDone: (txid: string) => void;
 }) {
@@ -141,10 +155,11 @@ export function AggregatorConfirmScreen({
   useEffect(() => {
     let alive = true;
     void load.run(async () => {
-      const params = aggregatorQuoteBody({
+      const params = quoteParams ?? aggregatorQuoteBody({
         assetIn: quote.asset_in.id, assetOut: quote.asset_out.id, amountIn: amount,
         slippageBps, maxHops: hops, split,
       });
+      abortAggregatorQuotes();
       const built = await send<AggregatorBuild>({ type: 'aggregatorBuildTx', params: { ...params, account_id: accountId } });
       const q = built.quote ?? quote;
       const ctx = aggregatorCheckFromQuote(accountId, q);
@@ -156,7 +171,7 @@ export function AggregatorConfirmScreen({
       setPreview(p);
     });
     return () => { alive = false; };
-  }, [accountId, amount, hops, split, slippageBps, quote.asset_in.id, quote.asset_out.id]);
+  }, [accountId, amount, hops, split, slippageBps, quote.asset_in.id, quote.asset_out.id, quoteParams]);
 
   const doSubmit = (ownerPassword?: string, confirmName?: string) => submit.run(async () => {
     if (!builtOps || !check) return;

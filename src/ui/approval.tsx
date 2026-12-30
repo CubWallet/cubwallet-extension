@@ -23,6 +23,7 @@ import { assessRiskAck, confirmedOwnerSubmit } from '../lib/risk-ack';
 import { OwnerPasswordFields, useOwnerPassword } from './risk-password';
 import { PasswordField, cooldownErrorText, usePasswordCooldown } from './unlock-fields';
 import { approvalQueueLabel } from '../lib/approval-queue';
+import { signApprovalConfirmBlocked } from '../lib/approval-load';
 
 const id = new URLSearchParams(location.search).get('id') ?? '';
 const RISK_LABEL_EN: Record<string, string> = { normal: 'Normal', caution: 'Caution', high: 'High' };
@@ -47,6 +48,13 @@ function App() {
     const timer = setInterval(() => void send({ type: 'ping' }).catch(() => {}), 20_000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    if (!view?.loading) return;
+    const timer = setInterval(() => {
+      void send<ApprovalView>({ type: 'getApproval', id }).then(setView).catch(() => undefined);
+    }, 150);
+    return () => clearInterval(timer);
+  }, [view?.loading]);
   useEffect(() => {
     document.title = t('小熊钱包 - 确认', 'CubWallet - Confirm');
   }, [lang, t]);
@@ -82,6 +90,8 @@ function App() {
           await send({ type: 'resolveApproval', id, approved: true });
           closeApprovalUi();
         })} onReject={reject} />
+      ) : view.loading || view.loadError || signApprovalConfirmBlocked(view) ? (
+        <SignPending view={view} busy={busy} onReject={reject} />
       ) : (
         <Sign view={view} busy={busy} onApprove={(extra) => run(async () => {
           await send({ type: 'resolveApproval', id, approved: true, ownerPassword: extra?.ownerPassword, confirmName: extra?.confirmName });
@@ -266,6 +276,35 @@ function SignMessage({ view, busy, onApprove, onReject }: { view: ApprovalView; 
         rejectLabel={block ? t('关闭', 'Close') : t('拒绝', 'Reject')}
         approveLabel={t('签名', 'Sign')}
         disabled={busy || !!block}
+        busy={busy}
+      />
+    </>
+  );
+}
+
+function SignPending({ view, busy, onReject }: { view: ApprovalView; busy: boolean; onReject: () => void }) {
+  const t = useT();
+  const { lang } = usePrefs();
+  const failed = !!view.loadError;
+  return (
+    <>
+      <header className="approval-head">
+        <OriginBar origin={view.origin} networkLabel={networkTitle(view.network, lang)} />
+        <h1>{view.broadcast ? t('确认交易', 'Confirm transaction') : t('签名交易(不广播)', 'Sign transaction (do not broadcast)')}</h1>
+      </header>
+      <div className="approval-body" data-testid={failed ? 'approval-load-error' : 'approval-loading'}>
+        {failed ? (
+          <p className="error">{view.loadError}</p>
+        ) : (
+          <p className="muted">{t('正在加载交易详情…', 'Loading transaction details…')}</p>
+        )}
+      </div>
+      <ConfirmFooter
+        onReject={onReject}
+        onApprove={() => undefined}
+        rejectLabel={t('拒绝', 'Reject')}
+        approveLabel={view.broadcast ? t('签名并广播', 'Sign and broadcast') : t('签名', 'Sign')}
+        disabled
         busy={busy}
       />
     </>

@@ -139,6 +139,23 @@ const POOL_ID = /^1\.19\.\d+$/;
 
 let paceChain: Promise<void> = Promise.resolve();
 let paceLast = 0;
+let quoteAbort: AbortController | null = null;
+let quoteEpoch = 0;
+
+/** Test helper: drop in-flight quote pacing so cases do not leak timers. */
+export function resetAggregatorPaceForTests() {
+  paceChain = Promise.resolve();
+  paceLast = 0;
+  quoteAbort = null;
+  quoteEpoch = 0;
+}
+
+/** Cancel quote/assets requests that have not finished, so build-tx can start immediately. */
+export function abortAggregatorQuotes() {
+  quoteEpoch += 1;
+  quoteAbort?.abort();
+  quoteAbort = null;
+}
 
 export function aggregatorQuoteBody(input: {
   assetIn: string;
@@ -278,11 +295,22 @@ async function paced<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function aggregatorRequest<T>(path: string, init: { method: 'GET' | 'POST'; body?: unknown }, fetchImpl?: FetchLike): Promise<T> {
+async function aggregatorRequest<T>(
+  path: string,
+  init: { method: 'GET' | 'POST'; body?: unknown; priority?: 'quote' | 'build' },
+  fetchImpl?: FetchLike,
+): Promise<T> {
   const fetchFn = fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
   if (!fetchFn) throw aggregatorFailure(new Error('fetch unavailable'));
-  const run = async () => {
+  const priority = init.priority ?? 'quote';
+  const epoch = quoteEpoch;
+  const run = async (signal?: AbortSignal) => {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const onAbort = () => ctrl?.abort();
+    if (signal && ctrl) {
+      if (signal.aborted) ctrl.abort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
     const timer = ctrl ? setTimeout(() => ctrl.abort(), AGGREGATOR_TIMEOUT_MS) : null;
     try {
       const res = await fetchFn(`${AGGREGATOR_ORIGIN}${path}`, {
@@ -299,9 +327,30 @@ async function aggregatorRequest<T>(path: string, init: { method: 'GET' | 'POST'
       throw aggregatorFailure(e);
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal && ctrl) signal.removeEventListener('abort', onAbort);
     }
   };
-  return fetchImpl ? run() : paced(run);
+  if (fetchImpl) return run();
+  if (priority === 'build') {
+    abortAggregatorQuotes();
+    try {
+      return await run();
+    } finally {
+      paceLast = Date.now();
+    }
+  }
+  return paced(async () => {
+    if (epoch !== quoteEpoch) throw aggregatorFailure(new Error('aborted'));
+    if (typeof AbortController !== 'undefined') {
+      quoteAbort = new AbortController();
+      try {
+        return await run(quoteAbort.signal);
+      } finally {
+        quoteAbort = null;
+      }
+    }
+    return run();
+  });
 }
 
 export async function fetchAggregatorAssets(fetchImpl?: FetchLike): Promise<AggregatorAsset[]> {
@@ -310,12 +359,12 @@ export async function fetchAggregatorAssets(fetchImpl?: FetchLike): Promise<Aggr
 }
 
 export async function fetchAggregatorQuote(params: AggregatorQuoteParams, fetchImpl?: FetchLike): Promise<AggregatorQuote> {
-  return aggregatorRequest<AggregatorQuote>('/api/quote', { method: 'POST', body: params }, fetchImpl);
+  return aggregatorRequest<AggregatorQuote>('/api/quote', { method: 'POST', body: params, priority: 'quote' }, fetchImpl);
 }
 
 export async function fetchAggregatorBuild(params: AggregatorQuoteParams & { account_id: string }, fetchImpl?: FetchLike): Promise<AggregatorBuild> {
   if (!ACCOUNT_ID.test(params.account_id)) throw biError('账户 ID 格式不正确', 'The account id is not valid');
-  const built = await aggregatorRequest<AggregatorBuild>('/api/build-tx', { method: 'POST', body: params }, fetchImpl);
+  const built = await aggregatorRequest<AggregatorBuild>('/api/build-tx', { method: 'POST', body: params, priority: 'build' }, fetchImpl);
   if (!Array.isArray(built.operations) || !built.operations.length) {
     throw biError('聚合服务没有返回可签名的操作', 'The aggregator did not return signable operations');
   }
