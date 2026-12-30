@@ -4,8 +4,8 @@ import { useLang, useT } from '../lib/i18n';
 import { useMarket, wlById, type ChainAsset } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import {
-  fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, initialLpConfig, isHighWithdrawalFee, isLpError, lpUnavailableMessage,
-  parseCreateWithdrawalFee, prepareLpCreate, submitLpCreate, duplicatePoolPayload,
+  defaultCreateFeeTierId, fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, initialLpConfig, isHighWithdrawalFee, isLpError, lpUnavailableMessage,
+  parseCreateWithdrawalFee, prepareLpCreate, resolveCreateFeeTierId, submitLpCreate, duplicatePoolPayload,
   DEFAULT_WITHDRAWAL_FEE_ON, LP_CHANGED_ZH, LP_DUPLICATE_SUBMIT_ZH, LP_EXPIRED_ZH, LP_PRICE_CHANGED_ZH,
   LP_SUBMIT_MAYBE_ZH, LP_WITHDRAWAL_UNSUPPORTED_EN, LP_WITHDRAWAL_UNSUPPORTED_ZH,
   type LpConfig, type LpPrepareResult,
@@ -82,7 +82,7 @@ export function PoolCreate() {
   const [down, setDown] = useState(false);
   const [assetA, setAssetA] = useState<ChainAsset | null>(null);
   const [assetB, setAssetB] = useState<ChainAsset | null>(null);
-  const [tier, setTier] = useState(boot.feeTiers[0]?.id || '');
+  const [tier, setTier] = useState(() => defaultCreateFeeTierId(boot.feeTiers));
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [withdrawalOn, setWithdrawalOn] = useState(false);
   const [withdrawalText, setWithdrawalText] = useState(formatWithdrawalFeeInput(DEFAULT_WITHDRAWAL_FEE_ON));
@@ -106,7 +106,7 @@ export function PoolCreate() {
       setCfgReady(true);
       setDown(false);
       setErr('');
-      setTier((cur) => (c.feeTiers.some((x) => x.id === cur) ? cur : (c.feeTiers[0]?.id || '')));
+      setTier((cur) => resolveCreateFeeTierId(c.feeTiers, cur));
     }, (e) => {
       if (!alive) return;
       setCfgReady(false);

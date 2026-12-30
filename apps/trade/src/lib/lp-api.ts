@@ -64,6 +64,24 @@ export const FALLBACK_FEE_TIERS: LpFeeTier[] = [
   { id: '100', takerFeePercent: 100, label: '1%' },
 ];
 
+/** Preferred taker fee on the create-pool page. Chain units: 100 = 1%. */
+export const DEFAULT_CREATE_FEE_TIER_PERCENT = 100;
+
+/** Pick the create-page default tier. Prefer 1%; otherwise the first listed tier. */
+export function defaultCreateFeeTierId(tiers: readonly Pick<LpFeeTier, 'id' | 'takerFeePercent'>[]): string {
+  const preferred = tiers.find((tier) => tier.takerFeePercent === DEFAULT_CREATE_FEE_TIER_PERCENT);
+  return preferred?.id || tiers[0]?.id || '';
+}
+
+/** Keep a still-valid selection; otherwise use the create-page default. */
+export function resolveCreateFeeTierId(
+  tiers: readonly Pick<LpFeeTier, 'id' | 'takerFeePercent'>[],
+  current: string,
+): string {
+  if (current && tiers.some((tier) => tier.id === current)) return current;
+  return defaultCreateFeeTierId(tiers);
+}
+
 export const LP_CONFIG_CACHE_KEY = 'bts-trade-lp-config';
 export const LP_CONFIG_CACHE_TTL_MS = 10 * 60_000;
 
