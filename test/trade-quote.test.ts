@@ -30,9 +30,12 @@ describe('trade quote currencies', () => {
     expect(resolveTradeQuote('DEFI', 'CNY')).toEqual({ quote: 'CNY', fallback: false });
   });
 
-  it('keeps HONEST.USD on the whitelist and as a USD price source', () => {
+  it('keeps HONEST.USD on the whitelist and off the USD price source', () => {
     expect(read('assets/whitelist.json')).toContain('"symbol": "HONEST.USD"');
-    expect(FIAT_SYMBOLS.USD).toEqual(['HONEST.USD', 'USD']);
+    expect(FIAT_SYMBOLS.USD).toEqual(['USD']);
+    expect(read('apps/trade/src/lib/data.tsx')).toContain("get_ticker', 'USD', 'BTS'");
+    expect(read('apps/trade/src/lib/data.tsx')).not.toContain('HONEST.USD');
+    expect(read('src/lib/bts-usd.ts')).toContain('HONEST.USD is not a source');
     expect(read('src/ui/settings.tsx')).toContain('value="EUR"');
     expect(read('src/ui/settings.tsx')).not.toContain('HONEST.USD');
     expect(normalizePreferences({ ...DEFAULT_PREFERENCES, currency: 'EUR' }).currency).toBe('EUR');

@@ -104,6 +104,7 @@ import { assessSuppliedFees, FEE_REJECT_MESSAGE, FEE_UNKNOWN_REASON, type FeeQuo
 import { assertHighRiskConfirm, expectedSignerName, transactionIsHighRisk } from '../lib/sign-confirm';
 import { assertSwapRouteConfirm } from '../lib/swap-guard';
 import { accountUpdateIds, buildTxPreview, unavailablePreview, type PreviewCtx } from '../lib/tx-preview';
+import { fetchBtsUsdPrice } from '../lib/bts-usd';
 import { FIAT_SYMBOLS, invertPrice, pickBtsFiat, PRICE_CACHE_MS, tickerMid, totalDisplayValue } from '../lib/prices';
 import {
   cachedAssetBts, emptyPriceCache, normalizePriceCache, PRICE_SESSION_KEY, priceCacheFresh, rememberAssetPrice, type PriceCacheState,
@@ -3577,13 +3578,7 @@ async function refreshBtsFiat(n: NetworkId) {
     const p = b.ok ? b.mid : null;
     if (p) { cny.push(p); break; }
   }
-  const usd: Array<number | null> = [];
-  for (const sym of FIAT_SYMBOLS.USD) {
-    const a = await tickerBtsPerQuote(n, sym, 'BTS', false);
-    const b = a.ok && a.mid ? a : await tickerBtsPerQuote(n, 'BTS', sym, true);
-    const p = b.ok ? b.mid : null;
-    if (p) { usd.push(p); break; }
-  }
+  const usd = await fetchBtsUsdPrice((method, ...params) => client(n).call('database', method, params)).catch(() => null);
   const eur: Array<number | null> = [];
   for (const sym of FIAT_SYMBOLS.EUR) {
     const a = await tickerBtsPerQuote(n, sym, 'BTS', false);
@@ -3593,7 +3588,7 @@ async function refreshBtsFiat(n: NetworkId) {
   }
   priceCache.network = n;
   priceCache.btsCny = pickBtsFiat(cny);
-  priceCache.btsUsd = pickBtsFiat(usd);
+  priceCache.btsUsd = usd;
   priceCache.btsEur = pickBtsFiat(eur);
   rememberAssetPrice(priceCache, '1.3.0', 1, Date.now());
   priceCache.at = Date.now();

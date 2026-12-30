@@ -137,12 +137,6 @@ export function spread(bid: number | undefined, ask: number | undefined): { abs:
   return { abs: ask - bid, pct: ((ask - bid) / ask) * 100 };
 }
 
-/** Pick the BTS/USD price from preferred markets (first positive). */
-export const firstPositive = (xs: Array<number | null | undefined>): number | null => {
-  for (const x of xs) if (typeof x === 'number' && Number.isFinite(x) && x > 0) return x;
-  return null;
-};
-
 /** Human formatting with a sensible number of significant digits for prices. */
 export function fmtPrice(v: number | null | undefined, maxSig = 6): string {
   if (v == null || !Number.isFinite(v)) return '—';

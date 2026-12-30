@@ -64,6 +64,6 @@ The org site repo [CubWallet/cubwallet.github.io](https://github.com/CubWallet/c
 
 ## Data and limits
 - Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, api.dex.trading, then the local node `ws://127.0.0.1:8090`. The Discover page can save a custom RPC, including local `ws://` or `http://` on localhost / 127.0.0.1. If that node is unreachable, the default public nodes are tried next.
-- USD values use BTS/HONEST.USD, falling back to bitUSD (USD). HONEST.USD remains a pricing source and a listed asset; it is not a quote-selector option. Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
+- USD values use the bitUSD feed (`current_feed.settlement_price`). If that feed is missing, zero, or older than `feed_lifetime_sec`, the site falls back to the bitUSD/BTS last trade, or to the bid/ask mid when there is no last trade. HONEST.USD stays a listed asset and is not a USD price source or a quote-selector option. Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
 - 24h change comes from the order-book ticker. For tokens with no order-book trades it comes from the deepest BTS pool's swaps.
 - Pool TVL is the token's own balance across pools, valued in BTS, which is the same method as the whitelist ranking.

@@ -1,5 +1,6 @@
 import { chain } from './chain';
 import { lookupAsset, type BalanceRow } from './data';
+import { fetchBtsUsdPrice } from '../../../../src/lib/bts-usd';
 import { fiatValue, formatFiatFixed, pickBtsFiat, tickerMid, type TickerQuote } from '../../../../src/lib/prices';
 
 export type Fiat = 'CNY' | 'USD' | 'EUR';
@@ -51,9 +52,26 @@ type TickerCacheEntry = { at: number; value: TickerQuote | null };
 const tickerCache = new Map<string, TickerCacheEntry>();
 const tickerInflight = new Map<string, Promise<TickerQuote | null>>();
 
+let usdUnitCache: { at: number; value: number | null } | null = null;
+let usdUnitInflight: Promise<number | null> | null = null;
+
 export function resetTickerCache() {
   tickerCache.clear();
   tickerInflight.clear();
+  usdUnitCache = null;
+  usdUnitInflight = null;
+}
+
+async function loadUsdUnit(): Promise<number | null> {
+  const now = Date.now();
+  if (usdUnitCache && now - usdUnitCache.at < TICKER_TTL_MS) return usdUnitCache.value;
+  if (usdUnitInflight) return usdUnitInflight;
+  const job = fetchBtsUsdPrice((method, ...params) => chain.db(method, ...params)).catch(() => null).then((value) => {
+    usdUnitCache = { at: Date.now(), value };
+    return value;
+  }).finally(() => { usdUnitInflight = null; });
+  usdUnitInflight = job;
+  return job;
 }
 
 export async function cachedTicker(base: string, quote: string): Promise<TickerQuote | null> {
@@ -90,6 +108,7 @@ export async function mapPool<T, R>(items: T[], limit: number, fn: (item: T, ind
 }
 
 export async function loadBtsFiatUnit(currency: Fiat): Promise<number | null> {
+  if (currency === 'USD') return loadUsdUnit();
   const quote = await quoteAsset(fiatQuoteSymbols(currency));
   if (!quote) return null;
   const ticker = await cachedTicker(quote.symbol, 'BTS');
@@ -107,7 +126,9 @@ export async function ticketFiatFromLocked(lockedRaw: string, currency: Fiat): P
 export async function loadFiatPrices(balances: BalanceRow[], currency: Fiat): Promise<{ currency: Fiat; total: number | null; rows: PricedBalance[] }> {
   const quote = await quoteAsset(fiatQuoteSymbols(currency));
   let btsFiat: number | null = null;
-  if (quote) {
+  if (currency === 'USD') {
+    btsFiat = await loadUsdUnit();
+  } else if (quote) {
     const ticker = await cachedTicker(quote.symbol, 'BTS');
     btsFiat = pickBtsFiat([saneMid(ticker)]);
   }
