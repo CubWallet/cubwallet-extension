@@ -7,14 +7,15 @@ import { useMarket } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import { hydratePools } from '../lib/pool-chain';
 import {
-  amountText, displayPair, parseFeeQuery, poolMatchesRoute, poolTitle, redeemableAmounts, sharePercent, sortPoolsForRoute,
+  amountText, displayPair, parseFeeQuery, poolMatchesRoute, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, sortPoolsForRoute,
   type PoolView,
 } from '../lib/pool-display';
+import { formatPoolFeePercent } from '../../../../src/lib/pool-create';
 import { formatPoolApr, poolMarketMetrics, priceBtsLookup } from '../lib/pool-metrics';
 import { fmtUsd } from '../lib/market';
 import { formatTradeError } from '../lib/errors';
 import { ConnectButton } from '../components/Header';
-import { Icon, Panel, Tabs, TokenIcon, useToast } from '../components/ui';
+import { Icon, Panel, Skeleton, Tabs, TokenIcon, useToast } from '../components/ui';
 
 export function PoolDetail({ left, right, fee, index, created }: { left: string; right: string; fee: string; index: number; created?: boolean }) {
   const t = useT();
@@ -137,7 +138,27 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
     } finally { setBusy(false); }
   };
 
-  if (!m.ready && !view && !created) return <div className="page"><p className="muted">{t('正在加载流动池…', 'Loading pool…')}</p></div>;
+  if (!m.ready && !view && !created) {
+    return (
+      <div className="page pools-page" data-testid="pool-detail-skeleton" aria-busy="true">
+        <Skeleton w={88} h={12} />
+        <div className="pool-detail-head">
+          <Skeleton w={36} h={36} />
+          <div className="grow">
+            <Skeleton w="46%" h={22} />
+            <div className="pool-skel-gap"><Skeleton w="30%" h={12} /></div>
+          </div>
+        </div>
+        <div className="pool-stats">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="pool-stat"><Skeleton w="40%" h={10} /><Skeleton w="55%" h={18} /></div>)}
+        </div>
+        <div className="pool-detail-grid">
+          <Panel><Skeleton w="70%" h={14} /><div className="pool-skel-gap"><Skeleton w="55%" h={14} /></div></Panel>
+          <Panel><Skeleton w="100%" h={36} /><div className="pool-skel-gap"><Skeleton w="100%" h={72} /></div></Panel>
+        </div>
+      </div>
+    );
+  }
   if (!view && (created || syncing)) {
     return (
       <div className="page" data-testid="pool-created-syncing">
@@ -160,7 +181,10 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
   const metrics = poolMarketMetrics(view.pool, view.assetA, view.assetB, m.btsUsd, priceBtsLookup(m.tokens));
   const locale = lang === 'en' ? 'en' : 'zh';
   const needsAck = mode === 'deposit' && !view.verify.verified;
+  const wdTag = poolWithdrawalFeeTag(view.pool.withdrawal_fee_percent, locale);
+  const wdFeeText = formatPoolFeePercent(view.pool.withdrawal_fee_percent);
   let preview = '';
+  let withdrawFeePreview = '';
   try {
     if (mode === 'deposit' && aStr && bStr) {
       const q = quoteDeposit(view.pool, parseAmount(aStr, view.assetA.precision), parseAmount(bStr, view.assetB.precision), view.shareSupply, view.maxSupply || (2n ** 63n - 1n));
@@ -168,9 +192,12 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
     }
     if (mode === 'withdraw' && shareStr) {
       const q = quoteWithdraw(view.pool, parseAmount(shareStr, view.sharePrecision), view.shareSupply);
-      preview = `${t('预计兑回', 'Estimated return')} ${amountText(q.receiveA, view.assetA.precision)} ${view.assetA.symbol} + ${amountText(q.receiveB, view.assetB.precision)} ${view.assetB.symbol}`;
+      preview = `${t('实际到手', 'You receive')} ${amountText(q.receiveA, view.assetA.precision)} ${view.assetA.symbol} + ${amountText(q.receiveB, view.assetB.precision)} ${view.assetB.symbol}`;
+      if (q.feeA > 0n || q.feeB > 0n) {
+        withdrawFeePreview = `${t('扣除', 'Deducted')} ${amountText(q.feeA, view.assetA.precision)} ${view.assetA.symbol} + ${amountText(q.feeB, view.assetB.precision)} ${view.assetB.symbol}`;
+      }
     }
-  } catch { preview = ''; }
+  } catch { preview = ''; withdrawFeePreview = ''; }
 
   return (
     <div className="page pools-page" data-testid="pool-detail">
@@ -180,6 +207,7 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
         <div className="grow">
           <h1 data-testid="pool-title">{title}</h1>
           <div className="pool-tags">
+            {wdTag ? <span className="pool-wd-tag" data-testid="pool-withdrawal-tag">{wdTag}</span> : null}
             {view.verify.verified ? <span className="pool-ok-tag">{t('已核实', 'Verified')}</span> : <span className="pool-risk-tag" data-testid="pool-unverified-tag">{t('未核实', 'Unverified')}</span>}
           </div>
           <p className="muted">{t('储备', 'Reserves')} {amountText(BigInt(view.pool.balance_a), view.assetA.precision)} {view.assetA.symbol} · {amountText(BigInt(view.pool.balance_b), view.assetB.precision)} {view.assetB.symbol}</p>
@@ -241,11 +269,13 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
             </div>
           ) : (
             <div className="pool-form">
+              <p className="muted small" data-testid="pool-withdraw-fee">{t(`本池撤资费 ${wdFeeText}`, `This pool withdrawal fee is ${wdFeeText}`)}</p>
               <label>{t('撤出份额', 'Shares to withdraw')}<input inputMode="decimal" value={shareStr} onChange={(e) => setShare(e.target.value.replace(/[^\d.]/g, ''))} data-testid="pool-withdraw-shares" /></label>
               {shares > 0n ? <button type="button" className="link" onClick={() => setShare(plainAmount(shares, view.sharePrecision))}>{t('全部', 'Max')}</button> : null}
             </div>
           )}
           {preview ? <p className="muted small" data-testid="pool-preview">{preview}</p> : null}
+          {withdrawFeePreview ? <p className="muted small" data-testid="pool-withdraw-deducted">{withdrawFeePreview}</p> : null}
           {needsAck ? (
             <label className="pool-ack" data-testid="pool-risk-ack">
               <input type="checkbox" checked={ack} onChange={() => setAck((v) => !v)} />

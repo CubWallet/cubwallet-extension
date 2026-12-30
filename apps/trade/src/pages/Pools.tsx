@@ -5,14 +5,14 @@ import { useWallet } from '../lib/wallet-ctx';
 import { href, type Route } from '../lib/router';
 import { hydratePools, loadHeldPoolViews } from '../lib/pool-chain';
 import {
-  amountText, displayPair, poolHref, poolIsEmpty, poolMatchesRoute, poolTitle, redeemableAmounts, sharePercent, sortPoolsForRoute,
+  amountText, displayPair, poolHref, poolIsEmpty, poolMatchesRoute, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, sortPoolsForRoute,
   type PoolView,
 } from '../lib/pool-display';
 import { formatPoolApr, poolMarketMetrics, priceBtsLookup, sumKnown, type PoolMarketMetrics } from '../lib/pool-metrics';
 import { poolRiskText } from '../../../../src/lib/pool-verify';
 import { fmtUsd } from '../lib/market';
 import { ConnectButton } from '../components/Header';
-import { Icon, Panel, Tabs, TokenIcon } from '../components/ui';
+import { Icon, Panel, Skeleton, Tabs, TokenIcon } from '../components/ui';
 import { PoolDetail } from './PoolDetail';
 import { PoolCreate } from './PoolCreate';
 
@@ -68,6 +68,7 @@ function sortValue(metrics: PoolMarketMetrics, key: SortKey): number | null {
 
 function AllPools() {
   const t = useT();
+  const { lang } = useLang();
   const m = useMarket();
   const [rows, setRows] = useState<PoolView[]>([]);
   const [q, setQ] = useState('');
@@ -142,7 +143,20 @@ function AllPools() {
           <label className="muted small pool-hide"><input type="checkbox" checked={showUnverified} onChange={() => setShowUnverified((v) => !v)} data-testid="pool-show-unverified" />{t('显示未核实池子', 'Show unverified pools')}</label>
         </div>
         {err ? <div className="err-box small">{err}</div> : null}
-        {!m.ready && !rows.length ? <p className="muted">{t('正在加载流动池…', 'Loading pools…')}</p> : null}
+        {!m.ready && !rows.length ? (
+          <div className="pool-skel-list" data-testid="pool-list-skeleton" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="pool-skel-row">
+                <Skeleton w={36} h={36} />
+                <div className="grow">
+                  <Skeleton w="42%" h={14} />
+                  <div className="pool-skel-gap"><Skeleton w="28%" h={10} /></div>
+                </div>
+                <Skeleton w={72} h={14} />
+              </div>
+            ))}
+          </div>
+        ) : null}
         {pageRows.length ? (
           <>
             <table className="tbl pool-table" data-testid="pool-list">
@@ -160,6 +174,7 @@ function AllPools() {
                 {pageRows.map(({ row: r, metrics }) => {
                   const [left, right] = displayPair(r.assetA, r.assetB);
                   const title = poolTitle(r.assetA, r.assetB, r.pool.taker_fee_percent);
+                  const wdTag = poolWithdrawalFeeTag(r.pool.withdrawal_fee_percent, lang === 'en' ? 'en' : 'zh');
                   const to = poolHref(r.assetA, r.assetB, r.pool.taker_fee_percent, routeIndex(r, rows));
                   return (
                     <tr key={r.pool.id} className="clickable" data-testid="pool-list-row" onClick={() => { location.hash = to; }}>
@@ -170,6 +185,7 @@ function AllPools() {
                             <b data-testid="pool-title">{left.symbol} / {right.symbol}</b>
                             <div className="pool-tags">
                               <span className="pool-fee-tag">{title.split(' · ')[1]}</span>
+                              {wdTag ? <span className="pool-wd-tag" data-testid="pool-withdrawal-tag">{wdTag}</span> : null}
                               {r.verify.verified ? <span className="pool-ok-tag">{t('已核实', 'Verified')}</span> : <span className="pool-risk-tag" data-testid="pool-unverified-tag">{t('未核实', 'Unverified')}</span>}
                             </div>
                           </span>
@@ -188,6 +204,7 @@ function AllPools() {
             <div className="pool-cards" data-testid="pool-list-cards">
               {pageRows.map(({ row: r, metrics }) => {
                 const [left, right] = displayPair(r.assetA, r.assetB);
+                const wdTag = poolWithdrawalFeeTag(r.pool.withdrawal_fee_percent, lang === 'en' ? 'en' : 'zh');
                 const to = poolHref(r.assetA, r.assetB, r.pool.taker_fee_percent, routeIndex(r, rows));
                 return (
                   <a key={r.pool.id} className="pool-card" href={to} data-testid="pool-list-card">
@@ -197,6 +214,7 @@ function AllPools() {
                         <b>{left.symbol} / {right.symbol}</b>
                         <div className="pool-tags">
                           <span className="pool-fee-tag">{poolTitle(r.assetA, r.assetB, r.pool.taker_fee_percent).split(' · ')[1]}</span>
+                          {wdTag ? <span className="pool-wd-tag" data-testid="pool-withdrawal-tag">{wdTag}</span> : null}
                           {r.verify.verified ? <span className="pool-ok-tag">{t('已核实', 'Verified')}</span> : <span className="pool-risk-tag">{t('未核实', 'Unverified')}</span>}
                         </div>
                       </span>
@@ -304,7 +322,19 @@ function MyPositions() {
       </div>
       <Panel testid="pool-positions">
         {err ? <div className="err-box small">{err}</div> : null}
-        {busy && !rows.length ? <p className="muted">{t('正在读取仓位…', 'Loading positions…')}</p> : null}
+        {busy && !rows.length ? (
+          <div className="pool-skel-list" data-testid="pool-positions-skeleton" aria-busy="true">
+            {[0, 1].map((i) => (
+              <div key={i} className="pool-skel-row">
+                <Skeleton w={36} h={36} />
+                <div className="grow">
+                  <Skeleton w="50%" h={14} />
+                  <div className="pool-skel-gap"><Skeleton w="36%" h={10} /></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {!busy && !rows.length && justCreated ? <div className="empty-state" data-testid="pool-positions-syncing"><p>{t('刚创建，数据同步中', 'Just created. Data is syncing.')}</p></div> : null}
         {!busy && !rows.length && !justCreated ? <div className="empty-state"><p>{t('当前账户还没有流动池仓位。', 'This account has no pool positions yet.')}</p><a className="btn" href="#/pools">{t('查看全部池子', 'Browse pools')}</a></div> : null}
         {rows.length ? (
@@ -314,12 +344,14 @@ function MyPositions() {
               const redeem = redeemableAmounts(r.pool, r.shares, r.shareSupply);
               const pct = sharePercent(r.shares, r.shareSupply);
               const title = poolTitle(r.assetA, r.assetB, r.pool.taker_fee_percent);
+              const wdTag = poolWithdrawalFeeTag(r.pool.withdrawal_fee_percent, lang === 'en' ? 'en' : 'zh');
               return (
                 <a key={r.pool.id} className="pool-pos" href={poolHref(r.assetA, r.assetB, r.pool.taker_fee_percent)} data-testid="pool-position-row">
                   <span className="pool-icons"><TokenIcon id={left.id} symbol={left.symbol} size={28} /><TokenIcon id={right.id} symbol={right.symbol} size={28} /></span>
                   <span className="grow">
                     <b data-testid="pool-title">{title}</b>
                     <div className="pool-tags">
+                      {wdTag ? <span className="pool-wd-tag" data-testid="pool-withdrawal-tag">{wdTag}</span> : null}
                       {r.verify.verified ? <span className="pool-ok-tag">{t('已核实', 'Verified')}</span> : <span className="pool-risk-tag" data-testid="pool-unverified-tag">{t('未核实', 'Unverified')}</span>}
                     </div>
                     <div className="muted small" data-testid="pool-share-line">{t('份额', 'Shares')} {amountText(r.shares, r.sharePrecision)} · {pct}</div>

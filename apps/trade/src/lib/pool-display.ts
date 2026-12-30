@@ -29,6 +29,13 @@ export function poolFeeText(takerFeePercent: number): string {
   return formatPoolFeePercent(takerFeePercent);
 }
 
+/** Tag text for a non-zero withdrawal fee. Zero is left unlabeled. */
+export function poolWithdrawalFeeTag(withdrawalFeePercent: number, lang: 'zh' | 'en'): string | null {
+  if (!Number.isInteger(withdrawalFeePercent) || withdrawalFeePercent === 0) return null;
+  const fee = formatPoolFeePercent(withdrawalFeePercent);
+  return lang === 'en' ? `Withdrawal fee ${fee}` : `撤资费 ${fee}`;
+}
+
 /** Display order: BTS first when present, otherwise chain order (asset A then asset B). */
 export function displayPair(assetA: PoolAssetView, assetB: PoolAssetView): [PoolAssetView, PoolAssetView] {
   if (assetB.symbol === 'BTS' && assetA.symbol !== 'BTS') return [assetB, assetA];

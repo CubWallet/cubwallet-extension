@@ -33,11 +33,102 @@ export interface LpFeeTier {
   label: string;
 }
 
+export interface LpWithdrawalFeeTier {
+  id: string;
+  withdrawalFeePercent: number;
+  label: string;
+}
+
+/** Shortcut buttons on the create page. Chain units: percent × 100. */
+export const DEFAULT_WITHDRAWAL_FEE_SHORTCUTS: LpWithdrawalFeeTier[] = [
+  { id: '10', withdrawalFeePercent: 10, label: '0.1%' },
+  { id: '30', withdrawalFeePercent: 30, label: '0.3%' },
+  { id: '50', withdrawalFeePercent: 50, label: '0.5%' },
+  { id: '100', withdrawalFeePercent: 100, label: '1%' },
+];
+
+/** Chain maximum when `/api/lp/config` omits `withdrawal_fee_max`. 10000 = 100%. */
+export const DEFAULT_WITHDRAWAL_FEE_MAX = 10_000;
+/** Default value when the switch is turned on. 10 = 0.1%. */
+export const DEFAULT_WITHDRAWAL_FEE_ON = 10;
+/** Values above 1% use the high-fee warning. */
+export const HIGH_WITHDRAWAL_FEE_UNITS = 100;
+
+export const LP_WITHDRAWAL_UNSUPPORTED_ZH = '建池服务暂不支持撤资费';
+export const LP_WITHDRAWAL_UNSUPPORTED_EN = 'Pool creation does not support a withdrawal fee yet';
+
+/** Matches the live `/api/lp/config` fee tiers: 0.1%, 0.3%, 1%. */
+export const FALLBACK_FEE_TIERS: LpFeeTier[] = [
+  { id: '10', takerFeePercent: 10, label: '0.1%' },
+  { id: '30', takerFeePercent: 30, label: '0.3%' },
+  { id: '100', takerFeePercent: 100, label: '1%' },
+];
+
+export const LP_CONFIG_CACHE_KEY = 'bts-trade-lp-config';
+export const LP_CONFIG_CACHE_TTL_MS = 10 * 60_000;
+
+let memoryLpConfig: { at: number; cfg: LpConfig } | null = null;
+
+export function fallbackLpConfig(): LpConfig {
+  return {
+    feeTiers: FALLBACK_FEE_TIERS,
+    prices: {},
+    createFeeBts: null,
+    withdrawalFeeTiers: DEFAULT_WITHDRAWAL_FEE_SHORTCUTS,
+    withdrawalFeeMax: DEFAULT_WITHDRAWAL_FEE_MAX,
+    withdrawalFeeSupported: true,
+  };
+}
+
+function readStoredLpConfig(now: number): LpConfig | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LP_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: unknown; cfg?: LpConfig };
+    if (typeof parsed?.at !== 'number' || now - parsed.at >= LP_CONFIG_CACHE_TTL_MS) return null;
+    if (!parsed.cfg?.feeTiers?.length) return null;
+    memoryLpConfig = { at: parsed.at, cfg: parsed.cfg };
+    return parsed.cfg;
+  } catch {
+    return null;
+  }
+}
+
+export function readCachedLpConfig(now = Date.now()): LpConfig | null {
+  if (memoryLpConfig && now - memoryLpConfig.at < LP_CONFIG_CACHE_TTL_MS) return memoryLpConfig.cfg;
+  return readStoredLpConfig(now);
+}
+
+export function writeCachedLpConfig(cfg: LpConfig, now = Date.now()): void {
+  memoryLpConfig = { at: now, cfg };
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LP_CONFIG_CACHE_KEY, JSON.stringify({ at: now, cfg }));
+  } catch { /* ignore quota / private mode */ }
+}
+
+export function initialLpConfig(): LpConfig {
+  return readCachedLpConfig() ?? fallbackLpConfig();
+}
+
+export function clearLpConfigCache(): void {
+  memoryLpConfig = null;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(LP_CONFIG_CACHE_KEY);
+  } catch { /* ignore */ }
+}
+
 export interface LpConfig {
   feeTiers: LpFeeTier[];
   prices: Record<string, number>;
   /** Live estimate from the pool service. Null when the service did not send one. */
   createFeeBts: string | null;
+  /** Shortcut buttons. Free input is still allowed up to withdrawalFeeMax. */
+  withdrawalFeeTiers: LpWithdrawalFeeTier[];
+  /** Chain units, percent × 100. */
+  withdrawalFeeMax: number;
+  /** False only when config explicitly disables withdrawal fees or sets the max to 0. */
+  withdrawalFeeSupported: boolean;
 }
 
 export interface LpFeeItem {
@@ -52,6 +143,8 @@ export interface LpPrepareRequest {
   amount_a: string;
   amount_b: string;
   fee_tier: string;
+  /** Chain units, percent × 100. Omit or 0 when the withdrawal fee is off. */
+  withdrawal_fee?: number;
 }
 
 export interface LpDetailRow {
@@ -118,6 +211,7 @@ const CODE_MESSAGES: Record<string, { zh: string; en: string; kind: LpErrorKind 
   asset_not_found: { zh: '资产不存在', en: 'The asset was not found.', kind: 'client' },
   account_not_found: { zh: '用户账户不存在', en: 'The account was not found.', kind: 'client' },
   invalid_fee_tier: { zh: '费率档位无效', en: 'The fee tier is invalid.', kind: 'client' },
+  invalid_withdrawal_fee: { zh: '撤资费无效', en: 'The withdrawal fee is invalid.', kind: 'client' },
   asset_not_authorized: { zh: '该资产未授权用于建池', en: 'This asset is not authorized for pool creation', kind: 'client' },
   insufficient_balance: { zh: '余额不足，无法完成建池。请确认余额足够支付建池费、注入金额和转账手续费', en: 'Not enough balance to create this pool. Make sure the balance covers the creation fee, deposit, and transfer fees.', kind: 'client' },
   invalid_tx: { zh: '交易结构不符合建池流程', en: 'The transaction does not match the pool creation flow.', kind: 'client' },
@@ -235,6 +329,102 @@ function parseHundredths(raw: unknown): number | null {
     }
   }
   return null;
+}
+
+function parseWithdrawalUnits(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (Number.isInteger(raw) && raw >= 0 && raw <= 10_000) return raw;
+    if (raw > 0 && raw <= 100) {
+      const n = Math.round(raw * 100);
+      return n >= 0 && n <= 10_000 ? n : null;
+    }
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const t = raw.trim().replace(/%$/, '');
+    if (/^\d+$/.test(t) && Number(t) >= 0 && Number(t) <= 10_000) return Number(t);
+    if (/^\d+(\.\d{1,2})?$/.test(t)) {
+      const [i, f = ''] = t.split('.');
+      const n = Number(i) * 100 + Number((f + '00').slice(0, 2));
+      return n >= 0 && n <= 10_000 ? n : null;
+    }
+  }
+  return null;
+}
+
+function parseWithdrawalTier(raw: unknown, index: number): LpWithdrawalFeeTier | null {
+  if (typeof raw === 'string' || typeof raw === 'number') {
+    const hundredths = parseWithdrawalUnits(raw);
+    if (hundredths == null || hundredths === 0) return null;
+    return { id: String(raw), withdrawalFeePercent: hundredths, label: feeLabel(hundredths) };
+  }
+  const o = asRecord(raw);
+  if (!o) return null;
+  const chainUnits = o.withdrawal_fee_percent ?? o.withdrawalFeePercent ?? o.withdrawal_fee ?? o.withdrawalFee ?? o.fee_hundredths;
+  const hundredths = chainUnits != null && chainUnits !== ''
+    ? parseWithdrawalUnits(chainUnits)
+    : parseHundredths(o.fee ?? o.percent ?? o.value ?? o.label);
+  if (hundredths == null || hundredths === 0) return null;
+  const id = String(o.id ?? o.withdrawal_fee ?? o.tier ?? o.name ?? hundredths);
+  const label = typeof o.label === 'string' && o.label.trim() ? o.label.trim() : feeLabel(hundredths);
+  return { id: id || String(index), withdrawalFeePercent: hundredths, label };
+}
+
+const WITHDRAWAL_TIER_KEYS = [
+  'withdrawal_fee_tiers', 'withdrawalFeeTiers', 'withdrawal_fees', 'withdrawalFees',
+  'withdrawal_fee_options', 'withdrawalFeeOptions',
+];
+
+function withdrawalTierSource(o: Record<string, unknown>): { present: boolean; value: unknown } {
+  for (const key of WITHDRAWAL_TIER_KEYS) {
+    if (key in o) return { present: true, value: o[key] };
+  }
+  return { present: false, value: undefined };
+}
+
+function parseWithdrawalFeeMax(o: Record<string, unknown>): number | null {
+  const raw = o.withdrawal_fee_max ?? o.withdrawalFeeMax;
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > DEFAULT_WITHDRAWAL_FEE_MAX) return null;
+  return n;
+}
+
+export function parseWithdrawalFeeTiers(raw: unknown): { tiers: LpWithdrawalFeeTier[]; supported: boolean; max: number } {
+  const o = asRecord(raw);
+  if (!o) return { tiers: DEFAULT_WITHDRAWAL_FEE_SHORTCUTS, supported: true, max: DEFAULT_WITHDRAWAL_FEE_MAX };
+  const max = parseWithdrawalFeeMax(o) ?? DEFAULT_WITHDRAWAL_FEE_MAX;
+  if (o.withdrawal_fee_supported === false || o.withdrawalFeeSupported === false || max === 0) {
+    return { tiers: [], supported: false, max: 0 };
+  }
+  const src = withdrawalTierSource(o);
+  const listed = src.present && Array.isArray(src.value)
+    ? src.value.map(parseWithdrawalTier).filter((x): x is LpWithdrawalFeeTier => !!x)
+    : DEFAULT_WITHDRAWAL_FEE_SHORTCUTS;
+  const tiers = (listed.length ? listed : DEFAULT_WITHDRAWAL_FEE_SHORTCUTS).filter((t) => t.withdrawalFeePercent <= max);
+  return { tiers, supported: true, max };
+}
+
+/** Parse a create-page withdrawal fee. Empty or invalid text returns null. Chain units, percent × 100. */
+export function parseCreateWithdrawalFee(raw: string, max = DEFAULT_WITHDRAWAL_FEE_MAX): number | null {
+  const t = String(raw ?? '').trim().replace(/%$/, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const [i, f = ''] = t.split('.');
+  const n = Number(i) * 100 + Number((f + '00').slice(0, 2));
+  if (!Number.isInteger(n) || n < 1 || n > max) return null;
+  return n;
+}
+
+export function formatWithdrawalFeeInput(units: number): string {
+  if (!Number.isInteger(units) || units < 0) return '';
+  const whole = Math.floor(units / 100);
+  const frac = units % 100;
+  if (frac === 0) return String(whole);
+  if (frac % 10 === 0) return `${whole}.${frac / 10}`;
+  return `${whole}.${String(frac).padStart(2, '0')}`;
+}
+
+export function isHighWithdrawalFee(units: number): boolean {
+  return Number.isInteger(units) && units > HIGH_WITHDRAWAL_FEE_UNITS;
 }
 
 function parseTier(raw: unknown, index: number): LpFeeTier | null {
@@ -416,11 +606,29 @@ function btsDecimalToMin(raw: string): bigint {
   return BigInt((i || '0') + (f + '00000').slice(0, BTS_PRECISION));
 }
 
+function withdrawalFeeUnits(raw: unknown): number | null {
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (Number.isInteger(raw) && raw >= 0 && raw <= 10_000) return raw;
+    if (raw > 0 && raw <= 100) return Math.round(raw * 100);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = parseWithdrawalUnits(raw);
+    if (parsed != null) return parsed;
+  }
+  return null;
+}
+
 function withdrawalFeeText(raw: unknown): string {
-  if (raw == null || raw === '') return '0';
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n === 0) return '0';
+  const n = withdrawalFeeUnits(raw);
+  if (n == null || n === 0) return '0';
   return feeLabel(n);
+}
+
+function detailWithdrawalFee(details: Record<string, unknown>): unknown {
+  if ('withdrawal_fee' in details) return details.withdrawal_fee;
+  if ('withdrawalFee' in details) return details.withdrawalFee;
+  return details.withdrawal_fee_percent ?? details.withdrawalFeePercent ?? 0;
 }
 
 function feeTierLabel(raw: unknown): string {
@@ -456,7 +664,7 @@ export function parseLpCreateSummary(detailsRaw: unknown, feeBts: string | null)
     amountBText: formatLeg(assetB),
     initialPriceText: initialPriceText(assetA, assetB),
     feeTierLabel: feeTierLabel(details.fee_tier ?? details.feeTier),
-    withdrawalFeeText: withdrawalFeeText(details.withdrawal_fee_percent ?? details.withdrawalFeePercent ?? 0),
+    withdrawalFeeText: withdrawalFeeText(detailWithdrawalFee(details)),
     createFeeBts,
     transferFeeBts,
     totalPayBts,
@@ -496,7 +704,13 @@ export function parseLpConfig(raw: unknown): LpConfig {
       'create_fee_bts', 'createFeeBts', 'estimated_fee_bts', 'estimatedFeeBts',
       'estimated_create_fee_bts', 'create_fee', 'fee_bts', 'fee_estimate', 'feeEstimate',
     ], false);
-  return { feeTiers, prices, createFeeBts };
+  const withdrawal = parseWithdrawalFeeTiers(o);
+  return {
+    feeTiers, prices, createFeeBts,
+    withdrawalFeeTiers: withdrawal.tiers,
+    withdrawalFeeMax: withdrawal.max,
+    withdrawalFeeSupported: withdrawal.supported,
+  };
 }
 
 export function parseLpPrepare(raw: unknown): LpPrepareResult {
@@ -612,7 +826,9 @@ async function lpRequest(path: string, init: { method: 'GET' | 'POST'; body?: un
 }
 
 export async function fetchLpConfig(fetchImpl?: FetchLike): Promise<LpConfig> {
-  return parseLpConfig(await lpRequest('/api/lp/config', { method: 'GET' }, fetchImpl));
+  const cfg = parseLpConfig(await lpRequest('/api/lp/config', { method: 'GET' }, fetchImpl));
+  writeCachedLpConfig(cfg);
+  return cfg;
 }
 
 export async function prepareLpCreate(body: LpPrepareRequest, fetchImpl?: FetchLike): Promise<LpPrepareResult> {

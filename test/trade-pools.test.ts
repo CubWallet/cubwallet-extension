@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { href, parseRoute } from '../apps/trade/src/lib/router';
 import {
-  feeQuery, parseFeeQuery, poolHref, poolTitle, redeemableAmounts, sharePercent, textHidesInternalIds,
+  feeQuery, parseFeeQuery, poolHref, poolTitle, poolWithdrawalFeeTag, redeemableAmounts, sharePercent, textHidesInternalIds,
 } from '../apps/trade/src/lib/pool-display';
+import { quoteWithdraw } from '../src/lib/swap';
 import {
   fetchLpConfig, formatLpFeeBts, parseLpConfig, parseLpPrepare, parseLpSubmit, prepareLpCreate, submitLpCreate, LP_API_ORIGIN,
 } from '../apps/trade/src/lib/lp-api';
@@ -59,6 +60,22 @@ describe('trade pool routes and labels', () => {
     expect(textHidesInternalIds(line)).toBe(true);
     expect(line).not.toMatch(/LPTOKEN|CUBLP|share_asset/i);
   });
+
+  it('labels a non-zero withdrawal fee and leaves a zero fee unlabeled', () => {
+    expect(poolWithdrawalFeeTag(0, 'zh')).toBeNull();
+    expect(poolWithdrawalFeeTag(50, 'zh')).toBe('撤资费 0.5%');
+    expect(poolWithdrawalFeeTag(250, 'en')).toBe('Withdrawal fee 2.5%');
+  });
+
+  it('quotes the deducted withdrawal fee and the amount actually received', () => {
+    const feePool: PoolObject = { ...pool, withdrawal_fee_percent: 50 };
+    const q = quoteWithdraw(feePool, 50n, 100n);
+    expect(q.feeA).toBeGreaterThan(0n);
+    expect(q.receiveA + q.feeA).toBe(5_000_000n);
+    const full = quoteWithdraw(feePool, 100n, 100n);
+    expect(full.feeA).toBe(0n);
+    expect(full.receiveA).toBe(10_000_000n);
+  });
 });
 
 describe('trade pool create client', () => {
@@ -72,6 +89,8 @@ describe('trade pool create client', () => {
     expect(cfg.prices.BTS).toBe(0.01);
     expect(cfg.createFeeBts).toBe('1503.7');
     expect(formatLpFeeBts(cfg.createFeeBts!)).toBe('1,503.7');
+    expect(cfg.withdrawalFeeMax).toBe(10_000);
+    expect(cfg.withdrawalFeeSupported).toBe(true);
   });
 
   it('does not invent a create fee when config omits one', () => {
@@ -110,7 +129,7 @@ describe('trade pool create client', () => {
       return { ok: true, status: 200, json: async () => ({ txid: 'ab'.repeat(20) }) };
     };
     const prepared = await prepareLpCreate({
-      account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20',
+      account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20', withdrawal_fee: 0,
     }, fetchImpl);
     expect(prepared.transaction.operations).toHaveLength(1);
     expect(prepared.feeBts).toBe('1503.7');
@@ -121,7 +140,7 @@ describe('trade pool create client', () => {
     expect(prepared.detailRows.some((row) => row.label === 'pair')).toBe(false);
     expect(prepared.detailRows.some((row) => /LPTOKEN|1\.(2|3|19)\./.test(row.label + row.value))).toBe(false);
     expect(JSON.parse(seen[0]!.body!)).toEqual({
-      account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20',
+      account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20', withdrawal_fee: 0,
     });
     expect(seen[0]!.url).toBe(`${LP_API_ORIGIN}/api/lp/prepare`);
     const txid = await submitLpCreate({ transaction: prepared.transaction, signatures: ['cd'.repeat(65)] }, fetchImpl);
@@ -158,6 +177,27 @@ describe('trade pool UI and wallet method', () => {
     expect(createPage).toContain('正在生成交易');
     expect(createPage).toContain('formatLpFeeBts');
     expect(createPage).toContain('account: w.account.name');
+    expect(createPage).toContain('pool-create-withdrawal-switch');
+    expect(createPage).toContain('pool-create-withdrawal-input');
+    expect(createPage).toContain('withdrawal_fee: withdrawalFee < 0 ? 0 : withdrawalFee');
+    expect(createPage).toContain('建池后永远不能修改');
+    expect(createPage).toContain('pool-create-withdrawal-high');
+    expect(createPage).toContain('useState(false)');
+    expect(createPage).toContain('高级设置');
+    expect(createPage).toContain('pool-create-advanced');
+    expect(createPage).toContain('advancedOpen');
+    expect(createPage).toContain('正在加载…');
+    expect(createPage).toContain('pool-create-fee-loading');
+    expect(createPage).toContain('initialLpConfig');
+    expect(createPage).not.toContain('正在读取建池档位');
+    expect(createPage).not.toContain('if (!cfg) return');
+    expect(read('apps/trade/src/pages/Pools.tsx')).toContain('pool-list-skeleton');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('pool-detail-skeleton');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('本池撤资费');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('实际到手');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).not.toContain('撤资费不为 0');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).not.toContain('deposit-withdrawal');
+    expect(read('apps/trade/src/pages/Pools.tsx')).toContain('poolWithdrawalFeeTag');
     expect(createPage).toContain('signed.broadcasted');
     expect(createPage).toContain('lpUnavailableMessage');
     expect(createPage).not.toMatch(/1,?500/);
@@ -166,9 +206,25 @@ describe('trade pool UI and wallet method', () => {
     expect(read('apps/trade/src/lib/lp-api.ts')).toContain('建池服务暂不可用');
     expect(read('apps/trade/src/lib/lp-api.ts')).not.toContain('LP_CREATE_FEE_BTS');
     expect(read('apps/trade/index.html')).toContain('https://p2p.bitface.date');
-    const unavailable = createPage.slice(createPage.indexOf('pool-create-unavailable'), createPage.indexOf('pool-create-loading'));
-    expect(unavailable).toContain('lpUnavailableMessage');
-    expect(unavailable).not.toContain('BTS');
+    expect(createPage).toContain('pool-create-unavailable');
+    expect(createPage).toContain('lpUnavailableMessage');
+    expect(createPage).toContain('data-testid="pool-create"');
+    expect(createPage).toContain('boxTestid="pool-create-box-a"');
+    expect(createPage).toContain('data-testid="pool-create-tier"');
+  });
+
+  it('renders the create form before config returns and keeps the withdrawal fee off by default', () => {
+    const createPage = read('apps/trade/src/pages/PoolCreate.tsx');
+    expect(createPage).toContain('useState<LpConfig>(boot)');
+    expect(createPage).toContain('const [cfgReady, setCfgReady] = useState(false)');
+    expect(createPage).toContain('const [advancedOpen, setAdvancedOpen] = useState(false)');
+    expect(createPage).toContain('const [withdrawalOn, setWithdrawalOn] = useState(false)');
+    expect(createPage).toContain('boxTestid="pool-create-box-a"');
+    expect(createPage).toContain('data-testid="pool-create-tier"');
+    expect(createPage).toContain("t('正在加载…', 'Loading…')");
+    expect(createPage.indexOf('boxTestid="pool-create-box-a"')).toBeLessThan(createPage.indexOf('pool-create-advanced'));
+    expect(read('apps/trade/src/lib/lp-api.ts')).toContain("label: '0.1%'");
+    expect(read('apps/trade/src/lib/lp-api.ts')).toContain('FALLBACK_FEE_TIERS');
   });
 
   it('does not render share symbols or object ids in pool pages', () => {
@@ -187,6 +243,8 @@ describe('trade pool UI and wallet method', () => {
     expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('去注资');
     expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain('已有未核实的同类池子，建议创建已核实版本');
     expect(read('apps/trade/src/styles.css')).toContain('white-space: nowrap');
+    expect(read('apps/trade/src/styles.css')).toContain('.pool-wd-tag');
+    expect(read('apps/trade/src/styles.css')).toContain('.pool-withdraw-high');
   });
 
   it('reuses the Swap amount box and shows wallet balances on create', () => {

@@ -24,16 +24,16 @@ function share( partial: Partial<PoolVerifyAsset> & { symbol: string }): PoolVer
   };
 }
 
-function pool(id: string, fee: number, assetA = '1.3.0', assetB = '1.3.113'): PoolObject {
+function pool(id: string, fee: number, assetA = '1.3.0', assetB = '1.3.113', withdrawal = 0): PoolObject {
   return {
     id, asset_a: assetA, asset_b: assetB, balance_a: '1000', balance_b: '2000',
-    share_asset: '1.3.9000', taker_fee_percent: fee, withdrawal_fee_percent: 0, virtual_value: '0',
+    share_asset: '1.3.9000', taker_fee_percent: fee, withdrawal_fee_percent: withdrawal, virtual_value: '0',
   };
 }
 
-function view(id: string, fee: number, verified: boolean, assetA = bts, assetB = cny): PoolView {
+function view(id: string, fee: number, verified: boolean, assetA = bts, assetB = cny, withdrawal = 0): PoolView {
   return {
-    pool: pool(id, fee, assetA.id, assetB.id),
+    pool: pool(id, fee, assetA.id, assetB.id, withdrawal),
     assetA: { id: assetA.id, symbol: assetA.symbol, precision: 5 },
     assetB: { id: assetB.id, symbol: assetB.symbol, precision: 4 },
     sharePrecision: 8,
@@ -65,11 +65,14 @@ describe('factory pool verification', () => {
     expect(padded.factoryShare).toBe(false);
   });
 
-  it('verifies only a factory share with issuer 1.2.3 and withdrawal fee 0', () => {
+  it('verifies a factory share with issuer 1.2.3 even when the withdrawal fee is not 0', () => {
     const ok = verifyPool({ withdrawalFeePercent: 0, share: share({ symbol: 'LPTOKEN.3' }), assetA: bts, assetB: bts });
     expect(ok.verified).toBe(true);
     expect(ok.factoryShare).toBe(true);
     expect(ok.risks).toEqual([]);
+    const withFee = verifyPool({ withdrawalFeePercent: 50, share: share({ symbol: 'LPTOKEN.3' }), assetA: bts, assetB: bts });
+    expect(withFee.verified).toBe(true);
+    expect(withFee.risks).toEqual([]);
   });
 
   it('rejects a pool whose settings look safe but whose share is not a factory child', () => {
@@ -94,15 +97,15 @@ describe('factory pool verification', () => {
     expect(result.risks.map((r) => r.zh)).toContain('创建者可修改费率');
   });
 
-  it('rejects a factory share when the withdrawal fee is not 0', () => {
+  it('keeps a factory share verified when the withdrawal fee is not 0', () => {
     const result = verifyPool({
       withdrawalFeePercent: 50,
       share: share({ symbol: 'LPTOKEN.5' }),
       assetA: bts,
       assetB: bts,
     });
-    expect(result.verified).toBe(false);
-    expect(result.risks.map((r) => r.zh)).toContain('撤资费 0.5%');
+    expect(result.verified).toBe(true);
+    expect(result.risks).toEqual([]);
   });
 
   it('lists share setting risks on an unverified pool without showing the share symbol', () => {
@@ -161,6 +164,16 @@ describe('create-page duplicate check uses verified pools only', () => {
     const tiers = otherFeeTiers(rows, '1.3.0', '1.3.113', 20);
     expect(tiers.map((t) => [t.label, t.verified])).toEqual([['0.1%', false], ['0.3%', true]]);
     expect(tiers.every((t) => !/1\.(2|3|19)\.|LPTOKEN/.test(t.href + t.label))).toBe(true);
+  });
+
+  it('treats the same pair and taker fee as a different pool when the withdrawal fee differs', () => {
+    const mixed = [
+      view('1.19.1', 20, true),
+      view('1.19.8', 20, true, bts, cny, 50),
+    ];
+    expect(verifiedPoolsForPairFee(mixed, '1.3.0', '1.3.113', 20, 0).map((r) => r.pool.id)).toEqual(['1.19.1']);
+    expect(verifiedPoolsForPairFee(mixed, '1.3.0', '1.3.113', 20, 50).map((r) => r.pool.id)).toEqual(['1.19.8']);
+    expect(verifiedPoolsForPairFee(mixed, '1.3.0', '1.3.113', 20, 10)).toEqual([]);
   });
 });
 
