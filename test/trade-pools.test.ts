@@ -182,6 +182,31 @@ describe('trade pool UI and wallet method', () => {
     expect(read('apps/trade/src/styles.css')).toContain('white-space: nowrap');
   });
 
+  it('reuses the Swap amount box and shows wallet balances on create', () => {
+    const createPage = read('apps/trade/src/pages/PoolCreate.tsx');
+    const swapForm = read('apps/trade/src/components/SwapForm.tsx');
+    expect(createPage).toContain('amount-box swap-box');
+    expect(createPage).toContain('className="ab-asset"');
+    expect(createPage).toContain('className="ab-main"');
+    expect(createPage).toContain('className="ab-foot"');
+    expect(createPage).toContain('<Icon name="down" size={14} />');
+    expect(createPage).toContain('已验证(白名单)');
+    expect(createPage).toContain("t('余额', 'Balance')");
+    expect(createPage).toContain("t('最大', 'Max')");
+    expect(createPage).toContain('formatAmount(balance, asset.precision)');
+    expect(createPage).toContain('plainAmount(balance, asset.precision)');
+    expect(createPage).toContain('w.account ? w.balanceOf(assetA.id) : null');
+    expect(createPage).toContain('w.account ? w.balanceOf(assetB.id) : null');
+    expect(createPage).toContain('amount_a: rawA.toString()');
+    expect(createPage).toContain('amount_b: rawB.toString()');
+    expect(createPage).not.toContain('pool-pair-pick');
+    expect(createPage).not.toContain('pool-amount-box');
+    expect(swapForm).toContain('amount-box swap-box');
+    expect(swapForm).toContain("t('余额', 'Balance')");
+    expect(swapForm).toContain("t('最大', 'Max')");
+    expect(read('apps/trade/src/styles.css')).not.toContain('.pool-pair-pick');
+  });
+
   it('maps a prepare duplicate error to the same exists message', async () => {
     const { prepareLpCreate } = await import('../apps/trade/src/lib/lp-api');
     await expect(prepareLpCreate({
