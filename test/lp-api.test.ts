@@ -61,9 +61,19 @@ const livePrepare = {
     share_amount: '10000000',
     share_precision: 5,
     withdrawal_fee_percent: 0,
-    summary: ['创建流动池', '注入 100 BTS 和 14 CNY'],
+    summary: ['创建流动池', '创建份额资产 LPTOKEN.1（1.3.9001）', '注入 100 BTS 和 14 CNY'],
+    user_transfer_fees: '260607',
+    user_bts_deposit: '10000000',
+    user_bts_total: '160630215',
   },
 };
+
+function feeItemsMinTotal(items: { amountBts: string }[]): bigint {
+  return items.reduce((sum, item) => {
+    const [i, f = ''] = item.amountBts.replace(/,/g, '').split('.');
+    return sum + BigInt((i || '0') + (f + '00000').slice(0, 5));
+  }, 0n);
+}
 
 describe('lp-api live fixtures', () => {
   it('reads create_price from the live config as BTS with precision 5', () => {
@@ -85,54 +95,102 @@ describe('lp-api live fixtures', () => {
     expect(prepared.summary.createFeeBts).toBe('1503.69608');
     expect(prepared.summary.shareAmountText).toBe('100');
     expect(prepared.summary.shareLabel).toBe('流动池份额');
+    expect(prepared.summary.transferFeeBts).toBe('2.60607');
+    expect(prepared.summary.totalPayBts).toBe('1606.30215');
     expect(prepared.feeItems.map((item) => item.label)).toEqual([
-      '创建份额资产', '创建流动池', '首笔注资', '转出份额', '移交发行人',
+      '创建份额资产', '提取手续费池', '创建流动池', '首笔注资', '转出份额', '移交发行人',
     ]);
-    expect(prepared.feeItems.some((item) => /claim|领取/.test(item.label))).toBe(false);
+    expect(prepared.feeItems.find((item) => item.label === '提取手续费池')?.amountBts).toBe('4.82609');
+    expect(feeItemsMinTotal(prepared.feeItems)).toBe(BigInt(liveConfig.factory_fee_total));
     const blob = JSON.stringify({ rows: prepared.detailRows, summary: prepared.summary, items: prepared.feeItems });
     expect(blob).not.toMatch(/LPTOKEN|claim_amount|share_precision|account_name|1\.2\.|1\.3\.|1\.19\./);
     expect(prepared.detailRows.map((row) => row.label)).toEqual([
-      '建池账户', '注入资产 A', '注入资产 B', '初始价格', '费率档位', '撤资费', '建池费', '转账手续费', '合计支付', '将获得',
+      '建池账户', '注入资产 A', '注入资产 B', '初始价格', '费率档位', '撤资费', '建池费', '转账手续费', '需准备 BTS 合计', '将获得',
     ]);
+    expect(prepared.detailRows.some((row) => /创建份额资产 LPTOKEN/.test(row.value))).toBe(false);
   });
 
-  it('uses user_transfer_fees and user_total_bts when the service sends them', () => {
+  it('prefers user_bts_total over older total field names', () => {
     const prepared = parseLpPrepare({
       ...livePrepare,
       details: {
         ...livePrepare.details,
-        user_transfer_fees: '260607',
+        user_bts_total: '160630215',
         user_total_bts: '150630215',
       },
     });
-    expect(prepared.summary.transferFeeBts).toBe('2.60607');
+    expect(prepared.summary.totalPayBts).toBe('1606.30215');
+  });
+
+  it('falls back to the previous total estimate when user_bts_total is missing', () => {
+    const { user_bts_total: _omit, ...details } = livePrepare.details;
+    const prepared = parseLpPrepare({ ...livePrepare, details });
     expect(prepared.summary.totalPayBts).toBe('1506.30215');
   });
 
-  it('omits a duplicated asset_claim_pool line from the fee breakdown', () => {
+  it('keeps user_bts_total when the deposited BTS is zero', () => {
     const prepared = parseLpPrepare({
       ...livePrepare,
       details: {
         ...livePrepare.details,
-        factory_fees: { ...liveConfig.factory_fees, asset_claim_pool: liveConfig.factory_fees.liquidity_pool_deposit },
+        asset_a: { id: '1.3.121', symbol: 'USD', precision: 4, amount: '10000' },
+        asset_b: { id: '1.3.113', symbol: 'CNY', precision: 4, amount: '140000' },
+        user_bts_deposit: '0',
+        user_bts_total: '150630215',
       },
     });
-    expect(prepared.feeItems.map((item) => item.label)).not.toContain('asset_claim_pool');
-    expect(prepared.feeItems).toHaveLength(5);
+    expect(prepared.summary.totalPayBts).toBe('1506.30215');
+    expect(prepared.detailRows.find((row) => row.label === '需准备 BTS 合计')?.value).toBe('1,506.30215 BTS');
+  });
+
+  it('does not add a service fee line when the service fee is zero', () => {
+    const prepared = parseLpPrepare(livePrepare);
+    expect(prepared.feeItems.map((item) => item.label)).not.toContain('服务费');
+  });
+
+  it('adds a service fee line when the service fee is not zero and keeps factory fees equal to factory_fee_total', () => {
+    const prepared = parseLpPrepare({
+      ...livePrepare,
+      details: { ...livePrepare.details, service_fee: '100000' },
+    });
+    expect(prepared.feeItems.map((item) => item.label)).toContain('服务费');
+    expect(prepared.feeItems.find((item) => item.label === '服务费')?.amountBts).toBe('1');
+    const factoryItems = prepared.feeItems.filter((item) => item.label !== '服务费');
+    expect(feeItemsMinTotal(factoryItems)).toBe(BigInt(liveConfig.factory_fee_total));
   });
 });
 
 describe('lp-api error mapping', () => {
-  it('maps stable codes to Chinese messages', () => {
-    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '余额不够', code: 'insufficient_balance' }).message).toBe('余额不足，无法完成建池');
+  it('maps the signer service code table, including known 5xx codes', () => {
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '请求字段不合法', code: 'invalid_request' }).message).toBe('建池请求无效，请检查后重试');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '不是 JSON', code: 'invalid_json' }).message).toBe('建池请求格式无效');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '金额无效', code: 'invalid_amount' }).message).toBe('注入金额无效或超出上限');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '资产无效', code: 'invalid_asset' }).message).toBe('资产参数无效');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '资产不存在', code: 'asset_not_found' }).message).toBe('资产不存在');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '账户不存在', code: 'account_not_found' }).message).toBe('用户账户不存在');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '档位无效', code: 'invalid_fee_tier' }).message).toBe('费率档位无效');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '未授权', code: 'asset_not_authorized' }).message).toBe('该资产未授权用于建池');
+    expect(mapLpHttpError('/api/lp/prepare', 400, { error: '余额不够', code: 'insufficient_balance' }).message).toMatch(/建池费、注入金额和转账手续费/);
+    expect(mapLpHttpError('/api/lp/submit', 400, { error: '交易无效', code: 'invalid_tx' }).message).toBe('交易结构不符合建池流程');
+    expect(mapLpHttpError('/api/lp/submit', 400, { error: '被改动', code: 'tx_tampered' }).message).toBe('交易内容被改动，请重新生成交易');
+    expect(mapLpHttpError('/api/lp/submit', 400, { error: '签名无效', code: 'invalid_signature' }).message).toBe('用户签名无效或不满足权限');
+    expect(mapLpHttpError('/api/lp/submit', 400, { error: '过期', code: 'tx_expired' }).kind).toBe('expired');
+    expect(mapLpHttpError('/api/lp/submit', 400, { error: '建池费不一致', code: 'create_price_mismatch' }).kind).toBe('reprepare');
+    expect(mapLpHttpError('/api/lp/submit', 400, { error: '缺少交易', code: 'missing_transaction' }).message).toBe('提交时缺少交易');
+    expect(mapLpHttpError('/api/lp/prepare', 409, { error: '该流动池已存在', code: 'verified_pool_exists' }).kind).toBe('exists');
     expect(mapLpHttpError('/api/lp/submit', 409, { error: '份额编号已变化', code: 'share_symbol_changed' }).kind).toBe('changed');
     expect(mapLpHttpError('/api/lp/submit', 409, { error: '对象编号已变化', code: 'object_id_changed' }).message).toBe(LP_CHANGED_ZH);
     expect(mapLpHttpError('/api/lp/submit', 409, { error: '编号已变化' }).kind).toBe('changed');
-    expect(mapLpHttpError('/api/lp/submit', 400, { error: '过期', code: 'tx_expired' }).kind).toBe('expired');
-    expect(mapLpHttpError('/api/lp/prepare', 409, { error: '该流动池已存在', code: 'verified_pool_exists' }).kind).toBe('exists');
-    expect(mapLpHttpError('/api/lp/prepare', 403, { error: '未授权', code: 'asset_not_authorized' }).message).toBe('该资产未授权用于建池');
+    expect(mapLpHttpError('/api/lp/submit', 409, { error: '该交易已经提交过', code: 'duplicate_submit' }).message).toBe('这笔交易已经提交，请稍后在我的仓位查看');
+    expect(mapLpHttpError('/api/lp/submit', 409, { error: '冲突', code: 'conflict' }).message).toBe('建池请求发生冲突，请稍后重试');
+    expect(mapLpHttpError('/api/lp/config', 404, { error: '接口不存在', code: 'not_found' }).message).toBe('建池接口不存在');
+    expect(mapLpHttpError('/api/lp/prepare', 413, { error: '过大', code: 'payload_too_large' }).message).toBe('建池请求过大');
     expect(mapLpHttpError('/api/lp/prepare', 429, { error: '太快', code: 'rate_limited' }).message).toBe('请求过于频繁，请稍后再试');
+    expect(mapLpHttpError('/api/lp/submit', 502, { error: '链上拒绝广播：missing authority', code: 'broadcast_rejected' }).message).toBe('链上拒绝广播：missing authority');
+    expect(mapLpHttpError('/api/lp/submit', 503, { error: '广播结果不明确', code: 'broadcast_timeout' })).toMatchObject({ kind: 'submit_timeout', message: LP_SUBMIT_MAYBE_ZH });
+    expect(mapLpHttpError('/api/lp/prepare', 503, { error: '当前建池费超过上限', code: 'create_price_exceeds_max' }).message).toBe('当前链上手续费偏高，暂停建池');
     expect(mapLpHttpError('/api/lp/config', 503, { error: 'down', code: 'service_unavailable' }).message).toBe(LP_UNAVAILABLE_ZH);
+    expect(mapLpHttpError('/api/lp/prepare', 500, { error: '内部错误', code: 'internal_error' }).message).toBe('建池服务内部错误，请稍后重试');
   });
 
   it('shows the server Chinese error when a 4xx response has no code', async () => {
@@ -141,11 +199,17 @@ describe('lp-api error mapping', () => {
     }, async () => ({ ok: false, status: 400, json: async () => ({ error: '注入数量太小' }) }))).rejects.toThrow('注入数量太小');
   });
 
-  it('treats network failures, timeouts and 503 as unavailable', async () => {
+  it('treats network failures, timeouts and 503 without a known code as unavailable', async () => {
     await expect(fetchLpConfig(async () => { throw new Error('Failed to fetch'); })).rejects.toThrow(LP_UNAVAILABLE_ZH);
     await expect(prepareLpCreate({
       account: 'alice', asset_a: '1.3.0', asset_b: '1.3.113', amount_a: '1', amount_b: '1', fee_tier: '10',
     }, async () => ({ ok: false, status: 503, json: async () => ({ error: '维护中' }) }))).rejects.toThrow(LP_UNAVAILABLE_ZH);
+  });
+
+  it('does not treat a coded 503 broadcast timeout as service unavailable', async () => {
+    await expect(submitLpCreate({ transaction: livePrepare.transaction, signatures: ['aa'] }, async () => ({
+      ok: false, status: 503, json: async () => ({ error: '广播结果不明确', code: 'broadcast_timeout' }),
+    }))).rejects.toSatisfy((e: unknown) => isLpError(e) && e.kind === 'submit_timeout' && e.message === LP_SUBMIT_MAYBE_ZH);
   });
 
   it('does not treat a submit timeout as a hard failure', async () => {

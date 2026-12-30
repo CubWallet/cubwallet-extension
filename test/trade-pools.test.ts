@@ -151,7 +151,10 @@ describe('trade pool UI and wallet method', () => {
     const createPage = read('apps/trade/src/pages/PoolCreate.tsx');
     expect(createPage).toContain('建池费约 ${estimate} BTS，按链上实际手续费收取');
     expect(createPage).toContain('建池费');
+    expect(createPage).toContain('需准备 BTS 合计');
     expect(createPage).toContain('流动池份额');
+    expect(createPage).not.toContain('details.summary');
+    expect(createPage).not.toContain('合计支付');
     expect(createPage).toContain('正在生成交易');
     expect(createPage).toContain('formatLpFeeBts');
     expect(createPage).toContain('account: w.account.name');

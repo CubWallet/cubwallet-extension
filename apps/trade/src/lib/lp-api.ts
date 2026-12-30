@@ -16,6 +16,12 @@ export const LP_SUBMIT_MAYBE_ZH = '交易可能已提交，请稍后在我的仓
 export const LP_SUBMIT_MAYBE_EN = 'The transaction may have been submitted. Check My positions later.';
 export const LP_EXPIRED_ZH = '交易已过期，已为你重新生成交易，请再确认一次';
 export const LP_EXPIRED_EN = 'The transaction expired. A new one was generated; please confirm again.';
+export const LP_PRICE_CHANGED_ZH = '建池费已变化，已为你重新生成交易，请再确认一次';
+export const LP_PRICE_CHANGED_EN = 'The pool creation fee changed. A new transaction was generated; please confirm again.';
+export const LP_DUPLICATE_SUBMIT_ZH = '这笔交易已经提交，请稍后在我的仓位查看';
+export const LP_DUPLICATE_SUBMIT_EN = 'This transaction was already submitted. Check My positions later.';
+export const LP_PRICE_HIGH_ZH = '当前链上手续费偏高，暂停建池';
+export const LP_PRICE_HIGH_EN = 'On-chain fees are high right now, so pool creation is paused.';
 export const BTS_PRECISION = 5;
 export const LP_CONFIG_TIMEOUT_MS = 12_000;
 export const LP_PREPARE_TIMEOUT_MS = 30_000;
@@ -90,7 +96,7 @@ export interface LpSubmitRequest {
   signatures: string[];
 }
 
-export type LpErrorKind = 'unavailable' | 'exists' | 'changed' | 'expired' | 'submit_timeout' | 'client';
+export type LpErrorKind = 'unavailable' | 'exists' | 'changed' | 'expired' | 'reprepare' | 'submit_timeout' | 'duplicate' | 'client';
 
 export interface LpError extends BiError {
   code?: string;
@@ -105,18 +111,39 @@ export type FetchLike = (url: string, init?: { method?: string; headers?: Record
 }>;
 
 const CODE_MESSAGES: Record<string, { zh: string; en: string; kind: LpErrorKind }> = {
-  insufficient_balance: { zh: '余额不足，无法完成建池', en: 'Not enough balance to create this pool', kind: 'client' },
+  invalid_request: { zh: '建池请求无效，请检查后重试', en: 'The pool creation request is invalid. Check it and try again.', kind: 'client' },
+  invalid_json: { zh: '建池请求格式无效', en: 'The pool creation request format is invalid.', kind: 'client' },
+  invalid_amount: { zh: '注入金额无效或超出上限', en: 'The deposit amount is invalid or above the limit.', kind: 'client' },
+  invalid_asset: { zh: '资产参数无效', en: 'The asset parameter is invalid.', kind: 'client' },
+  asset_not_found: { zh: '资产不存在', en: 'The asset was not found.', kind: 'client' },
+  account_not_found: { zh: '用户账户不存在', en: 'The account was not found.', kind: 'client' },
+  invalid_fee_tier: { zh: '费率档位无效', en: 'The fee tier is invalid.', kind: 'client' },
+  asset_not_authorized: { zh: '该资产未授权用于建池', en: 'This asset is not authorized for pool creation', kind: 'client' },
+  insufficient_balance: { zh: '余额不足，无法完成建池。请确认余额足够支付建池费、注入金额和转账手续费', en: 'Not enough balance to create this pool. Make sure the balance covers the creation fee, deposit, and transfer fees.', kind: 'client' },
+  invalid_tx: { zh: '交易结构不符合建池流程', en: 'The transaction does not match the pool creation flow.', kind: 'client' },
+  tx_tampered: { zh: '交易内容被改动，请重新生成交易', en: 'The transaction was changed. Generate a new one.', kind: 'client' },
+  invalid_signature: { zh: '用户签名无效或不满足权限', en: 'The signature is missing, invalid, or does not meet the authority.', kind: 'client' },
+  tx_expired: { zh: LP_EXPIRED_ZH, en: LP_EXPIRED_EN, kind: 'expired' },
+  create_price_mismatch: { zh: LP_PRICE_CHANGED_ZH, en: LP_PRICE_CHANGED_EN, kind: 'reprepare' },
+  missing_transaction: { zh: '提交时缺少交易', en: 'The submission is missing a transaction.', kind: 'client' },
+  verified_pool_exists: { zh: LP_POOL_EXISTS_ZH, en: LP_POOL_EXISTS_EN, kind: 'exists' },
   share_symbol_changed: { zh: LP_CHANGED_ZH, en: LP_CHANGED_EN, kind: 'changed' },
   object_id_changed: { zh: LP_CHANGED_ZH, en: LP_CHANGED_EN, kind: 'changed' },
-  tx_expired: { zh: LP_EXPIRED_ZH, en: LP_EXPIRED_EN, kind: 'expired' },
-  verified_pool_exists: { zh: LP_POOL_EXISTS_ZH, en: LP_POOL_EXISTS_EN, kind: 'exists' },
-  asset_not_authorized: { zh: '该资产未授权用于建池', en: 'This asset is not authorized for pool creation', kind: 'client' },
+  duplicate_submit: { zh: LP_DUPLICATE_SUBMIT_ZH, en: LP_DUPLICATE_SUBMIT_EN, kind: 'duplicate' },
+  conflict: { zh: '建池请求发生冲突，请稍后重试', en: 'The pool creation request conflicted. Try again later.', kind: 'client' },
+  not_found: { zh: '建池接口不存在', en: 'The pool creation endpoint was not found.', kind: 'client' },
+  payload_too_large: { zh: '建池请求过大', en: 'The pool creation request is too large.', kind: 'client' },
   rate_limited: { zh: '请求过于频繁，请稍后再试', en: 'Too many requests. Try again shortly.', kind: 'client' },
+  broadcast_rejected: { zh: '链上拒绝了这笔建池交易', en: 'The chain rejected this pool transaction.', kind: 'client' },
+  broadcast_timeout: { zh: LP_SUBMIT_MAYBE_ZH, en: LP_SUBMIT_MAYBE_EN, kind: 'submit_timeout' },
+  create_price_exceeds_max: { zh: LP_PRICE_HIGH_ZH, en: LP_PRICE_HIGH_EN, kind: 'client' },
   service_unavailable: { zh: LP_UNAVAILABLE_ZH, en: LP_UNAVAILABLE_EN, kind: 'unavailable' },
+  internal_error: { zh: '建池服务内部错误，请稍后重试', en: 'The pool service had an internal error. Try again later.', kind: 'client' },
 };
 
 const FACTORY_FEE_LABELS: { key: string; zh: string }[] = [
   { key: 'asset_create', zh: '创建份额资产' },
+  { key: 'asset_claim_pool', zh: '提取手续费池' },
   { key: 'liquidity_pool_create', zh: '创建流动池' },
   { key: 'liquidity_pool_deposit', zh: '首笔注资' },
   { key: 'share_transfer', zh: '转出份额' },
@@ -130,6 +157,7 @@ const TRANSFER_FEE_KEYS = [
 ];
 
 const TOTAL_PAY_KEYS = [
+  'user_bts_total', 'userBtsTotal',
   'user_total_bts', 'userTotalBts', 'user_total', 'userTotal',
   'total_pay_bts', 'totalPayBts', 'total_payment', 'totalPayment',
   'user_pay_bts', 'userPayBts', 'total_bts', 'totalBts',
@@ -334,18 +362,15 @@ function initialPriceText(a: LpAssetLeg | null, b: LpAssetLeg | null): string {
   return `1 ${a.symbol} = ${text} ${b.symbol}`;
 }
 
-function factoryFeeItems(raw: unknown): LpFeeItem[] {
+function factoryFeeItems(raw: unknown, serviceFee?: unknown): LpFeeItem[] {
   const o = asRecord(raw);
-  if (!o) return [];
-  const claim = parseMinUnits(o.asset_claim_pool);
-  const listed = FACTORY_FEE_LABELS.flatMap((item) => {
+  const listed = o ? FACTORY_FEE_LABELS.flatMap((item) => {
     const amountBts = btsFromMinUnits(o[item.key]);
-    if (!amountBts) return [];
+    if (amountBts == null) return [];
     return [{ label: item.zh, amountBts }];
-  });
-  if (claim == null) return listed;
-  const duplicate = FACTORY_FEE_LABELS.some((item) => parseMinUnits(o[item.key]) === claim);
-  if (duplicate) return listed;
+  }) : [];
+  const fee = parseMinUnits(serviceFee);
+  if (fee != null && fee > 0n) listed.push({ label: '服务费', amountBts: plainAmount(fee, BTS_PRECISION) });
   return listed;
 }
 
@@ -422,7 +447,7 @@ export function parseLpCreateSummary(detailsRaw: unknown, feeBts: string | null)
   const shareAmountText = shareAmount != null && Number.isInteger(sharePrecision) && sharePrecision >= 0
     ? formatAmount(shareAmount, sharePrecision)
     : '';
-  const feeItems = factoryFeeItems(details.factory_fees ?? details.factoryFees);
+  const feeItems = factoryFeeItems(details.factory_fees ?? details.factoryFees, details.service_fee ?? details.serviceFee);
   return {
     accountName,
     assetA,
@@ -452,7 +477,7 @@ function summaryRows(summary: LpCreateSummary): LpDetailRow[] {
   push('撤资费', summary.withdrawalFeeText);
   if (summary.createFeeBts) push('建池费', `${formatLpFeeBts(summary.createFeeBts)} BTS`);
   if (summary.transferFeeBts) push('转账手续费', `${formatLpFeeBts(summary.transferFeeBts)} BTS`);
-  if (summary.totalPayBts) push('合计支付', `${formatLpFeeBts(summary.totalPayBts)} BTS`);
+  if (summary.totalPayBts) push('需准备 BTS 合计', `${formatLpFeeBts(summary.totalPayBts)} BTS`);
   if (summary.shareAmountText) push('将获得', `${summary.shareAmountText} ${summary.shareLabel}`);
   return rows;
 }
@@ -528,26 +553,30 @@ function isAbortError(e: unknown): boolean {
 }
 
 export function mapLpHttpError(path: string, status: number, data: unknown): LpError {
-  if (status === 503) return unavailable(status);
-  if (duplicatePoolPayload(data) || (asRecord(data) && String(asRecord(data)!.code ?? '') === 'verified_pool_exists')) {
+  const rec = asRecord(data);
+  const code = rec && typeof rec.code === 'string' ? rec.code.trim() : '';
+  const server = rec && typeof rec.error === 'string' ? rec.error.trim() : '';
+  if (code === 'broadcast_rejected') {
+    const text = server || CODE_MESSAGES.broadcast_rejected!.zh;
+    return lpError(text, text, 'client', { status, code });
+  }
+  const mapped = code ? CODE_MESSAGES[code] : undefined;
+  if (mapped) return lpError(mapped.zh, mapped.en, mapped.kind, { status, code });
+  if (duplicatePoolPayload(data) || code === 'verified_pool_exists') {
     return duplicatePool(status, 'verified_pool_exists');
   }
   if (lpChangedPayload(data, status)) {
-    const code = String(asRecord(data)?.code ?? (status === 409 ? 'object_id_changed' : ''));
-    return lpError(LP_CHANGED_ZH, LP_CHANGED_EN, 'changed', { status, code: code || undefined });
+    const changed = code || (status === 409 ? 'object_id_changed' : '');
+    return lpError(LP_CHANGED_ZH, LP_CHANGED_EN, 'changed', { status, code: changed || undefined });
   }
   if (lpExpiredPayload(data)) {
     return lpError(LP_EXPIRED_ZH, LP_EXPIRED_EN, 'expired', { status, code: 'tx_expired' });
   }
-  const rec = asRecord(data);
-  const code = rec && typeof rec.code === 'string' ? rec.code.trim() : '';
-  const mapped = code ? CODE_MESSAGES[code] : undefined;
-  if (mapped) return lpError(mapped.zh, mapped.en, mapped.kind, { status, code });
-  const server = rec && typeof rec.error === 'string' ? rec.error.trim() : '';
+  if (status === 503) return unavailable(status);
   if (status >= 400 && status < 500 && server) {
     return lpError(server, server, 'client', { status, code: code || undefined });
   }
-  if (server && /[\u4e00-\u9fff]/.test(server) && status !== 503) {
+  if (server && /[\u4e00-\u9fff]/.test(server)) {
     return lpError(server, server, status >= 500 ? 'unavailable' : 'client', { status, code: code || undefined });
   }
   return unavailable(status);

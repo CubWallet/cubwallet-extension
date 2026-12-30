@@ -5,7 +5,7 @@ import { useMarket, wlById, type ChainAsset } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import {
   fetchLpConfig, formatLpFeeBts, isLpError, lpUnavailableMessage, prepareLpCreate, submitLpCreate,
-  duplicatePoolPayload, LP_CHANGED_ZH, LP_EXPIRED_ZH, LP_SUBMIT_MAYBE_ZH,
+  duplicatePoolPayload, LP_CHANGED_ZH, LP_DUPLICATE_SUBMIT_ZH, LP_EXPIRED_ZH, LP_PRICE_CHANGED_ZH, LP_SUBMIT_MAYBE_ZH,
   type LpConfig, type LpPrepareResult,
 } from '../lib/lp-api';
 import { formatTradeError } from '../lib/errors';
@@ -180,6 +180,12 @@ export function PoolCreate() {
       void w.refresh();
       return;
     }
+    if (isLpError(e) && e.kind === 'duplicate') {
+      setErr(t(LP_DUPLICATE_SUBMIT_ZH, 'This transaction was already submitted. Check My positions later.'));
+      m.refresh();
+      void w.refresh();
+      return;
+    }
     if (isLpError(e) && e.kind !== 'unavailable') {
       setErr(t(e.message, e.en));
       return;
@@ -253,9 +259,14 @@ export function PoolCreate() {
         location.hash = '#/pools/positions';
       }
     } catch (e) {
-      if (isLpError(e) && (e.kind === 'changed' || e.kind === 'expired')) {
+      if (isLpError(e) && (e.kind === 'changed' || e.kind === 'expired' || e.kind === 'reprepare')) {
         try {
-          await regenerate(e.kind === 'expired' ? t(LP_EXPIRED_ZH, 'The transaction expired. A new one was generated; please confirm again.') : t(LP_CHANGED_ZH, 'Someone created a pool first. A new transaction was generated; please confirm again.'));
+          const message = e.kind === 'expired'
+            ? t(LP_EXPIRED_ZH, 'The transaction expired. A new one was generated; please confirm again.')
+            : e.kind === 'reprepare'
+              ? t(LP_PRICE_CHANGED_ZH, 'The pool creation fee changed. A new transaction was generated; please confirm again.')
+              : t(LP_CHANGED_ZH, 'Someone created a pool first. A new transaction was generated; please confirm again.');
+          await regenerate(message);
         } catch (again) {
           fail(again);
         }
@@ -360,7 +371,7 @@ export function PoolCreate() {
             <><dt>{t('撤资费', 'Withdrawal fee')}</dt><dd>{summary.withdrawalFeeText}</dd></>
             {actualFee ? <><dt>{t('建池费', 'Creation fee')}</dt><dd data-testid="pool-create-actual-fee">{actualFee} BTS</dd></> : null}
             {summary.transferFeeBts ? <><dt>{t('转账手续费', 'Transfer fee')}</dt><dd>{formatLpFeeBts(summary.transferFeeBts)} BTS</dd></> : null}
-            {summary.totalPayBts ? <><dt>{t('合计支付', 'Total to pay')}</dt><dd data-testid="pool-create-total">{formatLpFeeBts(summary.totalPayBts)} BTS</dd></> : null}
+            {summary.totalPayBts ? <><dt>{t('需准备 BTS 合计', 'BTS to prepare')}</dt><dd data-testid="pool-create-total">{formatLpFeeBts(summary.totalPayBts)} BTS</dd></> : null}
             {summary.shareAmountText ? <><dt>{t('将获得', 'You will receive')}</dt><dd data-testid="pool-create-shares">{summary.shareAmountText} {t('流动池份额', 'pool shares')}</dd></> : null}
           </dl>
           {summary.feeItems.length ? (
@@ -416,5 +427,6 @@ export function PoolCreate() {
 }
 
 function isMaybeSubmitted(err: string): boolean {
-  return err.includes('交易可能已提交') || err.includes('may have been submitted');
+  return err.includes('交易可能已提交') || err.includes('may have been submitted')
+    || err.includes('这笔交易已经提交') || err.includes('already submitted');
 }
