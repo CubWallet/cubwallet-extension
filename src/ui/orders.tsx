@@ -15,32 +15,13 @@ import {
   assetWithExactSymbol, buildLimitOrderCreate, isPermanentExpiration, limitOrderExpiration, parseGraphenePercent,
   takeProfitExpirationSeconds, takeProfitFromOnFill, takeProfitSummary, type TakeProfitMode,
 } from '../lib/limit-order';
+import {
+  DEFAULT_LIMIT_RECV_SYMBOL, DEFAULT_LIMIT_SELL_SYMBOL, LIMIT_ORDER_DAY_CHIPS as DAY_CHIPS,
+  LIMIT_ORDER_PCT_CHIPS as PCT_CHIPS, invertLimitPriceText as invertPriceText, sellAmountFromReceive,
+} from '../lib/limit-order-form';
 import { usePropose } from './propose';
 import { PriceChart } from './price-chart';
 import { invertCandle, type MarketCandle } from '../lib/market-candles';
-
-const DAY_CHIPS = ['1', '7', '28'] as const;
-const PCT_CHIPS = [1, 5, 10] as const;
-/** Default receive asset for Swap → Limit: the current network asset whose symbol is exactly USD. */
-const DEFAULT_LIMIT_RECV_SYMBOL = 'USD';
-const DEFAULT_LIMIT_SELL_SYMBOL = 'BTS';
-
-function invertPriceText(price: string, precision: number): string {
-  const n = Number(price);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  return formatOrderPrice(1 / n, precision);
-}
-
-function sellAmountFromReceive(recvRaw: bigint, sellPrecision: number, receivePrecision: number, price: string): bigint {
-  const t = price.trim();
-  if (!/^\d+(\.\d+)?$/.test(t)) throw new Error('价格格式无效');
-  const [i, f = ''] = t.split('.') as [string, string?];
-  const num = BigInt(i + f);
-  if (num <= 0n || recvRaw <= 0n) throw new Error('价格必须大于 0');
-  const n = recvRaw * 10n ** BigInt(sellPrecision) * 10n ** BigInt(f.length);
-  const d = num * 10n ** BigInt(receivePrecision);
-  return (n + d - 1n) / d;
-}
 
 export function OrdersScreen({ state, accountId, watchOnly, onBack, embedded, focusOrderId, allowCreate = true }: { state: WalletState; accountId: string; watchOnly: boolean; onBack: () => void; embedded?: boolean; focusOrderId?: string; allowCreate?: boolean }) {
   const t = useT();
