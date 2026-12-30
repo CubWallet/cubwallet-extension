@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  clearLpConfigCache, fallbackLpConfig, fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, initialLpConfig,
+  clearLpConfigCache, defaultCreateFeeTierId, fallbackLpConfig, fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, initialLpConfig,
   isHighWithdrawalFee, isLpError, mapLpHttpError, parseCreateWithdrawalFee, parseLpConfig, parseLpPrepare,
-  prepareLpCreate, readCachedLpConfig, submitLpCreate, writeCachedLpConfig,
-  DEFAULT_WITHDRAWAL_FEE_MAX, FALLBACK_FEE_TIERS, LP_CHANGED_ZH, LP_CONFIG_CACHE_TTL_MS, LP_PREPARE_TIMEOUT_MS,
+  prepareLpCreate, readCachedLpConfig, resolveCreateFeeTierId, submitLpCreate, writeCachedLpConfig,
+  DEFAULT_CREATE_FEE_TIER_PERCENT, DEFAULT_WITHDRAWAL_FEE_MAX, FALLBACK_FEE_TIERS, LP_CHANGED_ZH, LP_CONFIG_CACHE_TTL_MS, LP_PREPARE_TIMEOUT_MS,
   LP_SUBMIT_MAYBE_ZH, LP_SUBMIT_TIMEOUT_MS, LP_UNAVAILABLE_ZH,
 } from '../apps/trade/src/lib/lp-api';
 
@@ -109,6 +109,29 @@ describe('lp-api live fixtures', () => {
     expect(formatWithdrawalFeeInput(250)).toBe('2.5');
     expect(isHighWithdrawalFee(100)).toBe(false);
     expect(isHighWithdrawalFee(101)).toBe(true);
+  });
+
+  it('defaults the create-pool fee tier to 1% and keeps a still-valid user choice', () => {
+    expect(DEFAULT_CREATE_FEE_TIER_PERCENT).toBe(100);
+    expect(FALLBACK_FEE_TIERS.map((t) => t.label)).toEqual(['0.1%', '0.3%', '1%']);
+    expect(defaultCreateFeeTierId(FALLBACK_FEE_TIERS)).toBe('100');
+    expect(defaultCreateFeeTierId(fallbackLpConfig().feeTiers)).toBe('100');
+    expect(defaultCreateFeeTierId(parseLpConfig(liveConfig).feeTiers)).toBe('100');
+    expect(defaultCreateFeeTierId([
+      { id: '10', takerFeePercent: 10 },
+      { id: 'custom', takerFeePercent: 100 },
+    ])).toBe('custom');
+    expect(defaultCreateFeeTierId([
+      { id: 't20', takerFeePercent: 20 },
+      { id: 't50', takerFeePercent: 50 },
+    ])).toBe('t20');
+    expect(defaultCreateFeeTierId([])).toBe('');
+    expect(resolveCreateFeeTierId(FALLBACK_FEE_TIERS, '10')).toBe('10');
+    expect(resolveCreateFeeTierId(FALLBACK_FEE_TIERS, '30')).toBe('30');
+    expect(resolveCreateFeeTierId(FALLBACK_FEE_TIERS, '100')).toBe('100');
+    expect(resolveCreateFeeTierId(FALLBACK_FEE_TIERS, '')).toBe('100');
+    expect(resolveCreateFeeTierId(FALLBACK_FEE_TIERS, 'gone')).toBe('100');
+    expect(resolveCreateFeeTierId([{ id: 't20', takerFeePercent: 20 }], 'gone')).toBe('t20');
   });
 
   it('falls back to the live fee tiers and expires a cached config', () => {

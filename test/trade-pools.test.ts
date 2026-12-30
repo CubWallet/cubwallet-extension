@@ -38,6 +38,8 @@ describe('trade pool routes and labels', () => {
     expect(parseRoute('#/pools')).toEqual({ page: 'pools', tab: 'all' });
     expect(parseRoute('#/pools/positions')).toEqual({ page: 'pools', tab: 'positions' });
     expect(parseRoute('#/pools/create')).toEqual({ page: 'pools', tab: 'create' });
+    expect(parseRoute('#/pools/create?fee=0.1')).toEqual({ page: 'pools', tab: 'create' });
+    expect(parseRoute('#/pools/create?fee=1')).toEqual({ page: 'pools', tab: 'create' });
     expect(parseRoute('#/pool/bts/cny?fee=0.2')).toEqual({ page: 'pool', left: 'BTS', right: 'CNY', fee: '0.2', index: 1 });
     expect(parseRoute('#/pool/bts/cny?fee=0.2&wd=0.5&n=2')).toEqual({ page: 'pool', left: 'BTS', right: 'CNY', fee: '0.2', wd: '0.5', index: 2 });
     expect(href({ page: 'pools' })).toBe('#/pools');
@@ -286,6 +288,22 @@ describe('trade pool UI and wallet method', () => {
     expect(createPage.indexOf('boxTestid="pool-create-box-a"')).toBeLessThan(createPage.indexOf('pool-create-advanced'));
     expect(read('apps/trade/src/lib/lp-api.ts')).toContain("label: '0.1%'");
     expect(read('apps/trade/src/lib/lp-api.ts')).toContain('FALLBACK_FEE_TIERS');
+  });
+
+  it('defaults the create-pool fee tier to 1% and does not preselect from the create link', () => {
+    const createPage = read('apps/trade/src/pages/PoolCreate.tsx');
+    const lpApi = read('apps/trade/src/lib/lp-api.ts');
+    const poolsPage = read('apps/trade/src/pages/Pools.tsx');
+    expect(lpApi).toContain('DEFAULT_CREATE_FEE_TIER_PERCENT = 100');
+    expect(createPage).toContain('defaultCreateFeeTierId(boot.feeTiers)');
+    expect(createPage).toContain('resolveCreateFeeTierId(c.feeTiers, cur)');
+    expect(createPage).not.toContain('feeTiers[0]');
+    expect(createPage).toContain('cfg.feeTiers.map((x) => (');
+    expect(createPage).not.toContain('URLSearchParams');
+    expect(createPage).not.toContain('parseFeeQuery');
+    expect(poolsPage).toContain('href="#/pools/create"');
+    expect(poolsPage).not.toContain('#/pools/create?');
+    expect(read('apps/trade/src/lib/router.ts')).toContain("if (r.tab === 'create') return '#/pools/create'");
   });
 
   it('does not render share symbols or object ids in pool pages', () => {
