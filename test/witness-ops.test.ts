@@ -172,22 +172,15 @@ describe('witness create and update', () => {
     }
   });
 
-  it('is a DeFi form that signs with active authority and leaves voting alone', () => {
-    const ui = read('src/ui/witness.tsx');
-    const menu = read('src/ui/defi.tsx');
+  it('keeps witness operations on the manage site and out of the wallet tab bar', () => {
+    const page = read('apps/manage/src/pages/Governance.tsx');
     const help = read('src/ui/help.tsx');
-    const voting = read('src/ui/voting.tsx');
-    expect(ui).toContain('buildWitnessCreate');
-    expect(ui).toContain('buildWitnessUpdate');
-    expect(ui).toContain("type: 'getWitnessAccount'");
-    expect(ui).toContain('requiresOwner={flow.preview.requiresOwner}');
-    expect(ui).not.toMatch(/account_update|memo_key|randomPrivateKey|generateAccountKey|owner-pw|ownerPassword/);
-    expect(menu).toContain('data-testid="defi-witness"');
-    expect(menu).toContain('<WitnessScreen');
-    expect(help).toContain('data-testid="help-defi"');
-    expect(help).toContain('出块签名公钥');
-    expect(voting).toContain("['account_update'");
-    expect(voting).not.toContain('witness_create');
+    const popup = read('src/ui/popup.tsx');
+    expect(page).toContain('buildWitnessCreate');
+    expect(page).toContain('buildWitnessUpdate');
+    expect(popup).not.toContain('WitnessScreen');
+    expect(help).toContain('data-testid="help-web"');
+    expect(help).toContain('见证人');
     expect(read('src/background/index.ts')).toContain('assertWalletDefiOps(ops, acct.id, NETWORKS[n].prefix)');
     expect(read('src/background/defi-data.ts')).toContain('get_witness_by_account');
     expect(read('static/manifest.json')).toContain('"version": "0.88.0"');

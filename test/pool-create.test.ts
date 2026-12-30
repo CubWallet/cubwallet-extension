@@ -3,7 +3,7 @@ import { OPS_BY_NAME } from '../src/lib/ops';
 import { assertWalletDefiOps } from '../src/lib/defi-ops';
 import { NEW_ASSET_PLACEHOLDER } from '../src/lib/asset-ops';
 import { errorEnOf } from '../src/lib/error-en';
-import { parseDefiTarget, parseHash } from '../src/ui/route';
+import { parseHash } from '../src/ui/route';
 import {
   PoolInputError, assertPoolCreateBundle, assertPoolCreateShape, compilePoolCreate,
   defaultShareSupplyWhole, formatPoolFeePercent, orderPoolAssets, parsePoolFeePercent,
@@ -229,9 +229,8 @@ describe('wallet gate', () => {
 });
 
 describe('create-pool route', () => {
-  it('opens the create screen from the DeFi hash and still opens an existing pool', () => {
-    expect(parseDefiTarget('pool-create').section).toBe('pool-create');
-    expect(parseHash('#/defi/pool-create')).toEqual([{ name: 'defi', arg: 'pool-create' }]);
-    expect(parseDefiTarget('pool/1.19.60')).toEqual({ section: 'pool', poolId: '1.19.60' });
+  it('sends old pool-create hashes home now that pool tools live on the web', () => {
+    expect(parseHash('#/defi/pool-create')).toEqual([{ name: 'home' }]);
+    expect(parseHash('#/defi/pool/1.19.60')).toEqual([{ name: 'home' }]);
   });
 });

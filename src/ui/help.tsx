@@ -76,24 +76,11 @@ export function HelpScreen({ nav }: { nav: Nav }) {
           </ul>
         </section>
 
-        <section data-testid="help-defi">
-          <h2>{t('8. 去中心化金融(底栏)', '8. DeFi (tab bar)')}</h2>
+        <section data-testid="help-web">
+          <h2>{t('8. 网页中的链上功能', '8. On-chain features on the web')}</h2>
           <ul>
-            <li>{t('日常的发送、兑换和收款在首页;更多链上功能在底栏「去中心化金融」,每一步都会先显示确认页。', 'Everyday send, swap and receive are on the home screen; more on-chain features are in the DeFi tab, and every action shows a confirmation first.')}</li>
-            <li>{t('智能币:用 BTS 抵押借入 CNY/USD 等智能币,还款、调整抵押,或在全局清算后竞价。', 'Smartcoins: borrow MPAs such as CNY/USD against BTS, repay, adjust collateral, or bid after a global settlement.')}</li>
-            <li>{t('流动池注资 / 撤资:向流动池注入或赎回份额,显示池内储备和预估数量。', 'Pool deposit / withdraw: deposit into or withdraw from a liquidity pool; reserves and estimated amounts are shown.')}</li>
-            <li>{t('限价挂单请到「兑换 → 限价」。成交通知仍可打开已有挂单,进行查看、改单、撤单或全撤。', 'Place limit orders from Swap → Limit. Fill notifications can still open an existing order so you can review, update, cancel, or cancel all.')}</li>
-            <li>{t('锁仓 (投票票):将资产锁定为投票票,可选 180/360/720 天或永久,锁得越久投票权重越高。', 'Lock (voting ticket): lock assets as a voting ticket for 180/360/720 days or forever; longer locks carry more voting weight.')}</li>
-            <li>{t('投票:设置投票代理,或为见证人、理事会和预算项目投票。已有的预算项目票会列出来。只需 active 密钥,保留其它账户选项。', 'Voting: set a voting proxy, or vote for witnesses, committee and workers. Existing worker votes are listed. Only the active key is needed; other account options are preserved.')}</li>
-            <li>{t('借贷:浏览报价、创建或修改自己的报价、选择抵押借入,以及还款和自动还款。节点若没有对应接口,页面会提示而不是报错中断。', 'Credit: browse offers, create or edit your own, borrow against a collateral the offer accepts, and repay or set auto-repay. If the node lacks the API, the page says so instead of failing.')}</li>
-            <li>{t('锁仓余额:查看类型、总额和现在可提取的数量,并提取。首页在可提取大于 0 时给出入口。', 'Vesting balances: see the kind, total and what you can withdraw now, then withdraw. Home shows an entry when something is withdrawable.')}</li>
-            <li>{t('哈希时间锁:创建、查看、凭原像兑付或延长。本地生成的原像只在页面上显示一次,创建交易不会带上它。', 'Hash time locks: create, list, redeem with a preimage, or extend. A preimage generated locally is shown once and is not included in the create transaction.')}</li>
-            <li>{t('见证人:把当前账户创建为见证人,或修改已有见证人的网址和出块签名公钥。公钥从见证人节点复制。只需 active 密钥。', 'Witness: create this account as a witness, or change an existing witness URL and block-signing public key. Copy the key from the witness node. Only the active key is needed.')}</li>
-            <li>{t('提案 / 多签:发起转账或权限修改提案,查看并批准、撤销或删除与你相关的提案。', 'Proposals / multi-sig: propose a transfer or permission change; review, approve, revoke or delete proposals that involve you.')}</li>
-            <li>{t('账户权限:查看和修改 active / owner 权限、多签阈值与备注密钥,支持在钱包内轮换密钥。', 'Account permissions: view and edit active / owner authorities, multi-sig thresholds and the memo key; rotate keys inside the wallet.')}</li>
-            <li>{t('同一页底部可以销毁账户、放弃账户、把权限转给另一个账户,或用新的助记词 / 私钥更新 owner、active 和备注密钥。这些都是高风险操作。', 'At the bottom of the same page you can destroy the account, abandon it, transfer authority to another account, or replace owner, active and memo with a new phrase or private key. These are high-risk actions.')}</li>
-            <li>{t('升级终身会员:支付一次性会费,永久生效。自己支付的链上手续费可返还 80%;邀请或推荐的用户产生手续费时,你也可以获得推荐返现,并可作为链上注册人。', 'Upgrade to lifetime member: pay a one-time fee that stays in effect. 80% of the chain fees you pay comes back, and users you invite or refer can earn you referral cashback. You can also act as an on-chain registrar.')}</li>
-            <li>{t('闪电贷:创建或管理资金池;借款时钱包会在同一笔交易中自动加入还款。流动池、投票票和闪电贷资金池可以从列表里选,也可以手动填 ID。', 'Flash loan: create or manage a fund; a borrow always includes the matching repay in the same transaction. Pools, tickets and flash-loan funds can be picked from a list, or entered as an id.')}</li>
+            <li>{t('发送、兑换、限价和收款仍在钱包里完成。限价挂单请到「兑换 → 限价」。成交通知仍可打开已有挂单,进行查看、改单、撤单或全撤。', 'Send, swap, limit orders and receive stay in the wallet. Place limit orders from Swap → Limit. Fill notifications can still open an existing order so you can review, update, cancel, or cancel all.')}</li>
+            <li>{t('智能币、流动池、创建资产、借贷、锁仓、投票、见证人、提案、账户权限、锁仓余额和闪电贷请到管理网页完成。首页的「管理」会打开该网页。', 'Smartcoins, pools, asset creation, credit, lock tickets, voting, witnesses, proposals, account permissions, vesting balances and flash loans are done on the manage website. Manage on the home screen opens that site.')}</li>
             <li>{t('解锁后,有备注密钥时会在历史记录列表里显示解密后的备注,解密内容不会被保存。', 'While unlocked, memos are decrypted in the history list when the memo key is available; the plaintext is not stored.')}</li>
           </ul>
         </section>

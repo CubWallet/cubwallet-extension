@@ -55,6 +55,7 @@ export const limitOrderOp = (
   receive: { amount: bigint; asset_id: string },
   expiration: string,
   takeProfit?: { mode: 'once' | 'loop'; spreadPercent: number; sizePercent: number; expirationSeconds: number } | null,
+  fillOrKill = false,
 ): Operation => {
   const [, data] = buildLimitOrderCreate({
     seller,
@@ -63,7 +64,7 @@ export const limitOrderOp = (
     receiveAmount: receive.amount.toString(),
     receiveAssetId: receive.asset_id,
     expiration,
-    fillOrKill: false,
+    fillOrKill,
     takeProfit: takeProfit ?? null,
   });
   const { fee: _fee, ...rest } = data;

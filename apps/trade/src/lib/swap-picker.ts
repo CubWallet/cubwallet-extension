@@ -1,7 +1,9 @@
 /** Swap token-picker helpers: names, search, USD value and balance-first sorting. */
-import { parseAssetDescription } from '../../../../src/lib/asset-info';
 import { formatAmount } from '../../../../src/lib/amount';
+import { swapPickerSearchText, swapPickerSubtitle } from '../../../../src/lib/swap-picker-name';
 import { fmtUsd } from './market';
+
+export { swapPickerSearchText, swapPickerSubtitle };
 
 export const SWAP_QUICK_SYMBOLS = ['BTS', 'CNY', 'USD'] as const;
 export const PICKER_ROW_HEIGHT = 58;
@@ -20,6 +22,8 @@ export interface PickerAsset extends NamedAsset {
   balanceRaw: bigint;
   units: number;
   usd: number | null;
+  verified?: boolean;
+  tvlBts?: number | null;
 }
 
 const READABLE_NAME_MAX = 42;
@@ -62,43 +66,6 @@ export function listedAssetName(symbol: string, siteName?: string | null): strin
   const site = (siteName ?? '').trim();
   if (site && !awkwardName(site)) return site;
   return symbol;
-}
-
-function jsonField(raw: string, key: string): string {
-  const m = new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`).exec(raw);
-  return m?.[1]?.replace(/\\"/g, '"').trim() ?? '';
-}
-
-function chainNames(description: unknown): { main: string; shortName: string } {
-  const parsed = parseAssetDescription(description);
-  let main = parsed.main.trim();
-  let shortName = (parsed.shortName ?? '').trim();
-  const raw = typeof description === 'string' ? description.trim() : '';
-  if (raw.startsWith('{')) {
-    if (!readableName(main) || main.startsWith('{')) main = jsonField(raw, 'main') || main;
-    if (!shortName) shortName = jsonField(raw, 'short_name');
-    if (main.startsWith('{')) main = '';
-  }
-  return { main, shortName };
-}
-
-/** Full name: curated common assets, then a short chain label, then a short site name, then the symbol. */
-export function assetFullName(input: { symbol: string; description?: unknown; siteName?: string | null }): string {
-  const curated = commonAssetLabel(input.symbol);
-  if (curated) return curated;
-  const { main, shortName } = chainNames(input.description);
-  const site = (input.siteName ?? '').trim();
-  if (!awkwardName(main)) return main;
-  if (!awkwardName(shortName)) return shortName;
-  if (site && !awkwardName(site)) return site;
-  return input.symbol;
-}
-
-/** Extra search haystack: curated names, chain main/short_name and site name. */
-export function assetSearchText(input: { symbol: string; description?: unknown; siteName?: string | null }): string {
-  const { main, shortName } = chainNames(input.description);
-  const curated = COMMON_ASSET_NAMES[input.symbol];
-  return [curated?.zh, curated?.en, main, shortName, (input.siteName ?? '').trim()].filter(Boolean).join(' ');
 }
 
 export function assetMatchesQuery(asset: NamedAsset, query: string): boolean {

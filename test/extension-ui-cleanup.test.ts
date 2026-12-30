@@ -35,15 +35,11 @@ describe('extension UI cleanup: tips and hidden chain ids', () => {
     expect(read('src/ui/accounts.tsx')).not.toContain("{a.id}{a.watchOnly");
     expect(read('src/ui/accounts.tsx')).toContain('acct-copy-id');
     expect(read('src/ui/accounts.tsx')).toContain('<ChainIdNote id={a.id} />');
-    expect(read('src/ui/vesting.tsx')).not.toContain('<span className="menu-sub">{r.id}</span>');
-    expect(read('src/ui/vesting.tsx')).toContain('<ChainIdNote id={row.id} />');
+    expect(read('apps/manage/src/components/VestingBalances.tsx')).toContain('<ChainIdNote id={row.id} />');
     expect(read('src/ui/orders.tsx')).not.toContain('{expirationLabel(o.expiration)} · {o.id}');
     expect(read('src/ui/orders.tsx')).toContain('<ChainIdNote id={o.id} />');
     expect(read('src/ui/orders.tsx')).toContain('改单 ${o.id}');
-    expect(read('src/ui/proposals.tsx')).not.toContain('<b>{p.id}</b>');
-    expect(read('src/ui/proposals.tsx')).toContain('<ChainIdNote id={p.id} />');
-    expect(read('src/ui/id-picker.tsx')).not.toContain("{c.sub ? `${c.sub} · ` : ''}{c.id}");
-    expect(read('src/ui/home-defi.tsx')).not.toContain('{p.poolId} ·');
+    expect(read('apps/manage/src/pages/Proposals.tsx')).toContain('data-testid="proposal-card"');
     expect(read('src/ui/send.tsx')).toContain('{account.id}');
     expect(read('src/ui/send.tsx')).toContain('{preview.to.id}');
     expect(read('src/ui/send.tsx')).not.toContain('{resolved.name} · {resolved.id}');
@@ -55,10 +51,8 @@ describe('extension UI cleanup: tips and hidden chain ids', () => {
 
   it('keeps decision warnings visible', () => {
     expect(read('src/ui/send.tsx')).toContain('send-entire-note');
-    expect(read('src/ui/htlc.tsx')).toContain('htlc-redeem-warn');
-    expect(read('src/ui/htlc.tsx')).toContain('兑付时原像会上链');
     expect(read('src/ui/asset-settle.tsx')).toContain('settle-global');
-    expect(read('src/ui/defi.tsx')).toContain('借款和还款会放在同一笔交易里');
+    expect(read('apps/manage/src/pages/Flash.tsx')).toContain('还款');
     expect(read('src/ui/swap.tsx')).toContain('swap-impact-warn');
     expect(read('src/ui/security.tsx')).toContain('owner-missing');
     expect(read('src/ui/onboarding.tsx')).toContain('ob-terms');

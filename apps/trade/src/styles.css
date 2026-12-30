@@ -188,10 +188,20 @@ button.book-row:hover { background: var(--bg3) !important; }
 .picker-quick-btn { border-radius: 999px; padding: 5px 10px 5px 5px; background: var(--bg2); }
 .picker-list { position: relative; overflow: auto; min-height: 240px; max-height: 420px; }
 .picker-list-inner { position: relative; }
-.picker-row { position: absolute; left: 0; right: 0; width: 100%; display: flex; align-items: center; gap: 10px; background: transparent; border: none; border-radius: 12px; padding: 8px; text-align: left; }
+.picker-section { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.picker-sec-title { padding: 4px 8px; }
+.picker-uv-note { padding: 0 8px 6px; }
+.picker-row { position: relative; left: auto; right: auto; width: 100%; display: flex; align-items: center; gap: 10px; background: transparent; border: none; border-radius: 12px; padding: 8px; text-align: left; }
 .picker-row:hover { background: var(--bg3) !important; }
 .picker-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.picker-meta b, .picker-name { font-size: 15px; font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.pick-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.pick-title b { font-size: 14px; font-weight: 700; }
+.picker-meta b { font-size: 14px; font-weight: 700; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.picker-name { font-size: 12px; font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.swap-hub-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
+.swap-hub-tabs button { border: none; background: transparent; border-radius: 9px; padding: 8px; justify-content: center; color: var(--fg2); font-weight: 600; }
+.swap-hub-tabs button.on { background: var(--bg1); color: var(--fg); }
+.swap-limit-card { max-width: 480px; margin: 0 auto; }
 .picker-bal { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; min-width: 72px; }
 .ab-asset { cursor: pointer; }
 .side-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--bg2); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
@@ -219,7 +229,12 @@ button.book-row:hover { background: var(--bg3) !important; }
 .kv input.days { width: 52px; padding: 2px 6px; text-align: right; }
 .limit-exp, .limit-tp { display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap; }
 .limit-exp .check, .limit-tp select { font-size: 12px; }
-.limit-form { gap: 8px; }
+.limit-form { display: flex; flex-direction: column; gap: 10px; }
+.limit-pair { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.limit-flip { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 32px; height: 32px; min-width: 32px; padding: 0; border-radius: 10px; display: grid; place-items: center; background: var(--bg1); border: 4px solid var(--bg1); color: var(--fg2); z-index: 1; }
+.limit-expiry { display: flex; flex-direction: column; gap: 6px; }
+.limit-form input.days { width: 100%; }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; }
 .limit-card { background: var(--bg2); border-radius: 20px; padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 6px; }
 .limit-card-head { display: flex; justify-content: space-between; align-items: center; }
 .limit-card-row { display: flex; align-items: center; gap: 10px; }
