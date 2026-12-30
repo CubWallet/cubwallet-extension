@@ -648,7 +648,8 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .pool-toolbar .filter { flex: 1; min-width: 180px; }
 .pool-hide { display: inline-flex; align-items: center; gap: 6px; }
 .pool-icons { display: inline-flex; align-items: center; }
-.pool-icons .token-icon:last-child { margin-left: -10px; box-shadow: 0 0 0 2px var(--bg1); }
+.pool-icons .token-icon:last-child, .pool-icons .skeleton:last-child { margin-left: -10px; box-shadow: 0 0 0 2px var(--bg1); }
+.pool-icons .skeleton { border-radius: 50%; }
 .pool-tags { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
 .pool-fee-tag, .pool-ok-tag, .pool-risk-tag, .pool-wd-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 600; }
 .pool-fee-tag { background: var(--accent-soft); color: var(--accent2); }
