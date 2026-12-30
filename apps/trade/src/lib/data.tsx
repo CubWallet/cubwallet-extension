@@ -3,7 +3,7 @@ import whitelist from '../../../../assets/whitelist.json';
 import { chain, readCustomTradeNode, tradeNodeList, writeCustomTradeNode } from './chain';
 import { poolLiquidity, type PoolLite } from '../../../../src/lib/asset-rank';
 import type { PoolObject, SwapAsset } from '../../../../src/lib/swap';
-import { firstPositive } from './market';
+import { fetchBtsUsdPrice } from '../../../../src/lib/bts-usd';
 import { deepestPool, poolSwaps } from './poolhist';
 import { nextPollFailCount, pollBecameStale, pollResultIsCurrent, pollShouldRun } from './poll-stale';
 import { MARKET_REFRESH_MS, marketRefreshOnVisible, marketRefreshShouldRun } from './market-refresh';
@@ -26,8 +26,6 @@ export const WHITELIST: WlEntry[] = (whitelist as { assets: WlEntry[] }).assets.
 export const logoUrl = (e: { logo?: string } | undefined) => (e?.logo ? `${import.meta.env.BASE_URL}${e.logo}` : '');
 export const wlById = new Map(WHITELIST.map((e) => [e.id, e]));
 export const wlBySymbol = new Map(WHITELIST.map((e) => [e.symbol, e]));
-const USD_MARKETS = ['HONEST.USD', 'USD'];
-
 interface MarketState {
   ready: boolean; error: string | null; updatedAt: number;
   tokens: Token[]; btsUsd: number | null;
@@ -92,10 +90,13 @@ export function MarketProvider({ children }: { children: React.ReactNode }) {
       const assets = assetsRef.current;
       const liqFull = poolLiquidity(pools as unknown as PoolLite[], (id) => assets.get(id)?.precision);
       const liquidity = liqFull;
-      const usdTickers = await Promise.all(USD_MARKETS.map((s) => chain.db('get_ticker', s, 'BTS').catch(() => null)));
+      const [btsUsd, usdTicker] = await Promise.all([
+        fetchBtsUsdPrice((method, ...params) => chain.db(method, ...params)).catch(() => null),
+        chain.db('get_ticker', 'USD', 'BTS').catch(() => null),
+      ]);
       if (gen !== loadGen.current) return;
-      const btsUsd = firstPositive(usdTickers.map((t) => tickerNum(t, 'latest') || (tickerNum(t, 'highest_bid') + tickerNum(t, 'lowest_ask')) / 2));
-      const tickers = await Promise.all(WHITELIST.map((w) => (w.id === '1.3.0' ? Promise.resolve(usdTickers[0]) : chain.db('get_ticker', 'BTS', w.id).catch(() => null))));
+      // BTS 24h change and volume come from the bitUSD market.
+      const tickers = await Promise.all(WHITELIST.map((w) => (w.id === '1.3.0' ? Promise.resolve(usdTicker) : chain.db('get_ticker', 'BTS', w.id).catch(() => null))));
       if (gen !== loadGen.current) return;
       const tokens: Token[] = WHITELIST.map((w, i) => {
         const a = assets.get(w.id);

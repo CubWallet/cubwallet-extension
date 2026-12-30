@@ -30,9 +30,11 @@ describe('v0.19.0: drop XBTSX and GDEX from the swap whitelist', () => {
     }
   });
 
-  it('USD valuation still uses HONEST.USD as a price source, and the trade quote list does not', () => {
-    expect(FIAT_SYMBOLS.USD).toEqual(['HONEST.USD', 'USD']);
-    expect(read('apps/trade/src/lib/data.tsx')).toContain("['HONEST.USD', 'USD']");
+  it('USD valuation uses bitUSD, and the trade quote list does not include HONEST.USD', () => {
+    expect(FIAT_SYMBOLS.USD).toEqual(['USD']);
+    expect(read('apps/trade/src/lib/data.tsx')).toContain('fetchBtsUsdPrice');
+    expect(read('apps/trade/src/lib/data.tsx')).toContain("get_ticker', 'USD', 'BTS'");
+    expect(read('apps/trade/src/lib/data.tsx')).not.toContain('HONEST.USD');
     expect(read('apps/trade/src/lib/quote.ts')).toContain("export const TRADE_QUOTE_OPTIONS = ['BTS', 'CNY', 'USD', 'EUR']");
     expect(read('apps/trade/src/pages/Token.tsx')).toContain('resolveTradeQuote');
     expect(read('apps/trade/src/lib/data.tsx') + read('apps/trade/src/pages/Token.tsx') + read('src/lib/prices.ts')).not.toMatch(/XBTSX|GDEX/);

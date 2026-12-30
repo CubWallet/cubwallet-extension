@@ -26,10 +26,10 @@ export function isFiatCurrency(currency: string): currency is FiatCurrency {
   return currency === 'CNY' || currency === 'USD' || currency === 'EUR';
 }
 
-/** Markets used to price BTS in each display currency. USD valuation prefers HONEST.USD as a price source. */
+/** Markets used to price BTS in CNY and EUR. USD uses the bitUSD feed, then the bitUSD/BTS market. */
 export const FIAT_SYMBOLS: Record<FiatCurrency, string[]> = {
   CNY: ['CNY', 'HONEST.CNY'],
-  USD: ['HONEST.USD', 'USD'],
+  USD: ['USD'],
   EUR: ['EUR'],
 };
 

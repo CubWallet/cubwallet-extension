@@ -82,7 +82,7 @@ describe('account display totals', () => {
 describe('FIAT_SYMBOLS', () => {
   it('uses on-chain smartcoins only (no XBTSX/GDEX gateway assets)', () => {
     expect(FIAT_SYMBOLS.CNY).toEqual(['CNY', 'HONEST.CNY']);
-    expect(FIAT_SYMBOLS.USD).toEqual(['HONEST.USD', 'USD']);
+    expect(FIAT_SYMBOLS.USD).toEqual(['USD']);
     expect(FIAT_SYMBOLS.EUR).toEqual(['EUR']);
     const all = [...FIAT_SYMBOLS.CNY, ...FIAT_SYMBOLS.USD, ...FIAT_SYMBOLS.EUR].join(' ');
     expect(all).not.toMatch(/XBTSX|GDEX/);

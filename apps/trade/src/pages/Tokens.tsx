@@ -12,7 +12,7 @@ type SortKey = 'rank' | 'price' | 'change' | 'volume' | 'tvl';
 
 export function useSparkFor(tokens: Token[]) {
   const m = useMarket();
-  const usd = m.tokens.find((x) => x.symbol === 'HONEST.USD') ?? m.tokens.find((x) => x.symbol === 'USD');
+  const usd = m.tokens.find((x) => x.symbol === 'USD');
   return useSparks(tokens, (id) => (id === '1.3.0' ? (usd ? { id: usd.id, precision: usd.precision } : null) : { id: '1.3.0', precision: 5 }), m.pools);
 }
 
