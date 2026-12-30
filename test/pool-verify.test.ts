@@ -50,8 +50,19 @@ describe('factory pool verification', () => {
     expect(isFactoryShareSymbol('LPTOKEN.12')).toBe(true);
     expect(isFactoryShareSymbol('LPTOKEN')).toBe(false);
     expect(isFactoryShareSymbol('LPTOKEN.A')).toBe(false);
+    expect(isFactoryShareSymbol('LPTOKEN.0')).toBe(false);
+    expect(isFactoryShareSymbol('LPTOKEN.01')).toBe(false);
     expect(isFactoryShareSymbol('CUBLP.1')).toBe(false);
     expect(isFactoryShareSymbol('HONEST.USD')).toBe(false);
+  });
+
+  it('does not verify LPTOKEN.0 or LPTOKEN.01 as factory shares', () => {
+    const zero = verifyPool({ withdrawalFeePercent: 0, share: share({ symbol: 'LPTOKEN.0' }), assetA: bts, assetB: bts });
+    const padded = verifyPool({ withdrawalFeePercent: 0, share: share({ symbol: 'LPTOKEN.01' }), assetA: bts, assetB: bts });
+    expect(zero.verified).toBe(false);
+    expect(zero.factoryShare).toBe(false);
+    expect(padded.verified).toBe(false);
+    expect(padded.factoryShare).toBe(false);
   });
 
   it('verifies only a factory share with issuer 1.2.3 and withdrawal fee 0', () => {

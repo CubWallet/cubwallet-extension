@@ -112,6 +112,15 @@ export function formatTradeError(e: unknown, t: Translate): string {
   if (has(blob, /该流动池已存在|This liquidity pool already exists/i)) {
     return t('该流动池已存在', 'This liquidity pool already exists');
   }
+  if (has(blob, /刚好有人先建了池子|Someone created a pool first/i)) {
+    return t('刚好有人先建了池子，已为你重新生成交易，请再确认一次', 'Someone created a pool first. A new transaction was generated; please confirm again.');
+  }
+  if (has(blob, /交易可能已提交|may have been submitted/i)) {
+    return t('交易可能已提交，请稍后在我的仓位查看', 'The transaction may have been submitted. Check My positions later.');
+  }
+  if (has(blob, /交易已过期，已为你重新生成|The transaction expired/i)) {
+    return t('交易已过期，已为你重新生成交易，请再确认一次', 'The transaction expired. A new one was generated; please confirm again.');
+  }
   if (has(blob, /不支持的方法: bts_signActiveTransaction|Unsupported method: bts_signActiveTransaction/i)) {
     return t('请更新小熊钱包后再创建流动池。', 'Update CubWallet before creating a pool.');
   }

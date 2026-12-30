@@ -76,10 +76,10 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** True when the symbol is a child of the factory share parent, such as LPTOKEN.12. */
+/** True when the symbol is a child of the factory share parent, such as LPTOKEN.12. Index starts at 1 and has no leading zero. */
 export function isFactoryShareSymbol(symbol: string | null | undefined, parent = LP_SHARE_PARENT_SYMBOL): boolean {
   if (!symbol || !parent) return false;
-  return new RegExp(`^${escapeRegExp(parent)}\\.\\d+$`).test(symbol);
+  return new RegExp(`^${escapeRegExp(parent)}\\.[1-9]\\d*$`).test(symbol);
 }
 
 function featureOn(asset: PoolVerifyAsset | null | undefined, bit: number): boolean {

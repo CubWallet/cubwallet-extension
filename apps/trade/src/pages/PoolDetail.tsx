@@ -16,7 +16,7 @@ import { formatTradeError } from '../lib/errors';
 import { ConnectButton } from '../components/Header';
 import { Icon, Panel, Tabs, TokenIcon, useToast } from '../components/ui';
 
-export function PoolDetail({ left, right, fee, index }: { left: string; right: string; fee: string; index: number }) {
+export function PoolDetail({ left, right, fee, index, created }: { left: string; right: string; fee: string; index: number; created?: boolean }) {
   const t = useT();
   const { lang } = useLang();
   const m = useMarket();
@@ -31,6 +31,7 @@ export function PoolDetail({ left, right, fee, index }: { left: string; right: s
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [syncing, setSyncing] = useState(!!created);
 
   useEffect(() => {
     let alive = true;
@@ -38,6 +39,20 @@ export function PoolDetail({ left, right, fee, index }: { left: string; right: s
     void hydratePools(m.pools, known).then((list) => { if (alive) setViews(list); });
     return () => { alive = false; };
   }, [m.pools, m.assets]);
+
+  useEffect(() => {
+    if (!created) { setSyncing(false); return; }
+    setSyncing(true);
+    m.refresh();
+    void w.refresh();
+    const started = Date.now();
+    const timer = setInterval(() => {
+      m.refresh();
+      void w.refresh();
+      if (Date.now() - started > 45_000) clearInterval(timer);
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [created, left, right, fee]);
 
   useEffect(() => { setAck(false); }, [left, right, fee, index]);
 
@@ -47,6 +62,10 @@ export function PoolDetail({ left, right, fee, index }: { left: string; right: s
   }, [views, left, right, feeN]);
   const view = matches[Math.max(0, index - 1)] ?? matches[0] ?? null;
   const shares = view ? (w.balances.find((b) => b.asset_id === view.pool.share_asset)?.amount ?? 0n) : 0n;
+
+  useEffect(() => {
+    if (view) setSyncing(false);
+  }, [view]);
 
   const fillOther = (side: 'A' | 'B', value: string) => {
     if (!view) return;
@@ -118,7 +137,14 @@ export function PoolDetail({ left, right, fee, index }: { left: string; right: s
     } finally { setBusy(false); }
   };
 
-  if (!m.ready && !view) return <div className="page"><p className="muted">{t('正在加载流动池…', 'Loading pool…')}</p></div>;
+  if (!m.ready && !view && !created) return <div className="page"><p className="muted">{t('正在加载流动池…', 'Loading pool…')}</p></div>;
+  if (!view && (created || syncing)) {
+    return (
+      <div className="page" data-testid="pool-created-syncing">
+        <div className="empty-state"><Icon name="info" size={28} /><p>{t('刚创建，数据同步中', 'Just created. Data is syncing.')}</p><a href="#/pools/positions">{t('查看我的仓位', 'View my positions')}</a></div>
+      </div>
+    );
+  }
   if (!view) {
     return (
       <div className="page" data-testid="pool-missing">
