@@ -3,6 +3,7 @@ import { send } from './common';
 import { useT } from './prefs';
 import { AssetIcon, Modal, VerifiedBadge } from './kit';
 import { formatAmount } from '../lib/amount';
+import { formatPickerUsd } from '../lib/picker-usd';
 import { formatFiatFixed, isFiatCurrency } from '../lib/prices';
 import type { BalanceView, RankedAsset, WhitelistItem } from '../lib/messages';
 
@@ -29,6 +30,17 @@ export function fiatLine(b: BalanceView | undefined, prices: PriceMap | null, cu
   const per = unit?.[currency];
   if (per == null) return null;
   return formatFiatFixed(amt * per, currency);
+}
+
+/** Picker USD uses the shared 4-decimal rule; other currencies keep the existing fiat line. */
+export function pickerFiatLine(b: BalanceView | undefined, prices: PriceMap | null, currency: string): string | null {
+  if (currency !== 'USD') return fiatLine(b, prices, currency);
+  if (!b) return null;
+  const per = prices?.[b.asset_id]?.USD;
+  const amt = Number(b.amount) / 10 ** b.precision;
+  if (per == null || !Number.isFinite(amt) || !Number.isFinite(per)) return null;
+  const text = formatPickerUsd(amt * per);
+  return text === '—' ? null : `≈ ${text}`;
 }
 
 export function AssetPicker({ mode, balances, reachable, prices, currency, exclude, whitelist, onPick, onClose }: {
@@ -110,7 +122,7 @@ export function AssetPicker({ mode, balances, reachable, prices, currency, exclu
   const row = (a: PickRow) => {
     const bal = balances.find((b) => b.asset_id === a.id);
     const amt = bal && bal.amount !== '0' ? formatAmount(bal.amount, bal.precision) : null;
-    const fiat = fiatLine(bal, prices, currency);
+    const fiat = pickerFiatLine(bal, prices, currency);
     return (
       <li key={a.id} className={a.dim ? 'dim' : undefined}>
         <div className="picker-asset-wrap">

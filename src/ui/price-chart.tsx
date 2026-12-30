@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MarketCandle as Candle } from '../lib/market-candles';
-import { chartAxisPad, displayLimitPrice } from '../lib/limit-price';
+import { chartAxisPad } from '../lib/chart-axis';
 import { displayPrice } from '../lib/market-mid';
 
-const fmtPrice = (v: number | null | undefined) => displayLimitPrice(v ?? null);
+const fmtPrice = (v: number | null | undefined, _sig?: number) => displayPrice(v ?? null);
 const fmtCompact = (v: number) => {
   const a = Math.abs(v);
   if (a >= 1e6) return `${(v / 1e6).toFixed(2)}M`;

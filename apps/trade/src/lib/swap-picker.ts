@@ -1,7 +1,7 @@
 /** Swap token-picker helpers: names, search, USD value and balance-first sorting. */
 import { formatAmount } from '../../../../src/lib/amount';
+import { formatPickerUsd } from '../../../../src/lib/picker-usd';
 import { swapPickerSearchText, swapPickerSubtitle } from '../../../../src/lib/swap-picker-name';
-import { fmtUsd } from './market';
 
 export { swapPickerSearchText, swapPickerSubtitle };
 
@@ -103,7 +103,7 @@ export function amountUsdOf(amountHuman: string, priceBts: number | null, btsUsd
 /** Uniswap-style: hide the right column when disconnected or the balance is zero. */
 export function pickerBalanceView(connected: boolean, balanceRaw: bigint, precision: number, usd: number | null): { usdText: string; amountText: string } | null {
   if (!connected || balanceRaw <= 0n) return null;
-  return { usdText: fmtUsd(usd), amountText: formatAmount(balanceRaw, precision) };
+  return { usdText: formatPickerUsd(usd), amountText: formatAmount(balanceRaw, precision) };
 }
 
 export function sortPickerAssets(rows: PickerAsset[]): PickerAsset[] {

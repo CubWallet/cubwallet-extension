@@ -116,6 +116,8 @@ describe('trade swap token picker', () => {
     expect(pickerBalanceView(true, 0n, 5, 0)).toBeNull();
     expect(pickerBalanceView(true, 100000n, 5, null)).toEqual({ usdText: '—', amountText: '1' });
     expect(pickerBalanceView(true, 100000n, 5, 1.2)).toEqual({ usdText: '$1.20', amountText: '1' });
+    expect(pickerBalanceView(true, 100000n, 5, 0.00000123)).toEqual({ usdText: '<$0.0001', amountText: '1' });
+    expect(pickerBalanceView(true, 100000n, 5, 0.5)).toEqual({ usdText: '$0.5', amountText: '1' });
   });
 
   it('windows a long picker list so only nearby rows render', () => {
