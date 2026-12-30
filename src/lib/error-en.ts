@@ -331,6 +331,8 @@ const EXACT: Record<string, string> = {
   "请在发送页内确认后提交(不再打开确认窗口)": "Confirm this on the send page (a separate confirmation window is not opened)",
   "请填写出块签名公钥": "Enter the block-signing public key",
   "请求不存在或已过期。若钱包刚锁定或后台被回收,请在 dApp 中重新发起请求。": "The request does not exist or has expired. If the wallet just locked or the background was suspended, start the request again from the dApp.",
+  "交易详情尚未加载完成，请稍候": "Transaction details are still loading. Please wait.",
+  "无法加载交易详情": "Could not load the transaction details.",
   "请输入账户名以确认使用 owner 私钥": "Type the account name to confirm use of the owner key",
   "请输入账户名以确认修改权限": "Type the account name to confirm the authority change",
   "请输入钱包密码以使用 owner 私钥": "Enter the wallet password to use the owner key",

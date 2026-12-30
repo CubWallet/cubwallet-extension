@@ -6,9 +6,9 @@ import { formatAmount, parseAmount, plainAmount } from '../../../../src/lib/amou
 import {
   AGGREGATOR_DEFAULT_HOPS, AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS, AGGREGATOR_SLIPPAGES,
   aggregatorCheckFromQuote, aggregatorGainPositive, aggregatorQuoteBody, amountExceedsBalance, assertAggregatorOperations,
-  fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote,
+  abortAggregatorQuotes, fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote,
   parseSlippageBps, serviceFeeText, swapQuoteWanted,
-  type AggregatorAsset, type AggregatorQuote, type AggregatorRoute,
+  type AggregatorAsset, type AggregatorQuote, type AggregatorQuoteParams, type AggregatorRoute,
 } from '../../../../src/lib/aggregator';
 import { formatTradeError } from '../lib/errors';
 import { fmtUsd } from '../lib/market';
@@ -65,9 +65,12 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
   const [picker, setPicker] = useState<'in' | 'out' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const lock = useRef(createSubmitLock());
   const gen = useRef(0);
   const quoteRef = useRef<AggregatorQuote | null>(null);
+  const quotedBody = useRef<AggregatorQuoteParams | null>(null);
+  const pauseRefresh = useRef(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   quoteRef.current = quoteData;
 
@@ -123,6 +126,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
     catch (e) { if (gen.current === my) { setQuoting(false); setRefreshing(false); setQuoteErr(formatTradeError(e, t)); } return; }
     void fetchAggregatorQuote(body).then((q) => {
       if (gen.current !== my) return;
+      quotedBody.current = body;
       setQuoteData(q); setQuoteErr(''); setQuoting(false); setRefreshing(false); setQuotedAt(Date.now());
     }, (e) => {
       if (gen.current !== my) return;
@@ -146,6 +150,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
   useEffect(() => {
     if (!quoteData) return;
     const id = setInterval(() => {
+      if (pauseRefresh.current) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       requestQuote(true);
     }, AGGREGATOR_QUOTE_REFRESH_MS);
@@ -190,7 +195,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
   const feeShort = !!w.account && !!quoteData && netFee > 0n && btsBal != null && (pay.id === CORE ? (sellRaw ?? 0n) + netFee > btsBal : netFee > btsBal);
   const payUsd = amountUsdOf(amount, priceOf(pay.id), m.btsUsd);
   const recvUsd = quoteData?.amount_out_human ? amountUsdOf(quoteData.amount_out_human, priceOf(recv.id), m.btsUsd) : null;
-  const buildBody = () => aggregatorQuoteBody({ assetIn: pay.id, assetOut: recv.id, amountIn: amount, slippageBps: slipBps ?? slip, maxHops: hops, split });
+  const buildBody = () => quotedBody.current ?? aggregatorQuoteBody({ assetIn: pay.id, assetOut: recv.id, amountIn: amount, slippageBps: slipBps ?? slip, maxHops: hops, split });
   const canSubmit = !!w.account && !!quoteData && !quoteErr && !amountErr && !slipErr && !insufficient && !feeShort && !w.signBlocked && !submitBlocked && !busy && !quoting;
 
   const flip = () => {
@@ -217,17 +222,25 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
     if (!canSubmit || !w.account || !quoteData) return;
     if (!lock.current.tryAcquire()) return;
     setBusy(true);
+    setPreparing(true);
+    pauseRefresh.current = true;
+    gen.current += 1;
+    abortAggregatorQuotes();
+    setQuoting(false);
+    setRefreshing(false);
     try {
-      const built = await fetchAggregatorBuild({ ...buildBody(), account_id: w.account.id });
+      const params = quotedBody.current ?? buildBody();
+      const built = await fetchAggregatorBuild({ ...params, account_id: w.account.id });
+      setPreparing(false);
       const q = built.quote ?? quoteData;
       const ops = assertAggregatorOperations(built.operations, aggregatorCheckFromQuote(w.account.id, q));
       const r = await w.sign(ops as unknown as Parameters<typeof w.sign>[0]);
       toast({ kind: 'ok', text: r.broadcasted ? `${t('兑换已提交', 'Swap submitted')} · ${t('交易号', 'Transaction')} ${r.txid.slice(0, 10)}…` : `${t('已在钱包中签名', 'Signed in wallet')} ${r.txid.slice(0, 10)}…`, link: explorer('tx', r.txid) });
-      setAmount(''); setQuoteData(null);
+      setAmount(''); setQuoteData(null); quotedBody.current = null;
       void w.refresh();
     } catch (e) {
       toast({ kind: 'err', text: formatTradeError(e, t) });
-    } finally { lock.current.release(); setBusy(false); }
+    } finally { pauseRefresh.current = false; lock.current.release(); setPreparing(false); setBusy(false); }
   };
 
   return (
@@ -323,7 +336,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
       {submitBlocked ? <div className="err-box small" data-testid="trade-blocked">{submitBlocked}</div> : null}
       {!w.account ? <ConnectButton big /> : (
         <button className="cta buy" disabled={!canSubmit} onClick={() => void submit()} data-testid="agg-submit">
-          {w.networkUnknown ? t('无法确认钱包网络，请重新检测', 'Could not confirm the wallet network. Please re-detect.') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : submitBlocked ? submitBlocked : insufficient ? t('余额不足', 'Insufficient balance') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : quoting ? t('正在询价…', 'Getting a quote…') : t('兑换', 'Swap')}
+          {w.networkUnknown ? t('无法确认钱包网络，请重新检测', 'Could not confirm the wallet network. Please re-detect.') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : submitBlocked ? submitBlocked : insufficient ? t('余额不足', 'Insufficient balance') : preparing ? t('正在准备…', 'Preparing…') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : quoting ? t('正在询价…', 'Getting a quote…') : t('兑换', 'Swap')}
         </button>
       )}
       {picker ? <TokenPicker assets={pickerAssets} connected={!!w.account} mode={picker === 'in' ? 'from' : 'to'} onPick={pickAsset} onClose={() => setPicker(null)} /> : null}

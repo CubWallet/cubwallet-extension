@@ -146,6 +146,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
     slippageBps: slip,
     maxHops: aggHops,
     split: aggSplit,
+    paused: aggConfirm,
   });
   const quoteGen = useRef(0);
   const quoteBusy = useRef(false);
@@ -300,6 +301,7 @@ function SwapForm({ state, nav, assetId: initialAsset, embedded }: { state: Wall
         hops={aggHops}
         split={aggSplit}
         slippageBps={slip}
+        quoteParams={agg.params}
         onBack={() => setAggConfirm(false)}
         onDone={(id) => { setAggConfirm(false); setAggTxid(id); }}
       />

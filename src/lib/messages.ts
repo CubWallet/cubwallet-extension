@@ -121,6 +121,10 @@ export interface ApprovalView {
   chainId: string;
   prefix: string;
   createdAt: number;
+  /** dApp 签名确认窗已打开，交易详情仍在从交易字节计算。 */
+  loading?: boolean;
+  /** 确认窗已打开，但详情加载失败。此时不能确认。 */
+  loadError?: string;
   // sign
   txHex?: string;
   broadcast?: boolean;
