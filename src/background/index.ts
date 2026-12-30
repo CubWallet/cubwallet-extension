@@ -52,7 +52,8 @@ import { hdAccountStatus, scanHdAccounts } from '../lib/hd-discovery';
 import { assertChainId, assertTxTiming } from '../lib/tx-guard';
 import { assertWalletDefiOps, isLifetimeMember, opName } from '../lib/defi-ops';
 import { assertWalletHolderOps, isWalletHolderOps } from '../lib/holder-ops';
-import { assertAggregatorOperations, fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote, type AggregatorCheck } from '../lib/aggregator';
+import { aggregatorHopExpectedReceives, assertAggregatorOperations, fetchAggregatorAssets, fetchAggregatorBuild, fetchAggregatorQuote, type AggregatorCheck, type HopExpectedReceive } from '../lib/aggregator';
+import { takeLimitSell, type LimitOrderLevel } from '../lib/order-fill';
 import { assetWithExactSymbol } from '../lib/limit-order';
 import { walletCanStillApprove } from '../lib/proposal-need';
 import { ALERT_SCAN_PERIOD_MINUTES, alertAlarmName, configureAlerts, getHomeAlertsPreferCache, openAlertNotification, publishPendingApprovalCount, runAlertScan } from './alerts';
@@ -1995,7 +1996,7 @@ async function currentFeedInputOf(n: NetworkId, debtAssetId: string, debtPrecisi
   }
 }
 
-async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean, dapp?: DappSignJob): Promise<ApprovalView> {
+async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes: Uint8Array, broadcast: boolean, dapp?: DappSignJob, hopExpected: HopExpectedReceive[] = []): Promise<ApprovalView> {
   const net = NETWORKS[n];
   // everything shown is derived from the bytes, not from caller-supplied JSON
   const decoded = deserializeTransaction(bytes, net.prefix);
@@ -2057,9 +2058,19 @@ async function viewForSign(n: NetworkId, origin: string, tx: Transaction, bytes:
     const op = decoded.operations[Number(s.path)];
     const receiveAsset = String((op?.[1] as { min_to_receive?: { asset_id?: string } } | undefined)?.min_to_receive?.asset_id ?? '');
     if (!receiveAsset) return [];
-    try { return [{ poolId: s.pool.id, receiveAsset, expected: BigInt(s.expectedReceive) }]; } catch { return []; }
+    try {
+      const opIndex = Number(s.path);
+      return [{
+        poolId: s.pool.id,
+        receiveAsset,
+        expected: BigInt(s.expectedReceive),
+        ...(Number.isInteger(opIndex) && opIndex >= 0 ? { opIndex } : {}),
+      }];
+    } catch { return []; }
   });
-  let simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes, { absentAssets, failed: assetFailed });
+  const bookExpected = await fillOrKillBookQuotes(n, decoded.operations);
+  const previewExpected = mergeHopExpected(hopExpected, bookExpected);
+  let simulation = await buildSimulation(n, decoded.operations, accounts, assets, myAccounts, signers, proposals, poolQuotes, { absentAssets, failed: assetFailed }, previewExpected);
   let txError: string | undefined;
   try {
     await assertTxGuards(n, decoded);
@@ -2148,6 +2159,51 @@ async function swapChecks(n: NetworkId, ops: Operation[]): Promise<SwapCheck[]> 
   const pools = raw.filter(Boolean).map(poolView);
   const assets = pools.length ? await swapAssets(n, [...new Set(pools.flatMap((p) => [p.asset_a, p.asset_b]))]) : {};
   return sequentialSwapChecks(ops, pools, assets);
+}
+
+/** Aggregator amount_out wins. A book estimate fills hops the quote did not cover. */
+function mergeHopExpected(primary: HopExpectedReceive[], fallback: HopExpectedReceive[]): HopExpectedReceive[] {
+  const seen = new Set(primary.map((row) => row.opIndex));
+  return [...primary, ...fallback.filter((row) => !seen.has(row.opIndex))];
+}
+
+/**
+ * Estimate fill-or-kill receives from the current order book.
+ * Used when the signer preview has operations only, which is the trade-site and dApp path.
+ * The public node returns at most 50 orders; an incomplete fill is left unestimated.
+ */
+async function fillOrKillBookQuotes(n: NetworkId, ops: Operation[]): Promise<HopExpectedReceive[]> {
+  const jobs: { opIndex: number; sellAsset: string; sellAmount: bigint; receiveAsset: string }[] = [];
+  ops.forEach((op, opIndex) => {
+    if (op[0] !== 1 || op[1]?.fill_or_kill !== true) return;
+    const sell = op[1].amount_to_sell as { amount?: unknown; asset_id?: unknown } | undefined;
+    const recv = op[1].min_to_receive as { asset_id?: unknown } | undefined;
+    const sellAsset = String(sell?.asset_id ?? '');
+    const receiveAsset = String(recv?.asset_id ?? '');
+    if (!/^1\.3\.\d+$/.test(sellAsset) || !/^1\.3\.\d+$/.test(receiveAsset)) return;
+    try {
+      const sellAmount = BigInt(String(sell?.amount ?? ''));
+      if (sellAmount > 0n) jobs.push({ opIndex, sellAsset, sellAmount, receiveAsset });
+    } catch { /* skip a malformed amount */ }
+  });
+  if (!jobs.length) return [];
+  const books = new Map<string, LimitOrderLevel[]>();
+  await Promise.all([...new Set(jobs.map((job) => `${job.receiveAsset}|${job.sellAsset}`))].map(async (key) => {
+    const [receiveAsset, sellAsset] = key.split('|');
+    try {
+      const rows = await client(n).call<LimitOrderLevel[]>('database', 'get_limit_orders', [receiveAsset, sellAsset, 50]);
+      books.set(key, Array.isArray(rows) ? rows.map((row) => ({ ...row, sell_price: row.sell_price ? { base: { ...row.sell_price.base }, quote: { ...row.sell_price.quote } } : undefined })) : []);
+    } catch {
+      books.set(key, []);
+    }
+  }));
+  const out: HopExpectedReceive[] = [];
+  for (const job of jobs) {
+    const book = books.get(`${job.receiveAsset}|${job.sellAsset}`) ?? [];
+    const filled = takeLimitSell(book, job.sellAmount, job.sellAsset, job.receiveAsset);
+    if (filled != null && filled > 0n) out.push({ opIndex: job.opIndex, receiveAsset: job.receiveAsset, expected: filled });
+  }
+  return out;
 }
 
 /** All pools that contain `asset` (paged), plus the asset parameters needed to quote. */
@@ -3026,7 +3082,8 @@ async function buildInternalAggregatorOps(req: { accountId: string; operations: 
 
 async function previewAggregatorSwap(req: Extract<UiRequest, { type: 'previewAggregatorSwap' }>): Promise<WalletOpsPreview> {
   const { n, acct, ops, tx, bytes } = await buildInternalAggregatorOps(req);
-  const view = await viewForSign(n, 'internal:wallet', tx, bytes, true);
+  const hopExpected = aggregatorHopExpectedReceives(ops, { legs: req.legs, routes: req.quote?.routes });
+  const view = await viewForSign(n, 'internal:wallet', tx, bytes, true, undefined, hopExpected);
   const simulation = view.simulation!;
   const fee = sumOpFees(ops);
   const feeMeta = (view.assets ?? {})[fee.asset_id] ?? (await resolveAssets(n, [fee.asset_id]))[fee.asset_id];
@@ -3124,8 +3181,9 @@ async function buildSimulation(
   myAccounts: string[],
   signers: { accountId: string }[],
   proposals: Record<string, { operations: Operation[] } | null>,
-  poolQuotes: { poolId: string; receiveAsset: string; expected: bigint }[] = [],
+  poolQuotes: { poolId: string; receiveAsset: string; expected: bigint; opIndex?: number }[] = [],
   assetNote?: { absentAssets?: string[]; failed?: boolean },
+  hopExpected: HopExpectedReceive[] = [],
 ) {
   const meta = await store.getMeta();
   const perspective = signers[0]?.accountId ?? myAccounts[0] ?? '';
@@ -3194,6 +3252,7 @@ async function buildSimulation(
     authorities,
     walletPubs,
     poolQuotes,
+    hopExpected,
     absentAssets: assetNote?.failed ? [] : (assetNote?.absentAssets ?? []),
   };
   const sim = simulateOperations(ops, ctx satisfies SimulateCtx);
@@ -3691,7 +3750,7 @@ async function previewSwapRoute(req: Extract<UiRequest, { type: 'previewSwapRout
   for (const [id, a] of Object.entries(assets)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
   const resolved = await resolveAssets(n, ['1.3.0', ...route.hops.flatMap((h) => [h.sellAsset, h.receiveAsset])]);
   for (const [id, a] of Object.entries(resolved)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
-  const poolQuotes = route.hops.map((h) => ({ poolId: h.pool.id, receiveAsset: h.receiveAsset, expected: h.expected }));
+  const poolQuotes = route.hops.map((h, i) => ({ poolId: h.pool.id, receiveAsset: h.receiveAsset, expected: h.expected, opIndex: i }));
   return buildSimulation(n, tx.operations, { [acct.id]: acct.name }, assetMap, [acct.id], [{ accountId: acct.id }], {}, poolQuotes);
 }
 
@@ -3768,10 +3827,10 @@ async function previewSwap(req: Extract<import('../lib/messages').UiRequest, { t
   for (const [id, a] of Object.entries(assets)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
   const resolved = await resolveAssets(n, ['1.3.0', req.sellAsset, receiveAsset]);
   for (const [id, a] of Object.entries(resolved)) assetMap[id] = { symbol: a.symbol, precision: a.precision };
-  let poolQuotes: { poolId: string; receiveAsset: string; expected: bigint }[] = [];
+  let poolQuotes: { poolId: string; receiveAsset: string; expected: bigint; opIndex?: number }[] = [];
   try {
     const q = quoteExchange(pool, req.sellAsset, BigInt(req.amountToSell), assets);
-    if (q.receiveAsset === receiveAsset) poolQuotes = [{ poolId: pool.id, receiveAsset, expected: q.receive }];
+    if (q.receiveAsset === receiveAsset) poolQuotes = [{ poolId: pool.id, receiveAsset, expected: q.receive, opIndex: 0 }];
   } catch { /* the preview still states the minimum */ }
   return buildSimulation(n, tx.operations, accounts, assetMap, [acct.id], [{ accountId: acct.id }], {}, poolQuotes);
 }

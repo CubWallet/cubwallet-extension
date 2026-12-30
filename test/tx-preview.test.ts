@@ -11,6 +11,10 @@ import { ChangePreview } from '../src/ui/change-preview';
 const BTS = '1.3.0';
 const CNY = '1.3.113';
 const USD = '1.3.121';
+const EUR = '1.3.120';
+const HONEST = '1.3.6301';
+const BTC = '1.3.4157';
+const USDT = '1.3.5589';
 const MINE = 'BTS6MRyAjQq8ud7hVNYcfnVPJqcVpscN5So8BhtHuGYqET5GDW5CV';
 const OTHER = 'BTS8fjnhpyDZqrpQpmZQCHbNH7268o1xkAKLshBXcErzmvTwB9muZ';
 
@@ -106,7 +110,7 @@ describe('buildTxPreview balance changes', () => {
       balances: { [BTS]: 50_000_000n },
       poolQuotes: [{ poolId: '1.19.7', receiveAsset: CNY, expected: 62899n }],
     }));
-    expect(quoted.immediate.find((l) => l.kind === 'floor')!.zh).toBe('至少增加 6.2584 CNY（按当前池价预计 6.2899 CNY）');
+    expect(quoted.immediate.find((l) => l.kind === 'floor')!.zh).toBe('至少增加 6.2899 CNY（按当前池价预计 6.2899 CNY）');
     expect(quoted.immediate.find((l) => l.kind === 'floor')!.en).toContain('at the current pool price');
     expect(quoted.immediate.find((l) => l.kind === 'floor')!.zh).not.toContain('约 6.2899');
 
@@ -273,6 +277,258 @@ describe('buildTxPreview balance changes', () => {
     expect(afterOrder.insufficient).toHaveLength(1);
     expect(afterOrder.insufficient[0]!.zh).toContain('余额不足，交易会失败');
     expect(afterOrder.insufficient[0]!.symbol).toBe('CNY');
+  });
+
+  it('does not flag intermediate pool hops when the old server sets min_to_receive to 1', () => {
+    const hop = (pool: string, sellAsset: string, sell: string, recvAsset: string, min: string) => op('liquidity_pool_exchange', {
+      fee: fee('0'), account: '1.2.100', pool,
+      amount_to_sell: { amount: sell, asset_id: sellAsset },
+      min_to_receive: { amount: min, asset_id: recvAsset },
+    });
+    const p = buildTxPreview([
+      hop('1.19.60', BTS, '699300000', CNY, '2472779'),
+      hop('1.19.59', BTS, '99900000', EUR, '1'),
+      hop('1.19.23', EUR, '1027', CNY, '352899'),
+      hop('1.19.2', BTS, '199800000', CNY, '705016'),
+      op('transfer', {
+        fee: fee('0'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '1000000', asset_id: BTS },
+      }),
+    ], ctx({
+      assets: {
+        [BTS]: { symbol: 'BTS', precision: 5 },
+        [CNY]: { symbol: 'CNY', precision: 4 },
+        [EUR]: { symbol: 'EUR', precision: 4 },
+      },
+      balances: { [BTS]: 2_000_000_000n, [CNY]: 0n, [EUR]: 0n },
+      poolQuotes: [
+        { poolId: '1.19.60', receiveAsset: CNY, expected: 2_485_206n, opIndex: 0 },
+        { poolId: '1.19.59', receiveAsset: EUR, expected: 1027n, opIndex: 1 },
+        { poolId: '1.19.23', receiveAsset: CNY, expected: 354_673n, opIndex: 2 },
+        { poolId: '1.19.2', receiveAsset: CNY, expected: 708_559n, opIndex: 3 },
+      ],
+    }));
+    expect(p.insufficient).toEqual([]);
+    const eur = p.immediate.filter((l) => l.symbol === 'EUR').map((l) => l.zh).join('\n');
+    expect(eur).toContain('至少增加 0.1027 EUR');
+    expect(eur).toContain('兑换卖出 0.1027 EUR');
+    expect(eur).not.toContain('0.0001 EUR');
+  });
+
+  it('credits a fill-or-kill hop so the next pool can sell the intermediate asset', () => {
+    const p = buildTxPreview([
+      op('limit_order_create', {
+        fee: fee('0'), seller: '1.2.100', fill_or_kill: true,
+        amount_to_sell: { amount: '10000000', asset_id: BTS },
+        min_to_receive: { amount: '50000', asset_id: CNY },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.2',
+        amount_to_sell: { amount: '50000', asset_id: CNY },
+        min_to_receive: { amount: '10000', asset_id: USD },
+      }),
+    ], ctx({ balances: { [BTS]: 20_000_000n, [CNY]: 0n, [USD]: 0n } }));
+    expect(p.insufficient).toEqual([]);
+    expect(p.immediate.map((l) => l.zh).join('\n')).toContain('至少增加 5 CNY');
+  });
+
+  it('credits an old-server fill-or-kill hop whose min_to_receive is the placeholder 1', () => {
+    const p = buildTxPreview([
+      op('limit_order_create', {
+        fee: fee('0'), seller: '1.2.100', fill_or_kill: true,
+        amount_to_sell: { amount: '99900000', asset_id: BTS },
+        min_to_receive: { amount: '1', asset_id: HONEST },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.443',
+        amount_to_sell: { amount: '138750000000', asset_id: HONEST },
+        min_to_receive: { amount: '9255929', asset_id: BTC },
+      }),
+    ], ctx({
+      assets: {
+        [BTS]: { symbol: 'BTS', precision: 5 },
+        [HONEST]: { symbol: 'HONEST.MONEY', precision: 8 },
+        [BTC]: { symbol: 'XBTSX.BTC', precision: 8 },
+      },
+      balances: { [BTS]: 200_000_000n, [HONEST]: 0n, [BTC]: 0n },
+      poolQuotes: [{ poolId: '1.19.443', receiveAsset: BTC, expected: 9_255_929n, opIndex: 1 }],
+    }));
+    expect(p.insufficient).toEqual([]);
+  });
+
+  it('matches split legs of the same pool by operation index', () => {
+    const p = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.160',
+        amount_to_sell: { amount: '1000', asset_id: BTC },
+        min_to_receive: { amount: '1', asset_id: USDT },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.9',
+        amount_to_sell: { amount: '40000', asset_id: USDT },
+        min_to_receive: { amount: '10000', asset_id: CNY },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.160',
+        amount_to_sell: { amount: '2000', asset_id: BTC },
+        min_to_receive: { amount: '1', asset_id: USDT },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.9',
+        amount_to_sell: { amount: '80000', asset_id: USDT },
+        min_to_receive: { amount: '10000', asset_id: CNY },
+      }),
+    ], ctx({
+      assets: {
+        [BTS]: { symbol: 'BTS', precision: 5 },
+        [CNY]: { symbol: 'CNY', precision: 4 },
+        [BTC]: { symbol: 'XBTSX.BTC', precision: 8 },
+        [USDT]: { symbol: 'XBTSX.USDT', precision: 6 },
+      },
+      balances: { [BTS]: 1_000_000n, [BTC]: 3_000n, [USDT]: 0n, [CNY]: 0n },
+      poolQuotes: [
+        { poolId: '1.19.160', receiveAsset: USDT, expected: 40_000n, opIndex: 0 },
+        { poolId: '1.19.9', receiveAsset: CNY, expected: 12_000n, opIndex: 1 },
+        { poolId: '1.19.160', receiveAsset: USDT, expected: 80_000n, opIndex: 2 },
+        { poolId: '1.19.9', receiveAsset: CNY, expected: 12_000n, opIndex: 3 },
+      ],
+    }));
+    expect(p.insufficient).toEqual([]);
+
+    const mismatched = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.160',
+        amount_to_sell: { amount: '1000', asset_id: BTC },
+        min_to_receive: { amount: '1', asset_id: USDT },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.9',
+        amount_to_sell: { amount: '80000', asset_id: USDT },
+        min_to_receive: { amount: '10000', asset_id: CNY },
+      }),
+    ], ctx({
+      assets: {
+        [BTS]: { symbol: 'BTS', precision: 5 },
+        [CNY]: { symbol: 'CNY', precision: 4 },
+        [BTC]: { symbol: 'XBTSX.BTC', precision: 8 },
+        [USDT]: { symbol: 'XBTSX.USDT', precision: 6 },
+      },
+      balances: { [BTC]: 1_000n, [USDT]: 0n, [CNY]: 0n },
+      poolQuotes: [
+        { poolId: '1.19.160', receiveAsset: USDT, expected: 40_000n },
+      ],
+    }));
+    expect(mismatched.insufficient.some((row) => row.symbol === 'XBTSX.USDT')).toBe(true);
+  });
+
+  it('still flags a payment asset that cannot cover the swap and the trailing service fee', () => {
+    const p = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('1000'), account: '1.2.100', pool: '1.19.60',
+        amount_to_sell: { amount: '999000000', asset_id: BTS },
+        min_to_receive: { amount: '2472779', asset_id: CNY },
+      }),
+      op('transfer', {
+        fee: fee('1000'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '1000000', asset_id: BTS },
+      }),
+    ], ctx({
+      balances: { [BTS]: 999_500_000n, [CNY]: 0n },
+      poolQuotes: [{ poolId: '1.19.60', receiveAsset: CNY, expected: 2_485_206n, opIndex: 0 }],
+    }));
+    expect(p.insufficient).toHaveLength(1);
+    expect(p.insufficient[0]!.symbol).toBe('BTS');
+    expect(p.insufficient[0]!.zh).toContain('余额不足，交易会失败');
+    expect(p.insufficient[0]!.zh).toMatch(/需要 10,?000\.02/);
+  });
+
+  it('credits the USD to CNY fill-or-kill hop with the quoted output, not the worst-price minimum', () => {
+    const hops = [
+      op('limit_order_create', {
+        fee: fee('0'), seller: '1.2.100', fill_or_kill: true,
+        amount_to_sell: { amount: '999000', asset_id: USD },
+        min_to_receive: { amount: '1200798000', asset_id: BTS },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.60',
+        amount_to_sell: { amount: '1706762216', asset_id: BTS },
+        min_to_receive: { amount: '5638959', asset_id: CNY },
+      }),
+      op('transfer', {
+        fee: fee('0'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '10000', asset_id: USD },
+      }),
+    ];
+    const balances = { [USD]: 10_100_000n, [BTS]: 2_000_000n, [CNY]: 0n };
+    const quoted = buildTxPreview(hops, ctx({
+      balances,
+      hopExpected: [
+        { opIndex: 0, receiveAsset: BTS, expected: 1_706_762_216n },
+        { opIndex: 1, receiveAsset: CNY, expected: 5_667_296n },
+      ],
+      poolQuotes: [{ poolId: '1.19.60', receiveAsset: CNY, expected: 5_667_296n, opIndex: 1 }],
+    }));
+    expect(quoted.insufficient).toEqual([]);
+    const bts = quoted.immediate.filter((l) => l.symbol === 'BTS').map((l) => l.zh).join('\n');
+    expect(bts).toContain('至少增加 17,067.62216 BTS');
+    expect(bts).toContain('兑换卖出 17,067.62216 BTS');
+
+    const fallback = buildTxPreview(hops, ctx({ balances }));
+    expect(fallback.insufficient.some((row) => row.symbol === 'BTS')).toBe(true);
+  });
+
+  it('credits a pool hop from the quoted output when the chain quote is missing', () => {
+    const p = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.59',
+        amount_to_sell: { amount: '99900000', asset_id: BTS },
+        min_to_receive: { amount: '1', asset_id: EUR },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.23',
+        amount_to_sell: { amount: '1027', asset_id: EUR },
+        min_to_receive: { amount: '352899', asset_id: CNY },
+      }),
+    ], ctx({
+      assets: {
+        [BTS]: { symbol: 'BTS', precision: 5 },
+        [CNY]: { symbol: 'CNY', precision: 4 },
+        [EUR]: { symbol: 'EUR', precision: 4 },
+      },
+      balances: { [BTS]: 200_000_000n, [CNY]: 0n, [EUR]: 0n },
+      hopExpected: [
+        { opIndex: 0, receiveAsset: EUR, expected: 1027n },
+        { opIndex: 1, receiveAsset: CNY, expected: 354_673n },
+      ],
+    }));
+    expect(p.insufficient).toEqual([]);
+  });
+
+  it('accepts a new-server intermediate hop whose min_to_receive is the expected output', () => {
+    const p = buildTxPreview([
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.59',
+        amount_to_sell: { amount: '99900000', asset_id: BTS },
+        min_to_receive: { amount: '1027', asset_id: EUR },
+      }),
+      op('liquidity_pool_exchange', {
+        fee: fee('0'), account: '1.2.100', pool: '1.19.23',
+        amount_to_sell: { amount: '1027', asset_id: EUR },
+        min_to_receive: { amount: '352899', asset_id: CNY },
+      }),
+      op('transfer', {
+        fee: fee('0'), from: '1.2.100', to: '1.2.200',
+        amount: { amount: '1000000', asset_id: BTS },
+      }),
+    ], ctx({
+      assets: {
+        [BTS]: { symbol: 'BTS', precision: 5 },
+        [CNY]: { symbol: 'CNY', precision: 4 },
+        [EUR]: { symbol: 'EUR', precision: 4 },
+      },
+      balances: { [BTS]: 200_000_000n, [CNY]: 0n, [EUR]: 0n },
+    }));
+    expect(p.insufficient).toEqual([]);
   });
 
   it('does not claim insufficient balance when the chain read failed', () => {

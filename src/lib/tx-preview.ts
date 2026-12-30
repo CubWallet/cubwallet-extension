@@ -7,9 +7,10 @@
  * applied to the immediate balance check.
  *
  * The insufficient-balance check walks operations in order. A pool exchange
- * that succeeds credits at least min_to_receive, so a later operation in the
- * same transaction can spend that minimum. A resting limit-order fill is not
- * credited, because it may not happen inside this transaction.
+ * or fill-or-kill hop credits the expected output when that amount is known,
+ * and otherwise credits min_to_receive, so a later hop can spend the
+ * intermediate asset. A resting limit-order fill is not credited, because it
+ * may not happen inside this transaction.
  */
 import { formatAmount } from './amount';
 import { cloneAuthority, diffAuthority, totalWeight, walletControls, type Authority } from './authority';
@@ -31,6 +32,15 @@ export interface PoolQuote {
   poolId: string;
   receiveAsset: string;
   expected: bigint;
+  /** Top-level operation index. Prefer this over poolId when the same pool is used more than once. */
+  opIndex?: number;
+}
+
+/** Expected output of one pool or fill-or-kill hop. */
+export interface HopExpected {
+  opIndex: number;
+  receiveAsset: string;
+  expected: bigint;
 }
 
 export interface PreviewCtx extends SimulateCtx {
@@ -43,6 +53,11 @@ export interface PreviewCtx extends SimulateCtx {
   walletPubs?: string[];
   /** Expected pool output. The operation still only guarantees min_to_receive. */
   poolQuotes?: PoolQuote[];
+  /**
+   * Expected receive of a swap hop, from the aggregator quote or a fresh book/pool estimate.
+   * Used for the balance walk. The operation itself still only guarantees min_to_receive.
+   */
+  hopExpected?: HopExpected[];
   /** Asset ids the chain lookup answered with "no such object". */
   absentAssets?: string[];
 }
@@ -179,9 +194,9 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
     } else list.push({ dir, amount, kind, tagZh, tagEn, ...(quote != null ? { quote } : {}) });
     book.set(assetId, list);
     if (deferred) return;
-    // A pool min_to_receive is guaranteed if that operation succeeds, so later
-    // operations in this transaction may spend it. A limit-order fill may rest,
-    // and a pool-share receive is unknown, so those stay out of the spendable balance.
+    // A pool receive, and a fill-or-kill limit-order receive, can be spent by a
+    // later operation in this transaction. A resting limit-order fill may not
+    // happen here, and a pool-share receive is unknown, so those stay out.
     if (signed > 0n && (kind === 'max' || kind === 'fill')) return;
     steps.push({ assetId, delta: signed });
   };
@@ -258,7 +273,7 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
     }
   };
 
-  const apply = (op: Operation, deferred: boolean, depth: number) => {
+  const apply = (op: Operation, deferred: boolean, depth: number, opIndex: number, siblings: Operation[]) => {
     if (truncated) return;
     if (count >= MAX_OPS) {
       truncated = true;
@@ -301,7 +316,20 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
         const sell = amt(payload.amount_to_sell);
         const recv = amt(payload.min_to_receive);
         if (sell) put(sell.assetId, -sell.amount, 'lock', '挂单卖出', 'limit sell');
-        if (recv) put(recv.assetId, recv.amount, 'fill', '挂单', 'limit order');
+        if (recv) {
+          // fill_or_kill either fills in this transaction or cancels the whole
+          // transaction, so later hops may spend the credited receive. A resting
+          // order stays a fill: it may not pay anything inside this transaction.
+          if (payload.fill_or_kill === true) {
+            const expected = expectedForOp(ctx.hopExpected, deferred ? -1 : opIndex, recv.assetId);
+            const credit = expected != null && expected > recv.amount
+              ? expected
+              : fillOrKillCredit(recv.amount, siblings, opIndex, recv.assetId);
+            put(recv.assetId, credit, 'floor', '全部成交', 'fill or kill');
+          } else {
+            put(recv.assetId, recv.amount, 'fill', '挂单', 'limit order');
+          }
+        }
         return;
       }
       case 'limit_order_cancel':
@@ -440,8 +468,13 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
         const recv = amt(payload.min_to_receive);
         if (sell) put(sell.assetId, -sell.amount, 'exact', '兑换卖出', 'pool sell');
         if (recv) {
-          const quoted = (ctx.poolQuotes ?? []).find((q) => q.poolId === String(payload.pool ?? '') && q.receiveAsset === recv.assetId);
-          put(recv.assetId, recv.amount, 'floor', '兑换', 'pool exchange', quoted?.expected);
+          const quoted = quoteForOp(ctx.poolQuotes, deferred ? -1 : opIndex, String(payload.pool ?? ''), recv.assetId);
+          const hop = expectedForOp(ctx.hopExpected, deferred ? -1 : opIndex, recv.assetId);
+          const quotedOut = quoted?.expected;
+          let credit = recv.amount;
+          if (quotedOut != null && quotedOut > credit) credit = quotedOut;
+          if (hop != null && hop > credit) credit = hop;
+          put(recv.assetId, credit, 'floor', '兑换', 'pool exchange', quotedOut);
         }
         return;
       }
@@ -595,8 +628,8 @@ export function buildTxPreview(ops: Operation[], ctx: PreviewCtx): TxPreview {
   };
 
   const walk = (list: Operation[], deferred: boolean, depth: number) => {
-    for (const op of list) {
-      apply(op, deferred, depth);
+    for (let i = 0; i < list.length; i++) {
+      apply(list[i]!, deferred, depth, i, list);
       if (truncated) return;
     }
   };
@@ -776,6 +809,39 @@ function isNoSpecial(v: unknown): boolean {
 
 function sameJson(a: unknown, b: unknown): boolean {
   try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+}
+
+function expectedForOp(rows: HopExpected[] | undefined, opIndex: number, receiveAsset: string): bigint | undefined {
+  if (opIndex < 0) return undefined;
+  const row = (rows ?? []).find((item) => item.opIndex === opIndex && item.receiveAsset === receiveAsset);
+  return row?.expected;
+}
+
+/** Match a pool quote by operation index, then fall back to pool id + receive asset. */
+function quoteForOp(quotes: PoolQuote[] | undefined, opIndex: number, poolId: string, receiveAsset: string): PoolQuote | undefined {
+  const list = quotes ?? [];
+  if (opIndex >= 0) {
+    const byIndex = list.find((q) => q.opIndex === opIndex);
+    if (byIndex) return byIndex;
+  }
+  if (list.some((q) => q.opIndex != null)) return undefined;
+  return list.find((q) => q.poolId === poolId && q.receiveAsset === receiveAsset);
+}
+
+/**
+ * Old aggregator servers put min_to_receive = 1 on intermediate fill-or-kill hops.
+ * When that placeholder is used and the next swap sells the received asset, credit
+ * that chained sell so the later hop is not treated as spending a missing balance.
+ */
+function fillOrKillCredit(minReceive: bigint, ops: Operation[], opIndex: number, receiveAsset: string): bigint {
+  if (minReceive > 1n || opIndex < 0) return minReceive;
+  const next = ops[opIndex + 1];
+  if (!next) return minReceive;
+  const name = OPS_BY_ID.get(next[0])?.name;
+  if (name !== 'liquidity_pool_exchange' && name !== 'limit_order_create') return minReceive;
+  const sell = amt(next[1].amount_to_sell);
+  if (!sell || sell.assetId !== receiveAsset || sell.amount <= minReceive) return minReceive;
+  return sell.amount;
 }
 
 function shortfalls(steps: Step[], ctx: PreviewCtx): TxPreview['insufficient'] {

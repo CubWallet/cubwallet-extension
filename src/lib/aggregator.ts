@@ -41,6 +41,22 @@ export interface AggregatorHop {
   to_symbol?: string;
   amount_in?: string;
   amount_out?: string;
+  min_to_receive?: string;
+}
+
+/** One split leg from build-tx. Hop order matches the swap operations. */
+export interface AggregatorLeg {
+  amount_in?: string;
+  amount_out?: string;
+  min_out?: string;
+  hops: AggregatorHop[];
+}
+
+/** Expected receive of one swap operation, keyed by top-level operation index. */
+export interface HopExpectedReceive {
+  opIndex: number;
+  receiveAsset: string;
+  expected: bigint;
 }
 
 export interface AggregatorRoute {
@@ -96,6 +112,8 @@ export interface AggregatorBuild {
   min_out_human?: string;
   warnings?: string[];
   quote?: AggregatorQuote;
+  /** Split legs. Each hop's amount_out is the expected receive of the matching operation. */
+  legs?: AggregatorLeg[];
 }
 
 export interface AggregatorCheck {
@@ -423,6 +441,63 @@ export function assertAggregatorOperations(operations: unknown, check: Aggregato
   if (feeCap > 0n && transfers !== 1) throw biError('报价含服务费，但交易中没有对应的服务费转账', 'The quote includes a service fee, but the transaction has no matching transfer');
   if (feeCap === 0n && transfers !== 0) throw biError('报价不含服务费，交易却包含转账', 'The quote has no service fee, but the transaction includes a transfer');
   return reorderAggregatorFeeLast(out);
+}
+
+function hopAmount(v: unknown): bigint | null {
+  if (v == null || v === '') return null;
+  try {
+    const n = BigInt(String(v));
+    return n > 0n ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function swapOperationLeg(op: unknown): { sell: string; receive: string; pool?: string } | null {
+  if (!Array.isArray(op) || op.length < 2 || !op[1] || typeof op[1] !== 'object') return null;
+  const t = op[0];
+  const data = op[1] as Record<string, unknown>;
+  const poolOp = t === 63 || t === '63' || t === 'liquidity_pool_exchange';
+  const bookOp = t === 1 || t === '1' || t === 'limit_order_create';
+  if (!poolOp && !bookOp) return null;
+  const sell = data.amount_to_sell && typeof data.amount_to_sell === 'object'
+    ? String((data.amount_to_sell as { asset_id?: unknown }).asset_id ?? '')
+    : '';
+  const receive = data.min_to_receive && typeof data.min_to_receive === 'object'
+    ? String((data.min_to_receive as { asset_id?: unknown }).asset_id ?? '')
+    : '';
+  if (!ASSET_ID.test(sell) || !ASSET_ID.test(receive)) return null;
+  const pool = poolOp ? String(data.pool ?? '') : undefined;
+  return { sell, receive, ...(pool ? { pool } : {}) };
+}
+
+/**
+ * Map build-tx legs (or quote.routes) onto swap operations in order.
+ * A hop is used only when its assets, and pool when present, match that operation.
+ */
+export function aggregatorHopExpectedReceives(
+  operations: readonly unknown[],
+  source: { legs?: readonly AggregatorLeg[] | null; routes?: readonly AggregatorRoute[] | null },
+): HopExpectedReceive[] {
+  const hops = source.legs?.length
+    ? source.legs.flatMap((leg) => leg.hops ?? [])
+    : (source.routes ?? []).flatMap((route) => route.hops ?? []);
+  if (!hops.length) return [];
+  const out: HopExpectedReceive[] = [];
+  let hopAt = 0;
+  for (let opIndex = 0; opIndex < operations.length; opIndex++) {
+    const leg = swapOperationLeg(operations[opIndex]);
+    if (!leg) continue;
+    const hop = hops[hopAt];
+    hopAt += 1;
+    if (!hop) break;
+    if (String(hop.from) !== leg.sell || String(hop.to) !== leg.receive) break;
+    if (leg.pool && hop.pool && String(hop.pool) !== leg.pool) break;
+    const expected = hopAmount(hop.amount_out);
+    if (expected == null) continue;
+    out.push({ opIndex, receiveAsset: leg.receive, expected });
+  }
+  return out;
 }
 
 export function aggregatorCheckFromQuote(accountId: string, quote: AggregatorQuote): AggregatorCheck {
