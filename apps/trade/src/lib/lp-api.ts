@@ -3,14 +3,29 @@
  * The page sends the account, pair, amounts and fee tier, then asks the wallet
  * to sign. This module does not assemble or co-sign a transaction.
  */
-import { biError } from '../../../../src/lib/amount';
+import { biError, formatAmount, plainAmount, type BiError } from '../../../../src/lib/amount';
 
 export const LP_API_ORIGIN = 'https://p2p.bitface.date';
 export const LP_UNAVAILABLE_ZH = '建池服务暂不可用';
 export const LP_UNAVAILABLE_EN = 'Pool creation is unavailable right now';
 export const LP_POOL_EXISTS_ZH = '该流动池已存在';
 export const LP_POOL_EXISTS_EN = 'This liquidity pool already exists';
-const LP_TIMEOUT_MS = 12_000;
+export const LP_CHANGED_ZH = '刚好有人先建了池子，已为你重新生成交易，请再确认一次';
+export const LP_CHANGED_EN = 'Someone created a pool first. A new transaction was generated; please confirm again.';
+export const LP_SUBMIT_MAYBE_ZH = '交易可能已提交，请稍后在我的仓位查看';
+export const LP_SUBMIT_MAYBE_EN = 'The transaction may have been submitted. Check My positions later.';
+export const LP_EXPIRED_ZH = '交易已过期，已为你重新生成交易，请再确认一次';
+export const LP_EXPIRED_EN = 'The transaction expired. A new one was generated; please confirm again.';
+export const LP_PRICE_CHANGED_ZH = '建池费已变化，已为你重新生成交易，请再确认一次';
+export const LP_PRICE_CHANGED_EN = 'The pool creation fee changed. A new transaction was generated; please confirm again.';
+export const LP_DUPLICATE_SUBMIT_ZH = '这笔交易已经提交，请稍后在我的仓位查看';
+export const LP_DUPLICATE_SUBMIT_EN = 'This transaction was already submitted. Check My positions later.';
+export const LP_PRICE_HIGH_ZH = '当前链上手续费偏高，暂停建池';
+export const LP_PRICE_HIGH_EN = 'On-chain fees are high right now, so pool creation is paused.';
+export const BTS_PRECISION = 5;
+export const LP_CONFIG_TIMEOUT_MS = 12_000;
+export const LP_PREPARE_TIMEOUT_MS = 30_000;
+export const LP_SUBMIT_TIMEOUT_MS = 60_000;
 
 export interface LpFeeTier {
   id: string;
@@ -44,17 +59,49 @@ export interface LpDetailRow {
   value: string;
 }
 
+export interface LpAssetLeg {
+  symbol: string;
+  precision: number;
+  amount: string;
+}
+
+export interface LpCreateSummary {
+  accountName: string;
+  assetA: LpAssetLeg | null;
+  assetB: LpAssetLeg | null;
+  amountAText: string;
+  amountBText: string;
+  initialPriceText: string;
+  feeTierLabel: string;
+  withdrawalFeeText: string;
+  createFeeBts: string | null;
+  transferFeeBts: string | null;
+  totalPayBts: string | null;
+  shareAmountText: string;
+  shareLabel: string;
+  feeItems: LpFeeItem[];
+}
+
 export interface LpPrepareResult {
   transaction: Record<string, unknown>;
   details: Record<string, unknown>;
   feeBts: string | null;
   feeItems: LpFeeItem[];
   detailRows: LpDetailRow[];
+  summary: LpCreateSummary;
 }
 
 export interface LpSubmitRequest {
   transaction: unknown;
   signatures: string[];
+}
+
+export type LpErrorKind = 'unavailable' | 'exists' | 'changed' | 'expired' | 'reprepare' | 'submit_timeout' | 'duplicate' | 'client';
+
+export interface LpError extends BiError {
+  code?: string;
+  status?: number;
+  kind: LpErrorKind;
 }
 
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
@@ -63,17 +110,99 @@ export type FetchLike = (url: string, init?: { method?: string; headers?: Record
   json: () => Promise<unknown>;
 }>;
 
-function unavailable(): Error {
-  return biError(LP_UNAVAILABLE_ZH, LP_UNAVAILABLE_EN);
+const CODE_MESSAGES: Record<string, { zh: string; en: string; kind: LpErrorKind }> = {
+  invalid_request: { zh: '建池请求无效，请检查后重试', en: 'The pool creation request is invalid. Check it and try again.', kind: 'client' },
+  invalid_json: { zh: '建池请求格式无效', en: 'The pool creation request format is invalid.', kind: 'client' },
+  invalid_amount: { zh: '注入金额无效或超出上限', en: 'The deposit amount is invalid or above the limit.', kind: 'client' },
+  invalid_asset: { zh: '资产参数无效', en: 'The asset parameter is invalid.', kind: 'client' },
+  asset_not_found: { zh: '资产不存在', en: 'The asset was not found.', kind: 'client' },
+  account_not_found: { zh: '用户账户不存在', en: 'The account was not found.', kind: 'client' },
+  invalid_fee_tier: { zh: '费率档位无效', en: 'The fee tier is invalid.', kind: 'client' },
+  asset_not_authorized: { zh: '该资产未授权用于建池', en: 'This asset is not authorized for pool creation', kind: 'client' },
+  insufficient_balance: { zh: '余额不足，无法完成建池。请确认余额足够支付建池费、注入金额和转账手续费', en: 'Not enough balance to create this pool. Make sure the balance covers the creation fee, deposit, and transfer fees.', kind: 'client' },
+  invalid_tx: { zh: '交易结构不符合建池流程', en: 'The transaction does not match the pool creation flow.', kind: 'client' },
+  tx_tampered: { zh: '交易内容被改动，请重新生成交易', en: 'The transaction was changed. Generate a new one.', kind: 'client' },
+  invalid_signature: { zh: '用户签名无效或不满足权限', en: 'The signature is missing, invalid, or does not meet the authority.', kind: 'client' },
+  tx_expired: { zh: LP_EXPIRED_ZH, en: LP_EXPIRED_EN, kind: 'expired' },
+  create_price_mismatch: { zh: LP_PRICE_CHANGED_ZH, en: LP_PRICE_CHANGED_EN, kind: 'reprepare' },
+  missing_transaction: { zh: '提交时缺少交易', en: 'The submission is missing a transaction.', kind: 'client' },
+  verified_pool_exists: { zh: LP_POOL_EXISTS_ZH, en: LP_POOL_EXISTS_EN, kind: 'exists' },
+  share_symbol_changed: { zh: LP_CHANGED_ZH, en: LP_CHANGED_EN, kind: 'changed' },
+  object_id_changed: { zh: LP_CHANGED_ZH, en: LP_CHANGED_EN, kind: 'changed' },
+  duplicate_submit: { zh: LP_DUPLICATE_SUBMIT_ZH, en: LP_DUPLICATE_SUBMIT_EN, kind: 'duplicate' },
+  conflict: { zh: '建池请求发生冲突，请稍后重试', en: 'The pool creation request conflicted. Try again later.', kind: 'client' },
+  not_found: { zh: '建池接口不存在', en: 'The pool creation endpoint was not found.', kind: 'client' },
+  payload_too_large: { zh: '建池请求过大', en: 'The pool creation request is too large.', kind: 'client' },
+  rate_limited: { zh: '请求过于频繁，请稍后再试', en: 'Too many requests. Try again shortly.', kind: 'client' },
+  broadcast_rejected: { zh: '链上拒绝了这笔建池交易', en: 'The chain rejected this pool transaction.', kind: 'client' },
+  broadcast_timeout: { zh: LP_SUBMIT_MAYBE_ZH, en: LP_SUBMIT_MAYBE_EN, kind: 'submit_timeout' },
+  create_price_exceeds_max: { zh: LP_PRICE_HIGH_ZH, en: LP_PRICE_HIGH_EN, kind: 'client' },
+  service_unavailable: { zh: LP_UNAVAILABLE_ZH, en: LP_UNAVAILABLE_EN, kind: 'unavailable' },
+  internal_error: { zh: '建池服务内部错误，请稍后重试', en: 'The pool service had an internal error. Try again later.', kind: 'client' },
+};
+
+const FACTORY_FEE_LABELS: { key: string; zh: string }[] = [
+  { key: 'asset_create', zh: '创建份额资产' },
+  { key: 'asset_claim_pool', zh: '提取手续费池' },
+  { key: 'liquidity_pool_create', zh: '创建流动池' },
+  { key: 'liquidity_pool_deposit', zh: '首笔注资' },
+  { key: 'share_transfer', zh: '转出份额' },
+  { key: 'asset_update_issuer', zh: '移交发行人' },
+];
+
+const TRANSFER_FEE_KEYS = [
+  'user_transfer_fees', 'userTransferFees', 'user_transfer_fee', 'userTransferFee',
+  'transfer_fees', 'transferFees', 'transfer_fee', 'transferFee',
+  'user_network_fee', 'userNetworkFee',
+];
+
+const TOTAL_PAY_KEYS = [
+  'user_bts_total', 'userBtsTotal',
+  'user_total_bts', 'userTotalBts', 'user_total', 'userTotal',
+  'total_pay_bts', 'totalPayBts', 'total_payment', 'totalPayment',
+  'user_pay_bts', 'userPayBts', 'total_bts', 'totalBts',
+];
+
+function lpError(zh: string, en: string, kind: LpErrorKind, extra?: { code?: string; status?: number }): LpError {
+  const e = biError(zh, en) as LpError;
+  e.kind = kind;
+  if (extra?.code) e.code = extra.code;
+  if (extra?.status != null) e.status = extra.status;
+  return e;
 }
 
-function duplicatePool(): Error {
-  return biError(LP_POOL_EXISTS_ZH, LP_POOL_EXISTS_EN);
+function unavailable(status?: number): LpError {
+  return lpError(LP_UNAVAILABLE_ZH, LP_UNAVAILABLE_EN, 'unavailable', status != null ? { status } : undefined);
+}
+
+function duplicatePool(status?: number, code?: string): LpError {
+  return lpError(LP_POOL_EXISTS_ZH, LP_POOL_EXISTS_EN, 'exists', { status, code });
+}
+
+export function isLpError(e: unknown): e is LpError {
+  return !!e && typeof e === 'object' && 'kind' in e && typeof (e as LpError).kind === 'string';
 }
 
 export function duplicatePoolPayload(raw: unknown): boolean {
+  const rec = asRecord(raw);
+  if (rec && String(rec.code ?? '') === 'verified_pool_exists') return true;
   const text = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
   return /该流动池已存在|流动池已存在|pool already exists|already exists.*pool|duplicate pool|pool.*duplicate/i.test(text);
+}
+
+export function lpChangedPayload(raw: unknown, status?: number): boolean {
+  const rec = asRecord(raw);
+  const code = rec ? String(rec.code ?? '') : '';
+  if (code === 'share_symbol_changed' || code === 'object_id_changed') return true;
+  const text = rec && typeof rec.error === 'string' ? rec.error : (typeof raw === 'string' ? raw : '');
+  return status === 409 && /已变化/.test(text);
+}
+
+export function lpExpiredPayload(raw: unknown): boolean {
+  const rec = asRecord(raw);
+  if (rec && String(rec.code ?? '') === 'tx_expired') return true;
+  const text = rec && typeof rec.error === 'string' ? rec.error : (typeof raw === 'string' ? raw : '');
+  return /交易已过期|交易过期|tx expired|transaction expired/i.test(text);
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -132,6 +261,26 @@ function hidesInternal(text: string): boolean {
   return INTERNAL_ID.test(text) || /LPTOKEN|CUBLP/i.test(text);
 }
 
+function looksLikeAccountId(text: string): boolean {
+  return /^1\.2\.\d+$/.test(text.trim());
+}
+
+export function parseMinUnits(raw: unknown): bigint | null {
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'bigint') return raw >= 0n ? raw : null;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && Number.isSafeInteger(raw)) return BigInt(raw);
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) return BigInt(raw.trim());
+  const o = asRecord(raw);
+  if (!o) return null;
+  return parseMinUnits(o.amount ?? o.value ?? o.bts ?? o.satoshi);
+}
+
+export function btsFromMinUnits(raw: unknown): string | null {
+  const n = parseMinUnits(raw);
+  if (n == null) return null;
+  return plainAmount(n, BTS_PRECISION);
+}
+
 export function parseBtsAmount(raw: unknown): string | null {
   if (raw == null || raw === '') return null;
   if (typeof raw === 'object') {
@@ -144,67 +293,33 @@ export function parseBtsAmount(raw: unknown): string | null {
   return s;
 }
 
-export function formatLpFeeBts(raw: string): string {
-  const n = Number(String(raw).replace(/,/g, ''));
-  if (!Number.isFinite(n)) return raw;
-  return n.toLocaleString('en-US', { maximumFractionDigits: 8 });
+function parseFeeBtsField(raw: unknown, minUnits: boolean): string | null {
+  if (raw == null || raw === '') return null;
+  if (minUnits) {
+    const fromMin = btsFromMinUnits(raw);
+    if (fromMin != null) return fromMin;
+  }
+  if (typeof raw === 'string' && raw.includes('.')) return parseBtsAmount(raw);
+  if (minUnits) return null;
+  return parseBtsAmount(raw);
 }
 
-const DETAIL_SKIP = new Set([
-  'items', 'fees', 'breakdown', 'fee_items', 'transaction', 'operations', 'signatures',
-  'create_fee_bts', 'fee_bts', 'actual_fee_bts', 'actualFeeBts', 'fee', 'total_fee', 'totalFee',
-]);
-
-function detailValue(raw: unknown): string | null {
-  if (raw == null || raw === '') return null;
-  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
-  if (typeof raw === 'boolean') return raw ? 'true' : 'false';
-  if (typeof raw === 'string') {
-    const s = raw.trim();
-    return s && !hidesInternal(s) ? s : null;
+function firstFeeBts(src: Record<string, unknown> | null, keys: string[], minUnits: boolean): string | null {
+  if (!src) return null;
+  for (const key of keys) {
+    if (!(key in src)) continue;
+    const parsed = parseFeeBtsField(src[key], minUnits);
+    if (parsed != null) return parsed;
   }
   return null;
 }
 
-function parseDetailRows(raw: unknown): LpDetailRow[] {
-  if (Array.isArray(raw)) {
-    return raw.flatMap((row) => {
-      const o = asRecord(row);
-      if (!o) return [];
-      const label = String(o.label ?? o.name ?? o.title ?? o.item ?? '').trim();
-      const value = detailValue(o.value ?? o.text ?? o.amount_bts ?? o.amountBts ?? o.amount ?? o.fee);
-      if (!label || !value || hidesInternal(label)) return [];
-      return [{ label, value }];
-    });
-  }
-  const o = asRecord(raw);
-  if (!o) return [];
-  return Object.entries(o).flatMap(([label, value]) => {
-    if (DETAIL_SKIP.has(label)) return [];
-    const text = detailValue(value);
-    if (!label.trim() || !text || hidesInternal(label)) return [];
-    return [{ label: label.trim(), value: text }];
-  });
-}
-
-function parseFeeItems(raw: unknown): LpFeeItem[] {
-  if (Array.isArray(raw)) {
-    return raw.flatMap((row) => {
-      const o = asRecord(row);
-      if (!o) return [];
-      const label = String(o.label ?? o.name ?? o.title ?? o.item ?? o.op ?? '').trim();
-      const amountBts = parseBtsAmount(o.amount_bts ?? o.amountBts ?? o.bts ?? o.fee_bts ?? o.fee ?? o.amount);
-      if (!label || !amountBts || hidesInternal(label)) return [];
-      return [{ label, amountBts }];
-    });
-  }
-  const o = asRecord(raw);
-  if (!o) return [];
-  return Object.entries(o).flatMap(([label, value]) => {
-    const amountBts = parseBtsAmount(value);
-    if (!label.trim() || !amountBts || hidesInternal(label)) return [];
-    return [{ label: label.trim(), amountBts }];
-  });
+export function formatLpFeeBts(raw: string): string {
+  const cleaned = String(raw).replace(/,/g, '').trim();
+  if (!/^\d+(\.\d+)?$/.test(cleaned)) return raw;
+  const [i, f] = cleaned.split('.');
+  const intFmt = (i ?? '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return f != null ? `${intFmt}.${f}` : intFmt;
 }
 
 function parsePrices(raw: unknown): Record<string, number> {
@@ -218,18 +333,169 @@ function parsePrices(raw: unknown): Record<string, number> {
   return out;
 }
 
+function parseAssetLeg(raw: unknown): LpAssetLeg | null {
+  const o = asRecord(raw);
+  if (!o) return null;
+  const symbol = typeof o.symbol === 'string' ? o.symbol.trim() : '';
+  const precision = Number(o.precision);
+  const amount = parseMinUnits(o.amount);
+  if (!symbol || hidesInternal(symbol) || !Number.isInteger(precision) || precision < 0 || precision > 18 || amount == null) return null;
+  return { symbol, precision, amount: amount.toString() };
+}
+
+function formatLeg(leg: LpAssetLeg | null): string {
+  if (!leg) return '';
+  return `${formatAmount(BigInt(leg.amount), leg.precision)} ${leg.symbol}`;
+}
+
+function initialPriceText(a: LpAssetLeg | null, b: LpAssetLeg | null): string {
+  if (!a || !b) return '';
+  const amountA = BigInt(a.amount);
+  const amountB = BigInt(b.amount);
+  if (amountA <= 0n) return '';
+  const scale = 8;
+  const num = amountB * 10n ** BigInt(a.precision) * 10n ** BigInt(scale);
+  const den = amountA * 10n ** BigInt(b.precision);
+  if (den <= 0n) return '';
+  const raw = num / den;
+  const text = plainAmount(raw, scale);
+  return `1 ${a.symbol} = ${text} ${b.symbol}`;
+}
+
+function factoryFeeItems(raw: unknown, serviceFee?: unknown): LpFeeItem[] {
+  const o = asRecord(raw);
+  const listed = o ? FACTORY_FEE_LABELS.flatMap((item) => {
+    const amountBts = btsFromMinUnits(o[item.key]);
+    if (amountBts == null) return [];
+    return [{ label: item.zh, amountBts }];
+  }) : [];
+  const fee = parseMinUnits(serviceFee);
+  if (fee != null && fee > 0n) listed.push({ label: '服务费', amountBts: plainAmount(fee, BTS_PRECISION) });
+  return listed;
+}
+
+function pickNamedAmount(src: Record<string, unknown>, keys: string[]): unknown {
+  for (const key of keys) {
+    if (src[key] != null && src[key] !== '') return src[key];
+  }
+  return null;
+}
+
+function parseUserTransferFeeBts(details: Record<string, unknown>): string | null {
+  const direct = pickNamedAmount(details, TRANSFER_FEE_KEYS);
+  if (direct != null) {
+    const asMin = btsFromMinUnits(direct);
+    if (asMin != null && (typeof direct !== 'string' || !direct.includes('.'))) return asMin;
+    const asBts = parseBtsAmount(direct);
+    if (asBts != null) return asBts;
+  }
+  const factory = asRecord(details.factory_fees);
+  const one = factory ? parseMinUnits(factory.share_transfer) : null;
+  if (one != null && one > 0n) return plainAmount(one * 3n, BTS_PRECISION);
+  return null;
+}
+
+function parseTotalPayBts(details: Record<string, unknown>, createFeeBts: string | null, transferFeeBts: string | null): string | null {
+  const direct = pickNamedAmount(details, TOTAL_PAY_KEYS);
+  if (direct != null) {
+    const asMin = typeof direct === 'string' && direct.includes('.') ? null : btsFromMinUnits(direct);
+    if (asMin != null) return asMin;
+    const asBts = parseBtsAmount(direct);
+    if (asBts != null) return asBts;
+  }
+  if (createFeeBts && transferFeeBts) {
+    const total = btsDecimalToMin(createFeeBts) + btsDecimalToMin(transferFeeBts);
+    return plainAmount(total, BTS_PRECISION);
+  }
+  return createFeeBts;
+}
+
+function btsDecimalToMin(raw: string): bigint {
+  const s = raw.replace(/,/g, '');
+  const [i, f = ''] = s.split('.');
+  return BigInt((i || '0') + (f + '00000').slice(0, BTS_PRECISION));
+}
+
+function withdrawalFeeText(raw: unknown): string {
+  if (raw == null || raw === '') return '0';
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n === 0) return '0';
+  return feeLabel(n);
+}
+
+function feeTierLabel(raw: unknown): string {
+  const o = asRecord(raw);
+  if (o && typeof o.label === 'string' && o.label.trim()) return o.label.trim();
+  const tier = parseTier(raw, 0);
+  return tier?.label ?? '';
+}
+
+export function parseLpCreateSummary(detailsRaw: unknown, feeBts: string | null): LpCreateSummary {
+  const details = asRecord(detailsRaw) ?? {};
+  const accountNameRaw = typeof details.account_name === 'string' ? details.account_name.trim()
+    : typeof details.accountName === 'string' ? details.accountName.trim() : '';
+  const accountName = accountNameRaw && !looksLikeAccountId(accountNameRaw) && !hidesInternal(accountNameRaw) ? accountNameRaw : '';
+  const assetA = parseAssetLeg(details.asset_a ?? details.assetA);
+  const assetB = parseAssetLeg(details.asset_b ?? details.assetB);
+  const createFeeBts = feeBts
+    ?? firstFeeBts(details, ['create_price', 'createPrice', 'factory_fee_total', 'factoryFeeTotal'], true)
+    ?? firstFeeBts(details, ['create_fee_bts', 'fee_bts', 'fee'], false);
+  const transferFeeBts = parseUserTransferFeeBts(details);
+  const totalPayBts = parseTotalPayBts(details, createFeeBts, transferFeeBts);
+  const sharePrecision = Number(details.share_precision ?? details.sharePrecision);
+  const shareAmount = parseMinUnits(details.share_amount ?? details.shareAmount);
+  const shareAmountText = shareAmount != null && Number.isInteger(sharePrecision) && sharePrecision >= 0
+    ? formatAmount(shareAmount, sharePrecision)
+    : '';
+  const feeItems = factoryFeeItems(details.factory_fees ?? details.factoryFees, details.service_fee ?? details.serviceFee);
+  return {
+    accountName,
+    assetA,
+    assetB,
+    amountAText: formatLeg(assetA),
+    amountBText: formatLeg(assetB),
+    initialPriceText: initialPriceText(assetA, assetB),
+    feeTierLabel: feeTierLabel(details.fee_tier ?? details.feeTier),
+    withdrawalFeeText: withdrawalFeeText(details.withdrawal_fee_percent ?? details.withdrawalFeePercent ?? 0),
+    createFeeBts,
+    transferFeeBts,
+    totalPayBts,
+    shareAmountText,
+    shareLabel: '流动池份额',
+    feeItems,
+  };
+}
+
+function summaryRows(summary: LpCreateSummary): LpDetailRow[] {
+  const rows: LpDetailRow[] = [];
+  const push = (label: string, value: string) => { if (value) rows.push({ label, value }); };
+  push('建池账户', summary.accountName);
+  push('注入资产 A', summary.amountAText);
+  push('注入资产 B', summary.amountBText);
+  push('初始价格', summary.initialPriceText);
+  push('费率档位', summary.feeTierLabel);
+  push('撤资费', summary.withdrawalFeeText);
+  if (summary.createFeeBts) push('建池费', `${formatLpFeeBts(summary.createFeeBts)} BTS`);
+  if (summary.transferFeeBts) push('转账手续费', `${formatLpFeeBts(summary.transferFeeBts)} BTS`);
+  if (summary.totalPayBts) push('需准备 BTS 合计', `${formatLpFeeBts(summary.totalPayBts)} BTS`);
+  if (summary.shareAmountText) push('将获得', `${summary.shareAmountText} ${summary.shareLabel}`);
+  return rows;
+}
+
 export function parseLpConfig(raw: unknown): LpConfig {
   const o = asRecord(raw);
   if (!o) throw unavailable();
+  if (o.available === false) throw unavailable();
   const tierSrc = o.fee_tiers ?? o.feeTiers ?? o.tiers ?? o.fees;
   if (!Array.isArray(tierSrc) || !tierSrc.length) throw unavailable();
   const feeTiers = tierSrc.map(parseTier).filter((x): x is LpFeeTier => !!x);
   if (!feeTiers.length) throw unavailable();
   const prices = parsePrices(o.prices ?? o.asset_prices ?? o.assetPrices);
-  const createFeeBts = parseBtsAmount(
-    o.create_fee_bts ?? o.createFeeBts ?? o.estimated_fee_bts ?? o.estimatedFeeBts
-    ?? o.estimated_create_fee_bts ?? o.create_fee ?? o.fee_bts ?? o.fee_estimate ?? o.feeEstimate,
-  );
+  const createFeeBts = firstFeeBts(o, ['create_price', 'createPrice', 'factory_fee_total', 'factoryFeeTotal'], true)
+    ?? firstFeeBts(o, [
+      'create_fee_bts', 'createFeeBts', 'estimated_fee_bts', 'estimatedFeeBts',
+      'estimated_create_fee_bts', 'create_fee', 'fee_bts', 'fee_estimate', 'feeEstimate',
+    ], false);
   return { feeTiers, prices, createFeeBts };
 }
 
@@ -241,13 +507,30 @@ export function parseLpPrepare(raw: unknown): LpPrepareResult {
     throw biError('建池服务没有返回可签名的交易', 'The pool service did not return a signable transaction');
   }
   const details = asRecord(o.details ?? o.summary ?? o.preview) ?? {};
-  const feeBts = parseBtsAmount(
-    o.create_fee_bts ?? o.fee_bts ?? o.actual_fee_bts ?? o.actualFeeBts ?? o.fee
-    ?? details.create_fee_bts ?? details.fee_bts ?? details.actual_fee_bts ?? details.fee ?? details.total_fee ?? details.totalFee,
-  );
-  const feeItems = parseFeeItems(details.items ?? details.fees ?? details.breakdown ?? details.fee_items ?? o.items ?? o.fees ?? o.breakdown);
-  const detailRows = parseDetailRows(details.lines ?? details.rows ?? details.summary_lines ?? details.fields ?? details);
-  return { transaction: tx, details, feeBts, feeItems, detailRows };
+  const feeBts = firstFeeBts(details, ['create_price', 'createPrice', 'factory_fee_total', 'factoryFeeTotal'], true)
+    ?? firstFeeBts(o, ['create_price', 'createPrice', 'factory_fee_total', 'factoryFeeTotal'], true)
+    ?? firstFeeBts(details, ['create_fee_bts', 'fee_bts', 'actual_fee_bts', 'actualFeeBts', 'fee', 'total_fee', 'totalFee'], false)
+    ?? firstFeeBts(o, ['create_fee_bts', 'fee_bts', 'actual_fee_bts', 'actualFeeBts', 'fee'], false);
+  const summary = parseLpCreateSummary(details, feeBts);
+  const feeItems = summary.feeItems.length
+    ? summary.feeItems
+    : parseLegacyFeeItems(details.items ?? details.fees ?? details.breakdown ?? details.fee_items ?? o.items ?? o.fees ?? o.breakdown);
+  const detailRows = summaryRows(summary);
+  return { transaction: tx, details, feeBts: feeBts ?? summary.createFeeBts, feeItems, detailRows, summary };
+}
+
+function parseLegacyFeeItems(raw: unknown): LpFeeItem[] {
+  if (Array.isArray(raw)) {
+    return raw.flatMap((row) => {
+      const o = asRecord(row);
+      if (!o) return [];
+      const label = String(o.label ?? o.name ?? o.title ?? o.item ?? o.op ?? '').trim();
+      const amountBts = parseBtsAmount(o.amount_bts ?? o.amountBts ?? o.bts ?? o.fee_bts ?? o.fee ?? o.amount);
+      if (!label || !amountBts || hidesInternal(label)) return [];
+      return [{ label, amountBts }];
+    });
+  }
+  return [];
 }
 
 export function parseLpSubmit(raw: unknown): string {
@@ -259,11 +542,51 @@ export function parseLpSubmit(raw: unknown): string {
   return id.toLowerCase();
 }
 
+function timeoutFor(path: string): number {
+  if (path === '/api/lp/prepare') return LP_PREPARE_TIMEOUT_MS;
+  if (path === '/api/lp/submit') return LP_SUBMIT_TIMEOUT_MS;
+  return LP_CONFIG_TIMEOUT_MS;
+}
+
+function isAbortError(e: unknown): boolean {
+  return !!e && typeof e === 'object' && ((e as { name?: string }).name === 'AbortError' || /aborted|timeout|timed out/i.test(String((e as Error).message ?? '')));
+}
+
+export function mapLpHttpError(path: string, status: number, data: unknown): LpError {
+  const rec = asRecord(data);
+  const code = rec && typeof rec.code === 'string' ? rec.code.trim() : '';
+  const server = rec && typeof rec.error === 'string' ? rec.error.trim() : '';
+  if (code === 'broadcast_rejected') {
+    const text = server || CODE_MESSAGES.broadcast_rejected!.zh;
+    return lpError(text, text, 'client', { status, code });
+  }
+  const mapped = code ? CODE_MESSAGES[code] : undefined;
+  if (mapped) return lpError(mapped.zh, mapped.en, mapped.kind, { status, code });
+  if (duplicatePoolPayload(data) || code === 'verified_pool_exists') {
+    return duplicatePool(status, 'verified_pool_exists');
+  }
+  if (lpChangedPayload(data, status)) {
+    const changed = code || (status === 409 ? 'object_id_changed' : '');
+    return lpError(LP_CHANGED_ZH, LP_CHANGED_EN, 'changed', { status, code: changed || undefined });
+  }
+  if (lpExpiredPayload(data)) {
+    return lpError(LP_EXPIRED_ZH, LP_EXPIRED_EN, 'expired', { status, code: 'tx_expired' });
+  }
+  if (status === 503) return unavailable(status);
+  if (status >= 400 && status < 500 && server) {
+    return lpError(server, server, 'client', { status, code: code || undefined });
+  }
+  if (server && /[\u4e00-\u9fff]/.test(server)) {
+    return lpError(server, server, status >= 500 ? 'unavailable' : 'client', { status, code: code || undefined });
+  }
+  return unavailable(status);
+}
+
 async function lpRequest(path: string, init: { method: 'GET' | 'POST'; body?: unknown }, fetchImpl?: FetchLike): Promise<unknown> {
   const fetchFn = fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
   if (!fetchFn) throw unavailable();
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), LP_TIMEOUT_MS) : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutFor(path)) : null;
   try {
     const res = await fetchFn(`${LP_API_ORIGIN}${path}`, {
       method: init.method,
@@ -272,12 +595,16 @@ async function lpRequest(path: string, init: { method: 'GET' | 'POST'; body?: un
       signal: ctrl?.signal,
     });
     const data = await res.json().catch(() => ({}));
-    if (path === '/api/lp/prepare' && duplicatePoolPayload(data)) throw duplicatePool();
-    if (!res.ok) throw unavailable();
-    if (path === '/api/lp/prepare' && duplicatePoolPayload(data) && !asRecord(data)?.transaction) throw duplicatePool();
+    if (path === '/api/lp/prepare' && duplicatePoolPayload(data) && !asRecord(data)?.transaction) throw duplicatePool(res.status, 'verified_pool_exists');
+    if (!res.ok) throw mapLpHttpError(path, res.status, data);
+    if (path === '/api/lp/prepare' && duplicatePoolPayload(data) && !asRecord(data)?.transaction) throw duplicatePool(res.status);
     return data;
   } catch (e) {
-    if (e && typeof e === 'object' && 'en' in e) throw e;
+    if (isLpError(e) || (e && typeof e === 'object' && 'en' in e)) throw e;
+    if (isAbortError(e)) {
+      if (path === '/api/lp/submit') return Promise.reject(lpError(LP_SUBMIT_MAYBE_ZH, LP_SUBMIT_MAYBE_EN, 'submit_timeout'));
+      throw unavailable();
+    }
     throw unavailable();
   } finally {
     if (timer) clearTimeout(timer);

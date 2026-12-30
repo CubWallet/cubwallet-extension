@@ -24,7 +24,7 @@ const PAGE_SIZE = 20;
 export function PoolsPage({ route }: { route: Route }) {
   const t = useT();
   const tab: Tab = route.page === 'pools' ? (route.tab ?? 'all') : 'all';
-  if (route.page === 'pool') return <PoolDetail left={route.left} right={route.right} fee={route.fee} index={route.index} />;
+  if (route.page === 'pool') return <PoolDetail left={route.left} right={route.right} fee={route.fee} index={route.index} created={route.created} />;
   return (
     <div className="page pools-page" data-testid="pools-page">
       <div className="page-head pool-page-head">
@@ -238,6 +238,9 @@ function MyPositions() {
   const [rows, setRows] = useState<Array<PoolView & { shares: bigint }>>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [justCreated, setJustCreated] = useState(() => {
+    try { return sessionStorage.getItem('lp-just-created') === '1'; } catch { return false; }
+  });
 
   useEffect(() => {
     if (!w.account) {
@@ -251,6 +254,30 @@ function MyPositions() {
     // `t` is recreated every render; listing it here would retrigger this effect forever.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [w.account, w.balances]);
+
+  useEffect(() => {
+    if (!justCreated) return;
+    m.refresh();
+    void w.refresh();
+    const started = Date.now();
+    const timer = setInterval(() => {
+      m.refresh();
+      void w.refresh();
+      if (Date.now() - started > 45_000) {
+        clearInterval(timer);
+        try { sessionStorage.removeItem('lp-just-created'); } catch { /* ignore */ }
+        setJustCreated(false);
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [justCreated]);
+
+  useEffect(() => {
+    if (justCreated && rows.length) {
+      try { sessionStorage.removeItem('lp-just-created'); } catch { /* ignore */ }
+      setJustCreated(false);
+    }
+  }, [justCreated, rows.length]);
 
   if (!w.account) {
     return (
@@ -278,7 +305,8 @@ function MyPositions() {
       <Panel testid="pool-positions">
         {err ? <div className="err-box small">{err}</div> : null}
         {busy && !rows.length ? <p className="muted">{t('正在读取仓位…', 'Loading positions…')}</p> : null}
-        {!busy && !rows.length ? <div className="empty-state"><p>{t('当前账户还没有流动池仓位。', 'This account has no pool positions yet.')}</p><a className="btn" href="#/pools">{t('查看全部池子', 'Browse pools')}</a></div> : null}
+        {!busy && !rows.length && justCreated ? <div className="empty-state" data-testid="pool-positions-syncing"><p>{t('刚创建，数据同步中', 'Just created. Data is syncing.')}</p></div> : null}
+        {!busy && !rows.length && !justCreated ? <div className="empty-state"><p>{t('当前账户还没有流动池仓位。', 'This account has no pool positions yet.')}</p><a className="btn" href="#/pools">{t('查看全部池子', 'Browse pools')}</a></div> : null}
         {rows.length ? (
           <div className="pool-pos-list" data-testid="pool-positions-list">
             {rows.map((r) => {

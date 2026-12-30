@@ -1,15 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAmount, parseAmount, plainAmount } from '../../../../src/lib/amount';
 import { useLang, useT } from '../lib/i18n';
 import { useMarket, wlById, type ChainAsset } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import {
-  fetchLpConfig, formatLpFeeBts, lpUnavailableMessage, prepareLpCreate, submitLpCreate,
-  duplicatePoolPayload,
+  fetchLpConfig, formatLpFeeBts, isLpError, lpUnavailableMessage, prepareLpCreate, submitLpCreate,
+  duplicatePoolPayload, LP_CHANGED_ZH, LP_DUPLICATE_SUBMIT_ZH, LP_EXPIRED_ZH, LP_PRICE_CHANGED_ZH, LP_SUBMIT_MAYBE_ZH,
   type LpConfig, type LpPrepareResult,
 } from '../lib/lp-api';
 import { formatTradeError } from '../lib/errors';
 import { hydratePools, loadPoolsForPair } from '../lib/pool-chain';
+import { poolHref } from '../lib/pool-display';
 import {
   otherFeeHint, otherFeeTiers, poolDepositHref, primaryPool,
   unverifiedPoolsForPairFee, verifiedPoolsForPairFee,
@@ -62,6 +63,10 @@ function PoolAssetBox({
   );
 }
 
+function markJustCreated(): void {
+  try { sessionStorage.setItem('lp-just-created', '1'); } catch { /* ignore */ }
+}
+
 export function PoolCreate() {
   const t = useT();
   const { lang } = useLang();
@@ -77,11 +82,13 @@ export function PoolCreate() {
   const [amountB, setAmountB] = useState('');
   const [picker, setPicker] = useState<'A' | 'B' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<'idle' | 'prepare' | 'sign' | 'submit'>('idle');
   const [err, setErr] = useState('');
   const [prepared, setPrepared] = useState<LpPrepareResult | null>(null);
   const [pairPools, setPairPools] = useState<PoolView[]>([]);
   const [checking, setChecking] = useState(false);
   const [prepareExists, setPrepareExists] = useState(false);
+  const lock = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -90,7 +97,13 @@ export function PoolCreate() {
       setCfg(c);
       setDown(false);
       setTier((cur) => cur || c.feeTiers[0]?.id || '');
-    }, () => { if (alive) { setCfg(null); setDown(true); } });
+    }, (e) => {
+      if (!alive) return;
+      setCfg(null);
+      setDown(true);
+      const msg = formatTradeError(e, t);
+      setErr(/建池服务暂不可用|Pool creation is unavailable/i.test(msg) ? lpUnavailableMessage(t) : msg);
+    });
     return () => { alive = false; };
   }, []);
 
@@ -156,70 +169,135 @@ export function PoolCreate() {
 
   const fail = (e: unknown) => {
     const raw = `${formatTradeError(e, t)} ${String((e as Error).message ?? '')}`;
-    if (duplicatePoolPayload(e) || duplicatePoolPayload(raw) || /该流动池已存在|This liquidity pool already exists/.test(raw)) {
+    if ((isLpError(e) && e.kind === 'exists') || duplicatePoolPayload(e) || duplicatePoolPayload(raw) || /该流动池已存在|This liquidity pool already exists/.test(raw)) {
       setPrepareExists(true);
       setErr(t('该流动池已存在', 'This liquidity pool already exists'));
+      return;
+    }
+    if (isLpError(e) && e.kind === 'submit_timeout') {
+      setErr(t(LP_SUBMIT_MAYBE_ZH, 'The transaction may have been submitted. Check My positions later.'));
+      m.refresh();
+      void w.refresh();
+      return;
+    }
+    if (isLpError(e) && e.kind === 'duplicate') {
+      setErr(t(LP_DUPLICATE_SUBMIT_ZH, 'This transaction was already submitted. Check My positions later.'));
+      m.refresh();
+      void w.refresh();
+      return;
+    }
+    if (isLpError(e) && e.kind !== 'unavailable') {
+      setErr(t(e.message, e.en));
       return;
     }
     const msg = formatTradeError(e, t);
     setErr(/建池服务暂不可用|Pool creation is unavailable/i.test(msg + String((e as Error).message ?? '')) ? lpUnavailableMessage(t) : msg);
   };
 
+  const requestPrepare = async () => {
+    if (!w.account || !assetA || !assetB || !cfg) throw new Error(t('请先连接钱包并填写建池信息', 'Connect a wallet and fill in the pool details first'));
+    if (assetA.id === assetB.id) throw new Error(t('请选择两种不同的资产', 'Choose two different assets'));
+    const rawA = parseAmount(amountA, assetA.precision);
+    const rawB = parseAmount(amountB, assetB.precision);
+    return prepareLpCreate({
+      account: w.account.name,
+      asset_a: assetA.id,
+      asset_b: assetB.id,
+      amount_a: rawA.toString(),
+      amount_b: rawB.toString(),
+      fee_tier: tier,
+    });
+  };
+
+  const regenerate = async (message: string) => {
+    setErr(message);
+    setPhase('prepare');
+    const next = await requestPrepare();
+    setPrepared(next);
+  };
+
   const prepare = async () => {
-    if (!w.account || !assetA || !assetB || !cfg || exists) return;
+    if (!w.account || !assetA || !assetB || !cfg || exists || lock.current) return;
+    lock.current = true;
     setErr('');
     setBusy(true);
+    setPhase('prepare');
     setPrepared(null);
     try {
-      if (assetA.id === assetB.id) throw new Error(t('请选择两种不同的资产', 'Choose two different assets'));
-      const rawA = parseAmount(amountA, assetA.precision);
-      const rawB = parseAmount(amountB, assetB.precision);
-      const next = await prepareLpCreate({
-        account: w.account.name,
-        asset_a: assetA.id,
-        asset_b: assetB.id,
-        amount_a: rawA.toString(),
-        amount_b: rawB.toString(),
-        fee_tier: tier,
-      });
+      const next = await requestPrepare();
       setPrepared(next);
     } catch (e) {
       fail(e);
-    } finally { setBusy(false); }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+      setPhase('idle');
+    }
   };
 
   const confirm = async () => {
-    if (!prepared || exists) return;
+    if (!prepared || exists || lock.current) return;
+    lock.current = true;
     setErr('');
     setBusy(true);
+    setPhase('sign');
     try {
       const signed = await w.signActive(prepared.transaction);
       if (signed.broadcasted) throw new Error(t('钱包不应广播这笔建池交易', 'The wallet must not broadcast this pool transaction'));
       const tx = (signed.signed_transaction ?? signed.signed) as { signatures?: string[] } | undefined;
       const signatures = signed.addedSignatures?.length ? [...(tx?.signatures ?? signed.addedSignatures)] : (tx?.signatures ?? []);
       if (!signatures.length) throw new Error(t('钱包没有返回签名', 'The wallet did not return a signature'));
+      setPhase('submit');
       await submitLpCreate({ transaction: tx ?? prepared.transaction, signatures });
       toast({ kind: 'ok', text: t('流动池已创建。', 'Pool created.'), link: undefined });
+      markJustCreated();
       m.refresh();
       void w.refresh();
-      location.hash = '#/pools';
+      if (assetA && assetB && selectedTier) {
+        location.hash = `${poolHref(assetA, assetB, selectedTier.takerFeePercent)}&created=1`;
+      } else {
+        location.hash = '#/pools/positions';
+      }
     } catch (e) {
+      if (isLpError(e) && (e.kind === 'changed' || e.kind === 'expired' || e.kind === 'reprepare')) {
+        try {
+          const message = e.kind === 'expired'
+            ? t(LP_EXPIRED_ZH, 'The transaction expired. A new one was generated; please confirm again.')
+            : e.kind === 'reprepare'
+              ? t(LP_PRICE_CHANGED_ZH, 'The pool creation fee changed. A new transaction was generated; please confirm again.')
+              : t(LP_CHANGED_ZH, 'Someone created a pool first. A new transaction was generated; please confirm again.');
+          await regenerate(message);
+        } catch (again) {
+          fail(again);
+        }
+        return;
+      }
       fail(e);
-    } finally { setBusy(false); }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+      setPhase('idle');
+    }
   };
 
   if (down) {
     return (
       <div className="panel empty-state" data-testid="pool-create-unavailable">
-        <p>{lpUnavailableMessage(t)}</p>
+        <p>{err || lpUnavailableMessage(t)}</p>
       </div>
     );
   }
   if (!cfg) return <p className="muted" data-testid="pool-create-loading">{t('正在读取建池档位…', 'Loading pool fee tiers…')}</p>;
 
   const estimate = cfg.createFeeBts ? formatLpFeeBts(cfg.createFeeBts) : null;
-  const actualFee = prepared?.feeBts ? formatLpFeeBts(prepared.feeBts) : null;
+  const summary = prepared?.summary ?? null;
+  const actualFee = (summary?.createFeeBts ?? prepared?.feeBts) ? formatLpFeeBts((summary?.createFeeBts ?? prepared?.feeBts)!) : null;
   const locale = lang === 'en' ? 'en' : 'zh';
+  const submitLabel = busy
+    ? (phase === 'submit' ? t('正在提交交易…', 'Submitting transaction…')
+      : phase === 'sign' ? t('请在钱包中确认…', 'Confirm in wallet…')
+        : t('正在生成交易…', 'Generating transaction…'))
+    : (prepared ? t('确认创建', 'Confirm and create') : t('创建池子', 'Create pool'));
   return (
     <div className="swap-card pool-create-card" data-testid="pool-create">
       <div className="swap-card-head"><h1>{t('创建池子', 'Create pool')}</h1></div>
@@ -281,25 +359,30 @@ export function PoolCreate() {
           ))}
         </div>
       ) : null}
-      {prepared ? (
+      {busy && phase === 'prepare' ? <p className="muted small" data-testid="pool-create-preparing">{t('正在生成交易…', 'Generating transaction…')}</p> : null}
+      {prepared && summary ? (
         <div className="pool-create-details" data-testid="pool-create-details">
-          {actualFee ? <p data-testid="pool-create-actual-fee">{t(`实际建池费 ${actualFee} BTS`, `Actual pool creation fee: ${actualFee} BTS`)}</p> : null}
-          {prepared.feeItems.length ? (
-            <ul data-testid="pool-create-fee-items">
-              {prepared.feeItems.map((item) => (
-                <li key={`${item.label}-${item.amountBts}`}>{item.label} · {formatLpFeeBts(item.amountBts)} BTS</li>
-              ))}
-            </ul>
-          ) : null}
-          {prepared.detailRows.length ? (
-            <ul data-testid="pool-create-detail-rows">
-              {prepared.detailRows.map((row) => (
-                <li key={`${row.label}-${row.value}`}>{row.label} · {row.value}</li>
-              ))}
-            </ul>
-          ) : null}
-          {!actualFee && !prepared.feeItems.length && !prepared.detailRows.length ? (
-            <p className="muted small">{t('建池费按链上实际手续费收取', 'The pool creation fee is charged at the actual on-chain fee.')}</p>
+          <dl className="kv small pool-create-summary" data-testid="pool-create-summary">
+            {summary.accountName ? <><dt>{t('建池账户', 'Account')}</dt><dd data-testid="pool-create-account">{summary.accountName}</dd></> : null}
+            {summary.amountAText ? <><dt>{t('注入资产 A', 'Asset A amount')}</dt><dd>{summary.amountAText}</dd></> : null}
+            {summary.amountBText ? <><dt>{t('注入资产 B', 'Asset B amount')}</dt><dd>{summary.amountBText}</dd></> : null}
+            {summary.initialPriceText ? <><dt>{t('初始价格', 'Initial price')}</dt><dd data-testid="pool-create-price">{summary.initialPriceText}</dd></> : null}
+            {summary.feeTierLabel ? <><dt>{t('费率档位', 'Fee tier')}</dt><dd>{summary.feeTierLabel}</dd></> : null}
+            <><dt>{t('撤资费', 'Withdrawal fee')}</dt><dd>{summary.withdrawalFeeText}</dd></>
+            {actualFee ? <><dt>{t('建池费', 'Creation fee')}</dt><dd data-testid="pool-create-actual-fee">{actualFee} BTS</dd></> : null}
+            {summary.transferFeeBts ? <><dt>{t('转账手续费', 'Transfer fee')}</dt><dd>{formatLpFeeBts(summary.transferFeeBts)} BTS</dd></> : null}
+            {summary.totalPayBts ? <><dt>{t('需准备 BTS 合计', 'BTS to prepare')}</dt><dd data-testid="pool-create-total">{formatLpFeeBts(summary.totalPayBts)} BTS</dd></> : null}
+            {summary.shareAmountText ? <><dt>{t('将获得', 'You will receive')}</dt><dd data-testid="pool-create-shares">{summary.shareAmountText} {t('流动池份额', 'pool shares')}</dd></> : null}
+          </dl>
+          {summary.feeItems.length ? (
+            <details className="pool-create-fee-breakdown" data-testid="pool-create-fee-items">
+              <summary>{t('建池费明细', 'Creation fee breakdown')}</summary>
+              <ul>
+                {summary.feeItems.map((item) => (
+                  <li key={`${item.label}-${item.amountBts}`}>{item.label} · {formatLpFeeBts(item.amountBts)} BTS</li>
+                ))}
+              </ul>
+            </details>
           ) : null}
         </div>
       ) : (
@@ -311,6 +394,7 @@ export function PoolCreate() {
       )}
       {err && err !== t('该流动池已存在', 'This liquidity pool already exists') ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
       {exists && err ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
+      {isMaybeSubmitted(err) ? <p className="muted small"><a href="#/pools/positions">{t('去我的仓位查看', 'Open My positions')}</a></p> : null}
       {!w.account ? <ConnectButton big /> : (
         <button
           type="button"
@@ -319,9 +403,7 @@ export function PoolCreate() {
           onClick={() => void (prepared ? confirm() : prepare())}
           data-testid="pool-create-submit"
         >
-          {busy
-            ? (prepared ? t('请在钱包中确认…', 'Confirm in wallet…') : t('正在准备交易…', 'Preparing transaction…'))
-            : (prepared ? t('确认创建', 'Confirm and create') : t('创建池子', 'Create pool'))}
+          {submitLabel}
         </button>
       )}
       {picker ? (
@@ -342,4 +424,9 @@ export function PoolCreate() {
       ) : null}
     </div>
   );
+}
+
+function isMaybeSubmitted(err: string): boolean {
+  return err.includes('交易可能已提交') || err.includes('may have been submitted')
+    || err.includes('这笔交易已经提交') || err.includes('already submitted');
 }

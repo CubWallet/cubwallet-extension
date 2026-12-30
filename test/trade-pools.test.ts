@@ -82,8 +82,9 @@ describe('trade pool create client', () => {
     expect(cfg.createFeeBts).toBeNull();
   });
 
-  it('treats a missing config as unavailable', async () => {
-    await expect(fetchLpConfig(async () => ({ ok: false, status: 404, json: async () => ({ error: '接口不存在' }) }))).rejects.toThrow('建池服务暂不可用');
+  it('shows the service error for a 4xx config response and unavailable for 503', async () => {
+    await expect(fetchLpConfig(async () => ({ ok: false, status: 404, json: async () => ({ error: '接口不存在' }) }))).rejects.toThrow('接口不存在');
+    await expect(fetchLpConfig(async () => ({ ok: false, status: 503, json: async () => ({ error: '维护中' }) }))).rejects.toThrow('建池服务暂不可用');
   });
 
   it('posts prepare and submit bodies and keeps the unsigned transaction', async () => {
@@ -117,7 +118,8 @@ describe('trade pool create client', () => {
       { label: '创建份额资产', amountBts: '12.5' },
       { label: '创建流动池', amountBts: '1491.2' },
     ]);
-    expect(prepared.detailRows).toEqual([{ label: 'pair', value: 'BTS / CNY' }]);
+    expect(prepared.detailRows.some((row) => row.label === 'pair')).toBe(false);
+    expect(prepared.detailRows.some((row) => /LPTOKEN|1\.(2|3|19)\./.test(row.label + row.value))).toBe(false);
     expect(JSON.parse(seen[0]!.body!)).toEqual({
       account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20',
     });
@@ -148,7 +150,12 @@ describe('trade pool UI and wallet method', () => {
     expect(DEFAULT_WITHDRAWAL_FEE_TEXT).toBe('0');
     const createPage = read('apps/trade/src/pages/PoolCreate.tsx');
     expect(createPage).toContain('建池费约 ${estimate} BTS，按链上实际手续费收取');
-    expect(createPage).toContain('实际建池费');
+    expect(createPage).toContain('建池费');
+    expect(createPage).toContain('需准备 BTS 合计');
+    expect(createPage).toContain('流动池份额');
+    expect(createPage).not.toContain('details.summary');
+    expect(createPage).not.toContain('合计支付');
+    expect(createPage).toContain('正在生成交易');
     expect(createPage).toContain('formatLpFeeBts');
     expect(createPage).toContain('account: w.account.name');
     expect(createPage).toContain('signed.broadcasted');
