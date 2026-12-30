@@ -183,6 +183,16 @@ describe('trade pool UI and wallet method', () => {
     expect(createPage).toContain('建池后永远不能修改');
     expect(createPage).toContain('pool-create-withdrawal-high');
     expect(createPage).toContain('useState(false)');
+    expect(createPage).toContain('高级设置');
+    expect(createPage).toContain('pool-create-advanced');
+    expect(createPage).toContain('advancedOpen');
+    expect(createPage).toContain('正在加载…');
+    expect(createPage).toContain('pool-create-fee-loading');
+    expect(createPage).toContain('initialLpConfig');
+    expect(createPage).not.toContain('正在读取建池档位');
+    expect(createPage).not.toContain('if (!cfg) return');
+    expect(read('apps/trade/src/pages/Pools.tsx')).toContain('pool-list-skeleton');
+    expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('pool-detail-skeleton');
     expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('本池撤资费');
     expect(read('apps/trade/src/pages/PoolDetail.tsx')).toContain('实际到手');
     expect(read('apps/trade/src/pages/PoolDetail.tsx')).not.toContain('撤资费不为 0');
@@ -196,9 +206,25 @@ describe('trade pool UI and wallet method', () => {
     expect(read('apps/trade/src/lib/lp-api.ts')).toContain('建池服务暂不可用');
     expect(read('apps/trade/src/lib/lp-api.ts')).not.toContain('LP_CREATE_FEE_BTS');
     expect(read('apps/trade/index.html')).toContain('https://p2p.bitface.date');
-    const unavailable = createPage.slice(createPage.indexOf('pool-create-unavailable'), createPage.indexOf('pool-create-loading'));
-    expect(unavailable).toContain('lpUnavailableMessage');
-    expect(unavailable).not.toContain('BTS');
+    expect(createPage).toContain('pool-create-unavailable');
+    expect(createPage).toContain('lpUnavailableMessage');
+    expect(createPage).toContain('data-testid="pool-create"');
+    expect(createPage).toContain('boxTestid="pool-create-box-a"');
+    expect(createPage).toContain('data-testid="pool-create-tier"');
+  });
+
+  it('renders the create form before config returns and keeps the withdrawal fee off by default', () => {
+    const createPage = read('apps/trade/src/pages/PoolCreate.tsx');
+    expect(createPage).toContain('useState<LpConfig>(boot)');
+    expect(createPage).toContain('const [cfgReady, setCfgReady] = useState(false)');
+    expect(createPage).toContain('const [advancedOpen, setAdvancedOpen] = useState(false)');
+    expect(createPage).toContain('const [withdrawalOn, setWithdrawalOn] = useState(false)');
+    expect(createPage).toContain('boxTestid="pool-create-box-a"');
+    expect(createPage).toContain('data-testid="pool-create-tier"');
+    expect(createPage).toContain("t('正在加载…', 'Loading…')");
+    expect(createPage.indexOf('boxTestid="pool-create-box-a"')).toBeLessThan(createPage.indexOf('pool-create-advanced'));
+    expect(read('apps/trade/src/lib/lp-api.ts')).toContain("label: '0.1%'");
+    expect(read('apps/trade/src/lib/lp-api.ts')).toContain('FALLBACK_FEE_TIERS');
   });
 
   it('does not render share symbols or object ids in pool pages', () => {

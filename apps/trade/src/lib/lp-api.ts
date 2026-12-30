@@ -57,6 +57,67 @@ export const HIGH_WITHDRAWAL_FEE_UNITS = 100;
 export const LP_WITHDRAWAL_UNSUPPORTED_ZH = '建池服务暂不支持撤资费';
 export const LP_WITHDRAWAL_UNSUPPORTED_EN = 'Pool creation does not support a withdrawal fee yet';
 
+/** Matches the live `/api/lp/config` fee tiers: 0.1%, 0.3%, 1%. */
+export const FALLBACK_FEE_TIERS: LpFeeTier[] = [
+  { id: '10', takerFeePercent: 10, label: '0.1%' },
+  { id: '30', takerFeePercent: 30, label: '0.3%' },
+  { id: '100', takerFeePercent: 100, label: '1%' },
+];
+
+export const LP_CONFIG_CACHE_KEY = 'bts-trade-lp-config';
+export const LP_CONFIG_CACHE_TTL_MS = 10 * 60_000;
+
+let memoryLpConfig: { at: number; cfg: LpConfig } | null = null;
+
+export function fallbackLpConfig(): LpConfig {
+  return {
+    feeTiers: FALLBACK_FEE_TIERS,
+    prices: {},
+    createFeeBts: null,
+    withdrawalFeeTiers: DEFAULT_WITHDRAWAL_FEE_SHORTCUTS,
+    withdrawalFeeMax: DEFAULT_WITHDRAWAL_FEE_MAX,
+    withdrawalFeeSupported: true,
+  };
+}
+
+function readStoredLpConfig(now: number): LpConfig | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LP_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: unknown; cfg?: LpConfig };
+    if (typeof parsed?.at !== 'number' || now - parsed.at >= LP_CONFIG_CACHE_TTL_MS) return null;
+    if (!parsed.cfg?.feeTiers?.length) return null;
+    memoryLpConfig = { at: parsed.at, cfg: parsed.cfg };
+    return parsed.cfg;
+  } catch {
+    return null;
+  }
+}
+
+export function readCachedLpConfig(now = Date.now()): LpConfig | null {
+  if (memoryLpConfig && now - memoryLpConfig.at < LP_CONFIG_CACHE_TTL_MS) return memoryLpConfig.cfg;
+  return readStoredLpConfig(now);
+}
+
+export function writeCachedLpConfig(cfg: LpConfig, now = Date.now()): void {
+  memoryLpConfig = { at: now, cfg };
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(LP_CONFIG_CACHE_KEY, JSON.stringify({ at: now, cfg }));
+  } catch { /* ignore quota / private mode */ }
+}
+
+export function initialLpConfig(): LpConfig {
+  return readCachedLpConfig() ?? fallbackLpConfig();
+}
+
+export function clearLpConfigCache(): void {
+  memoryLpConfig = null;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(LP_CONFIG_CACHE_KEY);
+  } catch { /* ignore */ }
+}
+
 export interface LpConfig {
   feeTiers: LpFeeTier[];
   prices: Record<string, number>;
@@ -765,7 +826,9 @@ async function lpRequest(path: string, init: { method: 'GET' | 'POST'; body?: un
 }
 
 export async function fetchLpConfig(fetchImpl?: FetchLike): Promise<LpConfig> {
-  return parseLpConfig(await lpRequest('/api/lp/config', { method: 'GET' }, fetchImpl));
+  const cfg = parseLpConfig(await lpRequest('/api/lp/config', { method: 'GET' }, fetchImpl));
+  writeCachedLpConfig(cfg);
+  return cfg;
 }
 
 export async function prepareLpCreate(body: LpPrepareRequest, fetchImpl?: FetchLike): Promise<LpPrepareResult> {

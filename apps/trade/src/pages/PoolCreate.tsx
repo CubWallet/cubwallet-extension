@@ -4,7 +4,7 @@ import { useLang, useT } from '../lib/i18n';
 import { useMarket, wlById, type ChainAsset } from '../lib/data';
 import { useWallet } from '../lib/wallet-ctx';
 import {
-  fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, isHighWithdrawalFee, isLpError, lpUnavailableMessage,
+  fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, initialLpConfig, isHighWithdrawalFee, isLpError, lpUnavailableMessage,
   parseCreateWithdrawalFee, prepareLpCreate, submitLpCreate, duplicatePoolPayload,
   DEFAULT_WITHDRAWAL_FEE_ON, LP_CHANGED_ZH, LP_DUPLICATE_SUBMIT_ZH, LP_EXPIRED_ZH, LP_PRICE_CHANGED_ZH,
   LP_SUBMIT_MAYBE_ZH, LP_WITHDRAWAL_UNSUPPORTED_EN, LP_WITHDRAWAL_UNSUPPORTED_ZH,
@@ -20,7 +20,7 @@ import {
 } from '../lib/pool-exist';
 import type { PoolView } from '../lib/pool-display';
 import { ConnectButton } from '../components/Header';
-import { Icon, TokenIcon, Verified, useToast } from '../components/ui';
+import { Icon, Skeleton, TokenIcon, Verified, useToast } from '../components/ui';
 import { TokenPicker } from '../components/TokenPicker';
 import { type PickerAsset } from '../lib/swap-picker';
 
@@ -76,11 +76,14 @@ export function PoolCreate() {
   const m = useMarket();
   const w = useWallet();
   const toast = useToast();
-  const [cfg, setCfg] = useState<LpConfig | null>(null);
+  const boot = useMemo(() => initialLpConfig(), []);
+  const [cfg, setCfg] = useState<LpConfig>(boot);
+  const [cfgReady, setCfgReady] = useState(false);
   const [down, setDown] = useState(false);
   const [assetA, setAssetA] = useState<ChainAsset | null>(null);
   const [assetB, setAssetB] = useState<ChainAsset | null>(null);
-  const [tier, setTier] = useState('');
+  const [tier, setTier] = useState(boot.feeTiers[0]?.id || '');
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [withdrawalOn, setWithdrawalOn] = useState(false);
   const [withdrawalText, setWithdrawalText] = useState(formatWithdrawalFeeInput(DEFAULT_WITHDRAWAL_FEE_ON));
   const [amountA, setAmountA] = useState('');
@@ -100,11 +103,13 @@ export function PoolCreate() {
     void fetchLpConfig().then((c) => {
       if (!alive) return;
       setCfg(c);
+      setCfgReady(true);
       setDown(false);
-      setTier((cur) => cur || c.feeTiers[0]?.id || '');
+      setErr('');
+      setTier((cur) => (c.feeTiers.some((x) => x.id === cur) ? cur : (c.feeTiers[0]?.id || '')));
     }, (e) => {
       if (!alive) return;
-      setCfg(null);
+      setCfgReady(false);
       setDown(true);
       const msg = formatTradeError(e, t);
       setErr(/建池服务暂不可用|Pool creation is unavailable/i.test(msg) ? lpUnavailableMessage(t) : msg);
@@ -121,9 +126,9 @@ export function PoolCreate() {
 
   useEffect(() => { setPrepared(null); setPrepareExists(false); }, [assetA?.id, assetB?.id, tier, amountA, amountB, withdrawalOn, withdrawalText]);
 
-  const selectedTier = cfg?.feeTiers.find((x) => x.id === tier) ?? null;
-  const withdrawalMax = cfg?.withdrawalFeeMax ?? 10_000;
-  const withdrawalSupported = !!cfg?.withdrawalFeeSupported;
+  const selectedTier = cfg.feeTiers.find((x) => x.id === tier) ?? null;
+  const withdrawalMax = cfg.withdrawalFeeMax ?? 10_000;
+  const withdrawalSupported = !!cfg.withdrawalFeeSupported;
   const withdrawalFee = !withdrawalOn || !withdrawalSupported ? 0 : (parseCreateWithdrawalFee(withdrawalText, withdrawalMax) ?? -1);
   const withdrawalInvalid = withdrawalOn && withdrawalSupported && withdrawalFee < 0;
   const withdrawalHigh = withdrawalFee > 0 && isHighWithdrawalFee(withdrawalFee);
@@ -165,7 +170,7 @@ export function PoolCreate() {
   const balB = assetB && w.account ? w.balanceOf(assetB.id) : null;
 
   const priceOf = (asset: ChainAsset | null) => {
-    if (!asset || !cfg) return null;
+    if (!asset) return null;
     return cfg.prices[asset.symbol] ?? cfg.prices[asset.id] ?? (asset.symbol === 'BTS' && m.btsUsd ? m.btsUsd : null);
   };
 
@@ -206,7 +211,7 @@ export function PoolCreate() {
   };
 
   const requestPrepare = async () => {
-    if (!w.account || !assetA || !assetB || !cfg) throw new Error(t('请先连接钱包并填写建池信息', 'Connect a wallet and fill in the pool details first'));
+    if (!w.account || !assetA || !assetB || !cfgReady) throw new Error(t('请先连接钱包并填写建池信息', 'Connect a wallet and fill in the pool details first'));
     if (assetA.id === assetB.id) throw new Error(t('请选择两种不同的资产', 'Choose two different assets'));
     if (withdrawalInvalid) throw new Error(t('撤资费须在 0.01% 到上限之间，最多两位小数', 'The withdrawal fee must be between 0.01% and the maximum, with at most two decimal places'));
     const rawA = parseAmount(amountA, assetA.precision);
@@ -230,7 +235,7 @@ export function PoolCreate() {
   };
 
   const prepare = async () => {
-    if (!w.account || !assetA || !assetB || !cfg || exists || lock.current) return;
+    if (!w.account || !assetA || !assetB || !cfgReady || down || exists || lock.current) return;
     lock.current = true;
     setErr('');
     setBusy(true);
@@ -293,24 +298,22 @@ export function PoolCreate() {
     }
   };
 
-  if (down) {
-    return (
-      <div className="panel empty-state" data-testid="pool-create-unavailable">
-        <p>{err || lpUnavailableMessage(t)}</p>
-      </div>
-    );
-  }
-  if (!cfg) return <p className="muted" data-testid="pool-create-loading">{t('正在读取建池档位…', 'Loading pool fee tiers…')}</p>;
-
-  const estimate = cfg.createFeeBts ? formatLpFeeBts(cfg.createFeeBts) : null;
+  const estimate = cfgReady && cfg.createFeeBts ? formatLpFeeBts(cfg.createFeeBts) : null;
   const summary = prepared?.summary ?? null;
   const actualFee = (summary?.createFeeBts ?? prepared?.feeBts) ? formatLpFeeBts((summary?.createFeeBts ?? prepared?.feeBts)!) : null;
   const locale = lang === 'en' ? 'en' : 'zh';
-  const submitLabel = busy
-    ? (phase === 'submit' ? t('正在提交交易…', 'Submitting transaction…')
-      : phase === 'sign' ? t('请在钱包中确认…', 'Confirm in wallet…')
-        : t('正在生成交易…', 'Generating transaction…'))
-    : (prepared ? t('确认创建', 'Confirm and create') : t('创建池子', 'Create pool'));
+  const collapsedWithdrawal = !advancedOpen && withdrawalOn && withdrawalFee > 0
+    ? formatPoolFeePercent(withdrawalFee)
+    : null;
+  const submitLabel = !cfgReady && !down
+    ? t('正在加载…', 'Loading…')
+    : down
+      ? lpUnavailableMessage(t)
+      : busy
+        ? (phase === 'submit' ? t('正在提交交易…', 'Submitting transaction…')
+          : phase === 'sign' ? t('请在钱包中确认…', 'Confirm in wallet…')
+            : t('正在生成交易…', 'Generating transaction…'))
+        : (prepared ? t('确认创建', 'Confirm and create') : t('创建池子', 'Create pool'));
   return (
     <div className="swap-card pool-create-card" data-testid="pool-create">
       <div className="swap-card-head"><h1>{t('创建池子', 'Create pool')}</h1></div>
@@ -354,76 +357,93 @@ export function PoolCreate() {
             {cfg.feeTiers.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
           </select>
         </div>
-        <div className="pool-withdraw-fee" data-testid="pool-create-withdrawal">
-          <label className={`pool-switch${withdrawalSupported ? '' : ' off'}`}>
-            <input
-              type="checkbox"
-              checked={withdrawalOn && withdrawalSupported}
-              disabled={!withdrawalSupported}
-              onChange={() => {
-                setWithdrawalOn((on) => {
-                  const next = !on;
-                  if (next && !parseCreateWithdrawalFee(withdrawalText, withdrawalMax)) {
-                    const fallback = Math.min(DEFAULT_WITHDRAWAL_FEE_ON, withdrawalMax);
-                    setWithdrawalText(formatWithdrawalFeeInput(fallback > 0 ? fallback : 1));
-                  }
-                  return next;
-                });
-              }}
-              data-testid="pool-create-withdrawal-switch"
-            />
-            <span>{t('撤资费', 'Withdrawal fee')}</span>
-          </label>
-          {!withdrawalSupported ? (
-            <p className="muted small" data-testid="pool-create-withdrawal-unsupported">{t(LP_WITHDRAWAL_UNSUPPORTED_ZH, LP_WITHDRAWAL_UNSUPPORTED_EN)}</p>
-          ) : null}
-          {withdrawalOn && withdrawalSupported ? (
-            <>
-              <label className="pool-withdraw-input">
-                <input
-                  inputMode="decimal"
-                  value={withdrawalText}
-                  onChange={(e) => setWithdrawalText(e.target.value.replace(/[^\d.]/g, ''))}
-                  aria-label={t('撤资费百分比', 'Withdrawal fee percent')}
-                  data-testid="pool-create-withdrawal-input"
+        <div className="pool-advanced" data-testid="pool-create-advanced-wrap">
+          <button
+            type="button"
+            className="pool-advanced-toggle"
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((v) => !v)}
+            data-testid="pool-create-advanced"
+          >
+            <Icon name="down" size={14} className={advancedOpen ? 'pool-advanced-arrow open' : 'pool-advanced-arrow'} />
+            <span>{t('高级设置', 'Advanced settings')}</span>
+            {collapsedWithdrawal ? <span className="pool-wd-tag" data-testid="pool-create-withdrawal-collapsed">{t(`撤资费 ${collapsedWithdrawal}`, `Withdrawal fee ${collapsedWithdrawal}`)}</span> : null}
+          </button>
+          {advancedOpen ? (
+            <div className="pool-withdraw-fee" data-testid="pool-create-withdrawal">
+              <div className="pool-withdraw-head">
+                <span>{t('撤资费', 'Withdrawal fee')}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={withdrawalOn && withdrawalSupported}
+                  className={`pool-toggle${withdrawalOn && withdrawalSupported ? ' on' : ''}`}
+                  disabled={!withdrawalSupported}
+                  onClick={() => {
+                    setWithdrawalOn((on) => {
+                      const next = !on;
+                      if (next && !parseCreateWithdrawalFee(withdrawalText, withdrawalMax)) {
+                        const fallback = Math.min(DEFAULT_WITHDRAWAL_FEE_ON, withdrawalMax);
+                        setWithdrawalText(formatWithdrawalFeeInput(fallback > 0 ? fallback : 1));
+                      }
+                      return next;
+                    });
+                  }}
+                  data-testid="pool-create-withdrawal-switch"
                 />
-                <span>%</span>
-              </label>
-              <div className="pool-tier-row" data-testid="pool-create-withdrawal-shortcuts">
-                {cfg.withdrawalFeeTiers.map((x) => (
-                  <button
-                    key={x.id}
-                    type="button"
-                    className={withdrawalFee === x.withdrawalFeePercent ? 'on' : ''}
-                    onClick={() => setWithdrawalText(formatWithdrawalFeeInput(x.withdrawalFeePercent))}
-                  >
-                    {x.label}
-                  </button>
-                ))}
               </div>
-              <p className="muted small" data-testid="pool-create-withdrawal-hint">
-                {t(
-                  '撤资费会在每次撤资时按比例扣除，留在池子里归其他份额持有人。建池后永远不能修改。',
-                  'The withdrawal fee is deducted proportionally on every withdrawal and stays in the pool for the other share holders. It cannot be changed after the pool is created.',
-                )}
-              </p>
-              {withdrawalInvalid ? (
-                <div className="err-box small" data-testid="pool-create-withdrawal-invalid">
-                  {t(
-                    `请输入 0.01%–${formatPoolFeePercent(withdrawalMax)}，最多两位小数`,
-                    `Enter 0.01%–${formatPoolFeePercent(withdrawalMax)}, with at most two decimal places`,
-                  )}
-                </div>
+              {!withdrawalSupported ? (
+                <p className="muted small" data-testid="pool-create-withdrawal-unsupported">{t(LP_WITHDRAWAL_UNSUPPORTED_ZH, LP_WITHDRAWAL_UNSUPPORTED_EN)}</p>
               ) : null}
-              {withdrawalHigh ? (
-                <div className="warn-box pool-withdraw-high" data-testid="pool-create-withdrawal-high">
-                  {t(
-                    `撤资费 ${formatPoolFeePercent(withdrawalFee)} 较高，每次撤资都会按这个比例扣除，请确认后再创建。`,
-                    `The withdrawal fee of ${formatPoolFeePercent(withdrawalFee)} is high. Every withdrawal deducts this percentage. Confirm before creating the pool.`,
-                  )}
-                </div>
+              {withdrawalOn && withdrawalSupported ? (
+                <>
+                  <label className="pool-withdraw-input">
+                    <input
+                      inputMode="decimal"
+                      value={withdrawalText}
+                      onChange={(e) => setWithdrawalText(e.target.value.replace(/[^\d.]/g, ''))}
+                      aria-label={t('撤资费百分比', 'Withdrawal fee percent')}
+                      data-testid="pool-create-withdrawal-input"
+                    />
+                    <span>%</span>
+                  </label>
+                  <div className="pool-tier-row" data-testid="pool-create-withdrawal-shortcuts">
+                    {cfg.withdrawalFeeTiers.map((x) => (
+                      <button
+                        key={x.id}
+                        type="button"
+                        className={withdrawalFee === x.withdrawalFeePercent ? 'on' : ''}
+                        onClick={() => setWithdrawalText(formatWithdrawalFeeInput(x.withdrawalFeePercent))}
+                      >
+                        {x.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="muted small" data-testid="pool-create-withdrawal-hint">
+                    {t(
+                      '撤资费会在每次撤资时按比例扣除，留在池子里归其他份额持有人。建池后永远不能修改。',
+                      'The withdrawal fee is deducted proportionally on every withdrawal and stays in the pool for the other share holders. It cannot be changed after the pool is created.',
+                    )}
+                  </p>
+                  {withdrawalInvalid ? (
+                    <div className="err-box small" data-testid="pool-create-withdrawal-invalid">
+                      {t(
+                        `请输入 0.01%–${formatPoolFeePercent(withdrawalMax)}，最多两位小数`,
+                        `Enter 0.01%–${formatPoolFeePercent(withdrawalMax)}, with at most two decimal places`,
+                      )}
+                    </div>
+                  ) : null}
+                  {withdrawalHigh ? (
+                    <div className="warn-box pool-withdraw-high" data-testid="pool-create-withdrawal-high">
+                      {t(
+                        `撤资费 ${formatPoolFeePercent(withdrawalFee)} 较高，每次撤资都会按这个比例扣除，请确认后再创建。`,
+                        `The withdrawal fee of ${formatPoolFeePercent(withdrawalFee)} is high. Every withdrawal deducts this percentage. Confirm before creating the pool.`,
+                      )}
+                    </div>
+                  ) : null}
+                </>
               ) : null}
-            </>
+            </div>
           ) : null}
         </div>
       </div>
@@ -471,20 +491,27 @@ export function PoolCreate() {
           ) : null}
         </div>
       ) : (
-        <p className="muted small" data-testid="pool-create-fee">
-          {estimate
-            ? t(`建池费约 ${estimate} BTS，按链上实际手续费收取`, `The pool creation fee is about ${estimate} BTS, charged at the actual on-chain fee.`)
-            : t('建池费按链上实际手续费收取', 'The pool creation fee is charged at the actual on-chain fee.')}
-        </p>
+        !cfgReady && !down ? (
+          <p className="muted small pool-create-fee-skel" data-testid="pool-create-fee-loading">
+            <Skeleton w={168} h={12} />
+          </p>
+        ) : (
+          <p className="muted small" data-testid="pool-create-fee">
+            {estimate
+              ? t(`建池费约 ${estimate} BTS，按链上实际手续费收取`, `The pool creation fee is about ${estimate} BTS, charged at the actual on-chain fee.`)
+              : t('建池费按链上实际手续费收取', 'The pool creation fee is charged at the actual on-chain fee.')}
+          </p>
+        )
       )}
-      {err && err !== t('该流动池已存在', 'This liquidity pool already exists') ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
-      {exists && err ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
+      {down ? <div className="err-box small" data-testid="pool-create-unavailable">{err || lpUnavailableMessage(t)}</div> : null}
+      {err && !down && err !== t('该流动池已存在', 'This liquidity pool already exists') ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
+      {exists && err && !down ? <div className="err-box small" data-testid="pool-create-error">{err}</div> : null}
       {isMaybeSubmitted(err) ? <p className="muted small"><a href="#/pools/positions">{t('去我的仓位查看', 'Open My positions')}</a></p> : null}
       {!w.account ? <ConnectButton big /> : (
         <button
           type="button"
           className="connect big"
-          disabled={busy || checking || exists || withdrawalInvalid || w.signBlocked || !assetA || !assetB || !amountA || !amountB}
+          disabled={busy || !cfgReady || down || exists || withdrawalInvalid || w.signBlocked || !assetA || !assetB || !amountA || !amountB}
           onClick={() => void (prepared ? confirm() : prepare())}
           data-testid="pool-create-submit"
         >

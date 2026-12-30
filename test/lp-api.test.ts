@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, isHighWithdrawalFee, isLpError, mapLpHttpError,
-  parseCreateWithdrawalFee, parseLpConfig, parseLpPrepare, prepareLpCreate, submitLpCreate,
-  DEFAULT_WITHDRAWAL_FEE_MAX, LP_CHANGED_ZH, LP_PREPARE_TIMEOUT_MS, LP_SUBMIT_MAYBE_ZH, LP_SUBMIT_TIMEOUT_MS, LP_UNAVAILABLE_ZH,
+  clearLpConfigCache, fallbackLpConfig, fetchLpConfig, formatLpFeeBts, formatWithdrawalFeeInput, initialLpConfig,
+  isHighWithdrawalFee, isLpError, mapLpHttpError, parseCreateWithdrawalFee, parseLpConfig, parseLpPrepare,
+  prepareLpCreate, readCachedLpConfig, submitLpCreate, writeCachedLpConfig,
+  DEFAULT_WITHDRAWAL_FEE_MAX, FALLBACK_FEE_TIERS, LP_CHANGED_ZH, LP_CONFIG_CACHE_TTL_MS, LP_PREPARE_TIMEOUT_MS,
+  LP_SUBMIT_MAYBE_ZH, LP_SUBMIT_TIMEOUT_MS, LP_UNAVAILABLE_ZH,
 } from '../apps/trade/src/lib/lp-api';
 
 const liveConfig = {
@@ -107,6 +109,33 @@ describe('lp-api live fixtures', () => {
     expect(formatWithdrawalFeeInput(250)).toBe('2.5');
     expect(isHighWithdrawalFee(100)).toBe(false);
     expect(isHighWithdrawalFee(101)).toBe(true);
+  });
+
+  it('falls back to the live fee tiers and expires a cached config', () => {
+    expect(FALLBACK_FEE_TIERS.map((t) => t.label)).toEqual(['0.1%', '0.3%', '1%']);
+    expect(fallbackLpConfig().feeTiers.map((t) => t.id)).toEqual(['10', '30', '100']);
+    clearLpConfigCache();
+    const store = new Map<string, string>();
+    const fake = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+    const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { value: fake, configurable: true });
+    try {
+      const cfg = parseLpConfig(liveConfig);
+      writeCachedLpConfig(cfg, 1_000);
+      expect(readCachedLpConfig(1_000)?.feeTiers.map((t) => t.label)).toEqual(['0.1%', '0.3%', '1%']);
+      expect(readCachedLpConfig(1_000)?.createFeeBts).toBe('1503.69608');
+      expect(readCachedLpConfig(1_000 + LP_CONFIG_CACHE_TTL_MS)).toBeNull();
+      clearLpConfigCache();
+      expect(initialLpConfig().createFeeBts).toBeNull();
+    } finally {
+      clearLpConfigCache();
+      if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
+      else delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
   });
 
   it('builds a Chinese summary from the live prepare payload and hides internal fields', () => {

@@ -12,7 +12,7 @@ import { formatPoolApr, poolMarketMetrics, priceBtsLookup, sumKnown, type PoolMa
 import { poolRiskText } from '../../../../src/lib/pool-verify';
 import { fmtUsd } from '../lib/market';
 import { ConnectButton } from '../components/Header';
-import { Icon, Panel, Tabs, TokenIcon } from '../components/ui';
+import { Icon, Panel, Skeleton, Tabs, TokenIcon } from '../components/ui';
 import { PoolDetail } from './PoolDetail';
 import { PoolCreate } from './PoolCreate';
 
@@ -143,7 +143,20 @@ function AllPools() {
           <label className="muted small pool-hide"><input type="checkbox" checked={showUnverified} onChange={() => setShowUnverified((v) => !v)} data-testid="pool-show-unverified" />{t('显示未核实池子', 'Show unverified pools')}</label>
         </div>
         {err ? <div className="err-box small">{err}</div> : null}
-        {!m.ready && !rows.length ? <p className="muted">{t('正在加载流动池…', 'Loading pools…')}</p> : null}
+        {!m.ready && !rows.length ? (
+          <div className="pool-skel-list" data-testid="pool-list-skeleton" aria-busy="true">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="pool-skel-row">
+                <Skeleton w={36} h={36} />
+                <div className="grow">
+                  <Skeleton w="42%" h={14} />
+                  <div className="pool-skel-gap"><Skeleton w="28%" h={10} /></div>
+                </div>
+                <Skeleton w={72} h={14} />
+              </div>
+            ))}
+          </div>
+        ) : null}
         {pageRows.length ? (
           <>
             <table className="tbl pool-table" data-testid="pool-list">
@@ -309,7 +322,19 @@ function MyPositions() {
       </div>
       <Panel testid="pool-positions">
         {err ? <div className="err-box small">{err}</div> : null}
-        {busy && !rows.length ? <p className="muted">{t('正在读取仓位…', 'Loading positions…')}</p> : null}
+        {busy && !rows.length ? (
+          <div className="pool-skel-list" data-testid="pool-positions-skeleton" aria-busy="true">
+            {[0, 1].map((i) => (
+              <div key={i} className="pool-skel-row">
+                <Skeleton w={36} h={36} />
+                <div className="grow">
+                  <Skeleton w="50%" h={14} />
+                  <div className="pool-skel-gap"><Skeleton w="36%" h={10} /></div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
         {!busy && !rows.length && justCreated ? <div className="empty-state" data-testid="pool-positions-syncing"><p>{t('刚创建，数据同步中', 'Just created. Data is syncing.')}</p></div> : null}
         {!busy && !rows.length && !justCreated ? <div className="empty-state"><p>{t('当前账户还没有流动池仓位。', 'This account has no pool positions yet.')}</p><a className="btn" href="#/pools">{t('查看全部池子', 'Browse pools')}</a></div> : null}
         {rows.length ? (

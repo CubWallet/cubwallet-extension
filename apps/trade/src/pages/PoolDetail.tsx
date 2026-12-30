@@ -15,7 +15,7 @@ import { formatPoolApr, poolMarketMetrics, priceBtsLookup } from '../lib/pool-me
 import { fmtUsd } from '../lib/market';
 import { formatTradeError } from '../lib/errors';
 import { ConnectButton } from '../components/Header';
-import { Icon, Panel, Tabs, TokenIcon, useToast } from '../components/ui';
+import { Icon, Panel, Skeleton, Tabs, TokenIcon, useToast } from '../components/ui';
 
 export function PoolDetail({ left, right, fee, index, created }: { left: string; right: string; fee: string; index: number; created?: boolean }) {
   const t = useT();
@@ -138,7 +138,27 @@ export function PoolDetail({ left, right, fee, index, created }: { left: string;
     } finally { setBusy(false); }
   };
 
-  if (!m.ready && !view && !created) return <div className="page"><p className="muted">{t('正在加载流动池…', 'Loading pool…')}</p></div>;
+  if (!m.ready && !view && !created) {
+    return (
+      <div className="page pools-page" data-testid="pool-detail-skeleton" aria-busy="true">
+        <Skeleton w={88} h={12} />
+        <div className="pool-detail-head">
+          <Skeleton w={36} h={36} />
+          <div className="grow">
+            <Skeleton w="46%" h={22} />
+            <div className="pool-skel-gap"><Skeleton w="30%" h={12} /></div>
+          </div>
+        </div>
+        <div className="pool-stats">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="pool-stat"><Skeleton w="40%" h={10} /><Skeleton w="55%" h={18} /></div>)}
+        </div>
+        <div className="pool-detail-grid">
+          <Panel><Skeleton w="70%" h={14} /><div className="pool-skel-gap"><Skeleton w="55%" h={14} /></div></Panel>
+          <Panel><Skeleton w="100%" h={36} /><div className="pool-skel-gap"><Skeleton w="100%" h={72} /></div></Panel>
+        </div>
+      </div>
+    );
+  }
   if (!view && (created || syncing)) {
     return (
       <div className="page" data-testid="pool-created-syncing">
