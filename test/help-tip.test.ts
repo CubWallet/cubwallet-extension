@@ -129,21 +129,13 @@ describe('help tips on manage, wallet, and safe screens', () => {
       'apps/manage/src/pages/Pools.tsx',
       'apps/manage/src/pages/Orders.tsx',
       'apps/manage/src/pages/Activity.tsx',
-      'src/ui/smartcoin.tsx',
-      'src/ui/defi.tsx',
       'src/ui/asset-issuer.tsx',
       'src/ui/asset-settle.tsx',
-      'src/ui/htlc.tsx',
-      'src/ui/voting.tsx',
       'apps/safe/src/App.tsx',
     ]) {
       expect(read(file), file).toMatch(/HelpTip|hint=\{gloss/);
     }
-    expect(read('src/ui/smartcoin.tsx')).toContain("gloss(t, 'icr')");
-    const defi = read('src/ui/defi.tsx');
-    expect(defi).toContain("gloss(t, 'ltmAlready')");
-    expect(defi).toContain("gloss(t, 'ltmUpgrade')");
-    expect(defi).not.toContain("HelpTip text={gloss(t, 'ltmUpgrade')}");
+    expect(read('apps/manage/src/pages/Stablecoin.tsx')).toContain("gloss(t, 'icr')");
     expect(read('apps/manage/src/pages/Permissions.tsx')).toContain("description={gloss(t, 'ownerAuth')}");
     expect(read('apps/manage/src/pages/Permissions.tsx')).not.toContain("HelpTip text={gloss(t, 'ownerAuth')}");
     expect(read('apps/safe/src/App.tsx')).toContain('GLOSSARY.safeExpiry.zh');

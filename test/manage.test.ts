@@ -16,7 +16,7 @@ import { descriptionForSubmit, readableDescription } from '../apps/manage/src/li
 import { creditFee } from '../src/lib/credit';
 
 const home = readFileSync(join(__dirname, '../src/ui/home.tsx'), 'utf8');
-const defi = readFileSync(join(__dirname, '../src/ui/defi.tsx'), 'utf8');
+const popup = readFileSync(join(__dirname, '../src/ui/popup.tsx'), 'utf8');
 const asset = readFileSync(join(__dirname, '../src/ui/asset-detail.tsx'), 'utf8');
 const settings = readFileSync(join(__dirname, '../src/ui/settings.tsx'), 'utf8');
 
@@ -159,26 +159,14 @@ describe('extension manage entries', () => {
     expect(home).toContain("openManage({ account: account.name, network: state.network, section: 'overview' })");
   });
 
-  it('sends remaining DeFi entries and permission settings to the manage site', () => {
-    expect(defi).toContain('data-testid="defi-open-manage"');
-    expect(defi).toContain("section: 'stablecoin'");
-    expect(defi).toContain("section: 'pools'");
-    expect(defi).toContain("section: 'flash'");
-    expect(defi).toContain("section: 'permissions'");
-    expect(defi).toContain("section: 'credit'");
-    expect(defi).toContain("open('htlc')");
-    expect(defi).not.toContain("section: 'htlc'");
-    expect(defi).toContain("section: 'proposals'");
-    expect(defi).toContain("section: 'governance'");
-    expect(defi).toContain("mode: 'tickets'");
-    expect(defi).toContain("open('vesting')");
-    expect(defi).not.toContain("section: 'vesting'");
-    expect(defi).toContain("section: 'overview', mode: 'ltm'");
-    expect(defi).not.toContain("section: 'permissions', mode: 'ltm'");
-    expect(defi).not.toContain("mode: 'vesting'");
-    expect(defi).not.toContain("onClick={() => open('credit')}");
-    expect(defi).toContain('function LockForm');
-    expect(defi).toContain('CreditScreen');
+  it('keeps Manage on home and drops the in-wallet DeFi tab', () => {
+    expect(popup).not.toContain("['defi'");
+    expect(popup).not.toContain('DefiScreen');
+    expect(popup).not.toContain('去中心化金融');
+    expect(home).not.toContain('去中心化金融');
+    expect(home).toContain("section: 'proposals'");
+    expect(home).toContain("section: 'stablecoin'");
+    expect(home).toContain("section: 'overview'");
     expect(asset).toContain("section: 'assets'");
     expect(asset).toContain("mode: 'settle'");
     expect(settings).toContain("section: 'permissions'");

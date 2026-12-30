@@ -466,8 +466,8 @@ export function alertTarget(nid: string): AlertTarget | null {
   if (!nid.startsWith('alert:')) return null;
   const p = nid.split(':');
   const kind = p[1];
-  if (kind === 'proposal' || kind === 'more') return { hash: '#/defi/proposals' };
-  if (kind === 'call') return { hash: '#/defi/smartcoin' };
+  if (kind === 'proposal' || kind === 'more') return { hash: '#/home' };
+  if (kind === 'call') return { hash: '#/home' };
   if (kind === 'activity-more') return { hash: '#/history' };
   if (kind === 'in' || kind === 'in-sum' || kind === 'fill' || kind === 'fill-sum') {
     const network: NetworkId | undefined = p[2] === 'mainnet' || p[2] === 'testnet' ? p[2] : undefined;
@@ -475,15 +475,15 @@ export function alertTarget(nid: string): AlertTarget | null {
     const base = { network, accountId };
     if (kind === 'in' && p[4] && /^1\.11\.\d+$/.test(p[4])) return { ...base, hash: `#/history/${p[4]}` };
     if (kind === 'in-sum') return { ...base, hash: '#/history' };
-    if (kind === 'fill-sum') return { ...base, hash: '#/defi/orders' };
+    if (kind === 'fill-sum') return { ...base, hash: '#/swap/orders' };
     if (kind === 'fill' && p[4] && /^1\.11\.\d+$/.test(p[4])) {
       const orderId = p[5];
-      if (p[6] !== 'full' && orderId && /^1\.7\.\d+$/.test(orderId)) return { ...base, hash: `#/defi/orders/${orderId}` };
+      if (p[6] !== 'full' && orderId && /^1\.7\.\d+$/.test(orderId)) return { ...base, hash: `#/swap/orders/${orderId}` };
       return { ...base, hash: `#/history/${p[4]}` };
     }
     return null;
   }
-  return { hash: '#/defi/proposals' };
+  return { hash: '#/home' };
 }
 
 /** Hash the wallet should show for an alert. Null for other notifications. */

@@ -37,7 +37,13 @@ describe('trade swap routes', () => {
     expect(page).not.toMatch(/聚合/);
     expect(form).not.toMatch(/聚合/);
     expect(picker).not.toMatch(/聚合/);
-    expect(picker).toContain('搜索名称、缩写或 1.3.x');
+    expect(picker).toContain('搜索代号、名称或 1.3.x');
+    expect(picker).toContain('选择卖出资产');
+    expect(picker).toContain('选择买入资产');
+    expect(picker).toContain('已验证(白名单)');
+    expect(picker).toContain('picker-name');
+    expect(page).toContain("t('限价', 'Limit')");
+    expect(read('apps/trade/src/components/SwapLimitForm.tsx')).toContain('order-continue');
     expect(picker).toContain('SWAP_QUICK_SYMBOLS');
     expect(form).toContain('fetchAggregatorAssets');
     expect(form).toContain('AGGREGATOR_QUOTE_REFRESH_MS');

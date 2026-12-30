@@ -178,6 +178,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
         balanceRaw: bal,
         units: Number.isFinite(units) ? units : 0,
         usd: w.account && bal > 0n ? usdValueOf(units, priceOf(a.id), m.btsUsd) : null,
+        verified: wlById.has(a.id),
       };
     });
   }, [assets, pay, recv, w.account, w.balances, m.assets, m.tokens, m.liquidity, m.btsUsd]);
@@ -207,13 +208,14 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
     setQuoteData(null);
   };
 
-  const pickAsset = (a: AggregatorAsset) => {
+  const pickAsset = (a: { id: string; symbol: string; precision: number; hub?: boolean }) => {
+    const next = assets.find((x) => x.id === a.id) ?? { id: a.id, symbol: a.symbol, precision: a.precision, hub: a.hub };
     if (picker === 'in') {
-      if (a.id === recv.id) { setPay(recv); setRecv(pay); }
-      else setPay(a);
+      if (next.id === recv.id) { setPay(recv); setRecv(pay); }
+      else setPay(next);
     } else if (picker === 'out') {
-      if (a.id === pay.id) { setPay(recv); setRecv(pay); }
-      else setRecv(a);
+      if (next.id === pay.id) { setPay(recv); setRecv(pay); }
+      else setRecv(next);
     }
     setPicker(null);
   };
@@ -331,8 +333,7 @@ export function SwapForm({ payAsset, recvAsset, submitBlocked }: { payAsset?: Ch
           {w.networkUnknown ? t('无法确认钱包网络，请重新检测', 'Could not confirm the wallet network. Please re-detect.') : w.wrongNetwork ? t('请将钱包切换到主网', 'Switch wallet to mainnet') : submitBlocked ? submitBlocked : insufficient ? t('余额不足', 'Insufficient balance') : busy ? t('请在钱包中确认…', 'Confirm in wallet…') : quoting ? t('正在询价…', 'Getting a quote…') : t('兑换', 'Swap')}
         </button>
       )}
-      <p className="fine muted">{t('服务费从支付资产中扣除，确认时会单独列出。签名和提交由小熊钱包完成。', 'The service fee is taken from the asset you pay and listed on confirmation. CubWallet signs and submits.')}</p>
-      {picker ? <TokenPicker assets={pickerAssets} connected={!!w.account} onPick={pickAsset} onClose={() => setPicker(null)} /> : null}
+      {picker ? <TokenPicker assets={pickerAssets} connected={!!w.account} mode={picker === 'in' ? 'from' : 'to'} onPick={pickAsset} onClose={() => setPicker(null)} /> : null}
     </div>
   );
 }

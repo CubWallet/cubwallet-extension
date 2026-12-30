@@ -99,13 +99,12 @@ describe('backup phrase vault', () => {
 });
 
 describe('DeFi menu and help page', () => {
-  const defi = readFileSync(join(__dirname, '../src/ui/defi.tsx'), 'utf8');
-  it('groups DeFi features and drops operation-name prefixes', () => {
-    const menu = defi.slice(defi.indexOf('data-testid="defi"'), defi.indexOf("export { ConfirmOps"));
-    for (const g of ['defi-group-trade', 'defi-group-gov', 'defi-group-advanced']) expect(menu).toContain(g);
-    for (const id of ['smartcoin', 'pool', 'lock', 'voting', 'witness', 'proposals', 'security', 'ltm', 'flash']) expect(menu).toContain(`data-testid="defi-${id}"`);
-    expect(menu).not.toContain('data-testid="defi-orders"');
-    expect(menu).not.toMatch(/ticket_create|ticket_update|account_upgrade|witness_create|witness_update/);
+  it('removes the in-wallet DeFi tab and keeps Swap', () => {
+    const popup = readFileSync(join(__dirname, '../src/ui/popup.tsx'), 'utf8');
+    expect(popup).not.toContain('DefiScreen');
+    expect(popup).not.toContain("['defi'");
+    expect(popup).toContain("['swap', 'swap'");
+    expect(readFileSync(join(__dirname, '../src/ui/swap.tsx'), 'utf8')).toContain('swap-tab-orders');
   });
   it('help page exists and is routed from settings and the drawer', () => {
     expect(readFileSync(join(__dirname, '../src/ui/help.tsx'), 'utf8')).toContain('help-backup');

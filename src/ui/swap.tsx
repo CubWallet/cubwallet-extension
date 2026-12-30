@@ -615,9 +615,13 @@ function PoolCard({ pool, assets, explorer }: { pool: PoolObject; assets: Record
 
 export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletState; nav: Nav; assetId?: string; embedded?: boolean }) {
   const t = useT();
-  const [hub, setHub] = useState<'swap' | 'orders'>('swap');
+  const ordersMode = !!assetId && (assetId === 'orders' || assetId.startsWith('orders/'));
+  const focusOrderId = ordersMode && assetId !== 'orders' ? assetId.slice('orders/'.length) : undefined;
+  const swapAsset = ordersMode ? undefined : assetId;
+  const [hub, setHub] = useState<'swap' | 'orders'>(ordersMode ? 'orders' : 'swap');
+  useEffect(() => { if (ordersMode) setHub('orders'); }, [ordersMode, assetId]);
   const account = state.accounts.find((a) => a.id === state.selectedAccountId);
-  if (!account) return <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />;
+  if (!account) return <SwapForm state={state} nav={nav} assetId={swapAsset} embedded={embedded} />;
   return (
     <div className="swap-hub" data-testid="swap-hub">
       <div className="seg-tabs swap-hub-tabs" data-testid="swap-hub-tabs">
@@ -625,9 +629,9 @@ export function SwapScreen({ state, nav, assetId, embedded }: { state: WalletSta
         <button type="button" className={`seg ${hub === 'orders' ? 'active' : ''}`} data-testid="swap-tab-orders" onClick={() => setHub('orders')}>{t('限价', 'Limit')}</button>
       </div>
       {hub === 'orders' ? (
-        <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded />
+        <OrdersScreen state={state} accountId={account.id} watchOnly={account.watchOnly} onBack={() => setHub('swap')} embedded focusOrderId={focusOrderId} />
       ) : (
-        <SwapForm state={state} nav={nav} assetId={assetId} embedded={embedded} />
+        <SwapForm state={state} nav={nav} assetId={swapAsset} embedded={embedded} />
       )}
     </div>
   );

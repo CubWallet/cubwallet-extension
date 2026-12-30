@@ -179,7 +179,7 @@ describe('home DeFi position mapping', () => {
 
 describe('pool deep link', () => {
   it('keeps a liquidity pool id on the DeFi pool page', () => {
-    expect(parseHash('#/defi/pool/1.19.60')).toEqual([{ name: 'defi', arg: 'pool/1.19.60' }]);
-    expect(parseHash('#/defi/pool/nope')).toEqual([{ name: 'defi' }]);
+    expect(parseHash('#/defi/pool/1.19.60')).toEqual([{ name: 'home' }]);
+    expect(parseHash('#/defi/pool/nope')).toEqual([{ name: 'home' }]);
   });
 });

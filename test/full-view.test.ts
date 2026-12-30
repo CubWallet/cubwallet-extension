@@ -10,20 +10,22 @@ import { alertTarget, alertTargetHash } from '../src/background/alerts';
 const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 
 describe('full-view hash routing', () => {
-  it('keeps DeFi sections in the hash and on a single tab entry', () => {
+  it('sends old DeFi hashes home, and keeps Swap limit-order hashes on one tab entry', () => {
     expect(parseHash('')).toEqual([{ name: 'home' }]);
-    expect(parseHash('#/defi')).toEqual([{ name: 'defi' }]);
-    expect(parseHash('#/defi/voting')).toEqual([{ name: 'defi', arg: 'voting' }]);
-    expect(parseHash('#/defi/menu')).toEqual([{ name: 'defi' }]);
-    expect(parseHash('#/defi/nope')).toEqual([{ name: 'defi' }]);
-    expect(parseHash('#/defi/orders')).toEqual([{ name: 'defi', arg: 'orders' }]);
-    expect(parseHash('#/defi/pool-create')).toEqual([{ name: 'defi', arg: 'pool-create' }]);
-    expect(parseHash('#/defi/orders/1.7.42')).toEqual([{ name: 'defi', arg: 'orders/1.7.42' }]);
-    expect(parseHash('#/defi/orders%2F1.7.42')).toEqual([{ name: 'defi', arg: 'orders/1.7.42' }]);
+    expect(parseHash('#/defi')).toEqual([{ name: 'home' }]);
+    expect(parseHash('#/defi/voting')).toEqual([{ name: 'home' }]);
+    expect(parseHash('#/defi/menu')).toEqual([{ name: 'home' }]);
+    expect(parseHash('#/defi/nope')).toEqual([{ name: 'home' }]);
+    expect(parseHash('#/defi/orders')).toEqual([{ name: 'swap', arg: 'orders' }]);
+    expect(parseHash('#/defi/pool-create')).toEqual([{ name: 'home' }]);
+    expect(parseHash('#/defi/orders/1.7.42')).toEqual([{ name: 'swap', arg: 'orders/1.7.42' }]);
+    expect(parseHash('#/defi/orders%2F1.7.42')).toEqual([{ name: 'swap', arg: 'orders/1.7.42' }]);
+    expect(parseHash('#/swap/orders')).toEqual([{ name: 'swap', arg: 'orders' }]);
+    expect(parseHash('#/swap/orders/1.7.42')).toEqual([{ name: 'swap', arg: 'orders/1.7.42' }]);
     expect(parseHash('#/history')).toEqual([{ name: 'history' }]);
     expect(parseHash('#/history/1.11.900')).toEqual([{ name: 'history', arg: '1.11.900' }]);
     expect(parseHash('#/history/nope')).toEqual([{ name: 'history' }]);
-    expect(topHash(parseHash('#/defi/voting'))).toBe('#/defi/voting');
+    expect(topHash(parseHash('#/swap/orders'))).toBe('#/swap/orders');
     expect(topHash(parseHash('#/history/1.11.900'))).toBe('#/history/1.11.900');
     expect(parseHash('#/settings/security')).toEqual([
       { name: 'home' },
@@ -35,10 +37,10 @@ describe('full-view hash routing', () => {
 
   it('pushes in the full view and only replaces in the popup', () => {
     const home = { stack: [{ name: 'home' }], index: 0 };
-    const full = reduceNav(home, { type: 'tab', name: 'defi', arg: 'voting' }, true);
+    const full = reduceNav(home, { type: 'tab', name: 'swap', arg: 'orders' }, true);
     expect(full.op).toBe('push');
     expect(full.next.index).toBe(1);
-    expect(topHash(full.next.stack)).toBe('#/defi/voting');
+    expect(topHash(full.next.stack)).toBe('#/swap/orders');
     const popup = reduceNav(home, { type: 'go', name: 'settings' }, false);
     expect(popup.op).toBe('replace');
     expect(popup.next.index).toBe(0);
@@ -46,7 +48,7 @@ describe('full-view hash routing', () => {
   });
 
   it('uses browser Back after an in-app push, and walks a direct deep link locally', () => {
-    const pushed = reduceNav({ stack: [{ name: 'defi' }], index: 0 }, { type: 'tab', name: 'defi', arg: 'pool' }, true);
+    const pushed = reduceNav({ stack: [{ name: 'swap' }], index: 0 }, { type: 'tab', name: 'swap', arg: 'orders' }, true);
     expect(reduceNav(pushed.next, { type: 'back' }, true).op).toBe('back');
 
     let state = { stack: parseHash('#/settings/security'), index: 0 };
@@ -56,27 +58,27 @@ describe('full-view hash routing', () => {
     step = reduceNav(step.next, { type: 'back' }, true);
     expect(topHash(step.next.stack)).toBe('');
 
-    const direct = reduceNav({ stack: parseHash('#/defi/voting'), index: 0 }, { type: 'back' }, true);
+    const direct = reduceNav({ stack: parseHash('#/swap/orders/1.7.42'), index: 0 }, { type: 'back' }, true);
     expect(direct.op).toBe('replace');
-    expect(direct.next.stack).toEqual([{ name: 'defi' }]);
+    expect(direct.next.stack).toEqual([{ name: 'swap' }]);
   });
 
   it('adopts an external hash (address bar, or openHomeTab on an existing tab)', () => {
-    const step = reduceNav({ stack: [{ name: 'home' }], index: 0 }, { type: 'hash', hash: '#/defi/htlc' }, true);
+    const step = reduceNav({ stack: [{ name: 'home' }], index: 0 }, { type: 'hash', hash: '#/swap/orders' }, true);
     expect(step.op).toBe('replace');
-    expect(step.next.stack).toEqual([{ name: 'defi', arg: 'htlc' }]);
+    expect(step.next.stack).toEqual([{ name: 'swap', arg: 'orders' }]);
     expect(step.next.index).toBe(0);
-    const same = reduceNav(step.next, { type: 'hash', hash: '#/defi/htlc' }, true);
+    const same = reduceNav(step.next, { type: 'hash', hash: '#/swap/orders' }, true);
     expect(same.op).toBe('none');
   });
 
   it('round-trips a history mark from popstate', () => {
-    const mark = historyMark(2, [{ name: 'defi', arg: 'credit' }]);
+    const mark = historyMark(2, [{ name: 'swap', arg: 'orders' }]);
     expect(isHistoryMark(mark)).toBe(true);
     expect(isHistoryMark(null)).toBe(false);
     expect(isHistoryMark({ cw: true, i: 1, stack: [] })).toBe(false);
     const restored = isHistoryMark(mark) ? mark.stack : parseHash('');
-    expect(restored).toEqual([{ name: 'defi', arg: 'credit' }]);
+    expect(restored).toEqual([{ name: 'swap', arg: 'orders' }]);
   });
 });
 
@@ -107,7 +109,7 @@ describe('full-view site tab', () => {
   });
 });
 
-describe('full-view deep link and popup defi route', () => {
+describe('full-view deep link and popup swap route', () => {
   it('puts the wallet home behind a deep link so browser Back does not leave the tab', () => {
     const seeded = seedFullHistory('#/settings/security', null);
     expect(seeded.writes.map((w) => w.op)).toEqual(['replace', 'push']);
@@ -120,24 +122,25 @@ describe('full-view deep link and popup defi route', () => {
     expect(seedFullHistory('', null).writes).toEqual([{ op: 'replace', index: 0, stack: [{ name: 'home' }], hash: '' }]);
   });
 
-  it('restores a popup DeFi subsection from the hash or the saved route', () => {
-    expect(routeAfterPopupLoad('#/defi/orders', null)).toEqual([{ name: 'defi', arg: 'orders' }]);
-    expect(routeAfterPopupLoad('', '#/defi/orders')).toEqual([{ name: 'defi', arg: 'orders' }]);
+  it('restores a popup Swap limit subsection from the hash or the saved route', () => {
+    expect(routeAfterPopupLoad('#/swap/orders', null)).toEqual([{ name: 'swap', arg: 'orders' }]);
+    expect(routeAfterPopupLoad('', '#/swap/orders')).toEqual([{ name: 'swap', arg: 'orders' }]);
+    expect(routeAfterPopupLoad('#/defi/orders', null)).toEqual([{ name: 'swap', arg: 'orders' }]);
     expect(routeAfterPopupLoad('', null)).toEqual([{ name: 'home' }]);
-    expect(topHash(routeAfterPopupLoad('#/defi/orders', '#/defi'))).toBe('#/defi/orders');
+    expect(topHash(routeAfterPopupLoad('#/swap/orders', '#/swap'))).toBe('#/swap/orders');
   });
 });
 
 describe('alert notification opens the existing wallet tab', () => {
-  it('maps proposal and debt alerts onto DeFi routes', () => {
-    expect(alertTargetHash('alert:proposal:1.10.5')).toBe('#/defi/proposals');
-    expect(alertTargetHash('alert:call:1.2.3:danger')).toBe('#/defi/smartcoin');
+  it('maps fill alerts onto Swap limit orders and other DeFi alerts onto home', () => {
+    expect(alertTargetHash('alert:proposal:1.10.5')).toBe('#/home');
+    expect(alertTargetHash('alert:call:1.2.3:danger')).toBe('#/home');
     expect(alertTargetHash('alert:in:mainnet:1.2.5:1.11.9')).toBe('#/history/1.11.9');
     expect(alertTargetHash('alert:in-sum:testnet:1.2.5:1.11.3')).toBe('#/history');
-    expect(alertTargetHash('alert:fill:mainnet:1.2.5:1.11.8:1.7.4:part')).toBe('#/defi/orders/1.7.4');
+    expect(alertTargetHash('alert:fill:mainnet:1.2.5:1.11.8:1.7.4:part')).toBe('#/swap/orders/1.7.4');
     expect(alertTargetHash('alert:fill:mainnet:1.2.5:1.11.8:1.7.4:full')).toBe('#/history/1.11.8');
-    expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5')).toBe('#/defi/orders');
-    expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5:1.11.9')).toBe('#/defi/orders');
+    expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5')).toBe('#/swap/orders');
+    expect(alertTargetHash('alert:fill-sum:mainnet:1.2.5:1.11.9')).toBe('#/swap/orders');
     expect(alertTargetHash('alert:in-sum:mainnet:batch:1.11.9')).toBe('#/history');
     expect(alertTarget('alert:in:testnet:1.2.8:1.11.2')).toMatchObject({ network: 'testnet', accountId: '1.2.8' });
     expect(alertTargetHash('tx:1')).toBeNull();
@@ -187,7 +190,7 @@ describe('full-view layout containment', () => {
     expect(read('src/ui/popup.tsx')).toContain("addEventListener('hashchange'");
     expect(read('src/ui/popup.tsx')).toContain('history.pushState');
     expect(read('src/ui/popup.tsx')).toContain("'cw:navigate'");
-    expect(read('src/ui/vesting.tsx')).toContain('className="card-hit"');
+    expect(read('src/ui/orders.tsx')).toContain('order-cancel-all');
     expect(read('src/background/index.ts')).toContain("type: 'cw:navigate'");
 
     const style = document.createElement('style');

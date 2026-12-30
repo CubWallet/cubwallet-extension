@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AGGREGATOR_QUOTE_DEBOUNCE_MS, AGGREGATOR_QUOTE_REFRESH_MS, aggregatorFailure, aggregatorQuoteBody, amountExceedsBalance,
-  assertAggregatorOperations, classifyAggregatorFailure, fetchAggregatorQuote, formatAggregatorRoute, parseSlippageBps,
-  preferSwapSource, serviceFeeText, swapQuoteWanted, type AggregatorQuote,
+  assertAggregatorOperations, classifyAggregatorFailure, fetchAggregatorBuild, fetchAggregatorQuote, formatAggregatorRoute, parseSlippageBps,
+  preferSwapSource, reorderAggregatorFeeLast, serviceFeeText, swapQuoteWanted, type AggregatorQuote,
 } from '../src/lib/aggregator';
 import { shownError } from '../src/lib/amount';
 import { confirmVisual } from '../src/lib/confirm-visual';
@@ -119,6 +119,34 @@ describe('aggregator operation checks', () => {
     expect(assertAggregatorOperations([feeOp('1.2.99', '1000'), bookOp('1.2.99', '9990000', '1.3.0', '4994', '1.3.121')], { ...check, assetOut: '1.3.121', serviceFeeAmount: '1000' })).toHaveLength(2);
   });
 
+  it('moves the service-fee transfer to the last operation and keeps the other ops in order', () => {
+    const fee = feeOp('1.2.99', '1000');
+    const hop1 = poolOp('1.2.99', '1.19.305', '999000', '1.3.0', '1', '1.3.6301');
+    const hop2 = poolOp('1.2.99', '1.19.107', '100', '1.3.6301', '6329', '1.3.113');
+    const book = bookOp('1.2.99', '100000', '1.3.0', '50', '1.3.121');
+    expect(reorderAggregatorFeeLast([fee, hop1, hop2]).map((op) => op[0])).toEqual([63, 63, 0]);
+    expect(reorderAggregatorFeeLast([hop1, fee, hop2])).toEqual([hop1, hop2, fee]);
+    expect(reorderAggregatorFeeLast([hop1, hop2, fee])).toEqual([hop1, hop2, fee]);
+    expect(reorderAggregatorFeeLast([hop1, hop2])).toEqual([hop1, hop2]);
+    const checked = assertAggregatorOperations([fee, hop1, hop2], check);
+    expect(checked.map((op) => op[0])).toEqual([63, 63, 0]);
+    expect(checked[0]).toEqual([63, hop1[1]]);
+    expect(checked[1]).toEqual([63, hop2[1]]);
+    expect(checked[2]?.[0]).toBe(0);
+    const mixed = assertAggregatorOperations([fee, hop1, book], { ...check, assetOut: '1.3.121' });
+    expect(mixed.map((op) => op[0])).toEqual([63, 1, 0]);
+  });
+
+  it('reorders build-tx operations so the fee transfer is last', async () => {
+    const fee = feeOp('1.2.99', '1000');
+    const hop = poolOp('1.2.99', '1.19.60', '999000', '1.3.0', '1', '1.3.113');
+    const built = await fetchAggregatorBuild(
+      { asset_in: '1.3.0', asset_out: '1.3.113', amount_in: '10', slippage_bps: 50, max_hops: 3, splits: 10, account_id: '1.2.99' },
+      async () => ({ ok: true, status: 200, json: async () => ({ operations: [fee, hop] }) }),
+    );
+    expect(built.operations.map((op) => (op as [number])[0])).toEqual([63, 0]);
+  });
+
   it('rejects foreign accounts, extra transfers, oversized fees, wrong first hop and non fill-or-kill orders', () => {
     expect(() => assertAggregatorOperations([feeOp('1.2.1', '1000'), poolOp('1.2.99', '1.19.60', '999000', '1.3.0', '1', '1.3.113')], check)).toThrow(/付款方/);
     expect(() => assertAggregatorOperations([feeOp('1.2.99', '1000'), feeOp('1.2.99', '1'), poolOp('1.2.99', '1.19.60', '999000', '1.3.0', '1', '1.3.113')], check)).toThrow(/一笔服务费/);
@@ -190,6 +218,8 @@ describe('aggregator confirm display and entry points', () => {
     expect(form).toContain('AGGREGATOR_QUOTE_DEBOUNCE_MS');
     expect(form).toContain('AGGREGATOR_QUOTE_REFRESH_MS');
     expect(form).toContain('assertAggregatorOperations');
+    expect(form).not.toContain('服务费从支付资产中扣除');
+    expect(form).not.toContain('The service fee is taken from the asset you pay');
     expect(form).toContain('agg-service-fee');
     expect(form).toContain('agg-routes-fold');
     expect(form).toContain('agg-insufficient');

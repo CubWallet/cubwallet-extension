@@ -20,6 +20,7 @@ export interface PickerAsset extends NamedAsset {
   balanceRaw: bigint;
   units: number;
   usd: number | null;
+  verified?: boolean;
 }
 
 const READABLE_NAME_MAX = 42;

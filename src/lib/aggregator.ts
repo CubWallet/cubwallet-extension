@@ -301,7 +301,24 @@ export async function fetchAggregatorBuild(params: AggregatorQuoteParams & { acc
   if (!Array.isArray(built.operations) || !built.operations.length) {
     throw biError('聚合服务没有返回可签名的操作', 'The aggregator did not return signable operations');
   }
-  return built;
+  return { ...built, operations: reorderAggregatorFeeLast(built.operations) };
+}
+
+function isAggregatorTransferOp(op: unknown): boolean {
+  if (!Array.isArray(op) || op.length < 1) return false;
+  const t = op[0];
+  return t === 0 || t === '0' || t === 'transfer';
+}
+
+/** Keep swap operations in their original relative order and put the service-fee transfer last. */
+export function reorderAggregatorFeeLast<T>(operations: readonly T[]): T[] {
+  const rest: T[] = [];
+  const fees: T[] = [];
+  for (const op of operations) {
+    if (isAggregatorTransferOp(op)) fees.push(op);
+    else rest.push(op);
+  }
+  return [...rest, ...fees];
 }
 
 function asAmount(v: unknown, labelZh: string, labelEn: string): bigint {
@@ -405,7 +422,7 @@ export function assertAggregatorOperations(operations: unknown, check: Aggregato
   if (!swaps) throw biError('聚合交易缺少兑换操作', 'The aggregator transaction has no swap operations');
   if (feeCap > 0n && transfers !== 1) throw biError('报价含服务费，但交易中没有对应的服务费转账', 'The quote includes a service fee, but the transaction has no matching transfer');
   if (feeCap === 0n && transfers !== 0) throw biError('报价不含服务费，交易却包含转账', 'The quote has no service fee, but the transaction includes a transfer');
-  return out;
+  return reorderAggregatorFeeLast(out);
 }
 
 export function aggregatorCheckFromQuote(accountId: string, quote: AggregatorQuote): AggregatorCheck {

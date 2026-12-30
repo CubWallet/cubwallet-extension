@@ -110,9 +110,8 @@ describe('holder entry points in the extension UI', () => {
     expect(detail).toContain('data-testid="asset-blackhole"');
     expect(detail).toContain('asset-secondary');
     expect(detail.indexOf('asset-actions')).toBeLessThan(detail.indexOf('asset-secondary'));
-    const smart = read('src/ui/smartcoin.tsx');
-    expect(smart).toContain('data-testid={`smartcoin-tab-${k}`}');
-    expect(smart).toContain("['settle', t('清算', 'Settle')]");
+    const smart = read('apps/manage/src/pages/Stablecoin.tsx');
+    expect(smart).toContain('settle');
     const holder = read('src/ui/asset-holder.tsx');
     expect(holder).toContain('confirmExpected={info.symbol}');
     expect(holder).toContain('对应的债务仍在链上');

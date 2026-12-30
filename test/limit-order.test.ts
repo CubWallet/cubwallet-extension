@@ -152,16 +152,14 @@ describe('limit order expiration and take profit', () => {
 
   it('keeps swap orders creatable and removes the DeFi create entry', () => {
     const root = join(__dirname, '..');
-    const defi = readFileSync(join(root, 'src/ui/defi.tsx'), 'utf8');
     const orders = readFileSync(join(root, 'src/ui/orders.tsx'), 'utf8');
     const swap = readFileSync(join(root, 'src/ui/swap.tsx'), 'utf8');
-    expect(defi).not.toContain('data-testid="defi-orders"');
-    expect(defi).toContain('allowCreate={false}');
+    const popup = readFileSync(join(root, 'src/ui/popup.tsx'), 'utf8');
+    expect(popup).not.toContain('DefiScreen');
     expect(swap).toContain('swap-tab-orders');
     expect(swap).not.toContain('swap-tab-pool');
     expect(swap).not.toContain('PoolLpScreen');
-    expect(defi).toContain('data-testid="defi-pool"');
-    expect(defi).toContain('data-testid="defi-pool-create"');
+    expect(swap).toContain('focusOrderId');
     expect(orders).toContain('order-tp-once');
     expect(orders).toContain('order-tp-loop');
     expect(orders).toContain('order-days-forever');
