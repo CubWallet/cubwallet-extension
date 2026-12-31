@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang, useT } from '../lib/i18n';
 import { href, type Route } from '../lib/router';
+import { SHOW_DISCOVER, SHOW_TOKENS, homeHref } from '../lib/pages';
 import { useMarket, WHITELIST, wlById } from '../lib/data';
 import { lookalikeOf } from '../../../../src/lib/whitelist';
 import { useWallet } from '../lib/wallet-ctx';
@@ -14,15 +15,15 @@ export function Header({ route }: { route: Route }) {
   const t = useT();
   const { lang, setLang } = useLang();
   const nav: { id: Route['page']; label: string; to: Route }[] = [
-    { id: 'discover', label: t('发现', 'Discover'), to: { page: 'discover' } },
+    ...(SHOW_DISCOVER ? [{ id: 'discover' as const, label: t('发现', 'Discover'), to: { page: 'discover' as const } }] : []),
     { id: 'swap', label: 'Swap', to: { page: 'swap' } },
     { id: 'pools', label: t('流动池', 'Pools'), to: { page: 'pools' } },
-    { id: 'tokens', label: t('代币', 'Tokens'), to: { page: 'tokens' } },
+    ...(SHOW_TOKENS ? [{ id: 'tokens' as const, label: t('代币', 'Tokens'), to: { page: 'tokens' as const } }] : []),
     { id: 'perps', label: t('合约', 'Perps'), to: { page: 'perps' } },
     { id: 'portfolio', label: t('资产', 'Portfolio'), to: { page: 'portfolio' } },
   ];
-  const active = route.page === 'token' ? 'tokens' : route.page === 'pool' ? 'pools' : route.page;
-  const activeItem = nav.find((n) => n.id === active) ?? nav[0]!;
+  const active = route.page === 'token' ? (SHOW_TOKENS ? 'tokens' : '') : route.page === 'pool' ? 'pools' : route.page;
+  const activeItem = nav.find((n) => n.id === active) ?? (route.page === 'token' ? { label: route.symbol } : nav[0]!);
   const [sectionOpen, setSectionOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const sectionRef = useRef<HTMLDivElement>(null);
@@ -44,7 +45,7 @@ export function Header({ route }: { route: Route }) {
 
   return (
     <header className={`topbar ${searchOpen ? 'search-open' : ''}`} data-testid="topbar">
-      <a className="brand" href="#/" aria-label="CubWallet Trade">
+      <a className="brand" href={homeHref()} aria-label="CubWallet Trade">
         <img src={`${import.meta.env.BASE_URL}logo.png`} width={30} height={30} alt="" />
         <span className="brand-text">CubWallet <b>Trade</b></span>
       </a>

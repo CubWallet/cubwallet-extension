@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { SHOW_DISCOVER, SHOW_TOKENS } from './pages';
+
 /** Hash routes (GitHub Pages friendly): #/  #/swap  #/tokens  #/token/SYMBOL  #/portfolio  #/perps  #/pools  #/pool/A/B */
 export type PoolTab = 'all' | 'positions' | 'create';
 export type Route =
@@ -15,12 +17,18 @@ function swapParams(q: URLSearchParams): { pay?: string; recv?: string } {
   return { pay: q.get('pay')?.toUpperCase() || undefined, recv: q.get('recv')?.toUpperCase() || undefined };
 }
 
+function hiddenHomeOrTokens(parts: string[]): boolean {
+  if (!SHOW_TOKENS && parts[0] === 'tokens') return true;
+  if (!SHOW_DISCOVER && parts.length === 0) return true;
+  return false;
+}
+
 export function parseRoute(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
   const [path = '', qs = ''] = h.split('?');
   const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
   const q = new URLSearchParams(qs);
-  if (parts[0] === 'tokens') return { page: 'tokens' };
+  if (parts[0] === 'tokens') return SHOW_TOKENS ? { page: 'tokens' } : { page: 'swap' };
   if (parts[0] === 'token' && parts[1]) return { page: 'token', symbol: parts[1].toUpperCase(), quote: q.get('quote')?.toUpperCase() || undefined };
   if (parts[0] === 'portfolio') return { page: 'portfolio' };
   if (parts[0] === 'perps') return { page: 'perps' };
@@ -40,10 +48,10 @@ export function parseRoute(hash: string): Route {
       ...(created ? { created: true } : {}),
     };
   }
-  return { page: 'discover' };
+  return SHOW_DISCOVER ? { page: 'discover' } : { page: 'swap' };
 }
 
-/** Old #/aggregator links rewrite to #/swap and keep pay/recv query params. */
+/** Old #/aggregator links rewrite to #/swap and keep pay/recv query params. Hidden #/ and #/tokens rewrite to #/swap. */
 export function canonicalHash(hash: string): string {
   const raw = hash.startsWith('#') ? hash : `#${hash}`;
   const h = raw.replace(/^#\/?/, '');
@@ -52,6 +60,7 @@ export function canonicalHash(hash: string): string {
   const qs = qIndex >= 0 ? h.slice(qIndex) : '';
   const parts = path.split('/').filter(Boolean);
   if (parts[0] === 'aggregator') return `#/swap${qs}`;
+  if (hiddenHomeOrTokens(parts)) return '#/swap';
   return raw.startsWith('#/') || raw === '#' || raw === '' ? (raw || '#/') : `#/${h}`;
 }
 

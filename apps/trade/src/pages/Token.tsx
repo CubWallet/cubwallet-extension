@@ -7,6 +7,7 @@ import { createSubmitLock } from '../lib/submit-lock';
 import { useWallet } from '../lib/wallet-ctx';
 import { TIMEFRAMES, pickDenser, amountDecimals, fmtFixed, fmtTradeTime, priceDecimals, bookSide, bookClickFill, displayedBookLevel, displayedBookRows, bucketToCandle, fmtCompact, fmtPrice, fmtUsd, fromChainTime, groupCandles, orderPrice, spread, toChainTime, type BookClickFill, type Bucket, type Candle, type Timeframe } from '../lib/market';
 import { href } from '../lib/router';
+import { SHOW_TOKENS, tokensHref } from '../lib/pages';
 import { PriceChart } from '../components/Chart';
 import { TradePanel } from '../components/TradePanel';
 import { Icon, Panel, Pct, Tabs, TokenIcon, Verified, explorer, useToast } from '../components/ui';
@@ -143,7 +144,7 @@ export function TokenPage({ symbol, quoteSym }: { symbol: string; quoteSym?: str
     const totals = [...bids.slice(0, 12), ...asks.slice(0, 12)].map((r) => r.total);
     return { p: priceDecimals(prices), a: amountDecimals(sizes, pair?.token.precision ?? 5), q: amountDecimals(totals, pair?.quote.precision ?? 5) };
   }, [bids, asks, trades.data, pair]);
-  if (err) return <div className="page"><div className="empty-state"><Icon name="info" size={28} /><p>{err}</p><a href="#/tokens">{t('返回代币列表', 'Back to tokens')}</a></div></div>;
+  if (err) return <div className="page"><div className="empty-state"><Icon name="info" size={28} /><p>{err}</p><a href={tokensHref()}>{SHOW_TOKENS ? t('返回代币列表', 'Back to tokens') : t('返回 Swap', 'Back to Swap')}</a></div></div>;
   if (!pair) return <div className="page"><div className="empty-state muted">{t('加载中…', 'Loading…')}</div></div>;
   const { token, quote } = pair;
   const wl = wlById.get(token.id);

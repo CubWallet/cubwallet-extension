@@ -1,6 +1,6 @@
 # CubWallet Trade
 
-A desktop-first web app for trading on the BitShares DEX. It works with the CubWallet (小熊钱包) browser extension. The layout follows the familiar "trade site next to a wallet" pattern: discovery, token pages with charts, a buy/sell panel and a portfolio view.
+A desktop-first web app for trading on the BitShares DEX. It works with the CubWallet (小熊钱包) browser extension. The layout follows the familiar "trade site next to a wallet" pattern: token pages with charts, a buy/sell panel and a portfolio view. The default landing page is Swap (`#/swap`).
 
 The page **never handles private keys**:
 - It reads public chain data over WebSocket.
@@ -8,14 +8,9 @@ The page **never handles private keys**:
 - The wallet shows its own confirmation for every transaction and fills in the network fee.
 
 ## Features
-- **Discover** (`#/`):
-  - Balance card and holdings.
-  - Trending list (24h volume, sparklines).
-  - Token table and top gainers.
-  - Perpetuals teaser and node status.
-- **Tokens** (`#/tokens`):
-  - Assets from the wallet's swap whitelist (`assets/whitelist.json`, the same logos), ranked by pool TVL and 7-day volume.
-  - Sortable price (USD and BTS), 24h %, 24h volume, pool TVL, 24h chart.
+- **Discover** (`#/`) and **Tokens** (`#/tokens`) are hidden for now. The page components, data and styles stay in the tree. `SHOW_DISCOVER` and `SHOW_TOKENS` in `src/lib/pages.ts` are `false`; set either flag to `true` to put that page back on the nav and routes. While a flag is `false`, visiting `#/` or `#/tokens` replaces the history entry with `#/swap`. The logo opens Swap. Header search still opens `#/token/SYMBOL`.
+  - Discover (when shown): balance card and holdings, trending list (24h volume, sparklines), token table and top gainers, perpetuals teaser and node status.
+  - Tokens (when shown): assets from the wallet's swap whitelist (`assets/whitelist.json`, the same logos), ranked by pool TVL and 7-day volume. Sortable price (USD and BTS), 24h %, 24h volume, pool TVL, 24h chart.
 - **Token page** (`#/token/SYMBOL?quote=BTS`):
   - Price chart: candles or line, 1H / 1D / 1W / 1M, from `get_market_history`. Markets that only trade in pools fall back to `liquidity_pool_exchange` history.
   - Order book: click a level to switch to Limit and fill that price plus the cumulative size from the best level through the clicked one (卖3 / 买3 sums levels 1–3).
@@ -31,7 +26,7 @@ The page **never handles private keys**:
   - Two-hop swaps are one atomic transaction with two `liquidity_pool_exchange` operations. The second hop sells the first hop's minimum BTS so the pair cannot fail for a few missing satoshis.
   - Slippage 0.5 / 1 / 2 % or a custom value, minimum received, price impact warnings, estimated BTS network fee.
   - Signs `liquidity_pool_exchange`.
-- **Swap** (顶部导航「发现」右侧的 Swap，`#/swap`):
+- **Swap** (顶部导航第一项，`#/swap`):
   - Quotes and unsigned operations come from `https://swap.bitface.date` (pools, order book, multi-hop and splits). The page asks for the best receive amount; route details stay folded until opened.
   - Shows the 0.1% service fee, minimum received and network fee. Operations are checked locally before CubWallet signs. There is no transaction-JSON viewer.
   - Slippage, max hops and split routes are in the settings gear. Quotes refresh about every 12 seconds while the page is visible. An amount larger than the connected balance still shows the quote, with an insufficient-balance warning and a disabled submit button.
@@ -70,7 +65,7 @@ The extension injects its provider on `https://` pages and on `http://localhost`
 The org site repo [CubWallet/cubwallet.github.io](https://github.com/CubWallet/cubwallet.github.io) builds this app from `main` and publishes it at `https://cubwallet.github.io/trade/` (the dApp test page is at `/test-dapp/`).
 
 ## Data and limits
-- Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, api.dex.trading, then the local node `ws://127.0.0.1:8090`. The Discover page can save a custom RPC, including local `ws://` or `http://` on localhost / 127.0.0.1. If that node is unreachable, the default public nodes are tried next.
+- Mainnet only. Node fallback order: api.bitshares.dev, api.bts.mobi, dex.iobanker.com, api.dex.trading, then the local node `ws://127.0.0.1:8090`. The Discover page can save a custom RPC, including local `ws://` or `http://` on localhost / 127.0.0.1. If that node is unreachable, the default public nodes are tried next. Discover is currently hidden, so that form is not on the live nav until `SHOW_DISCOVER` is `true`.
 - USD values use the bitUSD feed (`current_feed.settlement_price`). If that feed is missing, zero, or older than `feed_lifetime_sec`, the site falls back to the bitUSD/BTS last trade, or to the bid/ask mid when there is no last trade. HONEST.USD stays a listed asset and is not a USD price source or a quote-selector option. Many BitShares markets are thin, so prices, 24h changes and charts can be sparse.
 - 24h change comes from the order-book ticker. For tokens with no order-book trades it comes from the deepest BTS pool's swaps.
 - Pool TVL is the token's own balance across pools, valued in BTS, which is the same method as the whitelist ranking.

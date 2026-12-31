@@ -5,6 +5,7 @@ import { useWallet } from '../lib/wallet-ctx';
 import { usePortfolio } from '../lib/portfolio';
 import { fmtCompact, fmtPrice, fmtUsd } from '../lib/market';
 import { href } from '../lib/router';
+import { tokensHref } from '../lib/pages';
 import { ConnectButton } from '../components/Header';
 import { Sparkline } from '../components/Chart';
 import { Icon, Panel, Pct, Skeleton, Tabs, TokenIcon, Verified } from '../components/ui';
@@ -137,7 +138,7 @@ export function DiscoverPage() {
             ))}
           </div>
         </Panel>
-        <Panel className="col-tokens" testid="tokens-panel" title={t('代币', 'Tokens')} right={<a className="small" href="#/tokens">{t('全部 →', 'All →')}</a>}>
+        <Panel className="col-tokens" testid="tokens-panel" title={t('代币', 'Tokens')} right={<a className="small" href={tokensHref()}>{t('全部 →', 'All →')}</a>}>
           <TokenTable tokens={m.tokens.slice(0, 14)} compact testid="token-table-compact" />
         </Panel>
         <div className="col-right">
