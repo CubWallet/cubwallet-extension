@@ -115,10 +115,9 @@ export function proportionalAmounts(pool: PoolObject, shares: bigint, shareSuppl
 }
 
 /** Portfolio label: pair, share kind and taker fee. Share symbols stay off the page. */
-export function lpShareTitle(assetA: PoolAssetView, assetB: PoolAssetView, takerFeePercent: number, lang: 'zh' | 'en'): string {
+export function lpShareTitle(assetA: PoolAssetView, assetB: PoolAssetView, takerFeePercent: number, _lang: 'zh' | 'en'): string {
   const [left, right] = displayPair(assetA, assetB);
-  const kind = lang === 'en' ? 'pool shares' : '流动池份额';
-  return `${left.symbol}/${right.symbol} ${kind} · ${poolFeeText(takerFeePercent)}`;
+  return `${left.symbol}/${right.symbol} LPTOKEN · ${poolFeeText(takerFeePercent)}`;
 }
 
 export function formatShareLine(shares: bigint, precision: number, percent: string, redeemA: string, redeemB: string, symA: string, symB: string): string {

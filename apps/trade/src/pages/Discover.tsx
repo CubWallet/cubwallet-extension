@@ -72,7 +72,7 @@ export function AccountCard() {
                   {lp?.left && lp.right ? (
                     <span className="pool-icons"><TokenIcon id={lp.left.id} symbol={lp.left.symbol} size={22} /><TokenIcon id={lp.right.id} symbol={lp.right.symbol} size={22} /></span>
                   ) : <TokenIcon id={h.id} symbol={h.kind === 'lp' ? 'LP' : h.symbol} size={28} />}
-                  <span className="grow"><b>{title}</b><br /><span className="muted small">{h.kind === 'lp' ? (lp?.breakdown || (lp?.status === 'loading' ? t('读取流动池…', 'Loading pool…') : t('流动池份额', 'Pool shares'))) : formatAmount(h.amount, h.precision)}</span></span>
+                  <span className="grow"><b>{title}</b><br /><span className="muted small">{h.kind === 'lp' ? (lp?.breakdown || (lp?.status === 'loading' ? t('读取流动池…', 'Loading pool…') : t('LPTOKEN', 'LPTOKEN'))) : formatAmount(h.amount, h.precision)}</span></span>
                   <span className="r"><span>{fmtUsd(h.usd)}</span><br /><Pct v={h.change24h} /></span>
                 </a>
               );

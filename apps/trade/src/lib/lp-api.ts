@@ -698,7 +698,7 @@ export function parseLpCreateSummary(detailsRaw: unknown, feeBts: string | null)
     transferFeeBts,
     totalPayBts,
     shareAmountText,
-    shareLabel: '流动池份额',
+    shareLabel: 'LPTOKEN',
     lockedSharesText,
     feeItems,
   };

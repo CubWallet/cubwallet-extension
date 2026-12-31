@@ -172,7 +172,7 @@ describe('trade pool create client', () => {
       { label: '创建流动池', amountBts: '1491.2' },
     ]);
     expect(prepared.detailRows.some((row) => row.label === 'pair')).toBe(false);
-    expect(prepared.detailRows.some((row) => /LPTOKEN|1\.(2|3|19)\./.test(row.label + row.value))).toBe(false);
+    expect(prepared.detailRows.some((row) => /LPTOKEN\.\d|1\.(2|3|19)\./.test(row.label + row.value))).toBe(false);
     expect(JSON.parse(seen[0]!.body!)).toEqual({
       account: 'alice', asset_a: 'BTS', asset_b: 'CNY', amount_a: '100000', amount_b: '2000', fee_tier: 't20', withdrawal_fee: 0,
     });
@@ -234,7 +234,7 @@ describe('trade pool UI and wallet method', () => {
     expect(createPage).toContain('建池费约 ${estimate} BTS，按链上实际手续费收取');
     expect(createPage).toContain('建池费');
     expect(createPage).toContain('需准备 BTS 合计');
-    expect(createPage).toContain('流动池份额');
+    expect(createPage).toContain("t('LPTOKEN', 'LPTOKEN')");
     expect(createPage).not.toContain('details.summary');
     expect(createPage).not.toContain('合计支付');
     expect(createPage).toContain('正在生成交易');
@@ -316,7 +316,7 @@ describe('trade pool UI and wallet method', () => {
   it('does not render share symbols or object ids in pool pages', () => {
     for (const file of ['apps/trade/src/pages/Pools.tsx', 'apps/trade/src/pages/PoolDetail.tsx', 'apps/trade/src/pages/PoolCreate.tsx']) {
       const src = read(file);
-      expect(src).not.toMatch(/LPTOKEN|CUBLP/);
+      expect(src).not.toMatch(/LPTOKEN\.\d|CUBLP/);
       expect(src).not.toMatch(/share\.symbol/);
       expect(src).not.toMatch(/1\.19\./);
       expect(src).not.toMatch(/data-testid="pool-title">\{[^}]*id/);

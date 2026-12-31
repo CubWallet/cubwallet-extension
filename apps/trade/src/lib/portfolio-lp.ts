@@ -134,8 +134,8 @@ export function pendingLpHolding(sharePrecision: number, shares: bigint): LpHold
   return {
     status: 'loading',
     poolId: null,
-    titleZh: '流动池份额',
-    titleEn: 'Pool shares',
+    titleZh: 'LPTOKEN',
+    titleEn: 'LPTOKEN',
     href: null,
     verified: null,
     withdrawalFeePercent: 0,
@@ -157,8 +157,8 @@ export function missingLpHolding(sharePrecision: number, shares: bigint): LpHold
   return {
     ...pendingLpHolding(sharePrecision, shares),
     status: 'missing',
-    titleZh: '流动池份额（无法读取）',
-    titleEn: 'Pool shares (unavailable)',
+    titleZh: 'LPTOKEN（无法读取）',
+    titleEn: 'LPTOKEN (unavailable)',
   };
 }
 
@@ -211,5 +211,5 @@ export function valueLpUnderlying(
 
 export function lpDisplayHidesSecrets(holding: LpHolding): boolean {
   const texts = [holding.titleZh, holding.titleEn, holding.href ?? '', holding.breakdown, holding.redeemBreakdown ?? '', holding.sharePercent ?? ''];
-  return texts.every((text) => textHidesInternalIds(text) && !/LPTOKEN/i.test(text));
+  return texts.every((text) => textHidesInternalIds(text) && !/LPTOKEN\.\d/i.test(text));
 }
