@@ -135,6 +135,16 @@ describe('portfolio LP shares', () => {
     expect(read('apps/trade/src/pages/Portfolio.tsx')).toContain('lp-holdings');
     expect(read('apps/trade/src/pages/Portfolio.tsx')).toContain("t('LPTOKEN', 'LPTOKEN')");
     expect(read('apps/trade/src/pages/Portfolio.tsx')).not.toContain('流动池份额');
+    const portfolio = read('apps/trade/src/pages/Portfolio.tsx');
+    const lpRow = portfolio.slice(portfolio.indexOf('function LpShareRow'), portfolio.indexOf('export function PortfolioPage'));
+    expect(lpRow).toContain("t('池子', 'Pool')");
+    expect(lpRow).not.toContain('holding-transfer');
+    expect(lpRow).not.toContain("t('转账', 'Transfer')");
+    const css = read('apps/trade/src/styles.css');
+    expect(css).toContain('.lp-hold-list { display: flex; flex-direction: column; gap: 4px; }');
+    expect(css).toContain('padding: 6px 8px;');
+    expect(css).not.toContain('.lp-hold { flex-wrap: wrap; }');
+    expect(css).toContain('.lp-hold { flex-wrap: nowrap;');
     expect(read('apps/trade/src/pages/Discover.tsx')).toContain('holding-mini-lp');
     expect(read('apps/trade/src/pages/Discover.tsx')).toContain("t('LPTOKEN', 'LPTOKEN')");
     expect(read('apps/trade/src/components/Activity.tsx')).toContain("t('LPTOKEN', 'LPTOKEN')");

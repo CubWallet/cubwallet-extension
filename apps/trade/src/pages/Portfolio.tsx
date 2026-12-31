@@ -19,7 +19,7 @@ import { ActivityPanel } from '../components/Activity';
 import { TransferDialog } from '../components/TransferDialog';
 import { ReceiveDialog } from '../components/ReceiveDialog';
 
-function LpShareRow({ holding, total, onTransfer }: { holding: Holding; total: number; onTransfer: () => void }) {
+function LpShareRow({ holding, total }: { holding: Holding; total: number }) {
   const t = useT();
   const { lang } = useLang();
   const lp = holding.lp;
@@ -67,10 +67,7 @@ function LpShareRow({ holding, total, onTransfer }: { holding: Holding; total: n
   return (
     <div className="lp-hold" data-testid="lp-holding-row">
       {lp?.href ? <a className="lp-hold-main" href={lp.href}>{body}</a> : <div className="lp-hold-main">{body}</div>}
-      <span className="row-actions">
-        {lp?.href ? <a className="small-btn" href={lp.href}>{t('池子', 'Pool')}</a> : null}
-        <button className="small-btn" onClick={onTransfer} data-testid="holding-transfer">{t('转账', 'Transfer')}</button>
-      </span>
+      {lp?.href ? <a className="small-btn lp-hold-pool" href={lp.href}>{t('池子', 'Pool')}</a> : null}
     </div>
   );
 }
@@ -185,7 +182,7 @@ export function PortfolioPage() {
             </div>
           ) : (
             <div className="lp-hold-list" data-testid="lp-holdings-list">
-              {shownLp.map((h) => <LpShareRow key={h.id} holding={h} total={pf.total} onTransfer={() => setTransfer({ assetId: h.id })} />)}
+              {shownLp.map((h) => <LpShareRow key={h.id} holding={h} total={pf.total} />)}
             </div>
           )}
         </Panel>
