@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { bucketToCandle, groupCandles, bookSide, bookClickFill, displayedBookLevel, displayedBookRows, formatBookAmount, limitOrderAmounts, orderPrice, toChainTime, fromChainTime, fmtPrice, spread, TIMEFRAMES, expirationIn } from '../apps/trade/src/lib/market';
 import { swapPrice, swapsToCandles, deepestPool } from '../apps/trade/src/lib/poolhist';
 import { parseRoute, href, canonicalHash } from '../apps/trade/src/lib/router';
+import { SHOW_DISCOVER } from '../apps/trade/src/lib/pages';
 import { swapOp, limitOrderOp, cancelOrderOp } from '../apps/trade/src/lib/wallet';
 
 const P = { '1.3.0': 5, '1.3.5925': 4, '1.3.5589': 6 };
@@ -161,7 +162,7 @@ describe('trade: pool swap history', () => {
 
 describe('trade: routes and wallet operations', () => {
   it('parses hash routes', () => {
-    expect(parseRoute('#/')).toEqual({ page: 'discover' });
+    expect(parseRoute('#/')).toEqual(SHOW_DISCOVER ? { page: 'discover' } : { page: 'swap' });
     expect(parseRoute('#/token/defi?quote=xbtsx.usdt')).toEqual({ page: 'token', symbol: 'DEFI', quote: 'XBTSX.USDT' });
     expect(parseRoute('#/perps')).toEqual({ page: 'perps' });
     expect(parseRoute('#/swap')).toEqual({ page: 'swap', pay: undefined, recv: undefined });

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalHash, href, parseRoute } from '../apps/trade/src/lib/router';
+import { SHOW_TOKENS } from '../apps/trade/src/lib/pages';
 import {
   amountUsdOf, assetMatchesQuery, filterAndSortPickerAssets, listedAssetName, pickerBalanceView, swapPickerSearchText, swapPickerSubtitle,
   priceBtsOf, sortPickerAssets, usdValueOf, visiblePickerRange, type PickerAsset,
@@ -24,7 +25,7 @@ describe('trade swap routes', () => {
     expect(href({ page: 'swap' })).toBe('#/swap');
     expect(canonicalHash('#/aggregator?pay=CNY&recv=BTS')).toBe('#/swap?pay=CNY&recv=BTS');
     expect(canonicalHash('#/swap?pay=BTS')).toBe('#/swap?pay=BTS');
-    expect(canonicalHash('#/tokens')).toBe('#/tokens');
+    expect(canonicalHash('#/tokens')).toBe(SHOW_TOKENS ? '#/tokens' : '#/swap');
   });
 
   it('renames the trade UI to Swap and keeps picker search wiring', () => {

@@ -1,5 +1,6 @@
 import React from 'react';
 import { useT } from '../lib/i18n';
+import { tokensHref } from '../lib/pages';
 import { Icon } from '../components/ui';
 
 export function PerpsPage() {
@@ -23,7 +24,7 @@ export function PerpsPage() {
             ))}
           </div>
           <div className="perps-cta">
-            <a className="cta buy" href="#/tokens">{t('先去交易现货', 'Trade spot now')}</a>
+            <a className="cta buy" href={tokensHref()}>{t('先去交易现货', 'Trade spot now')}</a>
             <a className="btn" href="https://github.com/CubWallet/cubwallet-extension" target="_blank" rel="noreferrer">{t('关注进展', 'Follow progress')} <Icon name="external" size={13} /></a>
           </div>
         </div>

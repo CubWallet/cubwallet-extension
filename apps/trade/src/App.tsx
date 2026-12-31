@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
-import { useRoute } from './lib/router';
+import { useRoute, type Route } from './lib/router';
+import { SHOW_DISCOVER, SHOW_TOKENS } from './lib/pages';
 import { useLang, useT } from './lib/i18n';
 import { useMarket } from './lib/data';
 import { useWallet } from './lib/wallet-ctx';
@@ -13,6 +14,16 @@ import { PerpsPage } from './pages/Perps';
 import { SwapPage } from './pages/Swap';
 import { PoolsPage } from './pages/Pools';
 import { Icon, WALLET_URL } from './components/ui';
+
+function TradePage({ route }: { route: Route }) {
+  if (route.page === 'discover') return SHOW_DISCOVER ? <DiscoverPage /> : <SwapPage />;
+  if (route.page === 'swap') return <SwapPage pay={route.pay} recv={route.recv} />;
+  if (route.page === 'tokens') return SHOW_TOKENS ? <TokensPage /> : <SwapPage />;
+  if (route.page === 'token') return <TokenPage key={route.symbol + (route.quote ?? '')} symbol={route.symbol} quoteSym={route.quote} />;
+  if (route.page === 'portfolio') return <PortfolioPage />;
+  if (route.page === 'pools' || route.page === 'pool') return <PoolsPage route={route} />;
+  return <PerpsPage />;
+}
 
 export function App() {
   const r = useRoute();
@@ -32,7 +43,7 @@ export function App() {
       {w.wrongNetwork ? <div className="banner warn" data-testid="wrong-network">{t(`小熊钱包当前连接的是 ${w.wrongNetwork}。本站只支持 BitShares 主网，请在钱包中切换网络。`, `CubWallet is on ${w.wrongNetwork}. This site supports BitShares mainnet only. Switch networks in the wallet.`)}</div> : null}
       {m.error && !m.ready ? <div className="banner bad">{t('暂时连不上 BitShares 节点。', 'Cannot reach a BitShares node right now.')} {formatTradeError(m.error, t)}</div> : null}
       <main>
-        {r.page === 'discover' ? <DiscoverPage /> : r.page === 'swap' ? <SwapPage pay={r.pay} recv={r.recv} /> : r.page === 'tokens' ? <TokensPage /> : r.page === 'token' ? <TokenPage key={r.symbol + (r.quote ?? '')} symbol={r.symbol} quoteSym={r.quote} /> : r.page === 'portfolio' ? <PortfolioPage /> : r.page === 'pools' || r.page === 'pool' ? <PoolsPage route={r} /> : <PerpsPage />}
+        <TradePage route={r} />
       </main>
       <footer className="foot">
         <span className="muted small"><span className={`dot ${m.connected ? 'ok' : ''}`} /> BitShares {t('主网', 'Mainnet')} · {m.node.replace(/^(wss|ws|https|http):\/\//, '') || '—'}</span>
