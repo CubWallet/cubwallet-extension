@@ -479,8 +479,8 @@ export function PoolCreate() {
             {actualFee ? <><dt>{t('建池费', 'Creation fee')}</dt><dd data-testid="pool-create-actual-fee">{actualFee} BTS</dd></> : null}
             {summary.transferFeeBts ? <><dt>{t('转账手续费', 'Transfer fee')}</dt><dd>{formatLpFeeBts(summary.transferFeeBts)} BTS</dd></> : null}
             {summary.totalPayBts ? <><dt>{t('需准备 BTS 合计', 'BTS to prepare')}</dt><dd data-testid="pool-create-total">{formatLpFeeBts(summary.totalPayBts)} BTS</dd></> : null}
-            {summary.shareAmountText ? <><dt>{t('将获得', 'You will receive')}</dt><dd data-testid="pool-create-shares">{summary.shareAmountText} {t('流动池份额', 'pool shares')}</dd></> : null}
-            {summary.lockedSharesText ? <><dt>{t('永久锁定', 'Permanently locked')}</dt><dd data-testid="pool-create-locked">{summary.lockedSharesText} {t('流动池份额', 'pool shares')}</dd></> : null}
+            {summary.shareAmountText ? <><dt>{t('将获得', 'You will receive')}</dt><dd data-testid="pool-create-shares">{summary.shareAmountText} {t('LPTOKEN', 'LPTOKEN')}</dd></> : null}
+            {summary.lockedSharesText ? <><dt>{t('永久锁定', 'Permanently locked')}</dt><dd data-testid="pool-create-locked">{summary.lockedSharesText} {t('LPTOKEN', 'LPTOKEN')}</dd></> : null}
           </dl>
           {summary.lockedSharesText ? (
             <p className="muted small" data-testid="pool-create-locked-note">

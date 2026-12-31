@@ -71,7 +71,7 @@ export function ActivityPanel() {
   const sym = (id?: string) => {
     if (!id) return '';
     const a = m.assets.get(id);
-    if (a?.for_liquidity_pool) return t('流动池份额', 'pool shares');
+    if (a?.for_liquidity_pool) return t('LPTOKEN', 'LPTOKEN');
     return a?.symbol ?? id;
   };
   const prec = (id?: string) => (id ? m.assets.get(id)?.precision ?? 5 : 5);

@@ -66,13 +66,15 @@ describe('portfolio LP shares', () => {
   });
 
   it('names a share by the pool pair and taker fee, without share symbols or ids', () => {
-    expect(lpShareTitle(bts, usd, 100, 'zh')).toBe('BTS/USD 流动池份额 · 1%');
-    expect(lpShareTitle(usd, bts, 20, 'en')).toBe('BTS/USD pool shares · 0.2%');
+    expect(lpShareTitle(bts, usd, 100, 'zh')).toBe('BTS/USD LPTOKEN · 1%');
+    expect(lpShareTitle(usd, bts, 20, 'en')).toBe('BTS/USD LPTOKEN · 0.2%');
     const holding = buildLpHolding(view(), 25_00000n, [pool]);
-    expect(holding.titleZh).toBe('BTS/USD 流动池份额 · 1%');
+    expect(holding.titleZh).toBe('BTS/USD LPTOKEN · 1%');
+    expect(holding.titleEn).toBe('BTS/USD LPTOKEN · 1%');
     expect(holding.href).toBe('#/pool/BTS/USD?fee=1');
     expect(lpDisplayHidesSecrets(holding)).toBe(true);
-    expect(holding.titleZh).not.toMatch(/LPTOKEN|1\.(2|3|19)\./);
+    expect(holding.titleZh).toContain('LPTOKEN');
+    expect(holding.titleZh).not.toMatch(/LPTOKEN\.\d|1\.(2|3|19)\./);
     expect(holding.href).not.toMatch(/1\.(2|3|19)\./);
   });
 
@@ -115,7 +117,8 @@ describe('portfolio LP shares', () => {
     expect(valueLpUnderlying(empty.underlying, () => 1, 0.01)).toBeCloseTo(0);
     const pending = pendingLpHolding(5, 10n);
     expect(pending.status).toBe('loading');
-    expect(pending.titleZh).toBe('流动池份额');
+    expect(pending.titleZh).toBe('LPTOKEN');
+    expect(pending.titleEn).toBe('LPTOKEN');
     const missing = missingLpHolding(5, 10n);
     expect(missing.status).toBe('missing');
     expect(lpDisplayHidesSecrets(missing)).toBe(true);
@@ -130,9 +133,12 @@ describe('portfolio LP shares', () => {
     expect(read('apps/trade/src/lib/pool-chain.ts')).toContain("chain.db<Array<Record<string, unknown> | null>>('get_objects', chunk)");
     expect(read('apps/trade/src/lib/portfolio.ts')).toContain('loadPoolsByObjectIds');
     expect(read('apps/trade/src/pages/Portfolio.tsx')).toContain('lp-holdings');
-    expect(read('apps/trade/src/pages/Portfolio.tsx')).toContain('流动池份额');
+    expect(read('apps/trade/src/pages/Portfolio.tsx')).toContain("t('LPTOKEN', 'LPTOKEN')");
+    expect(read('apps/trade/src/pages/Portfolio.tsx')).not.toContain('流动池份额');
     expect(read('apps/trade/src/pages/Discover.tsx')).toContain('holding-mini-lp');
-    expect(read('apps/trade/src/components/Activity.tsx')).toContain("t('流动池份额', 'pool shares')");
+    expect(read('apps/trade/src/pages/Discover.tsx')).toContain("t('LPTOKEN', 'LPTOKEN')");
+    expect(read('apps/trade/src/components/Activity.tsx')).toContain("t('LPTOKEN', 'LPTOKEN')");
+    expect(read('apps/trade/src/pages/PoolCreate.tsx')).toContain("t('LPTOKEN', 'LPTOKEN')");
   });
 
   it('loads pools with batched get_objects instead of one call per share', async () => {

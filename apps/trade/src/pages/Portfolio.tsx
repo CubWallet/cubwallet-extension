@@ -170,7 +170,7 @@ export function PortfolioPage() {
         {!shownAssets.length && pf.lpHoldings.length ? <div className="empty-state muted small">{t('没有普通资产余额', 'No ordinary asset balances')}</div> : null}
       </Panel>
       {pf.lpHoldings.length || pf.lpLoading ? (
-        <Panel title={t('流动池份额', 'Pool shares')} testid="lp-holdings">
+        <Panel title={t('LPTOKEN', 'LPTOKEN')} testid="lp-holdings">
           {pf.lpLoading && !shownLp.length ? (
             <div className="pool-skel-list" data-testid="lp-holdings-skeleton" aria-busy="true">
               {[0, 1].map((i) => (
@@ -233,7 +233,7 @@ export function PortfolioPage() {
       {cancelOrders ? <CancelOrdersDialog accountId={w.account.id} orders={cancelOrders} look={look} onClose={() => setCancelOrders(null)} /> : null}
       {receive ? <ReceiveDialog account={w.account} onClose={() => setReceive(false)} /> : null}
       {transfer ? <TransferDialog holdings={pf.holdings} assetId={transfer.assetId} onClose={() => setTransfer(null)} /> : null}
-      <p className="muted small">{t('价格：已验证资产来自订单簿和流动池；其他资产按最深流动池估算，可能不准确。流动池份额按池内两种资产的比例估值，不含撤资费。', 'Prices: verified assets come from order books and pools. Other assets are estimated from their deepest pool and may be inaccurate. Pool shares are valued from the two underlying assets, before any withdrawal fee.')}</p>
+      <p className="muted small">{t('价格：已验证资产来自订单簿和流动池；其他资产按最深流动池估算，可能不准确。LPTOKEN 按池内两种资产的比例估值，不含撤资费。', 'Prices: verified assets come from order books and pools. Other assets are estimated from their deepest pool and may be inaccurate. LPTOKEN is valued from the two underlying assets, before any withdrawal fee.')}</p>
     </div>
   );
 }

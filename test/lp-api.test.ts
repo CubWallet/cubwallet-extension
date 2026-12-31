@@ -177,7 +177,7 @@ describe('lp-api live fixtures', () => {
     expect(withFee.summary.withdrawalFeeText).toBe('2.5%');
     expect(prepared.summary.createFeeBts).toBe('1503.69608');
     expect(prepared.summary.shareAmountText).toBe('100');
-    expect(prepared.summary.shareLabel).toBe('流动池份额');
+    expect(prepared.summary.shareLabel).toBe('LPTOKEN');
     expect(prepared.summary.transferFeeBts).toBe('2.60607');
     expect(prepared.summary.totalPayBts).toBe('1606.30215');
     expect(prepared.feeItems.map((item) => item.label)).toEqual([
@@ -186,7 +186,7 @@ describe('lp-api live fixtures', () => {
     expect(prepared.feeItems.find((item) => item.label === '提取手续费池')?.amountBts).toBe('4.82609');
     expect(feeItemsMinTotal(prepared.feeItems)).toBe(BigInt(liveConfig.factory_fee_total));
     const blob = JSON.stringify({ rows: prepared.detailRows, summary: prepared.summary, items: prepared.feeItems });
-    expect(blob).not.toMatch(/LPTOKEN|claim_amount|share_precision|account_name|1\.2\.|1\.3\.|1\.19\./);
+    expect(blob).not.toMatch(/LPTOKEN\.\d|claim_amount|share_precision|account_name|1\.2\.|1\.3\.|1\.19\./);
     expect(prepared.summary.lockedSharesText).toBe('');
     expect(prepared.detailRows.map((row) => row.label)).toEqual([
       '建池账户', '注入资产 A', '注入资产 B', '初始价格', '费率档位', '撤资费', '建池费', '转账手续费', '需准备 BTS 合计', '将获得',
@@ -259,10 +259,10 @@ describe('lp-api live fixtures', () => {
     ]);
     expect(prepared.feeItems.find((item) => item.label === '锁定最小流动性')?.amountBts).toBe('0.86869');
     expect(prepared.detailRows.map((row) => row.label)).toContain('永久锁定');
-    expect(prepared.detailRows.find((row) => row.label === '将获得')?.value).toBe('100 流动池份额');
-    expect(prepared.detailRows.find((row) => row.label === '永久锁定')?.value).toBe('0.01 流动池份额');
+    expect(prepared.detailRows.find((row) => row.label === '将获得')?.value).toBe('100 LPTOKEN');
+    expect(prepared.detailRows.find((row) => row.label === '永久锁定')?.value).toBe('0.01 LPTOKEN');
     const blob = JSON.stringify({ rows: prepared.detailRows, summary: prepared.summary, items: prepared.feeItems });
-    expect(blob).not.toMatch(/LPTOKEN|1\.2\.|1\.3\.|1\.19\./);
+    expect(blob).not.toMatch(/LPTOKEN\.\d|1\.2\.|1\.3\.|1\.19\./);
   });
 
   it('derives received shares from the total minus the lock when share_amount is missing', () => {
