@@ -68,7 +68,12 @@ export function ActivityPanel() {
   const look = useCallback((id: string) => { const a = m.assets.get(id); return a ? { symbol: a.symbol, precision: a.precision } : undefined; }, [m.assets]);
   const open = useMemo(() => new Set(w.orders.map((o) => o.id)), [w.orders]);
   const rows = useMemo(() => items.map((it) => toRow(it, accountId, look, open)).filter((r): r is ActivityRow => !!r), [items, accountId, look, open]);
-  const sym = (id?: string) => (id ? m.assets.get(id)?.symbol ?? id : '');
+  const sym = (id?: string) => {
+    if (!id) return '';
+    const a = m.assets.get(id);
+    if (a?.for_liquidity_pool) return t('流动池份额', 'pool shares');
+    return a?.symbol ?? id;
+  };
   const prec = (id?: string) => (id ? m.assets.get(id)?.precision ?? 5 : 5);
   // per-pair price decimals so a pair's prices line up
   const priceDec = useMemo(() => {
@@ -111,7 +116,7 @@ export function ActivityPanel() {
               <tr key={r.id} data-testid="activity-row" data-kind={r.kind}>
                 <td className="num nowrap">{r.time ? <><div>{fmtDate(r.time)}</div><div className="muted small">{fmtTime(r.time)}</div></> : <span className="muted">#{r.block_num}</span>}</td>
                 <td><div className="op-cell"><OpIcon row={r} /><div><div>{kindLabel(r)}</div>{r.orderId ? <div className="muted small num">{r.orderId}</div> : r.counterparty ? <div className="muted small">{names.get(r.counterparty) ?? r.counterparty}</div> : null}</div></div></td>
-                <td>{r.token ? <a href={href({ page: 'token', symbol: sym(r.token), quote: sym(r.quote) })} className="pair-link">{pairSym}</a> : r.amount ? <span>{sym(r.amount.id)}</span> : <span className="muted">—</span>}</td>
+                <td>{r.token ? <a href={href({ page: 'token', symbol: m.assets.get(r.token)?.symbol ?? r.token, quote: m.assets.get(r.quote ?? '')?.symbol ?? r.quote })} className="pair-link">{pairSym}</a> : r.amount ? <span>{sym(r.amount.id)}</span> : <span className="muted">—</span>}</td>
                 <td>{r.side ? <span className={r.side === 'buy' ? 'up' : 'down'}>{r.side === 'buy' ? t('买入', 'Buy') : t('卖出', 'Sell')}</span> : r.direction ? <span className={r.direction === 'in' ? 'up' : r.direction === 'out' ? 'down' : 'muted'}>{r.direction === 'in' ? t('转入', 'In') : r.direction === 'out' ? t('转出', 'Out') : t('自转', 'Self')}</span> : <span className="muted">—</span>}</td>
                 <td className="r num">{amt(r.amount)}</td>
                 <td className="r num">{r.price ? <>{fmtFixed(r.price, priceDec.get(`${r.token}/${r.quote}`) ?? 6)} <span className="muted small">{sym(r.quote)}</span></> : <span className="muted">—</span>}</td>

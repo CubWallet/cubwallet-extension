@@ -106,6 +106,8 @@ main { min-height: calc(100vh - 60px - 44px); }
 .balance-card .huge, .huge { font-size: 32px; font-weight: 700; letter-spacing: -.5px; margin: 2px 0; }
 .hold-list { display: flex; flex-direction: column; }
 .hold-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-radius: 10px; color: var(--fg); }
+.hold-row .grow { min-width: 0; }
+.hold-row .grow b { overflow-wrap: anywhere; }
 .hold-row:hover { background: var(--bg2); text-decoration: none; }
 .trend-list { display: flex; flex-direction: column; gap: 8px; }
 .trend-card { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 12px; background: var(--bg2); border: 1px solid transparent; color: var(--fg); }
@@ -578,6 +580,8 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
   /* phone portfolio stays read-only for transfers; Receive is display-only and stays visible */
   [data-testid="pf-transfer"],
   [data-testid="holding-transfer"] { display: none; }
+  .lp-hold { flex-wrap: wrap; }
+  .lp-hold .row-actions { width: 100%; justify-content: flex-end; }
   .receive-qr { width: 168px; height: 168px; }
   .modal-veil { padding: 6vh 12px 16px; }
 }
@@ -666,6 +670,13 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .pool-card-metrics span { display: flex; justify-content: space-between; gap: 8px; }
 .pool-card-metrics i { font-style: normal; color: var(--fg3); }
 .pool-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }
+.lp-hold-list { display: flex; flex-direction: column; gap: 8px; }
+.lp-hold { display: flex; align-items: center; gap: 10px; padding: 10px 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg2); }
+.lp-hold-main { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; color: var(--fg); }
+.lp-hold-main:hover { text-decoration: none; }
+.lp-hold .grow { min-width: 0; }
+.lp-hold-value { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.lp-skel-lines { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .pool-pos-list { display: flex; flex-direction: column; gap: 8px; }
 .pool-pos { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; color: var(--fg); background: var(--bg2); }
 .pool-pos:hover { text-decoration: none; border-color: var(--line2); }
