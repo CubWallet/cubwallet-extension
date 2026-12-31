@@ -1,0 +1,70 @@
+name: Android Debug APK
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install root dependencies
+        run: npm ci
+      - name: Install mobile dependencies
+        run: npm ci --prefix apps/mobile
+      - name: Typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm run mobile:typecheck
+          npm test
+      - name: Build extension packages
+        run: |
+          npm run build
+          npm run build:firefox
+      - name: Build mobile web assets
+        run: npm run mobile:web
+      - name: Install Android SDK packages
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          else
+            echo "sdkmanager not found" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          echo "sdk.dir=$SDK" > apps/mobile/android/local.properties
+      - name: Sync Capacitor Android project
+        working-directory: apps/mobile
+        run: npx cap sync android
+      - name: Assemble Debug APK
+        working-directory: apps/mobile/android
+        run: |
+          chmod +x ./gradlew
+          java -version
+          ./gradlew assembleDebug --no-daemon
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cubwallet-android-mm-debug
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk

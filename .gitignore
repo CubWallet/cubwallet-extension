@@ -6,3 +6,12 @@ release/
 __pycache__/
 *.pem
 docs-dist/
+apps/mobile/node_modules/
+apps/mobile/dist/
+apps/mobile/android/.gradle/
+apps/mobile/android/app/build/
+apps/mobile/android/build/
+apps/mobile/android/local.properties
+apps/mobile/android/captures/
+apps/mobile/android/.idea/
+
