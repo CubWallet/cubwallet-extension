@@ -1,0 +1,137 @@
+/* CubWallet Android：全屏、安全区、内置浏览器与确认覆盖层 */
+html, body.android {
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+}
+body.android {
+  padding: 0;
+  background: var(--bg);
+}
+body.android .app,
+body.android .full-stage,
+body.android #root {
+  min-height: 0;
+}
+body.android.full .app {
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+body.android.full {
+  --full-col: 100%;
+}
+body.android.full .app-col {
+  width: 100%;
+  max-width: 100%;
+  border: none;
+  box-shadow: none;
+}
+body.android .tabbar {
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+body.android .unlock-wrap {
+  margin-top: 12px;
+}
+
+#android-shell {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+#android-shell > * { pointer-events: auto; }
+
+.android-dapp-fab {
+  position: fixed;
+  right: 14px;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  z-index: 45;
+  border: none;
+  border-radius: 999px;
+  padding: 10px 14px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 700;
+  box-shadow: var(--shadow);
+}
+
+.android-dapp {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.android-dapp-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg2);
+}
+.android-dapp-bar input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.android-dapp-bar button {
+  border: none;
+  background: var(--bg3);
+  color: var(--fg);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.android-dapp-shortcuts {
+  display: flex;
+  gap: 8px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+.android-dapp-shortcuts button {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--fg);
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.android-dapp-frame {
+  flex: 1;
+  min-height: 0;
+  background: #fff;
+}
+.android-dapp-hint {
+  padding: 16px;
+  color: var(--fg2);
+}
+
+.android-approval {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  display: flex;
+  flex-direction: column;
+}
+.android-approval #approval-root {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+body.android .approval-page {
+  height: 100%;
+}

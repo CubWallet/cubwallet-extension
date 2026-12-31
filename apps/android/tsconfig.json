@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["chrome"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "strict": true
+  },
+  "include": [
+    "src",
+    "../../src/background",
+    "../../src/ui",
+    "../../src/lib",
+    "../../src/content"
+  ]
+}

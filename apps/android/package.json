@@ -1,0 +1,6 @@
+{
+  "name": "cubwallet-android",
+  "private": true,
+  "type": "module",
+  "description": "CubWallet Android app (Capacitor)"
+}
