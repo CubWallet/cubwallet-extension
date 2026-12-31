@@ -19,6 +19,22 @@ import { ActivityPanel } from '../components/Activity';
 import { TransferDialog } from '../components/TransferDialog';
 import { ReceiveDialog } from '../components/ReceiveDialog';
 
+function LpAmountCol({ amount, redeem, loading, missing, testid }: {
+  amount: { text: string; symbol: string } | undefined;
+  redeem: { text: string } | undefined;
+  loading: boolean;
+  missing: boolean;
+  testid: string;
+}) {
+  const t = useT();
+  return (
+    <span className="lp-hold-col" data-testid={testid}>
+      {loading ? <Skeleton w={72} h={12} /> : missing || !amount ? '—' : <b>{amount.text} {amount.symbol}</b>}
+      {!loading && !missing && redeem ? <span className="muted small" data-testid={`${testid}-redeem`}>{t('撤出后', 'After withdrawal')} {redeem.text}</span> : null}
+    </span>
+  );
+}
+
 function LpShareRow({ holding, total }: { holding: Holding; total: number }) {
   const t = useT();
   const { lang } = useLang();
@@ -26,42 +42,59 @@ function LpShareRow({ holding, total }: { holding: Holding; total: number }) {
   const title = lp ? lpTitleOf(lp, lang === 'en' ? 'en' : 'zh') : holding.displayName;
   const wdTag = lp ? lpWithdrawalTagOf(lp, lang === 'en' ? 'en' : 'zh') : null;
   const loading = lp?.status === 'loading';
+  const missing = lp?.status === 'missing';
+  const leftAmt = lp?.underlying[0];
+  const rightAmt = lp?.underlying[1];
+  const leftRedeem = lp?.redeemable?.[0];
+  const rightRedeem = lp?.redeemable?.[1];
+  const portfolioShare = total && holding.usd ? `${((holding.usd / total) * 100).toFixed(1)}%` : '';
   const body = (
     <>
-      <span className="pool-icons">
-        {lp?.left && lp.right ? (
-          <>
-            <TokenIcon id={lp.left.id} symbol={lp.left.symbol} size={28} />
-            <TokenIcon id={lp.right.id} symbol={lp.right.symbol} size={28} />
-          </>
-        ) : <Skeleton w={46} h={28} />}
-      </span>
-      <span className="grow">
-        {loading ? <Skeleton w="62%" h={14} /> : <b data-testid="lp-holding-title">{title}</b>}
-        <div className="pool-tags">
-          <span className="pool-fee-tag">{t('LP', 'LP')}</span>
-          {wdTag ? <span className="pool-wd-tag" data-testid="lp-withdrawal-tag">{wdTag}</span> : null}
-          {lp?.status === 'ready' ? (lp.verified ? <span className="pool-ok-tag">{t('已核实', 'Verified')}</span> : <span className="pool-risk-tag" data-testid="lp-unverified-tag">{t('未核实', 'Unverified')}</span>) : null}
-        </div>
-        {loading ? (
-          <div className="lp-skel-lines">
-            <Skeleton w="48%" h={10} />
-            <Skeleton w="70%" h={10} />
+      <span className="lp-hold-id">
+        <span className="pool-icons">
+          {lp?.left && lp.right ? (
+            <>
+              <TokenIcon id={lp.left.id} symbol={lp.left.symbol} size={28} />
+              <TokenIcon id={lp.right.id} symbol={lp.right.symbol} size={28} />
+            </>
+          ) : <Skeleton w={46} h={28} />}
+        </span>
+        <span className="grow">
+          {loading ? <Skeleton w="62%" h={14} /> : <b data-testid="lp-holding-title">{title}</b>}
+          <div className="pool-tags">
+            <span className="pool-fee-tag">{t('LP', 'LP')}</span>
+            {wdTag ? <span className="pool-wd-tag" data-testid="lp-withdrawal-tag">{wdTag}</span> : null}
+            {lp?.status === 'ready' ? (lp.verified ? <span className="pool-ok-tag">{t('已核实', 'Verified')}</span> : <span className="pool-risk-tag" data-testid="lp-unverified-tag">{t('未核实', 'Unverified')}</span>) : null}
           </div>
-        ) : lp?.status === 'missing' ? (
-          <div className="muted small" data-testid="lp-holding-missing">{t('暂时无法读取这个流动池。', 'This pool could not be loaded.')}</div>
-        ) : (
-          <>
-            <div className="muted small" data-testid="lp-share-line">{t('份额', 'Shares')} {lp?.shareText ?? '—'} · {lp?.sharePercent ?? '—'}</div>
-            <div className="muted small" data-testid="lp-breakdown">{lp?.empty ? t('池子为空', 'Empty pool') : lp?.breakdown}</div>
-            {lp?.redeemBreakdown ? <div className="muted small" data-testid="lp-redeem">{t('撤出后', 'After withdrawal')} {lp.redeemBreakdown}</div> : null}
-          </>
-        )}
+          <span className="lp-hold-mobile">
+            {loading ? (
+              <span className="lp-skel-lines">
+                <Skeleton w="48%" h={10} />
+                <Skeleton w="70%" h={10} />
+              </span>
+            ) : missing ? (
+              <span className="muted small" data-testid="lp-holding-missing">{t('暂时无法读取这个流动池。', 'This pool could not be loaded.')}</span>
+            ) : (
+              <>
+                <span className="muted small" data-testid="lp-share-line">{t('份额', 'Shares')} {lp?.shareText ?? '—'} · {lp?.sharePercent ?? '—'}</span>
+                <span className="muted small" data-testid="lp-breakdown">{lp?.empty ? t('池子为空', 'Empty pool') : lp?.breakdown}</span>
+                {lp?.redeemBreakdown ? <span className="muted small" data-testid="lp-redeem">{t('撤出后', 'After withdrawal')} {lp.redeemBreakdown}</span> : null}
+              </>
+            )}
+          </span>
+        </span>
+      </span>
+      <span className="lp-hold-cols">
+        <LpAmountCol amount={leftAmt} redeem={leftRedeem} loading={loading} missing={missing} testid="lp-col-a" />
+        <LpAmountCol amount={rightAmt} redeem={rightRedeem} loading={loading} missing={missing} testid="lp-col-b" />
+        <span className="lp-hold-col" data-testid="lp-col-shares">{loading ? <Skeleton w={56} h={12} /> : missing ? '—' : (lp?.shareText ?? '—')}</span>
+        <span className="lp-hold-col" data-testid="lp-col-pool">{loading ? <Skeleton w={48} h={12} /> : missing ? '—' : (lp?.sharePercent ?? '—')}</span>
       </span>
       <span className="lp-hold-value">
         <b>{loading ? '…' : fmtUsd(holding.usd)}</b>
-        <span className="muted small">{total && holding.usd ? `${((holding.usd / total) * 100).toFixed(1)}%` : ''}</span>
+        <span className="muted small lp-hold-port-mobile">{portfolioShare}</span>
       </span>
+      <span className="lp-hold-port muted small" data-testid="lp-col-portfolio">{portfolioShare}</span>
     </>
   );
   return (
@@ -182,6 +215,16 @@ export function PortfolioPage() {
             </div>
           ) : (
             <div className="lp-hold-list" data-testid="lp-holdings-list">
+              <div className="lp-hold-head" data-testid="lp-holdings-head">
+                <span>{t('LPTOKEN', 'LPTOKEN')}</span>
+                <span className="r">{t('资产 A', 'Asset A')}</span>
+                <span className="r">{t('资产 B', 'Asset B')}</span>
+                <span className="r">{t('份额', 'Shares')}</span>
+                <span className="r">{t('占池', 'Pool share')}</span>
+                <span className="r">{t('价值', 'Value')}</span>
+                <span className="r">{t('占总资产', 'Of portfolio')}</span>
+                <span />
+              </div>
               {shownLp.map((h) => <LpShareRow key={h.id} holding={h} total={pf.total} />)}
             </div>
           )}

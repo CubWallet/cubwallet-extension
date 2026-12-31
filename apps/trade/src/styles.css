@@ -671,15 +671,38 @@ body:has(.modal-veil) .toasts { top: max(12px, env(safe-area-inset-top)); bottom
 .pool-card-metrics i { font-style: normal; color: var(--fg3); }
 .pool-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; }
 .lp-hold-list { display: flex; flex-direction: column; gap: 4px; }
+.lp-hold-head, .lp-hold-cols, .lp-hold-port { display: none; }
 .lp-hold { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); }
 .lp-hold-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; color: var(--fg); }
 .lp-hold-main:hover { text-decoration: none; }
+.lp-hold-id { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .lp-hold .grow { min-width: 0; }
 .lp-hold .pool-tags { margin-top: 2px; gap: 4px; }
 .lp-hold .muted.small { line-height: 1.25; }
+.lp-hold-mobile { display: flex; flex-direction: column; }
 .lp-hold-value { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
 .lp-hold-pool { flex: none; }
 .lp-skel-lines { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+@media (min-width: 769px) {
+  .lp-hold-head, .lp-hold {
+    display: grid;
+    grid-template-columns: minmax(210px, 1.5fr) minmax(118px, 1fr) minmax(118px, 1fr) minmax(84px, 0.7fr) minmax(72px, 0.55fr) minmax(84px, 0.65fr) minmax(72px, 0.55fr) auto;
+    align-items: center;
+    column-gap: 10px;
+  }
+  .lp-hold-head { padding: 8px; font-size: 12px; font-weight: 500; color: var(--fg3); border-bottom: 1px solid var(--line); }
+  .lp-hold-head .r, .lp-hold-col, .lp-hold-value, .lp-hold-port { text-align: right; font-variant-numeric: tabular-nums; }
+  .lp-hold { padding: 6px 8px; }
+  .lp-hold-main { display: contents; }
+  .lp-hold-cols { display: contents; }
+  .lp-hold-col { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; min-width: 0; }
+  .lp-hold-col b { font-weight: 600; }
+  .lp-hold-value { align-items: flex-end; }
+  .lp-hold-port { display: block; }
+  .lp-hold-port-mobile { display: none; }
+  .lp-hold-mobile { display: none; }
+  .lp-hold-id { min-width: 0; }
+}
 .pool-pos-list { display: flex; flex-direction: column; gap: 8px; }
 .pool-pos { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 14px; color: var(--fg); background: var(--bg2); }
 .pool-pos:hover { text-decoration: none; border-color: var(--line2); }
